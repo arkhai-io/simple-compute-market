@@ -24,7 +24,6 @@ build-backend = "hatchling.build"
 packages = ["src/registry_client"]
 artifacts = ["src/registry_client/generated/"]
 
-
 [tool.mypy]
 python_version = "3.12"
 check_untyped_defs = true
@@ -37,6 +36,25 @@ warn_unused_ignores = true
 [[tool.mypy.overrides]]
 module = "registry_client.generated.*"
 ignore_errors = true
+
+# This client's contract: the only distributions it may depend on, whatever its layer
+# allows. make check-architecture holds it; see docs/guidance/repository/package-layers.md,
+# "Kind".
+[tool.arkhai.architecture]
+allowed-dependencies = [
+    "arkhai-core",
+    "arkhai-injected-time",
+    "arkhai-kit-identity",
+    "arkhai-kit-signed-http",
+    "httpx",
+    "pydantic",
+    "python-dateutil",
+    "typing-extensions",
+]
+
+# Import names that differ from their distributions'.
+[tool.arkhai.architecture.import-roots]
+injected_time = "arkhai-injected-time"
 
 [dependency-groups]
 dev = [

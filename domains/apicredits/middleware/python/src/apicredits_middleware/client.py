@@ -35,17 +35,17 @@ UNAUTHENTICATED_SERVICE = "unauthenticated_service"
 #: The signed identity of each operation this client performs, keyed by the
 #: client method that performs it.
 #:
-#: These must agree exactly with `CREDITS_ROUTE_CONTRACTS` in the credits
-#: service (`domains/apicredits/service/src/apicredits_service/middleware/route_contracts.py`):
+#: These must agree exactly with the signed names in the credits service's
+#: specification (`domains/apicredits/service/src/apicredits_service/openapi.json`):
 #: the service recomputes the operation and resource from the matched route
 #: and verifies the signature over *its* values, so a disagreement here is
 #: not a loose end -- it is a signature that cannot verify. The batch route
 #: names no single key, so its operation has no target and its request states
-#: no resource; its contract declares no `path_resource`.
+#: no resource.
 #:
-#: `domains/apicredits/service/tests/integration/test_credits_route_parity.py`
-#: asserts this table against the service's,
-#: so a route change on either side fails a test rather than a deployment.
+#: `domains/apicredits/service/tests/integration/test_callers_own_clients.py`
+#: sends each of them to the service, so a change on either side fails a test
+#: rather than a deployment.
 VERIFY_OPERATION = "credits_key_verify"
 CONSUME_OPERATION = "credits_key_consume"
 CONSUME_BATCH_OPERATION = "credits_key_consume_batch"

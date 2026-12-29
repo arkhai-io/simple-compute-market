@@ -6,15 +6,18 @@ refs are opaque mappings (the claim speaks this site's resource-domain
 vocabulary, the deal ref carries the storefront's bookkeeping keys), and
 match/reservation payloads are returned verbatim as dicts so the remote
 client can hand them to callers exactly like the embedded adapter does.
+
+A request is read strictly: a value of another JSON type than its field's is refused,
+never converted, so a body means here what its sender wrote.
 """
 
 from __future__ import annotations
 
 from typing import Any, Optional
 
-from pydantic import BaseModel, Field, StrictInt
+from pydantic import BaseModel, ConfigDict, Field
 
-from .declarations import CapacityDeclarationFields, DeclaredCapacity
+from .declarations import CapacityDeclarationFields, DeclaredCapacity, NonEmptyText
 
 
 class ResourceRegisterRequest(CapacityDeclarationFields):
@@ -26,6 +29,8 @@ class ResourceRegisterRequest(CapacityDeclarationFields):
     legacy scalar ``total_units``.
     """
 
+    model_config = ConfigDict(strict=True)
+
     total_units: Optional[int] = Field(
         default=None,
         ge=0,
@@ -35,7 +40,7 @@ class ResourceRegisterRequest(CapacityDeclarationFields):
             "agree on that dimension."
         ),
     )
-    resource_type: str = Field(default="compute.gpu")
+    resource_type: NonEmptyText = Field(default="compute.gpu")
     capacity: Optional[DeclaredCapacity] = Field(
         default=None,
         description=(
@@ -57,6 +62,8 @@ class SnapshotResponse(BaseModel):
 
 
 class ProbeRequest(BaseModel):
+    model_config = ConfigDict(strict=True)
+
     claim: dict[str, Any] = Field(default_factory=dict)
     lease_start_utc: Optional[str] = Field(
         default=None,
@@ -74,6 +81,8 @@ class MatchResponse(BaseModel):
 
 
 class ReserveRequest(BaseModel):
+    model_config = ConfigDict(strict=True)
+
     placement_key: str = Field(
         min_length=1,
         description=(
@@ -116,6 +125,8 @@ class ReservationResponse(BaseModel):
 
 
 class CommitRequest(BaseModel):
+    model_config = ConfigDict(strict=True)
+
     # Optional: CapacityLedgerService.commit() ignores this value whenever
     # capacity_reservation_id is supplied, which every caller of this
     # endpoint does -- capacity_reservation_id arrives as this route's own
@@ -146,7 +157,7 @@ class CommitRequest(BaseModel):
             "recorded where the reservation has none."
         ),
     )
-    delivery_deadline_seconds: Optional[StrictInt] = Field(
+    delivery_deadline_seconds: Optional[int] = Field(
         default=None,
         gt=0,
         description=(
@@ -165,6 +176,8 @@ class ReleaseRequest(BaseModel):
     """Body accepted by ``POST /api/v1/capacity/releases``, naming the
     reservation it releases."""
 
+    model_config = ConfigDict(strict=True)
+
     capacity_reservation_id: str = Field(min_length=1)
     failure_reason: Optional[str] = Field(
         default=None,
@@ -174,6 +187,8 @@ class ReleaseRequest(BaseModel):
 
 
 class TruncateLeaseRequest(BaseModel):
+    model_config = ConfigDict(strict=True)
+
     lease_end_utc: str
 
 

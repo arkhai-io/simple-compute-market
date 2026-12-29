@@ -305,7 +305,7 @@ class _Table:
 
 
 def _served(app: Any, asked: dict[str, list[Probe]] = _ASKED) -> tuple[Declared, ...]:
-    (route,) = served(app, (), asked)
+    (route,) = served(app, asked)
     assert (route.method, route.path) == ("GET", next(iter(asked)).removeprefix("GET ").replace("{}", "{shelf}"))
     return route.declared
 

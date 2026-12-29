@@ -80,18 +80,14 @@ class Configuration:
 
 @dataclass(frozen=True)
 class Application:
-    """A service's HTTP application, and how it is imported.
-
-    `contracts` names, as `module:attribute`, the site contracts of an application that
-    installs their table only where it has an identity, which an import here gives it not.
-    """
+    """A service's HTTP application, and how it is imported: in `environment`, which gives
+    an identity to one that admits signed requests only where it has one."""
 
     name: str
     project: str
     module: str
     time_setting: str
     environment: Mapping[str, str] = field(default_factory=dict)
-    contracts: tuple[str, ...] = ()
     optional: tuple[Configuration, ...] = ()
 
     @property
@@ -127,10 +123,10 @@ APPLICATIONS = (
     ),
     Application(
         "api-credits-service", "domains/apicredits/service", "apicredits_service.main", "APICREDITS_TIME__SOURCE",
-        contracts=(
-            "apicredits_service.middleware.route_contracts:CREDITS_ROUTE_CONTRACTS",
-            "market_site.auth:CAPACITY_ROUTE_CONTRACTS",
-        ),
+        environment={
+            "APICREDITS_SITE_SIGNING_KEY_FILE": str(ROOT / "dev-env/identities/api-credits-service.ed25519"),
+            "APICREDITS_TRUSTED_PRINCIPALS": '@json {"admin": ["%s"]}' % ("A" * 43),
+        },
     ),
     Application(
         "compute-provisioning", "provisioning/compute/service", "compute_provisioning_service.main",
@@ -187,11 +183,11 @@ def template(path: str) -> str:
 # --- In the application's environment ----------------------------------------------------
 
 
-def served(app: Any, contracts: Sequence[Any], probes: Mapping[str, Sequence[Probe]]) -> list[Route]:
+def served(app: Any, probes: Mapping[str, Sequence[Probe]]) -> list[Route]:
     """The routes of `app`, and what each declares for the probes given it, by its method
     and path."""
 
-    table = _table(app, contracts)
+    table = _table(app)
     routes = []
     for route in served_routes(app):
         if route.path in DOCUMENTATION_PATHS:
@@ -214,13 +210,7 @@ class _Table:
     unauthenticated: Callable[[str, str], bool]
 
 
-def _table(app: Any, contracts: Sequence[Any]) -> _Table | None:
-    if contracts:
-        from market_site.auth import SiteRouteTable  # Lazy: a service holding a site's ledger alone has it.
-
-        site = SiteRouteTable(contracts)
-        return _Table(lambda request: site.resolve(request.method, request.path, request.body),
-                      lambda method, path: not site.declares(method, path))
+def _table(app: Any) -> _Table | None:
     if not isinstance(app, AuthenticatedApplication) or app._bind is None:
         return None
     # What the admission core itself binds each request by, whichever table it is of.
@@ -284,15 +274,9 @@ def print_routes(application: Application, configuration: Configuration, probes:
     if configuration.keyset_setting:
         os.environ[configuration.keyset_setting] = _new_keyset()
     app = importlib.import_module(application.module).app
-    contracts = [contract for name in application.contracts for contract in _named(name)]
     asked = {route: [Probe(**{**probe, "path_values": tuple(probe["path_values"])}) for probe in stated]
              for route, stated in probes.items()}
-    print(json.dumps([asdict(route) for route in served(app, contracts, asked)]))
-
-
-def _named(name: str) -> Any:
-    module, attribute = name.split(":")
-    return getattr(importlib.import_module(module), attribute)
+    print(json.dumps([asdict(route) for route in served(app, asked)]))
 
 
 # --- Starting the applications -----------------------------------------------------------

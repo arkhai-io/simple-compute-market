@@ -245,15 +245,15 @@ class CreditsServiceAuthenticationError(CreditsServiceError):
 
 
 #: This client's operations as the credits service names them. Must agree
-#: exactly with `CREDITS_ROUTE_CONTRACTS` in
-#: `domains/apicredits/service/src/apicredits_service/middleware/route_contracts.py`: the
+#: exactly with the signed names in
+#: `domains/apicredits/service/src/apicredits_service/openapi.json`: the
 #: service recomputes the operation and resource from the route it matched
 #: and verifies the signature over its own values, so a mismatch here is a
 #: signature that cannot verify rather than a cosmetic drift. Asserted by
-#: `domains/apicredits/service/tests/integration/test_credits_route_parity.py`.
+#: `domains/apicredits/service/tests/integration/test_callers_own_clients.py`.
 #:
-#: `credits_issue` acts on the `fulfillment_id` its request body carries
-#: (`body_resource`): unlike the others the resource is not in the path. The key
+#: `credits_issue` acts on the `fulfillment_id` its request body carries:
+#: unlike the others the resource is not in the path. The key
 #: list, the status and the time-set act on no single object, so their requests
 #: state no resource.
 ISSUE_OPERATION = "credits_issue"

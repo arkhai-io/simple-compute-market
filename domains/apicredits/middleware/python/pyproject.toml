@@ -1,6 +1,6 @@
 [project]
 name = "arkhai-apicredits-middleware"
-version = "0.2.0"
+version = "0.2.1"
 license = "MIT"
 description = "Seller-side ASGI middleware gating a downstream app on prepaid API credits from the arkhai credits service."
 requires-python = ">=3.12,<3.14"
@@ -34,6 +34,9 @@ dev = [
   # The `signed` extra's dependency, so the client's signed calls are tested
   # against an authority double verifying and signing under the profile.
   "arkhai-kit-identity>=0.6.0",
+  # Holds the answers the client reads to the credits service's specification.
+  "arkhai-kit-signed-http[answer-check]>=0.1.0",
+  "jsonschema>=4.23",
 ]
 
 [build-system]

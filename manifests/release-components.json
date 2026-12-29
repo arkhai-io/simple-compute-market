@@ -331,6 +331,11 @@
       "dist": "arkhai-apicredits-storefront"
     },
     {
+      "key": "apicredits-service-client",
+      "path": "domains/apicredits/service-client",
+      "dist": "arkhai-apicredits-service-client"
+    },
+    {
       "key": "apicredits-service",
       "path": "domains/apicredits/service",
       "dist": "arkhai-apicredits-service"

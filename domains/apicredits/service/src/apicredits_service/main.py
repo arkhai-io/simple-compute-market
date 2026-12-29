@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from contextlib import asynccontextmanager
+from typing import Any
 
 import injected_time
 import uvicorn
@@ -11,19 +13,12 @@ from fastapi.middleware.cors import CORSMiddleware
 import apicredits_service.container as _container_module
 from apicredits_service.admission import credits_core
 from apicredits_service.config import settings
-from apicredits_service.controllers.keys_controller import make_keys_router
-from apicredits_service.controllers.system_controller import (
-    make_health_router,
-    make_system_router,
-    make_time_router,
-)
+from apicredits_service.controllers import keys_controller, system_controller
 from apicredits_service.db.database import load_pool_directory
 from apicredits_service.identity import signed_authentication_enabled
-from market_authenticated_requests import Unauthenticated, install
-from market_site.auth import CAPACITY_ROUTE_CONTRACTS, HEALTH_PATH, SiteRouteTable
-from market_site.router import make_capacity_router
 from apicredits_service.middleware.auth import AdminKeyAuthMiddleware
-from apicredits_service.middleware.route_contracts import CREDITS_ROUTE_CONTRACTS
+from market_authenticated_requests import ServiceRoutes, handlers_named, install_service, load_specification
+from market_site.handlers import capacity_handlers
 
 
 logging.basicConfig(
@@ -70,128 +65,53 @@ async def lifespan(_: FastAPI):
     logger.info("Shutdown complete")
 
 
-# The FastAPI application; with signed authentication enabled, the admission core
-# wraps it as ``app`` below, once every route is mounted.
-api = FastAPI(
-    title="API-Credits Service",
-    version="0.1.0",
-    description=(
-        "Keys, prepaid credit grants, and consumption accounting for "
-        "token-gated services sold on the marketplace, plus this site's "
-        "quota ledger.\n\n"
-        "## Authentication\n\n"
-        "Every request but health, the version probe and the OpenAPI pages "
-        "carries a marketplace signature under the version 3 request "
-        "profile, and every answer naming a request is signed in return -- "
-        "refusals included. Callers "
-        "are authorised by role: `seller` for the storefront selling these "
-        "credits, `service` for the gated application spending them, and "
-        "`admin` for manual operation.\n\n"
-        "A deployment with no identity provisioned falls back to the "
-        "`X-Admin-Key` shared-secret gate.\n\n"
-        "Callers are the seller's storefront (issuance, guard lookups, "
-        "capacity) and the gated service's middlewares (consume/verify). "
-        "`/health`, `/api/v1/system/health`, `/api/v1/system/version` and the "
-        "OpenAPI pages bypass authentication."
-    ),
-    openapi_tags=[
-        {
-            "name": "keys",
-            "description": (
-                "Issuance (market-facing), consume/verify "
-                "(middleware-facing), and key administration."
-            ),
-        },
-        {
-            "name": "capacity",
-            "description": (
-                "Site-authority quota ledger — snapshot, probe, "
-                "reserve/commit/release, and the versioned event feed."
-            ),
-        },
-        {"name": "system", "description": "Health, version, status, and time."},
-    ],
-    lifespan=lifespan,
+SPECIFICATION = load_specification("apicredits_service")
+
+#: The function that handles each operation of the service's specification, which says
+#: everything else about its route: the service's own, by the operation's name, and the
+#: site authority's for the quota ledger it hosts.
+HANDLERS = handlers_named(SPECIFICATION, keys_controller, system_controller)
+SITE_HANDLERS = capacity_handlers(
+    lambda: _container_module.resolved_capacity_ledger_service,
+    # The resource-pool projection carries each pool's declarations, which
+    # a storefront resolves to bind a listing with its pool's backing.
+    get_pool_directory=lambda: load_pool_directory(_container_module.resolved_session_factory),
 )
 
-# Paths served without a signature: liveness, and the versioned health and
-# version pair, which exist so an orchestrator can probe this service without
-# holding a marketplace credential. The core marks the OpenAPI pages itself.
-UNAUTHENTICATED = Unauthenticated.of(
-    HEALTH_PATH,
-    "/api/v1/system/health",
-    "/api/v1/system/version",
-)
 
-if not signed_authentication_enabled():
-    # No identity provisioned. Keeping the shared-secret gate is the honest
-    # fallback: the alternative is an open service, and half-enabling signed
-    # authentication would verify callers and then answer them unsigned --
-    # the one failure the kit's client cannot read at all.
-    logger.warning(
-        "No site signing credential or trusted principals configured; "
-        "falling back to the X-Admin-Key gate. Marketplace-signed callers "
-        "will be refused."
-    )
+def create_application(conditions: Mapping[str, bool]) -> Any:
+    """The service's application, serving the operations whose condition of the
+    specification holds, or none, as ``conditions`` says of each."""
+
+    api = FastAPI(title=SPECIFICATION.document["info"]["title"], lifespan=lifespan)
+    signed = signed_authentication_enabled()
+    if not signed:
+        # No identity provisioned. Keeping the shared-secret gate is the honest
+        # fallback: the alternative is an open service, and half-enabling signed
+        # authentication would verify callers and then answer them unsigned --
+        # the one failure the kit's client cannot read at all.
+        logger.warning(
+            "No site signing credential or trusted principals configured; "
+            "falling back to the X-Admin-Key gate. Marketplace-signed callers "
+            "will be refused."
+        )
+        api.add_middleware(AdminKeyAuthMiddleware, admin_key=str(settings.storefront_admin_key or ""))
     api.add_middleware(
-        AdminKeyAuthMiddleware,
-        admin_key=str(settings.storefront_admin_key or ""),
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
     )
-api.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-# ---------------------------------------------------------------------------
-# Routers
-#
-# URL hierarchy:
-#   /health                          <- bare liveness probe (no prefix)
-#   /api/v1/system/*                 <- versioned health + version, status, time
-#   /api/v1/issuance                 <- deal fulfillment (storefront)
-#   /api/v1/keys/*                   <- consume/verify, admin, guard lookup
-#   /api/v1/capacity/*               <- site quota ledger (market_site)
-# ---------------------------------------------------------------------------
-api.include_router(make_health_router())                                       # /health
-api.include_router(make_system_router(), prefix="/api/v1")                     # /api/v1/system/*
-api.include_router(                                                            # /api/v1/issuance, /api/v1/keys/*
-    make_keys_router(lambda: _container_module.resolved_keys_service),
-    prefix="/api/v1",
-)
-api.include_router(                                                            # /api/v1/capacity/*
-    make_capacity_router(
-        lambda: _container_module.resolved_capacity_ledger_service,
-        # The resource-pool projection carries each pool's declarations, which
-        # a storefront resolves to bind a listing with its pool's backing.
-        get_pool_directory=lambda: load_pool_directory(
-            _container_module.resolved_session_factory
-        ),
-    ),
-    prefix="/api/v1",
-)
-# The time-setting route, mounted only while the source installed above is
-# injected: a wall-time service serves no such route, and its time is changed
-# only by reconfiguring and restarting it.
-if injected_time.TimeRouteService(injected_time.installed()).settable:
-    api.include_router(make_time_router())                                     # /api/v1/system/time
+    routes = ServiceRoutes(SPECIFICATION, HANDLERS, SITE_HANDLERS, conditions=conditions)
+    return install_service(api, routes, admission=credits_core if signed else None)
 
 
-# Both route tables under the admission core: `kit/site` owns the capacity
-# contracts because it defines those paths; this service owns its own. The core
-# refuses to start over a route neither declares nor marks, so adding a route
-# without a contract fails loudly.
-if signed_authentication_enabled():
-    app = install(
-        api,
-        credits_core,
-        routes=SiteRouteTable(CREDITS_ROUTE_CONTRACTS + CAPACITY_ROUTE_CONTRACTS),
-        unauthenticated=UNAUTHENTICATED,
-    )
-else:
-    app = api
+app = create_application(
+    # A wall-time service serves no time-setting operation: its time is changed only by
+    # reconfiguring and restarting it.
+    {"injected-time": injected_time.TimeRouteService(injected_time.installed()).settable}
+)
 
 
 if __name__ == "__main__":

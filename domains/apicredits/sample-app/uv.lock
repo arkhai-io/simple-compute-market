@@ -35,14 +35,14 @@ wheels = [
 
 [[package]]
 name = "arkhai-apicredits-middleware"
-version = "0.2.0"
+version = "0.2.1"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
     { name = "httpx" },
 ]
 wheels = [
-    { path = "arkhai_apicredits_middleware-0.2.0-py3-none-any.whl" },
+    { path = "arkhai_apicredits_middleware-0.2.1-py3-none-any.whl" },
 ]
 
 [package.optional-dependencies]

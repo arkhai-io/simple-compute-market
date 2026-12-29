@@ -2052,23 +2052,59 @@ Files:
   `openapi-build.toml`;
 - `domains/apicredits/middleware/`, its three ports' tests.
 
-- [ ] 10d.1 Write the specification, version `0.1.0`, with the condition `injected-time` and
+- [x] 10d.1 Write the specification, version `0.1.0`, with the condition `injected-time` and
   the site authority's and the pools' schemas mapped to `kit/site`'s and the pool contracts'
   classes (D10, D11, D17, D22). Its introduction states the shared-key mode in prose, as D23
   lists. Verify: `make check-api-specifications` passes.
-- [ ] 10d.2 Compare before any route changes, as 9.2 does, with `SERVICE=api-credits-service`,
+  Done: 32 operations, version `0.1.0`; `make check-api-specifications` passes. Eight schemas are
+  mapped: the principal, the key target and the six request bodies of `kit/site`'s routes.
+  - Differs from the plan: the site's answers are not mapped to `kit/site`'s classes, which say
+    only that each is an object. Their schemas state every member, and the answer check holds them.
+    No pool contract is mapped, since the service serves no pool administration and that package
+    has no class for a projection.
+- [x] 10d.2 Compare before any route changes, as 9.2 does, with `SERVICE=api-credits-service`,
   and run the service's suite with the answer check (D14). Verify: the comparison reports no
   difference. Record it.
-- [ ] 10d.3 Offer `kit/site`'s handlers by operation (D9, D10), its hand-written classes kept
+  Done, before any route changed. `make compare-service-routes SERVICE=api-credits-service`
+  answered `OK: api-credits-service's specification says what its application serves, in every
+  configuration.` Then, the routes still as they were, the suite as it was found, with the answer
+  check beneath its clients: 151 passed, and the two tests of a known path under another method
+  failed only for naming no rejection. Rewritten over the generated client, with a test calling
+  each of the 32 operations, it passed whole: 160.
+- [x] 10d.3 Offer `kit/site`'s handlers by operation (D9, D10), its hand-written classes kept
   and its present router left for the provisioning service until 10f. Verify: `make -C kit
   test-site` passes.
-- [ ] 10d.4 Switch every route in one commit (D9, D14), with the mapping's agreement check.
+  Done: `market_site.handlers.capacity_handlers` gives the 16 handlers by operation, and
+  `make_capacity_router` mounts the same ones. `kit/site` is 0.16.0. `make -C kit test-site`:
+  489 passed, `tests/unit/test_handlers.py` (unit) new among them.
+  - Outside the plan's words, needed by the agreement: the six request bodies are read strictly,
+    and `resource_type` admits no empty text. Of the eight bodies the new test gives them, the
+    classes at this section's starting commit admitted five. The provisioning service shares the classes, so it now
+    refuses those bodies too.
+- [x] 10d.4 Switch every route in one commit (D9, D14), with the mapping's agreement check.
   Require pydantic 2.14, and read the handlers for members a caller may leave out (D27).
   Delete the service's route contracts and per-route code. A test holds that every signed
   operation admits `admin`, and that status and time admit it alone. Verify: application
   integration tests of an unknown path, a known path under another method and an omitted body
   resource, answered 404, 405 and 400; and one leaving out each optional member a handler reads.
-- [ ] 10d.5 Keep the mode without an identity (D23): the same routes and conditions, no
+  Done. Two handlers read a member a caller may leave out, the issuance and the adjustment. The
+  derived fulfillment ID and the digest are no part of a schema, so the service checks them after
+  the class (422, its detail a sentence). `middleware/route_contracts.py`, the routers and eleven
+  hand-written classes are gone.
+  - Unit: `test_class_agreement.py`, all eight mapped classes; `test_operation_declarations.py`,
+    the roles and retry of every signed operation and whether it has a target, read from the
+    specification: each
+    admits `admin`, and status and time admit it alone.
+  - Application integration, `test_served_operations.py`: an unknown path 404, another method 405
+    with `Allow`, an omitted body resource 400 naming it; one test leaving out every optional
+    member of the issuance, the adjustment and the commit at once; and a number written as text
+    422 and a path with a slash more 404.
+  - The clients the callers use today, unchanged, against the converted service: the suite as
+    found, with its own clients, gave 59 passed and two failed. Both read `main.api`, which is
+    gone. Its two files over the deleted contracts, and the migrations', were not run so.
+  - `make compare-service-routes` still finds no difference; its entry for this service now gives
+    it a development identity, without which it would admit nothing signed.
+- [x] 10d.5 Keep the mode without an identity (D23): the same routes and conditions, no
   admission core, today's key check, and the log line at startup. Verify, by application
   integration over a service composed with no identity:
   - the Python middleware's client in its shared-key form verifies and consumes a key, each
@@ -2077,23 +2113,100 @@ Files:
     `/health` is answered;
   - with no key configured the gate is open;
   - a service with an identity refuses the shared key, running no handler.
-- [ ] 10d.6 Hold the three middlewares' clients to the specification, their paths, their
+  Done: `test_shared_key_mode.py`, application integration, the four cases the plan names and
+  two more: the same requests are unroutable in this mode; and a service given a credential alone,
+  principals alone or neither is in it, and its startup log says so.
+- [x] 10d.6 Hold the three middlewares' clients to the specification, their paths, their
   bodies and the answers they read (D12). The TypeScript and Rust ones send no signature, so
   theirs is not checked. Verify: `make -C domains/apicredits test-middleware` passes, and a
   copy of the specification with a changed path fails each port.
-- [ ] 10d.7 Generate `domains/apicredits/service-client`, both forms, and call the service
+  Done. `conformance/calls.json` holds nine calls, each with its answer and what a client makes of
+  it; each port makes them all and holds its path, method, body and answer to the specification,
+  as it holds the answers `session.json` scripts. A copy of the specification with another path,
+  another body or another answer fails in each. `make -C domains/apicredits test-middleware`
+  passes: Python 46, TypeScript 18, Rust 9. Unit in Python and TypeScript, over an in-memory
+  transport; the Rust client reaches a local server.
+  - TypeScript validates with `ajv`, a new development dependency. Rust has a small reader of the
+    keywords these operations use, which refuses any other: a crate could not be fetched, as the
+    session's sandbox holds cargo's home read-only.
+  - What the Python port signs is held by the service's `test_callers_own_clients.py`.
+- [x] 10d.7 Generate `domains/apicredits/service-client`, both forms, and call the service
   through it in its own suites, the exact-retry and time tests among them (D12, D16). Delete
-  `domains/apicredits/service/tests/integration/test_credits_route_parity.py` and the
+  `test_credits_route_parity.py`, of its integration suite, and the
   route-contract coverage test, which generation makes empty. Verify: `make -C
   domains/apicredits test-service` passes.
-- [ ] 10d.8 Verification. Unit, library integration and application integration:
+  Done. `make -C domains/apicredits test-service`: 150 passed. `make -C domains/apicredits
+  test-service-client`: 9 passed (unit), and its types check. The signed round-trip suite, which
+  had stand-in handlers over the deleted contracts, is replaced by `test_callers_own_clients.py`:
+  the middleware's client and the storefront's, over the composed service, every operation of each.
+- [x] 10d.8 Verification. Unit, library integration and application integration:
   - `make -C kit test-site`, `make domains-test-apicredits` and `make check-packaging` pass;
   - `make check-typescript-clients` passes;
   - `change-workflow run pre-commit establish-shared-sdk-contract` passes.
 
+  Done. `change-workflow run pre-commit establish-shared-sdk-contract` passes on the section's
+  code, `make check-packaging` and `make test` with each of the listed suites within them; only
+  this note was edited after it. The run before it failed on three of `test_pack_chart.py`'s
+  tests, whose `docker push` got no answer from the workstation's credential helper; the same
+  tree then passed.
+  `make check-typescript-clients` passes, over two specifications.
+
   End-to-end: `e2e_credits_deal` and `e2e_credits_payment_deal`, whose sample application
   gates on the service.
   Owed by validation (ci tests.yml): job `test · domains-test-apicredits` — the TypeScript and Rust middlewares' tests against the specification run and pass on the workflow's toolchains.
+
+What a caller of the service can see change:
+
+- A number, a truth value or a text of another JSON type is refused 422 where it was converted.
+  `kit/site`'s request classes do the same on the provisioning service.
+- A path with a slash more is answered 404 where it was redirected.
+- An issuance whose ID or digest is not its own is still 422, its `detail` a sentence and no list.
+- `/openapi.json` answers the specification itself, version `0.1.0`.
+
+Outside the plan:
+
+- `scripts/compare_service_routes.py` loses its reading of a service's contracts by import path,
+  which this service alone used.
+- `sign-multi-language-credits-middleware` and `test-affected-suite-selection` cited the deleted
+  table and suites; they cite what replaces them.
+- `core/registry-client` states its `allowed-dependencies`, as the new client does.
+
+Two fresh-context checks of the diff found no defect in what runs. Fixed: an assertion that the
+shared-key mode signs nothing, made of an operation neither mode signs; four operations of the
+storefront's client that lost their test with the parity suite; a table that held the retry and
+roles of the service's own operations alone; an undeclared test dependency; the new client's
+missing dependency list; requests made by hand where a client or a seed serves; a unit test among
+the integration ones, now in the domain package; and a sentence added to
+`docs/guidance/repository/contract-conformance.md`, which waits for closeout. Declined:
+
+- Asserting nothing of a 400's `detail`: `site-capacity` requires it to name the field.
+- A crate in place of the Rust port's reader of schemas, for the reason above; the handoff has it.
+- Splitting the new client's tests by level and lowering its pin of `kit/identity`: it follows
+  `core/registry-client` in the first, and 25 other projects in the second.
+- Sharing the clients' `signed.py` and the services' `answer`: see the handoff.
+- The deleted table's name in `repair-storefront-alkahest-configuration`'s finished tasks, which
+  record what they did.
+
+Handoff:
+
+- `apicredits_service_client/signed.py` is the registry client's but for that one's keys and
+  bootstrap: `specification()`, the path check, the timeout and the context managers. A third client
+  is the point to compose them from `kit/signed-http`.
+- `sign-multi-language-credits-middleware` changes the Rust client next, and should replace the
+  reader in `rust/tests/specification.rs` with a JSON Schema crate where cargo can fetch one.
+- Closeout: `contract-conformance.md` can name `calls.json` beside `session.json`.
+- 10e: `controllers/answers.py` is the registry's `answer` for one body. A third copy would be a
+  reason to move it to the reader.
+- 10e: `TokensClient` and the storefront's `CreditsServiceClient` are tested together in
+  `test_callers_own_clients.py`; the storefront's half and the domain package among the service's
+  development dependencies go with its client. The suites build an issuance with that package.
+- 10f: `capacity_handlers` takes what `make_capacity_router` takes. Mapping `kit/site`'s six
+  request classes needs nothing more of them.
+- A composition a test makes afresh must forget every module that reads the container, controllers
+  among them, and the attribute its package keeps (`composition.forget_modules`).
+- The agreement check tries no declared dimension, so it does not see that
+  `ResourceRegisterRequest` would write an amount as text. Nothing serializes that class.
+- `make test` builds the Rust port with the crates its lock already names.
 
 ## 10e. The API-credit storefront, its client, and the credits buyer
 

@@ -6,14 +6,13 @@ watching. A test therefore states its environment before the first import, and
 the modules are imported fresh for each composition; a second composition over
 the same directory is the service restarted over the same database.
 
-The callers are the canonical clients: the storefront's `CreditsServiceClient`
-(seller, or the operator's admin), the gated application's `TokensClient`
-(service), and `kit/site-client`'s capacity clients. Each takes a request ID, and
-a call under one it already signed is the exact retry, signed again with that
-request's origin. A client reaches the service through :class:`ServiceTransport`,
-which follows it across a restart, so one client's retry reaches the restarted
-service. Raw requests, signed by the profile over the exact bytes they carry, are
-for rejection paths alone (:func:`send_signed`).
+The callers use the service's generated client, signing as the storefront
+(seller), the gated application (service) or the operator (admin). A call given an
+earlier request's ID and origin (:func:`repeating`) is its exact retry. Every answer
+is held to the service's specification (:func:`served`). A client reaches the service
+through :class:`ServiceTransport`, which follows it across a restart, so one client's
+retry reaches the restarted service. Raw requests, signed by the profile over the exact
+bytes they carry, are for rejection paths alone (:func:`send_signed`).
 
 Keys and principals are deterministic development fixtures, never used on a
 public network.
@@ -28,6 +27,7 @@ import sqlite3
 import sys
 from base64 import urlsafe_b64encode
 from dataclasses import dataclass, field
+from importlib import resources
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -35,13 +35,8 @@ from typing import Any
 import httpx
 import injected_time
 import pytest
-from apicredits_middleware.client import TokensClient
-from apicredits_middleware.signing import AuthoritySigning, build_trusted_authorities
-from arkhai_apicredits.settlement.credits_client import (
-    CreditIssuanceRequest,
-    CreditKeyTarget,
-    CreditsServiceClient,
-)
+from apicredits_service_client import CreditsServiceClient, request_identity, signed_client
+from arkhai_apicredits.settlement.credits_client import CreditIssuanceRequest, CreditKeyTarget
 from injected_time import InjectedTime
 from market_authenticated_requests import REPLAY_TABLE
 from market_identity import (
@@ -54,7 +49,7 @@ from market_identity import (
     sign_market_request,
     verify_market_response,
 )
-from market_site_client.client import SiteCapacityAdminClient, SiteCapacityClient
+from market_signed_http.fixtures.answer_check import AnswerCheck, rejection_test
 
 from apicredits_service.db.database import create_db_engine, migrate_database
 
@@ -75,21 +70,36 @@ BUYER = "0xabcdef0000000000000000000000000000000001"
 STRANGER = "0x9999000000000000000000000000000000000003"
 
 #: Every module that resolves configuration, identity or the admission core at
-#: import, each imported fresh for a composition.
+#: import, or reads one that does, each imported fresh for a composition.
 MODULES = (
     "apicredits_service.main",
     "apicredits_service.admission",
     "apicredits_service.identity",
     "apicredits_service.config",
     "apicredits_service.container",
+    "apicredits_service.controllers.keys_controller",
 )
 
 BASE_URL = "http://credits-service"
 
+#: The service's specification.
+DOCUMENT = json.loads(resources.files("apicredits_service").joinpath("openapi.json").read_bytes())
+
+
+def served(app: Any) -> AnswerCheck:
+    """The transport to an application in this process, holding each answer to the
+    specification."""
+
+    return AnswerCheck(httpx.ASGITransport(app=app), DOCUMENT)
+
 
 def forget_modules() -> None:
     for name in MODULES:
-        sys.modules.pop(name, None)
+        if sys.modules.pop(name, None) is not None:
+            # `from package import module` answers the package's attribute before it
+            # imports anything.
+            package, _, module = name.rpartition(".")
+            vars(sys.modules[package]).pop(module, None)
 
 
 def _roles() -> str:
@@ -102,7 +112,9 @@ def _roles() -> str:
     )
 
 
-def configure(directory: Path, monkeypatch: pytest.MonkeyPatch, *, with_identity: bool) -> Path:
+def configure(
+    directory: Path, monkeypatch: pytest.MonkeyPatch, *, with_credential: bool, with_principals: bool
+) -> Path:
     """State the service's environment for a composition in ``directory``, and
     answer its database file."""
 
@@ -114,20 +126,25 @@ def configure(directory: Path, monkeypatch: pytest.MonkeyPatch, *, with_identity
     database = directory / "credits.db"
     monkeypatch.setenv("CONFIG_DIRECTORY", str(directory))
     monkeypatch.setenv("APICREDITS_DATABASE_URL", f"sqlite:///{database}")
-    if with_identity:
+    if with_credential:
         monkeypatch.setenv("APICREDITS_SITE_SIGNING_KEY_FILE", str(seed_file))
-        monkeypatch.setenv("APICREDITS_TRUSTED_PRINCIPALS", "@json " + _roles())
     else:
         monkeypatch.delenv("APICREDITS_SITE_SIGNING_KEY_FILE", raising=False)
+    if with_principals:
+        monkeypatch.setenv("APICREDITS_TRUSTED_PRINCIPALS", "@json " + _roles())
+    else:
         monkeypatch.delenv("APICREDITS_TRUSTED_PRINCIPALS", raising=False)
     return database
 
 
-def compose(directory: Path, monkeypatch: pytest.MonkeyPatch, *, with_identity: bool = True) -> ModuleType:
+def compose(
+    directory: Path, monkeypatch: pytest.MonkeyPatch, *, with_credential: bool = True, with_principals: bool = True
+) -> ModuleType:
     """The service composed fresh from the environment, over its database in
-    ``directory``, migrated as its migration command migrates it."""
+    ``directory``, migrated as its migration command migrates it. It has an identity
+    given both a credential and the principals it trusts."""
 
-    database = configure(directory, monkeypatch, with_identity=with_identity)
+    database = configure(directory, monkeypatch, with_credential=with_credential, with_principals=with_principals)
     forget_modules()
     main = importlib.import_module("apicredits_service.main")
     engine = create_db_engine(f"sqlite:///{database}", is_sqlite=True)
@@ -193,64 +210,57 @@ class ServiceTransport(httpx.AsyncBaseTransport):
         self._service = service
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        return await httpx.ASGITransport(app=self._service.app).handle_async_request(request)
+        return await served(self._service.app).handle_async_request(request)
 
 
 # ---------------------------------------------------------------------------
-# The canonical clients
+# The callers
 # ---------------------------------------------------------------------------
 
 
-def seller_client(
-    app: Any,
-    *,
-    transport: httpx.AsyncBaseTransport | None = None,
-    signer: Signer = STOREFRONT_SIGNER,
-    role: str = "seller",
+def client_of(
+    app: Any, signer: Signer, role: str, *, transport: httpx.AsyncBaseTransport | None = None
 ) -> CreditsServiceClient:
-    return CreditsServiceClient(
-        BASE_URL,
-        transport=transport or httpx.ASGITransport(app=app),
-        signer=signer,
-        expected_authorities=AUTHORITY,
-        caller_role=role,
+    return signed_client(
+        BASE_URL, transport=transport or served(app), signer=signer, role=role, trusted=AUTHORITY
     )
 
 
-def gated_client(app: Any, *, transport: httpx.AsyncBaseTransport | None = None) -> TokensClient:
-    return TokensClient(
-        service_url=BASE_URL,
-        http=httpx.AsyncClient(transport=transport or httpx.ASGITransport(app=app), base_url=BASE_URL),
-        signing=AuthoritySigning(
-            signer=GATED_SIGNER,
-            expected_authorities=build_trusted_authorities(
-                [{"scheme": AUTHORITY_SIGNER.identity.scheme.value, "identifier": AUTHORITY_SIGNER.identity.identifier}]
-            ),
-        ),
-    )
+def seller_client(app: Any, *, transport: httpx.AsyncBaseTransport | None = None) -> CreditsServiceClient:
+    """The storefront, which issues credits and holds quota."""
+
+    return client_of(app, STOREFRONT_SIGNER, "seller", transport=transport)
 
 
-def capacity_client(app: Any, *, admin: bool = True) -> SiteCapacityAdminClient | SiteCapacityClient:
-    """The seller's capacity client: the administration client, or the reader."""
+def gated_client(app: Any) -> CreditsServiceClient:
+    """The gated application, which verifies and spends."""
 
-    return (SiteCapacityAdminClient if admin else SiteCapacityClient)(
-        BASE_URL,
-        signer=STOREFRONT_SIGNER,
-        expected_authorities=AUTHORITY,
-        transport=httpx.ASGITransport(app=app),
-    )
+    return client_of(app, GATED_SIGNER, "service")
+
+
+def operator_client(app: Any) -> CreditsServiceClient:
+    return client_of(app, OPERATOR_SIGNER, "admin")
+
+
+def repeating(request_id: str, origin: int = START) -> dict[str, Any]:
+    """The keyword arguments of a call that is one request, sent once or again, first
+    signed at ``origin``."""
+
+    return {"_headers": request_identity(request_id=request_id, origin=origin)}
 
 
 async def seed_quota(app: Any, resource_id: str = "svc-quota", units: int = 1000) -> Any:
-    """Declare the quota an issuance draws on, through the capacity client:
+    """Declare the quota an issuance draws on, as the storefront does:
     credits are backed by declared capacity, never minted on demand."""
 
-    return await capacity_client(app).register_resource(
+    return await seller_client(app).register_resource(
         resource_id,
-        total_units=units,
-        resource_type="api.credits",
-        attributes={"service": "weather-api"},
-        pool_id="default",
+        {
+            "total_units": units,
+            "resource_type": "api.credits",
+            "attributes": {"service": "weather-api"},
+            "pool_id": "default",
+        },
     )
 
 
@@ -261,8 +271,9 @@ def credit_request(
     owner: str = BUYER,
     existing_key: str | None = None,
     resource_id: str = "svc-quota",
-) -> CreditIssuanceRequest:
-    """An issuance for an eip191 buyer, of a new key or a top-up of an existing one."""
+) -> dict[str, Any]:
+    """An issuance, as the storefront builds it, for an eip191 buyer: of a new key, or a
+    top-up of an existing one."""
 
     key = CreditKeyTarget(mode="existing", key_id=existing_key) if existing_key else CreditKeyTarget(mode="new")
     return CreditIssuanceRequest.create(
@@ -272,7 +283,7 @@ def credit_request(
         resource_id=resource_id,
         quantity=quantity,
         key=key,
-    )
+    ).model_dump(mode="json")
 
 
 @dataclass(frozen=True)
@@ -315,10 +326,12 @@ async def send_signed(
     body: bytes = b"",
     request_id: str = "raw-request",
     origin: int | None = None,
+    rejected: tuple[int, str | None] | None = None,
 ) -> Answer:
     """A request no typed client sends, signed now by the profile over the
     exact bytes it carries, for a rejection path; ``origin`` is a reused
-    request ID's first signing instant."""
+    request ID's first signing instant, and ``rejected`` the status and code of a
+    refusal the specification does not declare of an operation."""
 
     now = injected_time.now()
     request = MarketRequest(
@@ -329,8 +342,9 @@ async def send_signed(
     headers = dict(signed.headers)
     if body:
         headers["Content-Type"] = "application/json"
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=BASE_URL) as raw:
-        response = await raw.request(method, path, content=body or None, headers=headers)
+    async with httpx.AsyncClient(transport=served(app), base_url=BASE_URL) as raw:
+        response = await raw.request(method, path, content=body or None, headers=headers,
+                                     extensions=rejection_test(*rejected) if rejected else None)
     return Answer(response=response, binding=request.binding)
 
 

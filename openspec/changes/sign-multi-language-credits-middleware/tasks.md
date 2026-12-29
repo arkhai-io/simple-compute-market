@@ -33,11 +33,14 @@
       canonical JSON, the v2 envelope and its seven headers.
 - [ ] 2.2 Rust: the same.
 - [ ] 2.3 Both: the three gated operations and their signed resources must
-      agree with `CREDITS_ROUTE_CONTRACTS` — `credits_key_consume` and
+      agree with the credits service's specification,
+      `domains/apicredits/service/src/apicredits_service/openapi.json` —
+      `credits_key_consume` and
       `credits_key_verify` keyed by `key_id`, `credits_key_consume_batch` by
-      the empty resource. That is now a fourth and fifth copy of one table;
-      `domains/apicredits/service/tests/integration/test_credits_route_parity.py` is the Python
-      precedent for keeping copies honest and the pattern to extend.
+      no resource. Each port's suite already holds its paths, bodies and answers to
+      that specification, and is the pattern to extend to what it signs. The Rust
+      port's `tests/specification.rs` reads the schemas with its own small reader;
+      replace it with a JSON Schema crate.
 - [ ] 2.4 Both: response verification against the authority's trusted
       principal, refusals included, mapped onto each gate's existing
       fail-closed deny path.

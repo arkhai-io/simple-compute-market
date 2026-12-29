@@ -2,11 +2,11 @@
 commit and its outcome's expiry; and a lost issuance answer, whose retry
 supersedes the unused key's secret.
 
-Application integration through the storefront's `CreditsServiceClient`, over
-the composed service under injected time: its call under a request ID it already
-signed is the exact retry, signed again with that request's origin, and every
-answer it reads, a refusal's included, is verified as the service's. A crash after the adjustment commits is a replay store whose record
-never lands, so the attempt ends unrecorded when its lease does, as when the
+Application integration through the service's generated client, over the composed
+service under injected time: a call given an earlier request's ID and origin is its
+exact retry, and every answer it reads, a refusal's included, is verified as the
+service's. A crash after the adjustment commits is a replay store whose record never
+lands, so the attempt ends unrecorded when its lease does, as when the
 service stops; a handler held past its lease runs under an admission core built
 with a sleep the test steps, its renewal never slept.
 """
@@ -17,18 +17,14 @@ import asyncio
 import threading
 from typing import Any
 
-import httpx
 import pytest
+from apicredits_service_client import RefusalError
 from market_authenticated_requests import (
     DEFAULT_LEASE_SECONDS,
     REPLAY_TABLE,
     ROUTE_FAILURE_DETAIL,
     AdmissionCore,
-    install,
 )
-from market_site.auth import CAPACITY_ROUTE_CONTRACTS, SiteRouteTable
-
-from apicredits_service.middleware.route_contracts import CREDITS_ROUTE_CONTRACTS, CREDITS_TIME_OPERATION
 
 from .composition import (
     SKEW,
@@ -37,11 +33,13 @@ from .composition import (
     SteppedSleep,
     credit_request,
     gated_client,
+    repeating,
     seed_quota,
     seller_client,
 )
 
 LEASE = DEFAULT_LEASE_SECONDS
+GOODWILL = {"delta": 10, "reason": "goodwill"}
 
 
 async def _issued_key(app: Any, negotiation_id: str, quantity: int = 5) -> str:
@@ -88,21 +86,20 @@ async def test_an_adjustment_whose_outcome_was_never_recorded_is_outcome_unknown
     monkeypatch.setattr(service.container, "resolved_replay_store", LosesItsRecord(store))
     seller = seller_client(service.app)
 
-    answered = await seller.adjust_key_balance(key_id, delta=10, reason="goodwill", request_id="adjust-1")
+    answered = await seller.adjust_key_balance(key_id, GOODWILL, **repeating("adjust-1"))
     service.advance(LEASE)
-    with pytest.raises(httpx.HTTPStatusError) as unknown:
-        await seller.adjust_key_balance(key_id, delta=10, reason="goodwill", request_id="adjust-1")
+    with pytest.raises(RefusalError) as unknown:
+        await seller.adjust_key_balance(key_id, GOODWILL, **repeating("adjust-1"))
     read = await seller.get_key(key_id)
 
-    assert answered["balance"] == 15
-    assert unknown.value.response.status_code == 409
-    assert unknown.value.response.json()["code"] == "exact_retry_outcome_unknown"
-    assert read is not None and read["balance"] == 15
+    assert answered.balance == 15
+    assert (unknown.value.status, unknown.value.code) == (409, "exact_retry_outcome_unknown")
+    assert read.balance == 15
     assert _adjustments(service, key_id) == [10]
 
 
-def _held_app(service: Service, sleep: SteppedSleep) -> Any:
-    """The composed application under an admission core like the service's own,
+def _held_app(service: Service, monkeypatch: pytest.MonkeyPatch, sleep: SteppedSleep) -> Any:
+    """The service's application, composed again under an admission core like its own,
     over the same replay store, whose lease renewal waits on ``sleep``."""
     main = service.main
     assert main is not None
@@ -113,15 +110,11 @@ def _held_app(service: Service, sleep: SteppedSleep) -> Any:
         settings=main.credits_core.settings,
         max_skew_seconds=SKEW,
         lease_seconds=LEASE,
-        time_setting_operation=CREDITS_TIME_OPERATION,
+        time_setting_operation="credits_system_time",
         sleep=sleep,
     )
-    return install(
-        main.api,
-        core,
-        routes=SiteRouteTable(CREDITS_ROUTE_CONTRACTS + CAPACITY_ROUTE_CONTRACTS),
-        unauthenticated=main.UNAUTHENTICATED,
-    )
+    monkeypatch.setattr(main, "credits_core", core)
+    return main.create_application({"injected-time": True})
 
 
 async def test_an_adjustment_held_past_its_lease_is_in_progress_then_answers_its_outcome(
@@ -145,29 +138,29 @@ async def test_an_adjustment_held_past_its_lease_is_in_progress_then_answers_its
 
     monkeypatch.setattr(keys, "adjust", held)
     sleep = SteppedSleep()
-    seller = seller_client(_held_app(service, sleep))
+    seller = seller_client(_held_app(service, monkeypatch, sleep))
 
     def adjusted() -> Any:
-        return seller.adjust_key_balance(key_id, delta=10, reason="goodwill", request_id="adjust-held")
+        return seller.adjust_key_balance(key_id, GOODWILL, **repeating("adjust-held"))
 
     first = asyncio.create_task(adjusted())
     assert await asyncio.to_thread(started.wait, STEP_BOUND)
     service.advance(LEASE // 3)
     await sleep.step()
     service.advance(LEASE - 5)
-    with pytest.raises(httpx.HTTPStatusError) as in_progress:
+    with pytest.raises(RefusalError) as in_progress:
         await adjusted()
     finish.set()
     answered = await asyncio.wait_for(first, STEP_BOUND)
     retried = await adjusted()
 
-    assert in_progress.value.response.status_code == 409
-    assert in_progress.value.response.json() == {
+    assert in_progress.value.status == 409
+    assert in_progress.value.body == {
         "code": "request_in_progress",
         "detail": "The authenticated request is still in progress",
     }
     assert sleep.asked[:2] == [LEASE / 3, LEASE / 3]
-    assert answered["balance"] == 15
+    assert answered.balance == 15
     assert retried == answered
     assert dispatches == [10]
     assert _adjustments(service, key_id) == [10]
@@ -192,15 +185,13 @@ async def test_an_adjustment_raising_after_its_commit_is_a_recorded_signed_500(
     monkeypatch.setattr(keys, "adjust", raising)
     seller = seller_client(service.app)
 
-    with caplog.at_level("ERROR"), pytest.raises(httpx.HTTPStatusError) as failed:
-        await seller.adjust_key_balance(key_id, delta=10, reason="goodwill", request_id="adjust-raised")
-    with pytest.raises(httpx.HTTPStatusError) as retried:
-        await seller.adjust_key_balance(key_id, delta=10, reason="goodwill", request_id="adjust-raised")
+    with caplog.at_level("ERROR"), pytest.raises(RefusalError) as failed:
+        await seller.adjust_key_balance(key_id, GOODWILL, **repeating("adjust-raised"))
+    with pytest.raises(RefusalError) as retried:
+        await seller.adjust_key_balance(key_id, GOODWILL, **repeating("adjust-raised"))
 
-    assert failed.value.response.status_code == 500
-    assert failed.value.response.json() == {"detail": ROUTE_FAILURE_DETAIL}
-    assert retried.value.response.status_code == 500
-    assert retried.value.response.content == failed.value.response.content
+    assert (failed.value.status, failed.value.body) == (500, {"detail": ROUTE_FAILURE_DETAIL})
+    assert (retried.value.status, retried.value.body) == (500, failed.value.body)
     assert "a failure after the adjustment committed" in caplog.text
     assert dispatches == [10]
     assert _balance(service, key_id) == 15
@@ -216,14 +207,13 @@ async def test_an_adjust_retry_older_than_the_retention_is_a_signed_410(service:
     service.start()
     key_id = await _issued_key(service.app, "neg-expired")
     seller = seller_client(service.app)
-    await seller.adjust_key_balance(key_id, delta=10, reason="goodwill", request_id="adjust-expired")
+    await seller.adjust_key_balance(key_id, GOODWILL, **repeating("adjust-expired"))
 
     service.advance(601)
-    with pytest.raises(httpx.HTTPStatusError) as expired:
-        await seller.adjust_key_balance(key_id, delta=10, reason="goodwill", request_id="adjust-expired")
+    with pytest.raises(RefusalError) as expired:
+        await seller.adjust_key_balance(key_id, GOODWILL, **repeating("adjust-expired"))
 
-    assert expired.value.response.status_code == 410
-    assert expired.value.response.json()["code"] == "exact_retry_expired"
+    assert (expired.value.status, expired.value.code) == (410, "exact_retry_expired")
     assert _adjustments(service, key_id) == [10]
     assert _balance(service, key_id) == 15
 
@@ -235,16 +225,16 @@ async def test_a_lost_issuance_answer_is_superseded_by_its_retry_and_no_secret_i
     await seed_quota(service.app)
     seller = seller_client(service.app)
     request = credit_request("neg-lost-answer", 5)
-    lost = await seller.submit_credit_issuance(request, request_id="issue-1")
+    lost = await seller.submit_credit_issuance(request, **repeating("issue-1"))
 
-    retried = await seller.submit_credit_issuance(request, request_id="issue-1")
+    retried = await seller.submit_credit_issuance(request, **repeating("issue-1"))
     gated = gated_client(service.app)
     first_secret, second_secret = lost.secret, retried.secret
 
     assert retried.already_issued is True and retried.key_id == lost.key_id
     assert first_secret and second_secret and second_secret != first_secret
-    assert (await gated.verify(key_id=lost.key_id, secret=first_secret)).valid is False
-    assert (await gated.verify(key_id=lost.key_id, secret=second_secret)).valid is True
+    assert (await gated.verify(lost.key_id, {"secret": first_secret})).valid is False
+    assert (await gated.verify(lost.key_id, {"secret": second_secret})).valid is True
     stored = [cell if isinstance(cell, bytes) else str(cell).encode() for row in service.replay_rows() for cell in row]
     assert stored
     for secret in (first_secret, second_secret):

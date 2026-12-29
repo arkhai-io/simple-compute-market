@@ -1018,7 +1018,7 @@ answer-check = [
 
 [[package]]
 name = "arkhai-kit-site"
-version = "0.15.1"
+version = "0.16.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-eventing" },
@@ -1032,7 +1032,7 @@ dependencies = [
     { name = "sqlalchemy" },
 ]
 wheels = [
-    { path = "arkhai_kit_site-0.15.1-py3-none-any.whl" },
+    { path = "arkhai_kit_site-0.16.0-py3-none-any.whl" },
 ]
 
 [[package]]

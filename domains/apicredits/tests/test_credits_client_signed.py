@@ -275,3 +275,14 @@ async def test_the_oldest_signed_request_is_forgotten_beyond_the_bound(held_time
     remembered, forgotten = authority.requests[-2:]
     assert forgotten.origin == START + 60
     assert remembered.origin == START
+
+
+def test_signing_requires_both_halves() -> None:
+    """Signing requests without verifying answers would authenticate the question and
+    accept an unauthenticated answer."""
+    with pytest.raises(ValueError, match="together"):
+        CreditsServiceClient("http://credits-service", signer=STOREFRONT)
+    with pytest.raises(ValueError, match="together"):
+        CreditsServiceClient(
+            "http://credits-service", expected_authorities=TrustedIdentitySet(identities=(AUTHORITY.identity,))
+        )

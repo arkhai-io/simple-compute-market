@@ -1,0 +1,10 @@
+# The classes written by hand that stand in for a schema of `openapi.json`, by import path.
+[classes]
+Principal = "market_identity.models.Identity"
+KeyDisposition = "apicredits_service.models.keys_model.KeyDisposition"
+ResourceRegisterRequest = "market_site.http_models.ResourceRegisterRequest"
+ProbeRequest = "market_site.http_models.ProbeRequest"
+ReserveRequest = "market_site.http_models.ReserveRequest"
+CommitRequest = "market_site.http_models.CommitRequest"
+ReleaseRequest = "market_site.http_models.ReleaseRequest"
+TruncateLeaseRequest = "market_site.http_models.TruncateLeaseRequest"

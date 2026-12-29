@@ -1,0 +1,4638 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "API-credit service",
+    "version": "0.1.0",
+    "summary": "Issuing prepaid API credits, spending them, and the quota they are drawn from.",
+    "description": "The service holds the API keys and prepaid credits that a storefront sells, and the quota they are drawn from. A storefront issues credits and reserves quota under the `seller` role, a gated application verifies and spends them under `service`, and the operator may call every signed operation under `admin`.\n\nAn operation's `x-scm-operation` states how its request is signed and admitted, and every answer to a signed request is signed. A request is checked in this order: its signature; the operation and resource it states; its audience; its freshness; its role; its request ID; and last the operation's own inputs.\n\nAll of that holds of a service with an identity: a site signing credential, and at least one trusted principal. A service without both serves the same operations by one shared key instead, and signs no answer:\n\n- a caller sends the key as `X-Admin-Key`, and a request without it, or with another, is answered 401;\n- `/health` and the pages documenting the API, `/openapi.json`, `/docs` and `/redoc`, ask for no key. `/api/v1/system/health` and `/api/v1/system/version` do;\n- where no key is configured, every operation is open to any caller;\n- no request ID, role or audience is checked, and no exact retry is recognized.\n\nA service with an identity never reads the key.\n\nEvery object may carry fields this document does not name, unless its schema refuses them, and a client keeps them. An absent field and a null one are different values. Integers are unbounded: a client keeps every digit.",
+    "license": {
+      "name": "MIT",
+      "identifier": "MIT"
+    }
+  },
+  "x-scm-service": {
+    "version": "1",
+    "request_profile": "arkhai.market-request-signature.v3",
+    "response_profile": "arkhai.market-response-signature.v3",
+    "conditions": {
+      "injected-time": "The service runs on injected time."
+    }
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "operationId": "check_health",
+        "summary": "Answer a liveness or readiness probe.",
+        "description": "Open to anyone, and unsigned.",
+        "x-scm-operation": {
+          "access": "unsigned"
+        },
+        "responses": {
+          "200": {
+            "description": "The service answers.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/health": {
+      "get": {
+        "operationId": "get_system_health",
+        "summary": "Read the service's health.",
+        "description": "Unsigned. Open to anyone where the service has an identity.",
+        "x-scm-operation": {
+          "access": "unsigned"
+        },
+        "responses": {
+          "200": {
+            "description": "The service answers.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/version": {
+      "get": {
+        "operationId": "get_system_version",
+        "summary": "Read the service's version.",
+        "description": "Unsigned. Open to anyone where the service has an identity.",
+        "x-scm-operation": {
+          "access": "unsigned"
+        },
+        "responses": {
+          "200": {
+            "description": "What the service is.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Version"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/status": {
+      "get": {
+        "operationId": "get_system_status",
+        "summary": "Read the service's status.",
+        "description": "Says which time the service runs on, whichever it is.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "credits_system_status",
+          "roles": [
+            "admin"
+          ],
+          "resource": null,
+          "exact_retry": "rerun"
+        },
+        "responses": {
+          "200": {
+            "description": "The service's status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/RequestRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "409": {
+            "$ref": "#/components/responses/RequestConflict"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AdmissionUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/system/time": {
+      "post": {
+        "operationId": "set_time",
+        "summary": "Set the service's time.",
+        "description": "Served only while the service runs on injected time, the condition `injected-time`; otherwise answered 404. Time moves forward alone. The answer is signed at the time set. The request's own time is not held against the service's.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "credits_system_time",
+          "roles": [
+            "admin"
+          ],
+          "resource": null,
+          "exact_retry": "rerun",
+          "served_when": "injected-time"
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TimeSet"
+              },
+              "examples": {
+                "TimeSet": {
+                  "$ref": "#/components/examples/TimeSet"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The time set.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeSetting"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/RequestRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "404": {
+            "description": "The service runs on wall time, and serves no such operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotServedRefusal"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`time_moves_forward`: the time given is before the present one. `request_in_progress`: an earlier attempt of this exact request is still running. Or the request ID was used before for a different request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeConflict"
+                }
+              }
+            }
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "422": {
+            "description": "`invalid_time`: the body is not a time in whole Unix seconds.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeRefusal"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AdmissionUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/issuance": {
+      "post": {
+        "operationId": "submit_credit_issuance",
+        "summary": "Grant the credits a deal bought.",
+        "description": "Commits the quota, makes or tops up the key, and records the grant, together or not at all. The storefront sends it once the deal's settlement is verified. A repeat answers the grant it made.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "credits_issue",
+          "roles": [
+            "seller",
+            "admin"
+          ],
+          "resource": {
+            "value": "{$request.body#/fulfillment_id}"
+          },
+          "exact_retry": "rerun"
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssuanceRequest"
+              },
+              "examples": {
+                "IssuanceRequest": {
+                  "$ref": "#/components/examples/IssuanceRequest"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The grant, made now or before.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuanceResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/RequestRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "description": "The request's role is not one the operation admits. Or `key_not_owned`: the key to top up is another's.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuanceRefusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`key_not_found`: there is no such key to top up.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuanceRefusal"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`key_revoked`: the key is revoked. `quota_exhausted`: the quota resource has too little left. `fulfillment_conflict`: the grant was made for another request, or the hold is another purchase's. `request_in_progress`: an earlier attempt of this exact request is still running. With neither: the request ID was used before for a different request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuanceRefusal"
+                }
+              }
+            }
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "422": {
+            "description": "The body does not have its shape, or its `fulfillment_id` or `request_digest` is not the one its other fields give.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceRefusal"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AdmissionUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/issuance/{fulfillment_id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/FulfillmentId"
+        }
+      ],
+      "get": {
+        "operationId": "get_credit_issuance",
+        "summary": "Read a grant.",
+        "description": "Never answers a secret.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "credits_issuance_get",
+          "roles": [
+            "seller",
+            "admin"
+          ],
+          "resource": {
+            "value": "{$request.path.fulfillment_id}"
+          },
+          "exact_retry": "rerun"
+        },
+        "responses": {
+          "200": {
+            "description": "The grant.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuanceResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/RequestRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "404": {
+            "description": "There is no such grant.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/RequestConflict"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AdmissionUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/keys": {
+      "get": {
+        "operationId": "list_keys",
+        "summary": "List keys.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "credits_keys_list",
+          "roles": [
+            "seller",
+            "admin"
+          ],
+          "resource": null,
+          "exact_retry": "rerun"
+        },
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "Only the keys with this status.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "owner_id",
+            "in": "query",
+            "required": false,
+            "description": "Only the keys of the principal with this identifier.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The keys.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeyListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/RequestRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "409": {
+            "$ref": "#/components/responses/RequestConflict"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "422": {
+            "$ref": "#/components/responses/InputRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AdmissionUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/keys/consume-batch": {
+      "post": {
+        "operationId": "consume_batch",
+        "summary": "Spend credits of several keys.",
+        "description": "Applies each consumption on its own, in order. One refused is an outcome, not a refusal of the request.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "credits_key_consume_batch",
+          "roles": [
+            "service",
+            "admin"
+          ],
+          "resource": null,
+          "exact_retry": "rerun"
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConsumeBatchRequest"
+              },
+              "examples": {
+                "ConsumeBatchRequest": {
+                  "$ref": "#/components/examples/ConsumeBatchRequest"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Each consumption's outcome.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsumeBatchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/RequestRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "409": {
+            "$ref": "#/components/responses/RequestConflict"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "422": {
+            "$ref": "#/components/responses/InputRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AdmissionUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/keys/{key_id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/KeyId"
+        }
+      ],
+      "get": {
+        "operationId": "get_key",
+        "summary": "Read a key.",
+        "description": "Names its owner, its status and its balance.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "credits_key_get",
+          "roles": [
+            "seller",
+            "admin"
+          ],
+          "resource": {
+            "value": "{$request.path.key_id}"
+          },
+          "exact_retry": "rerun"
+        },
+        "responses": {
+          "200": {
+            "description": "The key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Key"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/RequestRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "404": {
+            "$ref": "#/components/responses/KeyNotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/RequestConflict"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AdmissionUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/keys/{key_id}/consume": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/KeyId"
+        }
+      ],
+      "post": {
+        "operationId": "consume",
+        "summary": "Spend a key's credits.",
+        "description": "A repeat under one idempotency key is answered as a duplicate, whatever became of the key since.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "credits_key_consume",
+          "roles": [
+            "service",
+            "admin"
+          ],
+          "resource": {
+            "value": "{$request.path.key_id}"
+          },
+          "exact_retry": "rerun"
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConsumeRequest"
+              },
+              "examples": {
+                "ConsumeRequest": {
+                  "$ref": "#/components/examples/ConsumeRequest"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The consumption is applied, now or before.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Consumption"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/RequestRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "402": {
+            "description": "`insufficient_credits`: the key has too few left. Nothing is spent.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsumptionRefusal"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`key_revoked`: the key is revoked. In words: the request's role is not one the operation admits.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsumptionForbidden"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`key_not_found`: there is no such key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsumptionRefusal"
+                }
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/RequestConflict"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "422": {
+            "$ref": "#/components/responses/InputRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AdmissionUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/keys/{key_id}/verify": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/KeyId"
+        }
+      ],
+      "post": {
+        "operationId": "verify",
+        "summary": "Check a bearer secret.",
+        "description": "An unknown key, a revoked one and a wrong secret are each answered 200, and not `valid`.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "credits_key_verify",
+          "roles": [
+            "seller",
+            "service",
+            "admin"
+          ],
+          "resource": {
+            "value": "{$request.path.key_id}"
+          },
+          "exact_retry": "rerun"
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyRequest"
+              },
+              "examples": {
+                "VerifyRequest": {
+                  "$ref": "#/components/examples/VerifyRequest"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Whether the secret is good.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeyVerification"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/RequestRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "409": {
+            "$ref": "#/components/responses/RequestConflict"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "422": {
+            "$ref": "#/components/responses/InputRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AdmissionUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/keys/{key_id}/revoke": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/KeyId"
+        }
+      ],
+      "post": {
+        "operationId": "revoke_key",
+        "summary": "Revoke a key.",
+        "description": "A revoked key stays revoked, and a repeat changes nothing.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "credits_key_revoke",
+          "roles": [
+            "seller",
+            "admin"
+          ],
+          "resource": {
+            "value": "{$request.path.key_id}"
+          },
+          "exact_retry": "rerun"
+        },
+        "responses": {
+          "200": {
+            "description": "The key, revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Key"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/RequestRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "404": {
+            "$ref": "#/components/responses/KeyNotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/RequestConflict"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AdmissionUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/keys/{key_id}/adjust": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/KeyId"
+        }
+      ],
+      "post": {
+        "operationId": "adjust_key_balance",
+        "summary": "Change a key's balance.",
+        "description": "Recorded as a grant. A repeat under another request ID changes the balance again.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "credits_key_adjust",
+          "roles": [
+            "seller",
+            "admin"
+          ],
+          "resource": {
+            "value": "{$request.path.key_id}"
+          },
+          "exact_retry": "recorded"
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdjustRequest"
+              },
+              "examples": {
+                "AdjustRequest": {
+                  "$ref": "#/components/examples/AdjustRequest"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The key, with its new balance.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Key"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/RequestRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "404": {
+            "$ref": "#/components/responses/KeyNotFound"
+          },
+          "409": {
+            "description": "In words: the change is zero, or takes the balance below zero. `request_in_progress`: an earlier attempt of this exact request is still running. `exact_retry_outcome_unknown`: an earlier attempt ended with no recorded answer; read the present state before sending a new request. Or the request ID was used before for a different request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictRefusal"
+                }
+              }
+            }
+          },
+          "410": {
+            "$ref": "#/components/responses/RecordedOutcomeExpired"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "422": {
+            "$ref": "#/components/responses/InputRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AdmissionUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/keys/{key_id}/grants": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/KeyId"
+        }
+      ],
+      "get": {
+        "operationId": "list_key_grants",
+        "summary": "List a key's grants.",
+        "description": "An unknown key has none.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "credits_key_grants_list",
+          "roles": [
+            "seller",
+            "admin"
+          ],
+          "resource": {
+            "value": "{$request.path.key_id}"
+          },
+          "exact_retry": "rerun"
+        },
+        "responses": {
+          "200": {
+            "description": "The grants.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GrantListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/RequestRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "409": {
+            "$ref": "#/components/responses/RequestConflict"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AdmissionUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/keys/{key_id}/usage": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/KeyId"
+        }
+      ],
+      "get": {
+        "operationId": "list_key_usage",
+        "summary": "List what a key spent.",
+        "description": "Paged by the last event's `id`. An unknown key has none.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "credits_key_usage_list",
+          "roles": [
+            "seller",
+            "admin"
+          ],
+          "resource": {
+            "value": "{$request.path.key_id}"
+          },
+          "exact_retry": "rerun"
+        },
+        "parameters": [
+          {
+            "name": "after_id",
+            "in": "query",
+            "required": false,
+            "description": "Only the events after this one.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "The most events on the page.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5000,
+              "default": 500
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of consumptions.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/RequestRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "409": {
+            "$ref": "#/components/responses/RequestConflict"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "422": {
+            "$ref": "#/components/responses/InputRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AdmissionUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/capacity/resources": {
+      "get": {
+        "operationId": "list_resources",
+        "summary": "List capacity resources.",
+        "description": "Lists every declaration, offered or not.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "capacity_resources_list",
+          "roles": [
+            "seller",
+            "admin"
+          ],
+          "resource": null,
+          "exact_retry": "rerun"
+        },
+        "responses": {
+          "200": {
+            "description": "The resources.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResourceListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/RequestRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "409": {
+            "$ref": "#/components/responses/RequestConflict"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AdmissionUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/capacity/resources/{resource_id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "put": {
+        "operationId": "register_resource",
+        "summary": "Declare a capacity resource.",
+        "description": "Replaces the whole declaration. Refused with 409: moving a resource to another pool while it holds a reservation, and naming a host that another resource names.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "capacity_resource_put",
+          "roles": [
+            "seller",
+            "admin"
+          ],
+          "resource": {
+            "value": "{$request.path.resource_id}"
+          },
+          "exact_retry": "recorded"
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResourceRegisterRequest"
+              },
+              "examples": {
+                "ResourceRegisterRequest": {
+                  "$ref": "#/components/examples/ResourceRegisterRequest"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resource"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/RequestRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "409": {
+            "description": "In words: the site's capacity, as it stands, does not admit the declaration. `request_in_progress`: an earlier attempt of this exact request is still running. `exact_retry_outcome_unknown`: an earlier attempt ended with no recorded answer; read the present state before sending a new request. Or the request ID was used before for a different request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictRefusal"
+                }
+              }
+            }
+          },
+          "410": {
+            "$ref": "#/components/responses/RecordedOutcomeExpired"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "422": {
+            "$ref": "#/components/responses/CapacityInputRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AdmissionUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/capacity/site-resource-pools": {
+      "get": {
+        "operationId": "resource_pool_projection",
+        "summary": "Read the site's resource pools.",
+        "description": "A resource the site does not offer is shown, not `enabled`.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "capacity_resource_pools_get",
+          "roles": [
+            "seller",
+            "admin"
+          ],
+          "resource": null,
+          "exact_retry": "rerun"
+        },
+        "responses": {
+          "200": {
+            "description": "The pools.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResourcePoolProjectionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/RequestRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "409": {
+            "$ref": "#/components/responses/RequestConflict"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AdmissionUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/capacity/site-resource-pools/version": {
+      "get": {
+        "operationId": "resource_pool_projection_version",
+        "summary": "Read which version of the pools is current.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "capacity_resource_pools_version",
+          "roles": [
+            "seller",
+            "admin"
+          ],
+          "resource": null,
+          "exact_retry": "rerun"
+        },
+        "responses": {
+          "200": {
+            "description": "The version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectionIdentityResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/RequestRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "409": {
+            "$ref": "#/components/responses/RequestConflict"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AdmissionUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/capacity/site-capacity-buckets": {
+      "get": {
+        "operationId": "capacity_bucket_projection",
+        "summary": "Read the site's capacity, grouped.",
+        "description": "Holds what the site offers alone.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "capacity_buckets_get",
+          "roles": [
+            "seller",
+            "admin"
+          ],
+          "resource": null,
+          "exact_retry": "rerun"
+        },
+        "responses": {
+          "200": {
+            "description": "The groups.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapacityBucketProjectionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/RequestRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "409": {
+            "$ref": "#/components/responses/RequestConflict"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AdmissionUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/capacity/site-capacity-buckets/version": {
+      "get": {
+        "operationId": "capacity_bucket_projection_version",
+        "summary": "Read which version of the grouped capacity is current.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "capacity_buckets_version",
+          "roles": [
+            "seller",
+            "admin"
+          ],
+          "resource": null,
+          "exact_retry": "rerun"
+        },
+        "responses": {
+          "200": {
+            "description": "The version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectionIdentityResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/RequestRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "409": {
+            "$ref": "#/components/responses/RequestConflict"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AdmissionUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/capacity/snapshot": {
+      "get": {
+        "operationId": "snapshot",
+        "summary": "Read what the site offers.",
+        "description": "Holds nothing for the caller: a reserve may still find it gone.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "capacity_snapshot",
+          "roles": [
+            "seller",
+            "admin"
+          ],
+          "resource": null,
+          "exact_retry": "rerun"
+        },
+        "responses": {
+          "200": {
+            "description": "The resources offered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SnapshotResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/RequestRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "409": {
+            "$ref": "#/components/responses/RequestConflict"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AdmissionUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/capacity/probe": {
+      "post": {
+        "operationId": "probe",
+        "summary": "Try a claim.",
+        "description": "Reserves nothing.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "capacity_probe",
+          "roles": [
+            "seller",
+            "admin"
+          ],
+          "resource": null,
+          "exact_retry": "rerun"
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProbeRequest"
+              },
+              "examples": {
+                "ProbeRequest": {
+                  "$ref": "#/components/examples/ProbeRequest"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The match, or null.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/RequestRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "409": {
+            "$ref": "#/components/responses/CapacityConflict"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "422": {
+            "$ref": "#/components/responses/CapacityInputRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AdmissionUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/capacity/reservations": {
+      "get": {
+        "operationId": "list_reservations",
+        "summary": "List reservations.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "capacity_reservations_list",
+          "roles": [
+            "seller",
+            "admin"
+          ],
+          "resource": null,
+          "exact_retry": "rerun"
+        },
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "description": "Only the reservations in this state.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "escrow_uid",
+            "in": "query",
+            "required": false,
+            "description": "Only the reservations for this escrow.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The reservations.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReservationListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/RequestRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "409": {
+            "$ref": "#/components/responses/RequestConflict"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "422": {
+            "$ref": "#/components/responses/InputRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AdmissionUnavailable"
+          }
+        }
+      },
+      "post": {
+        "operationId": "reserve",
+        "summary": "Reserve capacity.",
+        "description": "Finding nothing free is an answer, with a null reservation, and not a refusal. Refused with 409: a claim in a mode no pool declares, a placement key used for another claim, and an escrow another placement holds.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "capacity_reserve",
+          "roles": [
+            "seller",
+            "admin"
+          ],
+          "resource": null,
+          "exact_retry": "rerun"
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReserveRequest"
+              },
+              "examples": {
+                "ReserveRequest": {
+                  "$ref": "#/components/examples/ReserveRequest"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The reservation, or null.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlacementResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/RequestRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "409": {
+            "$ref": "#/components/responses/CapacityConflict"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "422": {
+            "$ref": "#/components/responses/CapacityInputRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AdmissionUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/capacity/reservations/{capacity_reservation_id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/CapacityReservationId"
+        }
+      ],
+      "get": {
+        "operationId": "get_reservation",
+        "summary": "Read a reservation.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "capacity_reservation_get",
+          "roles": [
+            "seller",
+            "admin"
+          ],
+          "resource": {
+            "value": "{$request.path.capacity_reservation_id}"
+          },
+          "exact_retry": "rerun"
+        },
+        "responses": {
+          "200": {
+            "description": "The reservation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReservationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/RequestRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "404": {
+            "$ref": "#/components/responses/ReservationNotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/RequestConflict"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AdmissionUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/capacity/reservations/{capacity_reservation_id}/commit": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/CapacityReservationId"
+        }
+      ],
+      "post": {
+        "operationId": "commit",
+        "summary": "Turn a reservation into a lease.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "capacity_commit",
+          "roles": [
+            "seller",
+            "admin"
+          ],
+          "resource": {
+            "value": "{$request.path.capacity_reservation_id}"
+          },
+          "exact_retry": "rerun"
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommitRequest"
+              },
+              "examples": {
+                "CommitRequest": {
+                  "$ref": "#/components/examples/CommitRequest"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The reservation, leased.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReservationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/RequestRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "404": {
+            "$ref": "#/components/responses/ReservationNotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/CapacityConflict"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "422": {
+            "$ref": "#/components/responses/InputRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AdmissionUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/capacity/reservations/{capacity_reservation_id}/truncate-lease": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/CapacityReservationId"
+        }
+      ],
+      "post": {
+        "operationId": "truncate_lease",
+        "summary": "End a lease early.",
+        "description": "Only ever shortens it.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "capacity_truncate_lease",
+          "roles": [
+            "seller",
+            "admin"
+          ],
+          "resource": {
+            "value": "{$request.path.capacity_reservation_id}"
+          },
+          "exact_retry": "rerun"
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TruncateLeaseRequest"
+              },
+              "examples": {
+                "TruncateLeaseRequest": {
+                  "$ref": "#/components/examples/TruncateLeaseRequest"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The reservation, or null where it is unknown or no longer held.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReservationChange"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/RequestRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "409": {
+            "$ref": "#/components/responses/RequestConflict"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "422": {
+            "$ref": "#/components/responses/InputRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AdmissionUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/capacity/reservations/{capacity_reservation_id}/activate-lease": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/CapacityReservationId"
+        }
+      ],
+      "post": {
+        "operationId": "activate_lease",
+        "summary": "Record that a lease began running.",
+        "description": "Recorded once: a repeat changes nothing.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "capacity_activate_lease",
+          "roles": [
+            "seller",
+            "admin"
+          ],
+          "resource": {
+            "value": "{$request.path.capacity_reservation_id}"
+          },
+          "exact_retry": "rerun"
+        },
+        "responses": {
+          "200": {
+            "description": "The reservation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReservationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/RequestRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "404": {
+            "$ref": "#/components/responses/ReservationNotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/CapacityConflict"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AdmissionUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/capacity/releases": {
+      "post": {
+        "operationId": "release",
+        "summary": "Release a reservation.",
+        "description": "Releasing one already released answers it as it is.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "capacity_release",
+          "roles": [
+            "seller",
+            "admin"
+          ],
+          "resource": {
+            "value": "{$request.body#/capacity_reservation_id}"
+          },
+          "exact_retry": "rerun"
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReleaseRequest"
+              },
+              "examples": {
+                "ReleaseRequest": {
+                  "$ref": "#/components/examples/ReleaseRequest"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The reservation, or null where it is unknown, no longer held, or not to be released.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReservationChange"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/RequestRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "409": {
+            "$ref": "#/components/responses/RequestConflict"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "422": {
+            "$ref": "#/components/responses/InputRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AdmissionUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/capacity/events": {
+      "get": {
+        "operationId": "events_after",
+        "summary": "Read capacity events.",
+        "description": "Paged by the last event's `version`. An event says that capacity changed, never for whom.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "capacity_events",
+          "roles": [
+            "seller",
+            "admin"
+          ],
+          "resource": null,
+          "exact_retry": "rerun"
+        },
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "description": "Only the events after this one.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "The most events on the page.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5000,
+              "default": 500
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of events.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapacityEventsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/RequestRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "409": {
+            "$ref": "#/components/responses/RequestConflict"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "422": {
+            "$ref": "#/components/responses/InputRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AdmissionUnavailable"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "KeyId": {
+        "name": "key_id",
+        "in": "path",
+        "required": true,
+        "description": "The key's ID, the part of its bearer secret before the dot.",
+        "schema": {
+          "type": "string"
+        },
+        "example": "key-1"
+      },
+      "FulfillmentId": {
+        "name": "fulfillment_id",
+        "in": "path",
+        "required": true,
+        "description": "The grant's ID.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "ResourceId": {
+        "name": "resource_id",
+        "in": "path",
+        "required": true,
+        "description": "The resource's ID.",
+        "schema": {
+          "type": "string"
+        },
+        "example": "weather-quota"
+      },
+      "CapacityReservationId": {
+        "name": "capacity_reservation_id",
+        "in": "path",
+        "required": true,
+        "description": "The reservation's ID.",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "responses": {
+      "RequestRefused": {
+        "description": "The request is refused before it is admitted. `unsupported_protocol`: it is not signed under a supported request profile. `operation_mismatch`: it states another operation or resource than its route's. In words: the field its resource is read from is missing from its body, which `detail` names.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/RequestRefusal"
+            }
+          }
+        }
+      },
+      "RoleRefused": {
+        "description": "The request's role is not one the operation admits.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Refusal"
+            }
+          }
+        }
+      },
+      "RequestConflict": {
+        "description": "`request_in_progress`: an earlier attempt of this exact request is still running. With no code: the request ID was used before for a different request.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ConflictRefusal"
+            }
+          }
+        }
+      },
+      "RecordedOutcomeExpired": {
+        "description": "`exact_retry_expired`: the answer recorded for this exact request is no longer kept; read the present state before sending a new request.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ExpiredRefusal"
+            }
+          }
+        }
+      },
+      "AudienceRefused": {
+        "description": "The request is addressed to another authority.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AudienceRefusal"
+            }
+          }
+        }
+      },
+      "Failed": {
+        "description": "The service failed while answering.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Refusal"
+            }
+          }
+        }
+      },
+      "AdmissionUnavailable": {
+        "description": "`admission_unavailable`: the service could not admit the request, and concluded nothing about it. The same request may be sent again.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/UnavailableRefusal"
+            }
+          }
+        }
+      },
+      "InputRefused": {
+        "description": "A parameter or the body does not have its shape.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/InputRefusal"
+            }
+          }
+        }
+      },
+      "Unauthenticated": {
+        "description": "The request is not authenticated: its signature does not verify, or is not fresh.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Refusal"
+            }
+          }
+        }
+      },
+      "KeyNotFound": {
+        "description": "There is no such key.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Refusal"
+            }
+          }
+        }
+      },
+      "ReservationNotFound": {
+        "description": "There is no such reservation.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Refusal"
+            }
+          }
+        }
+      },
+      "CapacityConflict": {
+        "description": "In words: the site's capacity, as it stands, does not admit the request. `request_in_progress`: an earlier attempt of this exact request is still running. Or the request ID was used before for a different request.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ConflictRefusal"
+            }
+          }
+        }
+      },
+      "CapacityInputRefused": {
+        "description": "The body does not have its shape, or states what the site cannot read, in words.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ServiceRefusal"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Health": {
+        "type": "object",
+        "description": "The service's health.",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok"
+            ]
+          }
+        }
+      },
+      "Version": {
+        "type": "object",
+        "description": "What the service is.",
+        "required": [
+          "service",
+          "version"
+        ],
+        "properties": {
+          "service": {
+            "type": "string",
+            "description": "The service's distribution."
+          },
+          "version": {
+            "type": "string",
+            "description": "Its version."
+          }
+        }
+      },
+      "SystemStatus": {
+        "type": "object",
+        "description": "The service's status.",
+        "required": [
+          "time"
+        ],
+        "properties": {
+          "time": {
+            "$ref": "#/components/schemas/TimeSource"
+          }
+        }
+      },
+      "TimeSource": {
+        "type": "object",
+        "description": "The time the service runs on.",
+        "required": [
+          "source"
+        ],
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "wall",
+              "injected"
+            ]
+          },
+          "now": {
+            "type": "integer",
+            "description": "The time it is held at, in Unix seconds. Present exactly when the source is `injected`."
+          }
+        }
+      },
+      "TimeSet": {
+        "type": "object",
+        "description": "The time to set.",
+        "required": [
+          "now"
+        ],
+        "properties": {
+          "now": {
+            "type": "integer",
+            "description": "In whole Unix seconds, no earlier than the present time.",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "TimeSetting": {
+        "type": "object",
+        "description": "The time an injected service is held at.",
+        "required": [
+          "source",
+          "now"
+        ],
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "injected"
+            ]
+          },
+          "now": {
+            "type": "integer",
+            "description": "In Unix seconds."
+          }
+        }
+      },
+      "Principal": {
+        "type": "object",
+        "description": "A signing principal.",
+        "required": [
+          "scheme",
+          "identifier"
+        ],
+        "properties": {
+          "scheme": {
+            "type": "string",
+            "enum": [
+              "ed25519",
+              "eip191"
+            ]
+          },
+          "identifier": {
+            "type": "string",
+            "description": "For `ed25519`, the public key in unpadded base64url; for `eip191`, the lower-case address."
+          }
+        },
+        "additionalProperties": false,
+        "if": {
+          "properties": {
+            "scheme": {
+              "const": "ed25519"
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "identifier": {
+              "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
+            }
+          }
+        },
+        "else": {
+          "properties": {
+            "identifier": {
+              "pattern": "^0x[0-9a-f]{40}$"
+            }
+          }
+        },
+        "examples": [
+          {
+            "scheme": "ed25519",
+            "identifier": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          },
+          {
+            "scheme": "eip191",
+            "identifier": "0xabababababababababababababababababababab"
+          }
+        ]
+      },
+      "KeyDisposition": {
+        "type": "object",
+        "description": "Which key an issuance credits.",
+        "required": [
+          "mode"
+        ],
+        "properties": {
+          "mode": {
+            "type": "string",
+            "description": "`new` makes a key; `existing` tops up the one `key_id` names.",
+            "enum": [
+              "new",
+              "existing"
+            ]
+          },
+          "key_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The key to top up, with `existing` alone.",
+            "minLength": 1,
+            "maxLength": 255
+          }
+        },
+        "additionalProperties": false,
+        "if": {
+          "properties": {
+            "mode": {
+              "const": "existing"
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "key_id"
+          ],
+          "properties": {
+            "key_id": {
+              "type": "string"
+            }
+          }
+        },
+        "else": {
+          "properties": {
+            "key_id": {
+              "type": "null"
+            }
+          }
+        },
+        "examples": [
+          {
+            "mode": "new"
+          },
+          {
+            "mode": "new",
+            "key_id": null
+          },
+          {
+            "mode": "existing",
+            "key_id": "key-1"
+          }
+        ]
+      },
+      "IssuanceRequest": {
+        "type": "object",
+        "description": "One grant of credits, complete: an exact repeat of it grants nothing more.",
+        "required": [
+          "fulfillment_id",
+          "negotiation_id",
+          "owner",
+          "service",
+          "resource_id",
+          "quantity",
+          "key",
+          "request_digest"
+        ],
+        "properties": {
+          "schema": {
+            "type": "string",
+            "const": "arkhai.api-credits.issuance-request.v1",
+            "default": "arkhai.api-credits.issuance-request.v1"
+          },
+          "fulfillment_id": {
+            "type": "string",
+            "description": "The grant's ID, derived from `negotiation_id`: `api-credit-fulfillment.v1:` and the SHA-256, in lower-case hexadecimal, of the canonical JSON of `{\"domain\": \"api-credits\", \"negotiation_id\": <negotiation_id>, \"version\": 1}`. One derived from anything else is refused.",
+            "minLength": 1,
+            "maxLength": 320
+          },
+          "negotiation_id": {
+            "type": "string",
+            "description": "The negotiation the credits were sold in. It begins with a letter or a digit, and holds letters, digits, `.`, `_`, `:` and `-`; any other is refused.",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "owner": {
+            "$ref": "#/components/schemas/Principal"
+          },
+          "service": {
+            "type": "string",
+            "description": "The API service the credits are for.",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "resource_id": {
+            "type": "string",
+            "description": "The quota resource the credits are drawn from.",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "quantity": {
+            "type": "integer",
+            "description": "How many credits.",
+            "minimum": 1
+          },
+          "key": {
+            "$ref": "#/components/schemas/KeyDisposition"
+          },
+          "request_digest": {
+            "type": "string",
+            "description": "`sha256:` and the SHA-256, in lower-case hexadecimal, of the canonical JSON of this body without `request_digest` and `capacity_reservation_id`, `schema` and `key.key_id` stated. One that does not match the body is refused.",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "capacity_reservation_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The hold on quota that the negotiation placed, where it placed one. An expired one is replaced.",
+            "minLength": 1,
+            "maxLength": 255
+          }
+        },
+        "additionalProperties": false
+      },
+      "IssuanceResponse": {
+        "type": "object",
+        "description": "A committed grant.",
+        "required": [
+          "schema",
+          "fulfillment_id",
+          "grant_id",
+          "negotiation_id",
+          "owner",
+          "service",
+          "resource_id",
+          "quantity",
+          "key_mode",
+          "key_id",
+          "balance",
+          "request_digest",
+          "committed_at_unix",
+          "capacity_reservation_id",
+          "already_issued",
+          "secret"
+        ],
+        "properties": {
+          "schema": {
+            "type": "string",
+            "const": "arkhai.api-credits.issuance-result.v1"
+          },
+          "fulfillment_id": {
+            "type": "string"
+          },
+          "grant_id": {
+            "type": "string",
+            "description": "The grant's ID, the same as `fulfillment_id`."
+          },
+          "negotiation_id": {
+            "type": "string"
+          },
+          "owner": {
+            "$ref": "#/components/schemas/Principal"
+          },
+          "service": {
+            "type": "string"
+          },
+          "resource_id": {
+            "type": "string"
+          },
+          "quantity": {
+            "type": "integer"
+          },
+          "key_mode": {
+            "type": "string",
+            "enum": [
+              "new",
+              "existing"
+            ]
+          },
+          "key_id": {
+            "type": "string",
+            "description": "The key credited."
+          },
+          "balance": {
+            "type": "integer",
+            "description": "The key's balance once this grant was made."
+          },
+          "request_digest": {
+            "type": "string"
+          },
+          "committed_at_unix": {
+            "type": "integer",
+            "description": "When the grant was made, in Unix seconds."
+          },
+          "capacity_reservation_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The reservation of quota the grant holds."
+          },
+          "already_issued": {
+            "type": "boolean",
+            "description": "Whether the grant was made before this request."
+          },
+          "secret": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The new key's bearer secret, `<key_id>.<secret>`. Null for a key topped up, for one already used, and wherever a grant is only read. A repeat before the key's first use answers a new secret, and the earlier one stops working."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ConsumeRequest": {
+        "type": "object",
+        "description": "One consumption.",
+        "required": [
+          "amount",
+          "idempotency_key"
+        ],
+        "properties": {
+          "amount": {
+            "type": "integer",
+            "description": "How many credits to spend.",
+            "minimum": 1
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "The caller's name for this consumption. A repeat under it charges the key nothing more.",
+            "minLength": 1,
+            "maxLength": 255
+          }
+        }
+      },
+      "ConsumeBatchItem": {
+        "type": "object",
+        "description": "One consumption of a batch.",
+        "required": [
+          "key_id",
+          "amount",
+          "idempotency_key"
+        ],
+        "properties": {
+          "key_id": {
+            "type": "string",
+            "description": "The key to charge.",
+            "minLength": 1
+          },
+          "amount": {
+            "type": "integer",
+            "description": "How many credits to spend.",
+            "minimum": 1
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "The caller's name for this consumption. A repeat under it charges the key nothing more.",
+            "minLength": 1,
+            "maxLength": 255
+          }
+        }
+      },
+      "ConsumeBatchRequest": {
+        "type": "object",
+        "description": "Consumptions to apply, each on its own.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConsumeBatchItem"
+            }
+          }
+        }
+      },
+      "Consumption": {
+        "type": "object",
+        "description": "An applied consumption.",
+        "required": [
+          "ok",
+          "consumed",
+          "balance"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": true
+          },
+          "consumed": {
+            "type": "integer",
+            "description": "How many credits this request spent: none where it is a duplicate."
+          },
+          "balance": {
+            "type": "integer",
+            "description": "The key's balance now."
+          },
+          "duplicate": {
+            "type": "boolean",
+            "description": "Present, and true, where the idempotency key was already applied."
+          }
+        }
+      },
+      "ConsumeOutcome": {
+        "type": "object",
+        "description": "What became of one consumption of a batch.",
+        "required": [
+          "ok",
+          "balance"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "description": "Whether it is applied, now or before."
+          },
+          "balance": {
+            "type": "integer",
+            "description": "The key's balance after it, or zero where there is no such key."
+          },
+          "consumed": {
+            "type": "integer",
+            "description": "With `ok`, how many credits it spent: none where it is a duplicate."
+          },
+          "duplicate": {
+            "type": "boolean",
+            "description": "Present, and true, where the idempotency key was already applied."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Without `ok`, why.",
+            "enum": [
+              "key_not_found",
+              "key_revoked",
+              "insufficient_credits"
+            ]
+          }
+        }
+      },
+      "ConsumeBatchResponse": {
+        "type": "object",
+        "description": "Each consumption's outcome, in the order sent.",
+        "required": [
+          "results"
+        ],
+        "properties": {
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConsumeOutcome"
+            }
+          }
+        }
+      },
+      "VerifyRequest": {
+        "type": "object",
+        "description": "A bearer secret to check.",
+        "required": [
+          "secret"
+        ],
+        "properties": {
+          "secret": {
+            "type": "string",
+            "description": "The secret as its bearer presented it.",
+            "minLength": 1
+          }
+        }
+      },
+      "KeyVerification": {
+        "type": "object",
+        "description": "Whether a secret is a key's.",
+        "required": [
+          "valid",
+          "status",
+          "balance"
+        ],
+        "properties": {
+          "valid": {
+            "type": "boolean",
+            "description": "Whether the key is active and the secret is its own."
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The key's status, or null where there is no such key."
+          },
+          "balance": {
+            "type": "integer",
+            "description": "The key's balance, or zero where there is no such key."
+          }
+        }
+      },
+      "AdjustRequest": {
+        "type": "object",
+        "description": "A change of a key's balance.",
+        "required": [
+          "delta"
+        ],
+        "properties": {
+          "delta": {
+            "type": "integer",
+            "description": "How many credits to add, or, below zero, to take away. Zero is refused."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why, as the grant recording it says. Left out, empty or null, `admin_adjustment`."
+          }
+        }
+      },
+      "Key": {
+        "type": "object",
+        "description": "A key, without its secret.",
+        "required": [
+          "key_id",
+          "status",
+          "owner_scheme",
+          "owner_id",
+          "balance",
+          "created_at"
+        ],
+        "properties": {
+          "key_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "`active` or `revoked`."
+          },
+          "owner_scheme": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The scheme of the owner's principal, or null for a key no one owns."
+          },
+          "owner_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The identifier of the owner's principal, or null for a key no one owns."
+          },
+          "balance": {
+            "type": "integer",
+            "description": "The credits left."
+          },
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it was made, in UTC, in ISO 8601."
+          }
+        }
+      },
+      "KeyListResponse": {
+        "type": "object",
+        "description": "Keys, the oldest first.",
+        "required": [
+          "keys",
+          "total"
+        ],
+        "properties": {
+          "keys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Key"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "description": "How many are listed."
+          }
+        }
+      },
+      "Grant": {
+        "type": "object",
+        "description": "A grant of credits, or an adjustment of a balance, whose sale is null throughout.",
+        "required": [
+          "id",
+          "key_id",
+          "fulfillment_id",
+          "negotiation_id",
+          "service",
+          "resource_id",
+          "key_mode",
+          "key_target_id",
+          "owner_scheme",
+          "owner_id",
+          "request_digest",
+          "quantity",
+          "reason",
+          "granted_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "key_id": {
+            "type": "string"
+          },
+          "fulfillment_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "negotiation_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "service": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "resource_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "key_mode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "key_target_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The key the sale named to top up, or null."
+          },
+          "owner_scheme": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "owner_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "request_digest": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "quantity": {
+            "type": "integer",
+            "description": "The credits added, or taken away where below zero."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`issuance` for a sale, or the adjustment's reason."
+          },
+          "granted_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "In UTC, in ISO 8601."
+          }
+        }
+      },
+      "GrantListResponse": {
+        "type": "object",
+        "description": "A key's grants, the oldest first.",
+        "required": [
+          "grants",
+          "total"
+        ],
+        "properties": {
+          "grants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Grant"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "description": "How many are listed."
+          }
+        }
+      },
+      "Usage": {
+        "type": "object",
+        "description": "One consumption charged to a key.",
+        "required": [
+          "id",
+          "key_id",
+          "amount",
+          "idempotency_key",
+          "occurred_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "description": "Its number, which only grows."
+          },
+          "key_id": {
+            "type": "string"
+          },
+          "amount": {
+            "type": "integer"
+          },
+          "idempotency_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "occurred_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "In UTC, in ISO 8601."
+          }
+        }
+      },
+      "UsageListResponse": {
+        "type": "object",
+        "description": "A page of a key's consumptions, the oldest first.",
+        "required": [
+          "events",
+          "total"
+        ],
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Usage"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "description": "How many are on the page."
+          }
+        }
+      },
+      "ResourceRegisterRequest": {
+        "type": "object",
+        "description": "A capacity resource's whole declaration. It replaces the one before it, so what it leaves out is not kept.",
+        "required": [
+          "pool_id"
+        ],
+        "properties": {
+          "pool_id": {
+            "type": "string",
+            "description": "The resource pool the resource is in.",
+            "minLength": 1
+          },
+          "resource_type": {
+            "type": "string",
+            "description": "What kind of capacity it is, such as `api.credits`.",
+            "minLength": 1,
+            "default": "compute.gpu"
+          },
+          "resource_subtype": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A finer kind, such as a GPU model.",
+            "minLength": 1
+          },
+          "host_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The host the capacity is delivered through, if any. One resource alone may name a host.",
+            "minLength": 1
+          },
+          "attributes": {
+            "type": "object",
+            "description": "Facts a claim matches by equality. None is named as one of the declaration's own fields.",
+            "propertyNames": {
+              "minLength": 1,
+              "not": {
+                "enum": [
+                  "resource_id",
+                  "pool_id",
+                  "host_id",
+                  "resource_type",
+                  "resource_subtype"
+                ]
+              }
+            },
+            "additionalProperties": true
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether the resource is offered.",
+            "default": true
+          },
+          "total_units": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The total in units, read where `capacity` is left out. Given both, the two agree.",
+            "minimum": 0
+          },
+          "capacity": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The total of each dimension it names. Left out or null, `total_units` states it.",
+            "propertyNames": {
+              "minLength": 1
+            },
+            "additionalProperties": {
+              "type": "number",
+              "minimum": 0
+            }
+          }
+        }
+      },
+      "ProbeRequest": {
+        "type": "object",
+        "description": "A claim to match.",
+        "properties": {
+          "claim": {
+            "type": "object",
+            "description": "What is asked for: `offering_mode`, `units`, and facts that a resource's match.",
+            "additionalProperties": true
+          },
+          "lease_start_utc": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the lease starts, in ISO 8601. Left out or null, now."
+          },
+          "lease_duration_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "How long the lease lasts, for a match that looks at the lease's window.",
+            "exclusiveMinimum": 0
+          }
+        }
+      },
+      "ReserveRequest": {
+        "type": "object",
+        "description": "A claim to reserve.",
+        "required": [
+          "placement_key"
+        ],
+        "properties": {
+          "placement_key": {
+            "type": "string",
+            "description": "The caller's name for this one placement. A repeat under it answers the reservation it made, and one asking for another claim or lease is refused.",
+            "minLength": 1
+          },
+          "claim": {
+            "type": "object",
+            "description": "What is asked for: `offering_mode`, `units`, and facts that a resource's match.",
+            "additionalProperties": true
+          },
+          "deal_ref": {
+            "type": "object",
+            "description": "The caller's own keys for the deal, recorded with the reservation. `escrow_uid` is unique among reservations held.",
+            "additionalProperties": true
+          },
+          "ttl_seconds": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "How long the hold lasts unless it is committed. Left out or null, until it is released.",
+            "exclusiveMinimum": 0
+          },
+          "lease_start_utc": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the lease starts, in ISO 8601. Left out or null, now."
+          },
+          "lease_duration_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "How long the lease lasts, for a match that looks at the lease's window.",
+            "exclusiveMinimum": 0
+          }
+        }
+      },
+      "CommitRequest": {
+        "type": "object",
+        "description": "The lease a reservation becomes.",
+        "properties": {
+          "resource_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Not read: the path names the reservation."
+          },
+          "lease_start_utc": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the lease starts, in ISO 8601. Left out or null, now."
+          },
+          "lease_end_utc": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the lease ends, in ISO 8601. Left out or null, it has no end."
+          },
+          "idempotency_ref": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The caller's name for the commit, recorded as the reservation's `escrow_uid` where it has none."
+          },
+          "deal_ref": {
+            "type": "object",
+            "description": "The deal the reservation now serves. An escrow it names is recorded where the reservation has none.",
+            "additionalProperties": true
+          },
+          "delivery_deadline_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The deal's delivery deadline, counted from the later of this commit and the lease's start. One longer than the pool's is refused. Left out or null, the pool's own holds.",
+            "exclusiveMinimum": 0
+          }
+        }
+      },
+      "ReleaseRequest": {
+        "type": "object",
+        "description": "The reservation to release.",
+        "required": [
+          "capacity_reservation_id"
+        ],
+        "properties": {
+          "capacity_reservation_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "failure_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why, where it is released after a failure."
+          },
+          "failure_message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The failure, in words."
+          }
+        }
+      },
+      "TruncateLeaseRequest": {
+        "type": "object",
+        "description": "A lease's new end.",
+        "required": [
+          "lease_end_utc"
+        ],
+        "properties": {
+          "lease_end_utc": {
+            "type": "string",
+            "description": "In ISO 8601."
+          }
+        }
+      },
+      "Resource": {
+        "type": "object",
+        "description": "A capacity resource, and what is free of it now.",
+        "required": [
+          "resource_id",
+          "pool_id",
+          "resource_type",
+          "resource_subtype",
+          "host_id",
+          "unit",
+          "value",
+          "state",
+          "available_units",
+          "capacity",
+          "available",
+          "attributes",
+          "enabled"
+        ],
+        "properties": {
+          "resource_id": {
+            "type": "string"
+          },
+          "pool_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "resource_type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "resource_subtype": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "host_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unit": {
+            "type": "string"
+          },
+          "value": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The total in units, or null where the declaration counts no units."
+          },
+          "state": {
+            "type": "string",
+            "description": "`available`, or `leased` where nothing is free."
+          },
+          "available_units": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The free units, or null where the declaration counts no units."
+          },
+          "capacity": {
+            "type": "object",
+            "description": "The total of each dimension.",
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
+          "available": {
+            "type": "object",
+            "description": "What is free of each dimension.",
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
+          "attributes": {
+            "type": "object",
+            "description": "The declaration's facts.",
+            "additionalProperties": true
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether it is offered."
+          }
+        }
+      },
+      "ResourceListResponse": {
+        "type": "object",
+        "description": "Capacity resources.",
+        "required": [
+          "resources",
+          "total"
+        ],
+        "properties": {
+          "resources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Resource"
+            }
+          },
+          "total": {
+            "type": "integer"
+          }
+        }
+      },
+      "SnapshotResponse": {
+        "type": "object",
+        "description": "The capacity resources the site offers.",
+        "required": [
+          "resources"
+        ],
+        "properties": {
+          "resources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Resource"
+            }
+          }
+        }
+      },
+      "Match": {
+        "type": "object",
+        "description": "The resource a claim matches.",
+        "required": [
+          "resource_id",
+          "host_id",
+          "resource_subtype",
+          "unit",
+          "state",
+          "value",
+          "allocated_units",
+          "available_units",
+          "dimensions",
+          "available",
+          "capacity",
+          "attributes"
+        ],
+        "properties": {
+          "resource_id": {
+            "type": "string"
+          },
+          "pool_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Always null."
+          },
+          "member_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Always null."
+          },
+          "host_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "resource_subtype": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unit": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "value": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The resource's total in units."
+          },
+          "allocated_units": {
+            "type": "integer",
+            "description": "The units the claim takes."
+          },
+          "available_units": {
+            "type": "integer",
+            "description": "The units free before it."
+          },
+          "dimensions": {
+            "type": "object",
+            "description": "What the claim takes of each dimension.",
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
+          "available": {
+            "type": "object",
+            "description": "What is free of each dimension.",
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
+          "capacity": {
+            "type": "object",
+            "description": "The total of each dimension.",
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
+          "attributes": {
+            "type": "object",
+            "description": "The declaration's facts.",
+            "additionalProperties": true
+          }
+        }
+      },
+      "MatchResponse": {
+        "type": "object",
+        "description": "A claim's match.",
+        "required": [
+          "match"
+        ],
+        "properties": {
+          "match": {
+            "description": "The resource matched, or null for none.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Match"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "Reservation": {
+        "type": "object",
+        "description": "A reservation of capacity.",
+        "required": [
+          "capacity_reservation_id",
+          "settlement_resource_id",
+          "units",
+          "dimensions",
+          "state",
+          "deal_ref",
+          "escrow_uid",
+          "hold_expires_at",
+          "offering_mode",
+          "lease_start_utc",
+          "lease_end_utc",
+          "claim_attributes",
+          "failure_reason",
+          "failure_message",
+          "released_at",
+          "activated_at_utc",
+          "activation_deadline_utc"
+        ],
+        "properties": {
+          "capacity_reservation_id": {
+            "type": "string"
+          },
+          "settlement_resource_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The resource chosen to fulfil it."
+          },
+          "pool_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Always null."
+          },
+          "units": {
+            "type": "integer"
+          },
+          "allocated_units": {
+            "type": "integer",
+            "description": "The same as `units`."
+          },
+          "dimensions": {
+            "type": "object",
+            "description": "What it holds of each dimension.",
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
+          "state": {
+            "type": "string",
+            "description": "`reserved`, `leased`, `releasing`, `released`, `release_failed` or `unmanaged`."
+          },
+          "deal_ref": {
+            "type": "object",
+            "description": "The deal it serves, as its caller named it.",
+            "additionalProperties": true
+          },
+          "escrow_uid": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hold_expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the hold ends unless it is committed."
+          },
+          "offering_mode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "executor_target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "release_job_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "executor_ref": {
+            "type": "object",
+            "description": "What fulfils it.",
+            "additionalProperties": true
+          },
+          "host_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lease_start_utc": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lease_end_utc": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When its lease ends, or null for a lease with no end."
+          },
+          "create_job_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "claim_attributes": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The facts its claim named.",
+            "additionalProperties": true
+          },
+          "failure_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "failure_message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "released_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "release_requested_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "activated_at_utc": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When its lease began running."
+          },
+          "activation_deadline_utc": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When its lease must be running by."
+          }
+        }
+      },
+      "PlacedReservation": {
+        "type": "object",
+        "description": "A reservation as a reserve answers it: what it holds, and, where this request made it, what it was matched to; a repeat answers every field a reservation has. Neither names the resource.",
+        "required": [
+          "capacity_reservation_id",
+          "settlement_resource_id",
+          "state",
+          "hold_expires_at",
+          "offering_mode",
+          "dimensions",
+          "allocated_units"
+        ],
+        "properties": {
+          "capacity_reservation_id": {
+            "type": "string"
+          },
+          "settlement_resource_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "description": "`available` where this request made the reservation; a repeat answers the reservation's own state."
+          },
+          "hold_expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the hold ends unless it is committed."
+          },
+          "offering_mode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dimensions": {
+            "type": "object",
+            "description": "What it holds of each dimension.",
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
+          "allocated_units": {
+            "type": "integer",
+            "description": "The units it holds."
+          },
+          "available_units": {
+            "type": "integer",
+            "description": "The units left free, where this request made it."
+          },
+          "available": {
+            "type": "object",
+            "description": "What is left free of each dimension, where this request made it.",
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
+          "capacity": {
+            "type": "object",
+            "description": "The total of each dimension, where this request made it.",
+            "additionalProperties": {
+              "type": "number"
+            }
+          }
+        }
+      },
+      "PlacementResponse": {
+        "type": "object",
+        "description": "What a reserve placed.",
+        "required": [
+          "reservation"
+        ],
+        "properties": {
+          "reservation": {
+            "description": "The reservation, or null where nothing matches the claim.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlacedReservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ReservationResponse": {
+        "type": "object",
+        "description": "A reservation.",
+        "required": [
+          "reservation"
+        ],
+        "properties": {
+          "reservation": {
+            "$ref": "#/components/schemas/Reservation"
+          }
+        }
+      },
+      "ReservationChange": {
+        "type": "object",
+        "description": "What a release or a truncation left.",
+        "required": [
+          "reservation"
+        ],
+        "properties": {
+          "reservation": {
+            "description": "The reservation as it now is, or null where nothing changed.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Reservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ReservationListResponse": {
+        "type": "object",
+        "description": "Reservations.",
+        "required": [
+          "reservations",
+          "total"
+        ],
+        "properties": {
+          "reservations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Reservation"
+            }
+          },
+          "total": {
+            "type": "integer"
+          }
+        }
+      },
+      "CapacityEvent": {
+        "type": "object",
+        "description": "One change of what is free.",
+        "required": [
+          "version",
+          "kind",
+          "resource_id",
+          "dimensions",
+          "occurred_at"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "description": "Its number, which only grows."
+          },
+          "kind": {
+            "type": "string",
+            "description": "What changed, such as `reserved` or `released`."
+          },
+          "resource_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dimensions": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The change of each dimension, below zero where it was taken.",
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
+          "occurred_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "In UTC, in ISO 8601."
+          }
+        }
+      },
+      "CapacityEventsResponse": {
+        "type": "object",
+        "description": "A page of capacity events, the oldest first.",
+        "required": [
+          "events",
+          "latest_version"
+        ],
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CapacityEvent"
+            }
+          },
+          "latest_version": {
+            "type": "integer",
+            "description": "The newest event's number, on this page or not, or zero for none."
+          }
+        }
+      },
+      "ProjectionIdentityResponse": {
+        "type": "object",
+        "description": "Which version of a projection is current.",
+        "required": [
+          "revision",
+          "digest"
+        ],
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "description": "Grows with each change, and starts again with the process."
+          },
+          "digest": {
+            "type": "string",
+            "description": "The content's digest, the same for the same content."
+          }
+        }
+      },
+      "ProjectedResource": {
+        "type": "object",
+        "description": "A capacity resource, as a pool's projection shows it.",
+        "required": [
+          "physical_resource_id",
+          "resource_type",
+          "resource_subtype",
+          "capacity",
+          "attributes",
+          "enabled"
+        ],
+        "properties": {
+          "physical_resource_id": {
+            "type": "string"
+          },
+          "resource_type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "resource_subtype": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "capacity": {
+            "type": "object",
+            "description": "The total of each dimension.",
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
+          "available": {
+            "type": "object",
+            "description": "What is free of each dimension.",
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
+          "attributes": {
+            "type": "object",
+            "description": "The declaration's facts.",
+            "additionalProperties": true
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        }
+      },
+      "PoolMetadata": {
+        "type": "object",
+        "description": "What a pool declares.",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "mechanism": {
+            "type": "string",
+            "description": "What delivers its capacity."
+          },
+          "policy_tags": {
+            "type": "object",
+            "description": "Its declarations, such as its backing and the modes it offers.",
+            "additionalProperties": true
+          },
+          "pool_views": {
+            "type": "object",
+            "description": "Content by the view that reads it.",
+            "additionalProperties": true
+          },
+          "delivery_deadline_seconds": {
+            "type": "integer",
+            "description": "How long a deal's delivery may take, where the pool resolves one."
+          }
+        }
+      },
+      "ProjectedPool": {
+        "type": "object",
+        "description": "A resource pool and its resources.",
+        "required": [
+          "pool_id",
+          "resources"
+        ],
+        "properties": {
+          "pool_id": {
+            "type": "string"
+          },
+          "resources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectedResource"
+            }
+          },
+          "pool_metadata": {
+            "$ref": "#/components/schemas/PoolMetadata"
+          }
+        }
+      },
+      "ResourcePoolProjectionResponse": {
+        "type": "object",
+        "description": "The site's resource pools.",
+        "required": [
+          "revision",
+          "digest",
+          "resource_pools"
+        ],
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "description": "Grows with each change, and starts again with the process."
+          },
+          "digest": {
+            "type": "string",
+            "description": "The content's digest, the same for the same content."
+          },
+          "resource_pools": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectedPool"
+            }
+          }
+        }
+      },
+      "CapacityBucket": {
+        "type": "object",
+        "description": "Offered resources alike in their pool, kind, facts and what is free of them.",
+        "required": [
+          "capacity_group_key",
+          "pool_id",
+          "resource_type",
+          "resource_subtype",
+          "available",
+          "grouping_attributes",
+          "resource_count"
+        ],
+        "properties": {
+          "capacity_group_key": {
+            "type": "string"
+          },
+          "pool_id": {
+            "type": "string"
+          },
+          "resource_type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "resource_subtype": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "available": {
+            "type": "object",
+            "description": "What is free of each dimension, of each resource.",
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
+          "grouping_attributes": {
+            "type": "object",
+            "description": "The facts they share.",
+            "additionalProperties": true
+          },
+          "resource_count": {
+            "type": "integer"
+          }
+        }
+      },
+      "CapacityBucketProjectionResponse": {
+        "type": "object",
+        "description": "The site's capacity, grouped.",
+        "required": [
+          "revision",
+          "digest",
+          "capacity_buckets"
+        ],
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "description": "Grows with each change, and starts again with the process."
+          },
+          "digest": {
+            "type": "string",
+            "description": "The content's digest, the same for the same content."
+          },
+          "capacity_buckets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CapacityBucket"
+            }
+          }
+        }
+      },
+      "Refusal": {
+        "type": "object",
+        "description": "A refusal explained in words.",
+        "required": [
+          "detail"
+        ],
+        "properties": {
+          "detail": {
+            "type": "string"
+          }
+        }
+      },
+      "RequestRefusal": {
+        "type": "object",
+        "description": "A refusal of a request, by its code where it has one.",
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "unsupported_protocol",
+              "operation_mismatch"
+            ]
+          },
+          "detail": {
+            "type": "string"
+          },
+          "supported": {
+            "type": "array",
+            "description": "With `unsupported_protocol`, the request profiles supported.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "stated": {
+            "$ref": "#/components/schemas/OperationBinding"
+          },
+          "bound": {
+            "$ref": "#/components/schemas/OperationBinding"
+          }
+        },
+        "anyOf": [
+          {
+            "required": [
+              "code"
+            ]
+          },
+          {
+            "required": [
+              "detail"
+            ]
+          }
+        ]
+      },
+      "OperationBinding": {
+        "type": "object",
+        "description": "With `operation_mismatch`, the operation and resource the request states, or those its route binds.",
+        "required": [
+          "operation",
+          "resource"
+        ],
+        "properties": {
+          "operation": {
+            "type": "string"
+          },
+          "resource": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The resource, or null for none."
+          }
+        }
+      },
+      "ConflictRefusal": {
+        "type": "object",
+        "description": "A refusal of a request ID already used, or of a write the present state does not admit.",
+        "required": [
+          "detail"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "request_in_progress",
+              "exact_retry_outcome_unknown"
+            ]
+          },
+          "detail": {
+            "type": "string"
+          }
+        }
+      },
+      "ExpiredRefusal": {
+        "type": "object",
+        "description": "A refusal of an exact retry whose recorded answer is no longer kept.",
+        "required": [
+          "code",
+          "detail"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "exact_retry_expired"
+            ]
+          },
+          "detail": {
+            "type": "string"
+          }
+        }
+      },
+      "AudienceRefusal": {
+        "type": "object",
+        "description": "A refusal of a request meant for another authority.",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "audience_mismatch"
+            ]
+          }
+        }
+      },
+      "UnavailableRefusal": {
+        "type": "object",
+        "description": "A refusal that concludes nothing about the request.",
+        "required": [
+          "code",
+          "detail"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "admission_unavailable"
+            ]
+          },
+          "detail": {
+            "type": "string"
+          }
+        }
+      },
+      "NotServedRefusal": {
+        "type": "object",
+        "description": "A refusal of an operation the service does not serve.",
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "operation_not_served"
+            ]
+          },
+          "operation": {
+            "type": "string",
+            "description": "The operation the request states."
+          },
+          "detail": {
+            "type": "string"
+          }
+        },
+        "anyOf": [
+          {
+            "required": [
+              "code",
+              "operation"
+            ]
+          },
+          {
+            "required": [
+              "detail"
+            ]
+          }
+        ]
+      },
+      "InputRefusal": {
+        "type": "object",
+        "description": "A refusal of a parameter or a body that does not have its shape.",
+        "required": [
+          "detail"
+        ],
+        "properties": {
+          "detail": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InputProblem"
+            },
+            "minItems": 1
+          }
+        }
+      },
+      "InputProblem": {
+        "type": "object",
+        "description": "One thing wrong with a request's input.",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "properties": {
+          "loc": {
+            "type": "array",
+            "description": "Where it is.",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            }
+          },
+          "msg": {
+            "type": "string",
+            "description": "What is wrong, in words."
+          },
+          "type": {
+            "type": "string",
+            "description": "What is wrong, by its kind."
+          }
+        }
+      },
+      "ServiceRefusal": {
+        "type": "object",
+        "description": "A refusal of a request's input: in words, or by each problem where the body does not have its shape.",
+        "required": [
+          "detail"
+        ],
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/InputProblem"
+                },
+                "minItems": 1
+              }
+            ]
+          }
+        }
+      },
+      "IssuanceRefusal": {
+        "type": "object",
+        "description": "A refusal of an issuance, by `error` where the issuance is what is refused.",
+        "required": [
+          "detail"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "enum": [
+              "key_not_found",
+              "key_not_owned",
+              "key_revoked",
+              "quota_exhausted",
+              "fulfillment_conflict"
+            ]
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "request_in_progress"
+            ]
+          },
+          "detail": {
+            "type": "string"
+          }
+        }
+      },
+      "ConsumptionRefusal": {
+        "type": "object",
+        "description": "A refusal of a consumption.",
+        "required": [
+          "error",
+          "balance"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "enum": [
+              "key_not_found",
+              "key_revoked",
+              "insufficient_credits"
+            ]
+          },
+          "balance": {
+            "type": "integer",
+            "description": "The key's balance."
+          }
+        }
+      },
+      "ConsumptionForbidden": {
+        "type": "object",
+        "description": "A refusal of a consumption by its key's status, or of its caller's role.",
+        "properties": {
+          "error": {
+            "type": "string",
+            "enum": [
+              "key_revoked"
+            ]
+          },
+          "balance": {
+            "type": "integer",
+            "description": "With `error`, the key's balance."
+          },
+          "detail": {
+            "type": "string"
+          }
+        },
+        "anyOf": [
+          {
+            "required": [
+              "error",
+              "balance"
+            ]
+          },
+          {
+            "required": [
+              "detail"
+            ]
+          }
+        ]
+      },
+      "TimeConflict": {
+        "type": "object",
+        "description": "A refusal of a time before the present one, or of a request ID already used.",
+        "required": [
+          "detail"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "time_moves_forward",
+              "request_in_progress"
+            ]
+          },
+          "detail": {
+            "type": "string"
+          }
+        }
+      },
+      "TimeRefusal": {
+        "type": "object",
+        "description": "A refusal of a time.",
+        "required": [
+          "code",
+          "detail"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "invalid_time"
+            ]
+          },
+          "detail": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "examples": {
+      "IssuanceRequest": {
+        "summary": "A new key with a hundred credits.",
+        "value": {
+          "schema": "arkhai.api-credits.issuance-request.v1",
+          "fulfillment_id": "api-credit-fulfillment.v1:20bb33e64f1f838a32491efb41422ac182d3139c78b3b6f845c60053d15dda60",
+          "negotiation_id": "negotiation-1",
+          "owner": {
+            "scheme": "ed25519",
+            "identifier": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          },
+          "service": "weather-api",
+          "resource_id": "weather-quota",
+          "quantity": 100,
+          "key": {
+            "key_id": null,
+            "mode": "new"
+          },
+          "request_digest": "sha256:0d6c0b7ccc35071608327b0d503fe2f05320f443945da29a869ebdd8fb4ed027"
+        }
+      },
+      "ConsumeRequest": {
+        "summary": "One credit.",
+        "value": {
+          "amount": 1,
+          "idempotency_key": "call-1"
+        }
+      },
+      "ConsumeBatchRequest": {
+        "summary": "Two calls by one key.",
+        "value": {
+          "items": [
+            {
+              "key_id": "key-1",
+              "amount": 1,
+              "idempotency_key": "call-1"
+            },
+            {
+              "key_id": "key-1",
+              "amount": 1,
+              "idempotency_key": "call-2"
+            }
+          ]
+        }
+      },
+      "VerifyRequest": {
+        "summary": "A placeholder, not a secret.",
+        "value": {
+          "secret": "key-1.example"
+        }
+      },
+      "AdjustRequest": {
+        "summary": "Ten credits given back.",
+        "value": {
+          "delta": 10,
+          "reason": "goodwill"
+        }
+      },
+      "TimeSet": {
+        "summary": "An instant to hold the service at.",
+        "value": {
+          "now": 1794823200
+        }
+      },
+      "ResourceRegisterRequest": {
+        "summary": "A quota of a thousand credits.",
+        "value": {
+          "pool_id": "default",
+          "resource_type": "api.credits",
+          "attributes": {
+            "service": "weather-api"
+          },
+          "capacity": {
+            "units": 1000
+          }
+        }
+      },
+      "ProbeRequest": {
+        "summary": "A hundred credits.",
+        "value": {
+          "claim": {
+            "offering_mode": "api_credits",
+            "units": 100
+          }
+        }
+      },
+      "ReserveRequest": {
+        "summary": "A hundred credits held for five minutes.",
+        "value": {
+          "placement_key": "negotiation-1:hold",
+          "claim": {
+            "offering_mode": "api_credits",
+            "units": 100
+          },
+          "deal_ref": {
+            "negotiation_id": "negotiation-1"
+          },
+          "ttl_seconds": 300
+        }
+      },
+      "CommitRequest": {
+        "summary": "A lease with no end.",
+        "value": {
+          "idempotency_ref": "escrow-1"
+        }
+      },
+      "ReleaseRequest": {
+        "summary": "A hold no longer wanted.",
+        "value": {
+          "capacity_reservation_id": "reservation-1"
+        }
+      },
+      "TruncateLeaseRequest": {
+        "summary": "A lease ending early.",
+        "value": {
+          "lease_end_utc": "2026-01-02T03:04:05Z"
+        }
+      }
+    }
+  }
+}

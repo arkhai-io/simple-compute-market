@@ -61,7 +61,7 @@ work. Not after.
 ### Then signing
 
 - Request signing in the `service` role for the three gated operations,
-  agreeing with `CREDITS_ROUTE_CONTRACTS` on operation name and signed
+  agreeing with the credits service's specification on operation name and signed
   resource: `credits_key_consume` and `credits_key_verify` keyed by `key_id`,
   `credits_key_consume_batch` by the empty resource.
 - Response verification against the authority's trusted principal, including
@@ -101,5 +101,4 @@ documentation rather than from a 401.
   whose TypeScript signing transport this change's TypeScript half uses rather than writing
   one. The Rust half has no such transport to wait for.
 - `establish-shared-sdk-contract` gives the API-credit service a specification stating each
-  operation's signed name and resource, which replaces `CREDITS_ROUTE_CONTRACTS` as what
-  both middlewares agree with.
+  operation's signed name and resource, which is what both middlewares agree with.
