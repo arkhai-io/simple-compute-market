@@ -2070,8 +2070,9 @@ whatever the outputs, the descriptions that call these rows unqualified:
   logs only once `assert_payee_filing_ruled`, the lane row's own assertion, held the authority's
   record and payments to the double's rule: the Agreement's penalty, capped at what the parts hold,
   taken from the setup charge. So the double matches, and neither it nor the assertion changed. The
-  report gives no amounts. Run C ran `b9ec3c642`, before the table's minimum commit; the owner
-  decided the rows made there stand.
+  report gives no amounts. Run C ran `b9ec3c642`, after the row's minimum commit, `8cf1ea0e0`
+  (corrected by 86 F2: the table had given every row `4ef03c3ae`); the owner decided the rows made
+  there stand.
   `test_penalty_above_holdings.py` rests on that same rule; no live run has seen one penalty take
   two parts, which its docstring, its README row and the marker's description say. The setup
   penalty is stated as qualified in those, in `test_setup_alone_held.py`'s docstring and README row,
@@ -2100,8 +2101,14 @@ Handoff of section 10:
 - Outside the plan: three kept clients section 9 missed now drop an idle connection as the others
   do — Alice's provisioning client, the bare-metal purchase's registry client and the reapply
   scenario's bare-metal provisioning client. The bare-metal live modules use the second,
-  whose transport alone changed: no module, stage or product code did, so the table's minimum
-  commit stays `4ef03c3ae`, and the owner's decision on the rows made before it covers theirs.
+  whose transport alone changed: no module, stage or product code did, so no row's minimum
+  commit moves.
+- Corrected by the triage of review 86 (F2), no live run repeated: each row of the evidence
+  requirements table has its own minimum commit, `4ef03c3ae` for the three of
+  `test_site_end_unheard.py` and `test_contested_evidence.py`, which section 9 changed, and
+  `8cf1ea0e0` for the other twelve, whose needed form it did not. Every row was made at its minimum
+  commit or later, and a later commit moves only the rows that run what it changes, not every row
+  as 8j's note says.
 
 ## 11. Closeout
 
@@ -2127,7 +2134,15 @@ Handoff of section 10:
   bare-metal claim as D10 shows it; record mechanical remedies met on the
   live mechanical rulings of the seller's filing and the payee's revision in test mode,
   reword to that the "Done when"'s clause on the deals a production seller's options name, and
-  drop the gap row's block (D7); in "Accepted limitations", state that a person's
+  drop the gap row's block (D7); in the current state, correct the sentence that Arkhai
+  operators rule disputes by hand for the deals a production seller's options name, which the
+  coordinator's report contradicts (`live-verification.md`, finding 6: production's authority
+  advertises mechanical rules in the earlier form), claiming no ruling there, since none was observed;
+  in "Accepted limitations", state that rulings without a person were observed on a hosted
+  authority in test mode, and that which rules a production seller's authority holds is its
+  deployment's configuration: a deal naming no rule system takes that authority's default, and
+  where the default lacks the mechanical rules an operator rules the filing (D7, 86 F1); there
+  too, state that a person's
   ruling of a contested case stays unobserved live and what qualifies that route (D6), and
   correct the advisory time to rule (D15); add the unowned row
   for a case over paid-out money observed live where it closed unproven (D9). Name the
