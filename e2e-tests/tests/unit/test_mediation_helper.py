@@ -233,7 +233,7 @@ def test_the_buyer_credential_binds_the_authority_and_resolves_the_handed_token(
 
 # The buyer's filing, against the mediation kit's in-process contract peer: its
 # published authority, Agreement and transaction, and its fixture payer token.
-# The claim's end is a fixed past instant, since the adapter refuses a future one.
+# The claim's end is a fixed past instant.
 _ENDED_AT = 1_700_000_000
 
 
@@ -273,6 +273,27 @@ def test_the_buyer_files_the_delivery_end_claim_through_the_adapter(tmp_path) ->
     assert outcome.status == "accepted" and outcome.filing is not None, outcome
     assert outcome.filing.case_ref in peer.cases
     assert outcome.filing.parts
+
+
+def test_the_buyers_repeated_filing_is_the_identical_request_under_its_one_key(tmp_path) -> None:
+    peer = MediationContractFake()
+    answered = peer.transport()
+    sent: list[httpx.Request] = []
+
+    def unavailable_once(request: httpx.Request) -> httpx.Response:
+        if request.method != "POST":
+            return answered.handle_request(request)
+        sent.append(request)
+        return httpx.Response(503) if len(sent) == 1 else answered.handle_request(request)
+
+    transport = httpx.MockTransport(unavailable_once)
+    outcomes = [_file(peer, tmp_path, transport).status for _ in range(2)]
+
+    assert outcomes == ["pending", "accepted"]
+    first, second = sent
+    assert first.content == second.content
+    assert first.headers["idempotency-key"] == second.headers["idempotency-key"]
+    assert len(peer.cases) == 1
 
 
 #: The buyer's identity an item it kept names as its producer; a development fixture.

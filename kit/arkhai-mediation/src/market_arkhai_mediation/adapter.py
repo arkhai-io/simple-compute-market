@@ -32,6 +32,13 @@ from .models import (
 from .records import RecordVerificationError
 
 
+#: How far from a ``delivery_end`` claim's end, on the filer's clock, the
+#: authority's ``invalid_request`` refusal is still read as "not yet": the
+#: tolerance signed exchanges allow between two parties' clocks. It bounds how
+#: long a refused claim is sent again, and orders no two clocks.
+CLAIM_RESEND_SECONDS = 300
+
+
 class MediationAdapter:
     supported_commands = frozenset({"dispute", "delivery_end", "append"})
     supported_intents = frozenset({"delivery_end"})
@@ -205,10 +212,9 @@ class MediationAdapter:
             **request.payload, "transaction": self.binding.commitment_ref,
             "agreement": self._agreement,
         }
+        # Whether a ``delivery_end`` claim's end has come is the authority's to
+        # judge, on its own clock, so this clock refuses none.
         validate("Filing", value)
-        if value["request"]["kind"] == "delivery_end":
-            if value["request"]["ended_at"] > self.clock():
-                raise ValueError("delivery end cannot be in the future")
         for effect in value["request"].get("effects", []):
             if effect["kind"] == "award":
                 raise ValueError("bond awards are reserved")
@@ -286,7 +292,15 @@ class MediationAdapter:
                     return Pending(reason="this claim's original filing must resolve before adoption")
                 filing_key = claim
             sent = True
-            answer = wire(await self.client.file(filing, idempotency_key=filing_key))
+            try:
+                answer = wire(await self.client.file(filing, idempotency_key=filing_key))
+            except MediationAPIError as exc:
+                if self._claimed_end_may_not_have_come(exc, wire(filing)["request"]):
+                    return Pending(reason=(
+                        "the authority refused the claim close to its claimed end, which its clock "
+                        "may not have reached; send it again under the same key"
+                    ))
+                raise
             if answer["status"] != "accepted":
                 return _failure(answer)
             return await self._filing_answer(answer["case"])
@@ -296,6 +310,22 @@ class MediationAdapter:
             return Rejected(reason=f"invalid mediation command: {type(exc).__name__}")
         except MediationError as exc:
             return _boundary_failure(exc)
+
+    def _claimed_end_may_not_have_come(self, refusal: MediationAPIError, request: dict) -> bool:
+        """Whether ``refusal`` may say only that the authority's clock has not
+        reached the claim's end.
+
+        The authority refuses such a claim 400 ``invalid_request``, the code a
+        malformed filing gets too, and records nothing under its key, so the
+        identical request is accepted once its clock passes that end. Every
+        filing is checked against the contract before it is sent, so near its
+        end the clock is the likely cause; further from it, the refusal is final.
+        """
+        return (
+            refusal.status == 400 and refusal.code == "invalid_request"
+            and request["kind"] == "delivery_end"
+            and abs(self.clock() - request["ended_at"]) < CLAIM_RESEND_SECONDS
+        )
 
     async def _filing_answer(self, case: dict) -> LifecycleOutcome:
         if case["agreement"] != self.agreement_digest or case["transaction"] != self.binding.commitment_ref:

@@ -82,6 +82,9 @@ evidence rests on.
   payments-signed stop.
 - **The republished dispute contract is vendored** (D22), and the lanes, their double and
   the live modules follow it (D23).
+- **A claimed end is judged on the dispute authority's clock** (D24): a filer whose clock runs
+  ahead of the authority's sends its claim again, unchanged and under the same key, for up to
+  five minutes from the claimed end, where it was refused for good at once.
 - **The live stages are shared across the compute domains** (D14), and the mediation
   double is corrected where a live output shows its unqualified arithmetic wrong (D9).
 - **The advisory time to rule is corrected** where four documents claim it (D15).
@@ -97,7 +100,9 @@ evidence rests on.
   from its own container", for the rule-system step and the three storefront CLIs.
 - `deal-lifecycle`: "Setup returns by delivered for either cause", its sentence keeping
   setup-bearing presets disabled deleted; the option's optional rule system; the buyer's
-  match on it; the `adjudicator` ruling basis; and the producer an evidence item names.
+  match on it; the `adjudicator` ruling basis; the producer an evidence item names; and
+  "Delivery end is one claim for either party" and "Filing identities and revised requests
+  are safe across callers", for a claimed end the authority judges on its own clock.
 - `settlement-configuration`: the `[[Dispute]]` entry's new keys, where an option's dispute
   window comes from, and the report of registries whose recommendations differ.
 - `storefront-publication`: "A compute option's delivery deadline is its clause's, capped at
@@ -111,8 +116,8 @@ evidence rests on.
   prepared topology", for the new twins, the bare-metal scenarios, the rule system and its
   adjudicator, the paid-out case's requirement, stages shared across domains and the
   declared evidence requirements; "Lanes run a mediation double that answers from
-  programmed rules", for the adjudicator basis, the description and the recommended rule
-  system.
+  programmed rules", for the adjudicator basis, the description, the recommended rule
+  system and the refusal of a claimed end its time has not reached.
 
 ### New Capabilities
 
@@ -191,6 +196,9 @@ shared assertions where D9 corrects them, `docs/bare-metal-seller-quickstart.md`
 `docs/buyer-quickstart.md`, `docs/operator-handbook.md`, `docs/development/TESTING.md`,
 `docs/development/ROADMAP.md`, and the companions of `settlement-configuration`,
 `registry-discovery`, `deal-lifecycle` and `test-compatibility`.
+
+For a claimed end ahead of the authority's clock (D24): `kit/arkhai-mediation`'s adapter,
+`tools/mediation-lane-double`, and the live stages that file.
 
 For rule systems (D17 to D23): `kit/arkhai-mediation` (the vendored contract, the packaging
 function, `check-mediation`'s step), `kit/deal-lifecycle` (the adjudication term, the
@@ -319,3 +327,9 @@ The paths this change creates:
 - D23: `openspec/specs/test-compatibility/spec.md`, through this change's delta;
   `openspec/specs/test-compatibility/architecture.md`; `docs/development/TESTING.md`;
   `e2e-tests/README.md`, "Live verification"; the mediation double's README.
+- D24: `openspec/specs/deal-lifecycle/spec.md` and `openspec/specs/test-compatibility/spec.md`,
+  through this change's deltas; `openspec/specs/deal-lifecycle/architecture.md`, the passage on
+  filing a `delivery_end`; `docs/operator-handbook.md`, "What each dispute outcome shows", for
+  what `filing_unanswered` may wait for; `docs/buyer-quickstart.md`, "Disputes", for a
+  surrender's `case` left pending; the mediation kit's and the double's READMEs; the
+  unowned row for a distinct refusal code in `openspec/changes/README.md`.

@@ -7,7 +7,8 @@ run stating no provenance is a blocked skip naming the setting, the mediation
 authority's revision among them for a scenario filing a case. The dispute
 authority's record is polled until a case is closed, failing at the bound, or,
 where an adjudicator rules it, skipping naming that requirement when nothing
-ruled it. Each contested module then leaves only its ruling unproven; an
+ruled it. A filing its authority's clock has not reached is sent again until it is
+answered. Each contested module then leaves only its ruling unproven; an
 adjudicator's ruling makes it, and an operator's or another adjudicator's fails
 it. A storefront's lifecycle read naming a missing dispute credential makes the
 contest a blocked skip naming that requirement, leaving the contest and ruling
@@ -49,11 +50,11 @@ from market_arkhai_mediation.fixtures.authority import MediationContractFake
 from market_deal_lifecycle.terms import DisputeAuthority
 from market_deal_lifecycle_contracts.models import LifecycleRead
 from registry_client import SyncRegistryClient
-from storefront_client import StorefrontClientError
+from storefront_client import StorefrontClientError, SyncStorefrontClient
 
 from e2e_harness.provisioning_test_client import ProvisioningTestClient
 from tests.e2e.roles.helpers.compute_deal_stages import DURATION_HOURS
-from tests.e2e.roles.helpers.lane_time import LaneTime
+from tests.e2e.roles.helpers.lane_time import PollBoundPassed
 from tests.e2e.roles.helpers.live_stages import (
     ADJUDICATION_REQUIREMENT,
     ADJUDICATORS_RULING,
@@ -72,7 +73,6 @@ from tests.e2e.roles.helpers.live_stages import (
     RULE_SYSTEM_HELD,
     RULE_SYSTEM_REQUIREMENT,
     STOREFRONTS_CONTEST,
-    LiveContestedCase08_BuyerFiles,
     LiveContestedCase09_StorefrontContests,
     LiveContestedCase10_AdjudicatorRuling,
     LiveContestedEvidence08_WatchdogStops,
@@ -80,11 +80,13 @@ from tests.e2e.roles.helpers.live_stages import (
     LiveDispute07_FirstPeriodHeld,
     LivePaidOut08_PartPaidOut,
     LiveRateState,
+    LiveSellerFiling09_StorefrontFilesAsPayee,
     LiveSetupAlone08_SetupChargeAloneHeld,
     LiveUndelivered05_NothingDeliveredAtTheStart,
     RuleSystemNeed,
     assert_adjudicator_ruled_running_part,
     assert_adjudicator_ruled_stopped_part,
+    contested_claim_end,
     dispute_window_past_the_term,
     filing_window_requirement_unmet,
     first_probe_too_late,
@@ -93,6 +95,7 @@ from tests.e2e.roles.helpers.live_stages import (
     live_rate_part,
     recommended_rule_system,
     rule_system_unmet,
+    sent_until_answered,
     storefront_credential_missing,
     until_or_other_parts,
 )
@@ -830,26 +833,57 @@ def test_a_deal_pinning_another_authority_stays_a_blocked_skip(stage) -> None:
     assert str(raised).startswith("blocked: the Agreement pins the dispute authority "), raised
 
 
-def test_the_buyers_contested_claim_waits_for_the_first_periods_end() -> None:
-    """The runner's clock stamps the claim, so the stage reaches the period's
-    end on it before it files anything: an end claimed inside the first period
-    leaves its adjudicator nothing to reverse."""
-    lane_time = MagicMock(spec=LaneTime)
-    lane_time.reach.side_effect = _Reached
-    settings = live_settings(setting=_reader())
+@pytest.mark.parametrize(("now", "claimed"), [
+    (DELIVERY_END - 3, DELIVERY_END), (DELIVERY_END, DELIVERY_END),
+    (DELIVERY_END + 3, DELIVERY_END + 3),
+], ids=["runner behind", "level", "runner ahead"])
+def test_the_buyers_contested_claim_is_never_inside_the_first_period(
+        now: int, claimed: int) -> None:
+    """The end the payments authority recorded bounds the claim, whichever way
+    the runner's clock differs from it."""
+    assert contested_claim_end(now, DELIVERY_END) == claimed
+
+
+# ---------------------------------------------------------------------------
+# A filing the authority's clock has not reached
+# ---------------------------------------------------------------------------
+
+def test_a_pending_filing_is_sent_again_until_it_is_answered() -> None:
+    """Each repeat is the same request, and the first answer that is not
+    pending ends the wait, whatever it is."""
+    for last in ("accepted", "rejected"):
+        answers = iter(["pending", "pending", last, "never sent"])
+
+        answer = sent_until_answered(lambda: next(answers), lambda status: status,
+                                     bound=timedelta(minutes=1), what="a filing",
+                                     interval=timedelta(0))
+
+        assert answer == last and next(answers) == "never sent"
+
+
+def test_a_filing_still_pending_at_the_bound_fails_naming_it() -> None:
+    with pytest.raises(PollBoundPassed, match="the dispute authority's answer to a filing"):
+        sent_until_answered(lambda: "pending", lambda status: status, bound=timedelta(0),
+                            what="a filing", interval=timedelta(0))
+
+
+def test_the_storefronts_refusal_for_want_of_a_credential_is_not_sent_again() -> None:
+    """Only a pending filing is repeated: the refusal naming the storefront's
+    missing credential is a blocked skip on its first answer."""
+    client = MagicMock(spec=SyncStorefrontClient)
+    client.admin_interrupt_deal.return_value = {
+        "lifecycle_outcome": {"status": "rejected", "reason": MISSING_CREDENTIAL_REPAIR}}
     state = LiveRateState(domain_identity="vms.compute")
-    state._first_period_held, state.first_period_end = True, DELIVERY_END
-    state.negotiation_id, state.settlement_id, state.agreement = "negotiation-1", "tx-1", {"a": 1}
+    state._ready_to_file = True
+    state.negotiation_id, state.settlement_id = "negotiation-1", "tx-1"
 
-    with pytest.raises(_Reached):
-        LiveContestedCase08_BuyerFiles().test_lc08_the_buyers_filing_is_accepted_and_the_part_held(
-            mediation_target=_Collaborator(), lane_time=lane_time, live_settings=settings,
-            buyer_evidence=_Collaborator(), deal_state=state)
+    with pytest.raises(Skipped, match="holds no dispute credential"):
+        LiveSellerFiling09_StorefrontFilesAsPayee(
+        ).test_ls09_the_administrators_end_files_as_the_payee(
+            storefront_admin_client=client, live_settings=live_settings(setting=_reader()),
+            deal_state=state)
 
-    lane_time.reach.assert_called_once_with(
-        DELIVERY_END, fixed_by_agreement=False, recorded_by_authority=True,
-        bound=settings.poll_bound)
-    assert state.delivery_end_at is None and state.case_ref is None
+    client.admin_interrupt_deal.assert_called_once()
 
 
 # ---------------------------------------------------------------------------
@@ -932,7 +966,7 @@ def test_a_run_dispute_window_past_the_term_fails_naming_both_settings() -> None
 
 def test_a_first_probe_released_the_lead_before_the_second_passes() -> None:
     """The first failed probe released at least the lead before the
-    second's instant leaves the buyer's claim before the payer's end."""
+    second's instant leaves the buyer's claim and the payer's end apart."""
     second_at = 1_000_120
     for now in (1_000_000, second_at - FIRST_PROBE_LEAD_SECONDS):
         assert first_probe_too_late(now, second_at=second_at, agreement_start=1_000_000) is None
@@ -946,7 +980,7 @@ def test_a_first_probe_inside_the_lead_fails_naming_the_poll_bound() -> None:
     assert first_probe_too_late(now, second_at=second_at, agreement_start=1_000_000) == (
         f"the runner's clock is at {now}, less than {FIRST_PROBE_LEAD_SECONDS} seconds before "
         f"the watchdog's second probe at {second_at}, so the end the buyer claims, its first "
-        "failed probe, would not precede the payer's end the storefront records at the stop: "
+        "failed probe, may be the payer's end itself, which the storefront does not contest: "
         "the stages before it, each poll of them bounded by LIVE.POLL_BOUND_SECONDS, must "
         f"reach it within {120 - FIRST_PROBE_LEAD_SECONDS} seconds of the Agreement's start")
 

@@ -1272,7 +1272,7 @@ def _evidence(record: list[dict[str, Any]]) -> None:
     assert_contested_evidence(record, case_ref=CASE, payee=PAYEE, buyer=BUYER, seller=SELLER,
                               observation=OBSERVATION.model_dump(mode="json"),
                               stop_snapshot=signed_snapshot_json(STOP_SNAPSHOT),
-                              claimed_end=FIRST_FAILED_PROBE, delivered_at=AVAILABLE_AT)
+                              delivered_at=AVAILABLE_AT)
 
 
 def test_the_evidence_assertion_holds_on_its_record():
@@ -1340,10 +1340,10 @@ def test_snapshot_bytes_failing_their_hash_fail_naming_it():
             "False") in message, message
 
 
-def test_a_contest_with_no_available_record_fails_naming_the_relation():
+def test_a_contest_with_no_available_record_fails_naming_it():
     message = _message(_evidence, contested_evidence_record(contest=_contest(None)))
-    assert (f"case {CASE}: the contest's available_at no later than the claimed end: expected "
-            "True") in message, message
+    assert (f"case {CASE}: the contest's available_at: expected {AVAILABLE_AT!r} (the instant "
+            "the deal became available), got None") in message, message
 
 
 def test_a_record_with_no_contest_fails_naming_the_payees_contests():
@@ -1383,14 +1383,11 @@ def test_a_contest_naming_another_case_fails_naming_it():
             in message), message
 
 
-def test_a_contest_available_after_the_claimed_end_fails_naming_both_instants():
-    later = FIRST_FAILED_PROBE + 1
+def test_a_contest_stating_another_availability_fails_naming_both_instants():
+    later = AVAILABLE_AT + 1
     message = _message(_evidence, contested_evidence_record(contest=_contest(later)))
     assert (f"case {CASE}: the contest's available_at: expected {AVAILABLE_AT!r} (the instant "
             f"the deal became available), got {later!r}") in message, message
-    assert (f"case {CASE}: the contest's available_at no later than the claimed end: expected "
-            f"True (the storefront's available record {later!r}, the claimed end "
-            f"{FIRST_FAILED_PROBE}), got False") in message, message
 
 
 def test_an_envelope_of_another_kind_fails_naming_it():

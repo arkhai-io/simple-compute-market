@@ -79,7 +79,14 @@ env -u ALL_PROXY -u all_proxy NO_PROXY=localhost,127.0.0.1 no_proxy=localhost,12
   authority's record, whether its outcome is unknown or it was refused outright,
   since the caller's operation store records only that it was sent. Under a store
   marketplace 0.4.0's adapter wrote, whose one writer names no claim, a changed
-  claim is pending until any delivery-end is on the record. `MediationClient.describe()` reads the authority's public
+  claim is pending until any delivery-end is on the record. Whether a claim's end has
+  come is the authority's to judge, on its own clock: the adapter sends a claim whatever
+  the filer's clock reads. The authority refuses one its clock has not reached
+  `400 invalid_request`, the answer a malformed filing gets too, and records nothing
+  under the key. Within `CLAIM_RESEND_SECONDS` of the claimed end the adapter answers
+  that refusal pending, and the caller submits the same command again, which sends the
+  identical request under the same key; further from it the refusal is final, as the
+  authority's other 4xx refusals are at once. `MediationClient.describe()` reads the authority's public
   description at its root, validated as the published `Description`. It lists the
   authority's `rule_systems`, each a chain of links in order of precedence with the
   dispute types it takes, and its `default_rule_system`.

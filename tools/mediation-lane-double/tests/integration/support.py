@@ -250,10 +250,10 @@ class Recording:
 
 
 def filing(transaction: str, *, cause: str = "payee", delivered: bool = False,
-           agreement: Mapping[str, Any] = AGREEMENT) -> Filing:
+           ended_at: int = T0, agreement: Mapping[str, Any] = AGREEMENT) -> Filing:
     return Filing.model_validate({
         "transaction": transaction, "agreement": dict(agreement),
-        "request": {"kind": "delivery_end", "ended_at": T0, "delivered": delivered,
+        "request": {"kind": "delivery_end", "ended_at": ended_at, "delivered": delivered,
                     "cause": cause},
         "claim": "delivery ended", "items": [],
     })

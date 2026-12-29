@@ -181,6 +181,11 @@ class MediationDouble:
     def file(self, actor: str, key: str | None, body: bytes) -> dict[str, Any]:
         idempotency_key = _key(key)
         filing = _payload(body, "Filing")
+        claim = filing["request"]
+        if claim["kind"] == "delivery_end" and claim["ended_at"] > self._clock():
+            # An end the authority's clock has not reached is refused before the
+            # key is read or remembered, so the same request files once it has.
+            raise ApiRefusal(400, "invalid_request")
         with self._lock:
             replay = self._replay(actor, idempotency_key, "/cases", filing)
             if replay is not None:

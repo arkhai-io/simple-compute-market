@@ -195,6 +195,11 @@ Every lane MUST run a mediation double, recommended by the lane's registries wit
 - **WHEN** a party files a case whose Agreement's JCS SHA-256 differs from the `deal` in the transaction's signed payment receipt
 - **THEN** the double rejects the filing with `agreement_hash_mismatch`, reserves no case, and extends no part
 
+#### Scenario: A claimed end is ahead of the double's time
+
+- **WHEN** a party files a `delivery_end` whose `ended_at` the double's time has not reached
+- **THEN** the double refuses it `400 invalid_request`, reserves no case, extends no part and keeps nothing under its key, and the identical filing under that key is accepted once its time reaches `ended_at`
+
 #### Scenario: Protection cannot be established
 
 - **WHEN** the payments double refuses an extend for any reason but nothing held, or cannot be reached

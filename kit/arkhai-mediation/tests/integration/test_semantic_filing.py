@@ -4,8 +4,10 @@ duplicates, and a changed claim is filed at once as a case of its own."""
 import asyncio
 import base64
 import hashlib
+import json
 
 import httpx
+import pytest
 from market_identity import Ed25519Signer, canonical_json
 from pydantic import SecretStr
 
@@ -45,6 +47,24 @@ class Buyer:
         ), self.binding, self.table, self.operations)
 
 
+class AuthorityClock:
+    """The contract peer behind the authority's own clock: a claim whose end that
+    clock has not reached is refused 400 ``invalid_request`` before anything is
+    recorded under its key."""
+
+    def __init__(self, peer, now):
+        self.peer, self.now, self.refused = peer, now, []
+
+    def handle(self, request):
+        if request.method == "POST" and request.url.path == "/cases":
+            if json.loads(request.content)["request"]["ended_at"] > self.now:
+                self.refused.append(request)
+                return httpx.Response(400, json={
+                    "status": "error", "code": "invalid_request", "message": "Invalid mediation request",
+                })
+        return self.peer.handle(request)
+
+
 def filed_claims(peer):
     return [(record["entry"]["actor"], record["entry"]["filing"]["request"])
             for record in peer.entries if record["entry"]["kind"] == "filed"]
@@ -67,6 +87,78 @@ def test_online_recovery_and_reconstructed_caller_adopt_one_semantic_case():
             assert first.filing.case_ref == second.filing.case_ref
             assert len(s.peer.cases) == 1
             assert len([r for r in s.peer.requests if r.method == "POST"]) == 1
+        finally:
+            await s.client.close()
+    asyncio.run(drive())
+
+
+def test_a_claim_ahead_of_the_filer_s_clock_is_sent_and_judged_by_the_authority():
+    async def drive():
+        s = Scenario()
+        s.adapter.clock = lambda: 1799999990
+        intent = DeliveryEndIntent(ended_at=1800000000, delivered=False, cause="payee")
+        try:
+            assert (await s.submit("delivery_end", "online", intent.model_dump(mode="json"))).status == "accepted"
+            assert [claim["ended_at"] for _, claim in filed_claims(s.peer)] == [1800000000]
+        finally:
+            await s.client.close()
+    asyncio.run(drive())
+
+
+def test_a_claim_the_authority_s_clock_has_not_reached_is_pending_until_it_has():
+    """The refused claim holds its writer's place, and its retry sends the
+    identical request under the same authority key, filing one case."""
+    async def drive():
+        peer = MediationContractFake()
+        authority = AuthorityClock(peer, now=1799999998)
+        s = Scenario(peer=peer, transport=httpx.MockTransport(authority.handle))
+        s.adapter.clock = lambda: 1800000000
+        intent = DeliveryEndIntent(ended_at=1800000000, delivered=False, cause="payee")
+        try:
+            early = await s.submit("delivery_end", "online", intent.model_dump(mode="json"))
+            assert early.status == "pending" and "claimed end" in early.reason
+            assert peer.cases == {} and peer.replays == {}
+            authority.now = 1800000000
+            assert (await s.submit("delivery_end", "online", intent.model_dump(mode="json"))).status == "accepted"
+            (refused,), (sent,) = authority.refused, [r for r in peer.requests if r.method == "POST"]
+            assert sent.content == refused.content
+            assert sent.headers["Idempotency-Key"] == refused.headers["Idempotency-Key"]
+            assert len(peer.cases) == 1
+        finally:
+            await s.client.close()
+    asyncio.run(drive())
+
+
+@pytest.mark.parametrize(("filer", "status"), [
+    (1799999700, "rejected"), (1799999701, "pending"), (1800000299, "pending"), (1800000300, "rejected"),
+])
+def test_a_refused_claim_is_sent_again_only_close_to_its_end(filer, status):
+    async def drive():
+        peer = MediationContractFake()
+        s = Scenario(peer=peer, transport=httpx.MockTransport(AuthorityClock(peer, now=0).handle))
+        s.adapter.clock = lambda: filer
+        intent = DeliveryEndIntent(ended_at=1800000000, delivered=False, cause="payee")
+        try:
+            assert (await s.submit("delivery_end", "online", intent.model_dump(mode="json"))).status == status
+        finally:
+            await s.client.close()
+    asyncio.run(drive())
+
+
+@pytest.mark.parametrize(("status", "code"), [
+    (400, "idempotency_conflict"), (404, "invalid_request"), (403, "authorization_failed"),
+])
+def test_any_other_refusal_of_a_claim_near_its_end_is_final(status, code):
+    async def drive():
+        peer = MediationContractFake()
+        s = Scenario(peer=peer, transport=httpx.MockTransport(lambda request: (
+            httpx.Response(status, json={"status": "error", "code": code, "message": "refused"})
+            if request.method == "POST" else peer.handle(request)
+        )))
+        s.adapter.clock = lambda: 1800000000
+        intent = DeliveryEndIntent(ended_at=1800000000, delivered=False, cause="payee")
+        try:
+            assert (await s.submit("delivery_end", "online", intent.model_dump(mode="json"))).status == "rejected"
         finally:
             await s.client.close()
     asyncio.run(drive())

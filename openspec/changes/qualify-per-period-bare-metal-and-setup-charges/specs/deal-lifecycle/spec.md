@@ -91,3 +91,60 @@ A buyer MUST accept an option's authority only when its `interface`, `origin`, `
 
 - **WHEN** a buyer's entry for an authority states no `rule_system` and an option under that authority names one
 - **THEN** the buyer accepts the option's authority, and the rule system is among the terms it is shown
+
+### Requirement: Delivery end is one claim for either party
+
+The dispute adapter MUST map DeliveryEndClaim {kind: delivery_end, ended_at: int Unix seconds, delivered: bool, cause: payee|payer} for either filer. Its concrete schema and signed payload MUST come from the mediation kit's vendored published contract (provenance in `kit/arkhai-mediation/schema/SOURCE.md`). Whether `ended_at` has come is the dispute authority's decision, on its own clock: the adapter MUST NOT refuse a claim because its filer's clock has not reached `ended_at`. Separate seller-end, buyer-end and end-acknowledgement mediation kinds MUST NOT be emitted.
+
+#### Scenario: Buyer files a seller failure
+
+- **WHEN** a seller machine fails without reporting its stop
+- **THEN** the buyer may file cause=payee without seller cooperation; an unanswered case stays triaged
+
+#### Scenario: A claimed end is ahead of the filer's clock
+
+- **WHEN** a filer submits a `delivery_end` whose `ended_at` its own clock has not reached
+- **THEN** the adapter sends the claim unchanged, and the dispute authority's answer decides it
+
+### Requirement: Filing identities and revised requests are safe across callers
+
+The dispute adapter MUST bind the semantic filing identity to commitment, Agreement authority, cause/end revision and fixed request, and MUST resolve or adopt the equivalent case without a concurrent-writer duplicate. An unresolved original writer MUST remain retryable rather than become a terminal rejection. A `delivery_end` whose claim differs from every `delivery_end` already filed on the Agreement, by either party, MUST be filed at once as a new case under a writer reservation of its own fixed request, and MUST stay pending, not rejected, while the caller's own earlier `delivery_end` filing is of unknown outcome, or once the authority has refused it outright, the deal then repair required. The storefront MUST send a deal's `delivery_end` filings in the order it journaled them, and a later one only once every earlier one is accepted or rejected, reporting it pending until then; for an earlier filing whose writer reservation marketplace 0.4.0's adapter recorded, which names no claim, this order is what keeps a changed claim behind it. A `delivery_end` the authority refuses `400 invalid_request` while the filer's clock is within five minutes of the claimed `ended_at` MUST stay pending, not rejected, since the authority's clock may not have reached that instant; submitted again it MUST be the identical request under the same key. Further from `ended_at` that refusal MUST be a terminal rejection. An identity or revision mapping the adapter cannot prove safe MUST report repair required, not allocate another key or use append as amendment.
+
+#### Scenario: An original filing's result is unknown
+
+- **WHEN** an original filing's submission returns no answer
+- **THEN** the filing stays retryable under the same semantic identity and is not recorded as rejected
+
+#### Scenario: An operator and online replay submit one intent
+
+- **WHEN** operator recovery and online replay submit the same semantic filing identity concurrently
+- **THEN** both resolve one case, or refuse with repair required if the adapter cannot prove safe adoption
+
+#### Scenario: A changed claim follows a filed one
+
+- **GIVEN** a deal whose dispute authority holds the buyer's accepted `delivery_end(cause=payer)` case, and a later site report proving the seller's failure at an earlier instant
+- **WHEN** the storefront's filing step sends the payee's `delivery_end` for that earlier end
+- **THEN** it is filed as a new case on the Agreement, not answered repair required, and the deal is listed with that case open
+
+#### Scenario: A changed claim follows an original of unknown outcome from marketplace 0.4.0
+
+- **GIVEN** a deal whose writer reservation marketplace 0.4.0's adapter recorded for the seller's original `delivery_end`, whose outcome is unknown, and the buyer's accepted `delivery_end(cause=payer)` case
+- **WHEN** the storefront's filing step runs with the original and a changed claim both journaled, and the original's attempt ends of unknown outcome
+- **THEN** the changed claim is not sent and stays pending until the original is answered, and the authority files it after the original
+
+#### Scenario: A changed claim follows an original the authority refused
+
+- **GIVEN** a deal whose seller's original `delivery_end` filing the dispute authority refused outright, the deal listed repair required
+- **WHEN** the storefront's filing step sends a changed `delivery_end` claim for the deal
+- **THEN** the adapter answers it pending, not rejected and not filed, for as long as the refused claim holds its place before it
+
+#### Scenario: A claim reaches the authority before its clock reaches the claimed end
+
+- **GIVEN** a filer whose clock is ahead of the dispute authority's, and its `delivery_end` refused `400 invalid_request` within five minutes of the claimed end
+- **WHEN** the filing is submitted again, the authority's clock having passed the claimed end
+- **THEN** the first answer was pending, the second submission carries the same content under the same key, and the authority holds one case with the claimed end as first stated
+
+#### Scenario: A filing is refused away from its claimed end
+
+- **WHEN** the authority refuses a `delivery_end` `400 invalid_request` five minutes or more from the claimed end on the filer's clock
+- **THEN** the filing is rejected and is not sent again

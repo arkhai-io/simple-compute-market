@@ -197,7 +197,8 @@ and are a blocked skip anywhere else. Each row is lane-double evidence. The
 inputs a row gives the dispute authority through this repository's own client
 code — the administrator's end and the storefront's filing
 (``end_delivery_as_a_failure``, held to its filing by ``filed_as_payee``), the
-buyer's filing (``file_the_buyers_claim``) and the evidence it carries
+buyer's filing (``file_the_buyers_claim``, held to its case by
+``the_held_case``) and the evidence it carries
 (``observation_and_stop_evidence``), the storefront's contest
 (``contest_as_respondent``), the site's end the storefront has not heard of and
 the storefront's revision filed for it (``terminate_the_lease_unheard``,
@@ -223,7 +224,7 @@ import pytest
 from compute_provisioning_contracts import LeaseTermination
 from lane_double_controls import Refusal, Rule, Ruling
 from market_deal_lifecycle_buyer import EndDeliveryProgress, FileEvidenceStore
-from market_deal_lifecycle_contracts.models import EvidenceItem
+from market_deal_lifecycle_contracts.models import EvidenceItem, LifecycleOutcome
 
 from tests.e2e.roles.helpers.compute_deal import (
     advance_storefront,
@@ -426,10 +427,15 @@ def file_the_buyers_claim(mediation_target: MediationTarget, buyer_evidence: Pat
     mediation kit's dispute adapter, as its lifecycle would, carrying
     ``items``, evidence each in its contract envelope; the authority accepts
     the filing and holds the one part by an extension. The case it filed."""
-    outcome = file_as_buyer(mediation_target, negotiation_id=deal_state.negotiation_id,
-                            transaction=deal_state.settlement_id,
-                            agreement=deal_state.agreement, store=buyer_evidence,
-                            ended_at=deal_state.delivery_end_at, items=items)
+    return the_held_case(file_as_buyer(
+        mediation_target, negotiation_id=deal_state.negotiation_id,
+        transaction=deal_state.settlement_id, agreement=deal_state.agreement,
+        store=buyer_evidence, ended_at=deal_state.delivery_end_at, items=items))
+
+
+def the_held_case(outcome: LifecycleOutcome) -> str:
+    """The case of a buyer's filing the authority accepted, holding the one
+    part by an extension."""
     assert outcome.status == "accepted" and outcome.filing is not None, outcome
     assert [(part.part, part.status) for part in outcome.filing.parts] == [("0", "held")], outcome
     return str(outcome.filing.case_ref)
@@ -1707,7 +1713,7 @@ def kept_observation(store: FileEvidenceStore, negotiation_id: str) -> EvidenceI
 def contest_over_the_payers_end(storefront_admin_client: Any,
                                 deal_driver: RecurringPurchaseDriver,
                                 deal_state: RateDisputeState) -> None:
-    """One servicing step: the buyer claims an end earlier than the payer's
+    """One servicing step: the buyer claims an end other than the payer's
     end the storefront recorded at ``stop_landed_at``, so respondent discovery
     contests the case, one append by the seller's account carrying the
     storefront's contest beside the evidence it kept; the recorded end stays
@@ -1813,7 +1819,7 @@ class ContestedEvidence10_StorefrontContests:
         self, storefront_admin_client, deal_driver: RecurringPurchaseDriver,
         deal_state: RateDisputeState,
     ):
-        """One servicing step. The buyer claims an end earlier than the payer's
+        """One servicing step. The buyer claims an end other than the payer's
         end the storefront recorded, so respondent discovery contests the
         case: one append by the seller's account, carrying the storefront's
         contest beside the evidence it kept, which ``ContestedEvidence11``
@@ -1846,7 +1852,7 @@ class ContestedEvidence11_BothClassesRecorded:
             record, case_ref=deal_state.case_ref, payee=str(payment_setting("SELLER_ACCOUNT")),
             buyer=deal_state.agreement["buyer"], seller=deal_state.agreement["seller"],
             observation=deal_state.buyer_observation, stop_snapshot=deal_state.stop_snapshot,
-            claimed_end=deal_state.delivery_end_at, delivered_at=delivered_at,
+            delivered_at=delivered_at,
         )
         log.info("[ce11] Case %s holds the buyer's observation and the seller's contest",
                  deal_state.case_ref)

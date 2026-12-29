@@ -57,7 +57,11 @@ is made at, and files as its lane twin does, through the same client code
 (``rate_dispute_stages.py``'s functions, or for the undelivered deal one
 servicing step, as ``rate_servicing_stages.NonDelivery08`` files): the
 storefront's own filing as the payee, or the buyer's filing and the
-storefront's contest. It then polls the hosted dispute authority's signed
+storefront's contest. Whether the end a filing claims has come is the hosted
+authority's to judge, on its own clock, so a stage that files an end just
+passed sends the same filing again while its outcome is pending
+(``sent_until_answered``), and needs no order between any two clocks. It then
+polls the hosted dispute authority's signed
 record, read as the buyer through the mediation kit's public client, until the
 case is closed, bounded (``live_verification.await_case_closed``), and asserts
 on the record and the payments snapshot through the lane twin's shared dispute
@@ -149,7 +153,7 @@ import math
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Callable, Mapping, Optional, Sequence
+from typing import Any, Callable, Mapping, Optional, Sequence, TypeVar
 
 import injected_time
 import pytest
@@ -160,7 +164,7 @@ from market_arkhai_mediation.rule_systems import RuleSystem, rule_system_taken
 from market_arkhai_payments import ArkhaiPaymentsConfig
 from market_deal_lifecycle.terms import DisputeAuthority
 from market_deal_lifecycle_buyer import FileEvidenceStore
-from market_deal_lifecycle_contracts.models import LifecycleRead
+from market_deal_lifecycle_contracts.models import LifecycleOutcome, LifecycleRead
 
 from tests.e2e.roles.helpers import live_verification
 from tests.e2e.roles.helpers.compute_deal import advance_storefront, assert_storefront_loops_held
@@ -211,13 +215,13 @@ from tests.e2e.roles.helpers.rate_dispute_stages import (
     contest_as_respondent,
     contest_over_the_payers_end,
     end_delivery_as_a_failure,
-    file_the_buyers_claim,
     file_the_revision,
     filed_as_payee,
     kept_observation,
     observation_and_stop_evidence,
     surrender_by_the_buyers_end,
     terminate_the_lease_unheard,
+    the_held_case,
 )
 from tests.e2e.roles.helpers.rate_servicing_stages import (
     FUNDED_PERIODS,
@@ -243,6 +247,8 @@ from tests.e2e.roles.helpers.recurring_purchase_stages import (
 )
 
 log = logging.getLogger(__name__)
+
+T = TypeVar("T")
 
 
 #: The observations the live dispute modules make: the seller's filing, ruled
@@ -1315,20 +1321,56 @@ class LiveDispute07_FirstPeriodHeld:
                  part["held"])
 
 
+def sent_until_answered(send: Callable[[], T], status: Callable[[T], str | None], *,
+                        bound: timedelta, what: str,
+                        interval: timedelta = POLL_INTERVAL) -> T:
+    """``send``'s first answer whose filing's ``status`` is not pending,
+    ``send`` repeated until then, within ``bound``.
+
+    The authority refuses a claim whose end its own clock has not reached, and
+    the filer's dispute adapter reports that filing pending. ``send`` is a
+    request its receiver recognises when it is repeated, so each repeat sends
+    the one filing again under its own key."""
+    return poll_until(send, lambda answer: status(answer) != "pending", bound=bound,
+                      interval=interval, what=f"the dispute authority's answer to {what}")
+
+
+def _the_buyer_files(mediation_target: MediationTarget, buyer_evidence: Path,
+                     deal_state: LiveRateState, settings: LiveSettings,
+                     items: Sequence[Mapping[str, Any]] = ()) -> LifecycleOutcome:
+    """The hosted dispute authority's answer to the buyer's ``delivery_end`` at
+    ``delivery_end_at``, filed through the mediation kit's dispute adapter as
+    its lifecycle would, carrying ``items`` (``sent_until_answered``)."""
+    return sent_until_answered(
+        lambda: file_as_buyer(mediation_target, negotiation_id=deal_state.negotiation_id,
+                              transaction=deal_state.settlement_id,
+                              agreement=deal_state.agreement, store=buyer_evidence,
+                              ended_at=deal_state.delivery_end_at, items=items),
+        lambda outcome: outcome.status, bound=settings.poll_bound, what="the buyer's filing",
+    )
+
+
 # ===========================================================================
 # The seller's filing
 # ===========================================================================
 
-def _the_storefront_files_as_payee(storefront_admin_client: Any,
-                                   deal_state: LiveRateState) -> tuple[int, str]:
+def _the_storefront_files_as_payee(storefront_admin_client: Any, deal_state: LiveRateState,
+                                   settings: LiveSettings) -> tuple[int, str]:
     """The storefront's administrator ends the delivery as a failure, and the
     storefront files ``delivery_end`` as the payee with the hosted dispute
     authority, which accepts it (``end_delivery_as_a_failure``,
     ``filed_as_payee``); the end the storefront recorded, which its filing
-    claims, and the case. A storefront holding no dispute credential for the
-    Agreement's authority refuses the filing, naming its repair: the
-    topology's unmet requirement, a blocked skip naming it."""
-    ended = end_delivery_as_a_failure(storefront_admin_client, deal_state)
+    claims, and the case. While the filing is pending the administrator's same
+    interruption is sent again (``sent_until_answered``), which the storefront
+    answers from the end it recorded and its one filing. A storefront holding
+    no dispute credential for the Agreement's authority refuses the filing,
+    naming its repair: the topology's unmet requirement, a blocked skip naming
+    it."""
+    ended = sent_until_answered(
+        lambda: end_delivery_as_a_failure(storefront_admin_client, deal_state),
+        lambda answer: (answer.get("lifecycle_outcome") or {}).get("status"),
+        bound=settings.poll_bound, what="the storefront's filing",
+    )
     if (ended.get("lifecycle_outcome") or {}).get("reason") == MISSING_CREDENTIAL_REPAIR:
         pytest.skip(f"blocked: {CREDENTIAL_REQUIREMENT}")
     return filed_as_payee(ended)
@@ -1358,7 +1400,7 @@ def _the_sellers_filing_ruled(payments_config: Any, mediation_target: MediationT
 
 class LiveSellerFiling09_StorefrontFilesAsPayee:
     def test_ls09_the_administrators_end_files_as_the_payee(
-        self, storefront_admin_client, deal_state: LiveRateState,
+        self, storefront_admin_client, live_settings: LiveSettings, deal_state: LiveRateState,
     ):
         """The storefront's administrator ends the delivery as a failure, as
         the lane twin's does: the storefront records the operator's end, files
@@ -1372,7 +1414,7 @@ class LiveSellerFiling09_StorefrontFilesAsPayee:
         require_state(deal_state, "_ready_to_file", "negotiation_id", "settlement_id")
         deal_state._deal_ending = True
         deal_state.delivery_end_at, deal_state.case_ref = _the_storefront_files_as_payee(
-            storefront_admin_client, deal_state)
+            storefront_admin_client, deal_state, live_settings)
         log.info("[ls09] Operator end of Agreement %s at %s filed as case %s",
                  deal_state.negotiation_id, deal_state.delivery_end_at, deal_state.case_ref)
 
@@ -1407,26 +1449,32 @@ class LiveSellerFiling10_MechanicalRulingRead:
 # The buyer's contested case
 # ===========================================================================
 
+def contested_claim_end(now: int, first_period_end: int) -> int:
+    """The end the contested case's buyer claims at ``now``, the runner's clock:
+    now, but never inside the part's first period, whose end the payments
+    authority recorded and that clock may still trail. A stop at an end inside
+    that period would return it, leaving nothing for the ruling to reverse,
+    which the adjudicator declines."""
+    return max(now, first_period_end)
+
+
 class LiveContestedCase08_BuyerFiles:
     def test_lc08_the_buyers_filing_is_accepted_and_the_part_held(
-        self, mediation_target, lane_time, live_settings: LiveSettings, buyer_evidence: Path,
+        self, mediation_target, live_settings: LiveSettings, buyer_evidence: Path,
         deal_state: LiveRateState,
     ):
         """The buyer files ``delivery_end`` through the mediation kit's dispute
-        adapter, as the lane twin's does, claiming the end now; the hosted
-        dispute authority accepts the filing and holds the part
-        (``rate_dispute_stages.file_the_buyers_claim``).
-
-        The first period has ended on the runner's clock too before the claim
-        is stamped by it, since that clock may trail the payments authority's:
-        a stop at an end claimed inside that period would return it, leaving
-        nothing for the ruling to reverse, which the adjudicator declines."""
+        adapter, as the lane twin's does, claiming the end now, no earlier than
+        the part's first period's end (``contested_claim_end``); the hosted
+        dispute authority accepts the filing, once its own clock has reached
+        that end, and holds the part (``_the_buyer_files``,
+        ``rate_dispute_stages.the_held_case``)."""
         require_state(deal_state, "_first_period_held", "first_period_end", "negotiation_id",
                       "settlement_id", "agreement")
-        reach_lane_instant(lane_time, deal_state.first_period_end, fixed_by_agreement=False,
-                           recorded_by_authority=True, bound=live_settings.poll_bound)
-        deal_state.delivery_end_at = injected_time.now()
-        deal_state.case_ref = file_the_buyers_claim(mediation_target, buyer_evidence, deal_state)
+        deal_state.delivery_end_at = contested_claim_end(injected_time.now(),
+                                                         deal_state.first_period_end)
+        deal_state.case_ref = the_held_case(
+            _the_buyer_files(mediation_target, buyer_evidence, deal_state, live_settings))
         log.info("[lc08] The buyer filed case %s on Agreement %s, claiming the end at %s",
                  deal_state.case_ref, deal_state.negotiation_id, deal_state.delivery_end_at)
 
@@ -1571,25 +1619,21 @@ class LiveWatchdog02_IntoTheFirstPeriod:
                  deal_state.last_probe_at)
 
 
-#: How far behind the runner's clock, which stamps the watchdog's failed
-#: probes, the hosted payments authority's clock, which stamps the payer stop
-#: the second of them sends, may run: the stop is compared with that probe
-#: across the two clocks.
-STOP_CLOCK_ALLOWANCE_SECONDS = 5
 #: How long before the second failed probe's instant the contested-evidence
 #: module must release the first. The first is the end the buyer's case
-#: claims, and respondent discovery contests only a claim earlier than the
-#: payer's end the storefront records at the stop, which the payments
-#: authority may stamp up to ``STOP_CLOCK_ALLOWANCE_SECONDS`` before the
-#: second; a lead of twice that keeps the claim before the payer's end.
-FIRST_PROBE_LEAD_SECONDS = 2 * STOP_CLOCK_ALLOWANCE_SECONDS
+#: claims, the second sends the stop whose instant the storefront records as
+#: the payer's end, and respondent discovery contests a claim of any other end
+#: and concurs in one of that same second. The lead keeps the two apart where
+#: the runner's and the payments authority's clocks agree; where they differ,
+#: either may read the later, and the case is contested all the same.
+FIRST_PROBE_LEAD_SECONDS = 10
 
 
 def first_probe_too_late(now: int, *, second_at: int, agreement_start: int) -> str | None:
     """Why the contested-evidence module cannot release the watchdog's first
     failed probe at ``now``, the runner's clock, or None when it can: the
     first must fall at least ``FIRST_PROBE_LEAD_SECONDS`` before
-    ``second_at``, the second's instant, so the end the buyer claims precedes
+    ``second_at``, the second's instant, so the end the buyer claims is not
     the payer's end. The stages before it, the deal's delivery among them,
     wait on the producers within ``LIVE.POLL_BOUND_SECONDS`` each, so a run
     reaching it later than that lead allows fails naming the setting and how
@@ -1598,7 +1642,7 @@ def first_probe_too_late(now: int, *, second_at: int, agreement_start: int) -> s
         return None
     return (f"the runner's clock is at {now}, less than {FIRST_PROBE_LEAD_SECONDS} seconds before "
             f"the watchdog's second probe at {second_at}, so the end the buyer claims, its first "
-            "failed probe, would not precede the payer's end the storefront records at the stop: "
+            "failed probe, may be the payer's end itself, which the storefront does not contest: "
             "the stages before it, each poll of them bounded by LIVE.POLL_BOUND_SECONDS, must "
             f"reach it within {second_at - FIRST_PROBE_LEAD_SECONDS - agreement_start} seconds of "
             "the Agreement's start")
@@ -1625,7 +1669,7 @@ class LiveContestedEvidence08_WatchdogStops:
         must fall inside the part's first period and before the Agreement's
         end, and the runner's clock must be at least
         ``FIRST_PROBE_LEAD_SECONDS`` before it when the first probe is
-        released, so the end the buyer claims precedes the payer's end: a run
+        released, so the end the buyer claims is not the payer's end: a run
         where any does not fails before the probe stops answering, naming the
         setting or the stages that ran late.
 
@@ -1634,9 +1678,9 @@ class LiveContestedEvidence08_WatchdogStops:
         (``producer_assertions.assert_payer_stop``), its events the
         storefront's ``start`` and that ``stop``, as the lane twin's are, no
         case having been filed; the stop, stamped by the authority's clock,
-        takes effect no earlier than the second failed probe, stamped by the
-        runner's, less ``STOP_CLOCK_ALLOWANCE_SECONDS``, later than the first
-        and inside the first period, so it charges that period alone. The
+        takes effect at an instant other than the end the buyer claims, the
+        first failed probe, and inside the first period, so it charges that
+        period alone. The
         storefront, its loops held, records the payer's end at the stop's
         instant on the hint, with no filing. The buyer's evidence store keeps
         the observation as a ``buyer_observation`` whose probes are the two
@@ -1696,14 +1740,10 @@ class LiveContestedEvidence08_WatchdogStops:
         kinds = [entry["event"]["kind"] for entry in snapshot["events"]]
         assert kinds == ["start", "stop"], snapshot["events"]
         stopped_at = int(snapshot["parts"][terms.rate_part]["stop"]["effectiveAt"])
-        assert probes[1] - STOP_CLOCK_ALLOWANCE_SECONDS <= stopped_at, (
-            f"the watchdog's stop took effect at {stopped_at}, more than "
-            f"{STOP_CLOCK_ALLOWANCE_SECONDS} seconds before its second failed probe {probes[1]}: "
-            f"{snapshot['parts'][terms.rate_part]['stop']}")
-        assert probes[0] < stopped_at, (
-            f"the watchdog's stop took effect at {stopped_at}, no later than its first failed "
-            f"probe {probes[0]}, the end the buyer claims, which respondent discovery contests "
-            "only when earlier than the payer's end")
+        assert probes[0] != stopped_at, (
+            f"the watchdog's stop took effect at {stopped_at}, on the payments authority's clock, "
+            "the instant of its first failed probe on the runner's: the end the buyer claims is "
+            "the payer's end, which the storefront does not contest")
         assert stopped_at < first_period_end, (
             f"the watchdog's stop took effect at {stopped_at}, past the part's first period's end "
             f"{first_period_end}: LIVE.PERIOD_SECONDS ({terms.period_seconds}) must be longer")
@@ -1721,8 +1761,8 @@ class LiveContestedEvidence08_WatchdogStops:
 
 class LiveContestedEvidence09_BuyerFilesItsObservation:
     def test_lce09_the_buyers_case_carries_its_observation_and_its_stops_snapshot(
-        self, payments_config, mediation_target, buyer_evidence: Path,
-        deal_state: LiveRateState,
+        self, payments_config, mediation_target, live_settings: LiveSettings,
+        buyer_evidence: Path, deal_state: LiveRateState,
     ):
         """The buyer files ``delivery_end`` at its watchdog's first failed
         probe through the mediation kit's dispute adapter, carrying the
@@ -1730,13 +1770,14 @@ class LiveContestedEvidence09_BuyerFilesItsObservation:
         snapshot of the stop it made, as the lane twin's does
         (``rate_dispute_stages.observation_and_stop_evidence``); the hosted
         dispute authority accepts the filing and holds the part
-        (``rate_dispute_stages.file_the_buyers_claim``)."""
+        (``_the_buyer_files``, ``rate_dispute_stages.the_held_case``)."""
         require_state(deal_state, "buyer_observation", "delivery_end_at", "negotiation_id",
                       "settlement_id", "agreement", "payment_settlement", "payer_account")
         items, deal_state.stop_snapshot = observation_and_stop_evidence(payments_config,
                                                                         deal_state)
-        deal_state.case_ref = file_the_buyers_claim(mediation_target, buyer_evidence, deal_state,
-                                                    items=items)
+        deal_state.case_ref = the_held_case(
+            _the_buyer_files(mediation_target, buyer_evidence, deal_state, live_settings,
+                             items=items))
         log.info("[lce09] The buyer filed case %s at %s with its watchdog's observation and "
                  "its stop's signed snapshot",
                  deal_state.case_ref, deal_state.delivery_end_at)
@@ -1751,7 +1792,7 @@ class LiveContestedEvidence10_StorefrontContests:
         ``LiveContestedCase09`` reads it: a storefront holding no dispute
         credential for the Agreement's authority cannot contest, the topology's
         unmet requirement, a blocked skip naming it. Then one servicing step:
-        the buyer claims an end earlier than the payer's end the storefront
+        the buyer claims an end other than the payer's end the storefront
         recorded, so respondent discovery contests the case on the hosted
         authority's record, one append by the seller's account carrying the
         storefront's contest beside the evidence it kept, as the lane twin's
@@ -1779,7 +1820,7 @@ class LiveContestedEvidence11_BothClassesRecorded:
         carries its watchdog's observation, a ``buyer_observation``, as the
         buyer kept it, and the signed snapshot of its stop; the storefront's
         answer carries its contest, a ``seller_assertion`` stating the deal
-        available no later than the claimed end.
+        available.
 
         The instant the contest states is the one the storefront's clock gave
         the deal's availability, which no other output states on wall time,
@@ -1815,8 +1856,7 @@ class LiveContestedEvidence11_BothClassesRecorded:
         assert_contested_evidence(
             record, case_ref=case_ref, payee=payee, buyer=deal_state.agreement["buyer"],
             seller=deal_state.agreement["seller"], observation=deal_state.buyer_observation,
-            stop_snapshot=deal_state.stop_snapshot, claimed_end=deal_state.delivery_end_at,
-            delivered_at=available,
+            stop_snapshot=deal_state.stop_snapshot, delivered_at=available,
         )
         log.info("[lce11] Case %s holds the buyer's observation and the seller's contest, "
                  "available from %s", case_ref, available)
@@ -1937,7 +1977,7 @@ class LiveRevision08_SecondPeriodHeld:
 
 class LiveRevision09_StorefrontFilesAsPayee:
     def test_lv09_the_administrators_end_files_as_the_payee(
-        self, storefront_admin_client, deal_state: LiveRateState,
+        self, storefront_admin_client, live_settings: LiveSettings, deal_state: LiveRateState,
     ):
         """The storefront's administrator ends the delivery as a failure and
         the storefront, which has not heard of the site's end, files
@@ -1946,7 +1986,7 @@ class LiveRevision09_StorefrontFilesAsPayee:
         require_state(deal_state, "_second_period_held", "negotiation_id", "settlement_id")
         deal_state._deal_ending = True
         deal_state.delivery_end_at, deal_state.case_ref = _the_storefront_files_as_payee(
-            storefront_admin_client, deal_state)
+            storefront_admin_client, deal_state, live_settings)
         log.info("[lv09] Operator end of Agreement %s at %s filed as case %s",
                  deal_state.negotiation_id, deal_state.delivery_end_at, deal_state.case_ref)
 
@@ -2146,7 +2186,9 @@ class LiveSiteEnd09_BuyerSurrendersUnheard:
         carrying its concurrence, at an instant inside the part's second
         period, and records the buyer's surrender as the deal's end there, with
         no filing of its own; the buyer files ``delivery_end(cause=payer)``
-        from that receipt, the case the authority rules next. The receipt
+        from that receipt, the case the authority rules next, the same command
+        run again while that filing is pending (``sent_until_answered``), which
+        resumes each request under its own key. The receipt
         falls before the Agreement's end, or the term end stops the part
         first: a run where it does not fails naming the setting."""
         require_state(deal_state, "site_ended_at", "second_period_end", "purchase_run",
@@ -2156,7 +2198,11 @@ class LiveSiteEnd09_BuyerSurrendersUnheard:
                            fixed_by_agreement=False, recorded_by_authority=True,
                            bound=live_settings.reach_bound)
         deal_state._deal_ending = True
-        progress = surrender_by_the_buyers_end(purchase_cli, deal_driver, deal_state)
+        progress = sent_until_answered(
+            lambda: surrender_by_the_buyers_end(purchase_cli, deal_driver, deal_state),
+            lambda ended: ended.case.status, bound=live_settings.poll_bound,
+            what="the buyer's filing of its surrender",
+        )
         assert (progress.payment.status, progress.delivery.status, progress.case.status) == (
             "accepted", "accepted", "accepted"), progress
         acknowledgement = progress.acknowledgement
@@ -2554,10 +2600,7 @@ class LivePaidOut09_BuyerFilesOverThePaidOutPart:
                       "settlement_id", "agreement", "payer_account")
         terms = deal_driver.rate_terms
         before = _the_snapshot(payments_config, deal_state, terms)
-        outcome = file_as_buyer(mediation_target, negotiation_id=deal_state.negotiation_id,
-                                transaction=deal_state.settlement_id,
-                                agreement=deal_state.agreement, store=buyer_evidence,
-                                ended_at=deal_state.delivery_end_at)
+        outcome = _the_buyer_files(mediation_target, buyer_evidence, deal_state, live_settings)
         assert outcome.status == "accepted" and outcome.filing is not None, outcome
         assert [(part.part, part.status, part.reason) for part in outcome.filing.parts] == [
             (str(terms.rate_part), "not_held", "paid_out")], outcome

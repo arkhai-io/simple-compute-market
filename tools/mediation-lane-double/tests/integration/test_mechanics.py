@@ -55,6 +55,21 @@ def test_a_filing_with_no_rule_extends_each_part_and_stays_open() -> None:
     assert lane.part(transaction)["extensions"]
 
 
+def test_a_claim_whose_end_the_authority_has_not_reached_files_once_it_has() -> None:
+    lane = Lane()
+    transaction = lane.approve()
+
+    with pytest.raises(MediationAPIError) as refused:
+        _answer(lane, "seller", transaction, ended_at=T0 + 5)
+
+    assert (refused.value.status, refused.value.code) == (400, "invalid_request")
+    assert lane.events(transaction, "extend") == []
+    lane.time.set(T0 + 5)
+    # The same request under the same key, which the refusal left unused.
+    answer = _answer(lane, "seller", transaction, ended_at=T0 + 5)
+    assert answer["status"] == "accepted" and answer["case"]["state"] == "open"
+
+
 def test_a_refusal_other_than_nothing_held_answers_protection_incomplete() -> None:
     lane = Lane()
     # The authority holds no extend authority on this transaction, so payments

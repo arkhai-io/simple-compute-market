@@ -593,7 +593,8 @@ conftest), `live_stages.py` in `e2e-tests/tests/e2e/roles/helpers/`,
   `stop`, as the lane twin's, which holds live since the vendored payments contract's
   event kinds are `start`, `stop`, `reverse`, `extend` and `lift` and no case is filed
   yet; its one stop, the payments authority's instant, no earlier than the second failed
-  probe, the runner's, less `STOP_CLOCK_ALLOWANCE_SECONDS`, later than the first and
+  probe, the runner's, less `STOP_CLOCK_ALLOWANCE_SECONDS`, later than the first (both
+  comparisons of two parties' clocks removed by the triage of review 67, noted under 8i) and
   inside the first period; the storefront's recorded payer end), `09` (the buyer's filing
   carrying the observation),
   `10` (the storefront's contest through
@@ -1664,6 +1665,9 @@ Touches `tools/mediation-lane-double` (`app.py`, `service.py`, `authority.py`, `
   `adjudicator = {id, key}`, read from the double's description at `GET /` rather than copied.
   A version-bumped internal package needs its wheel built (`make dist-<package>`) before a
   consumer's suite resolves it.
+  Triage of review 67, C1: the double refuses a `delivery_end` whose end its time has not
+  reached, `400 invalid_request` with nothing kept under the key (D24); 8i's note on that
+  triage gives the fix whole.
 
 ## 8h. Who ruled, and the stop's snapshot, in the shared assertions and lane rows
 
@@ -1795,6 +1799,8 @@ and 8h.
   runner's clock too, which stamps its claim. A clock trailing the authority's could have claimed
   an end inside that period, whose stop would leave nothing to reverse, and the adjudicator
   declines such a case. Unit: the stage reaches the period's end before it claims or files.
+  Superseded by the triage of review 67, C1 (below, after 8i.5): the claim's end is the later of
+  the runner's clock and the first period's end, and no stage waits for a clock to pass another's.
 - [x] 8i.4 Rewrite the requirements in `README.md`, "Live verification", per compute domain:
   the rule system the registry recommends and the authority holds, its chain and accepted
   dispute types, the two rulings of `contested-payer-end` in D6's order and that it exists
@@ -1837,6 +1843,49 @@ and 8h.
   the contested case and that an authority advertises mechanical revisions, and lists a ruling
   policy among a module's requirements; the permanent requirement "Each live verification scenario
   states its topology requirements" still speaks of a ruling policy, which no module here needs.
+  Triage of review 67, C1 and C2, after the section. The coordinator reported that the
+  dispute authority refuses a `delivery_end` whose end is later than its own clock with the
+  answer a malformed filing gets, and files the identical request once its clock has passed it.
+  D24 is the design.
+  C1: `MediationAdapter` sends a claim whatever the filer's clock reads and answers that refusal
+  pending within `CLAIM_RESEND_SECONDS`, 300, of the claimed end; the double refuses the same;
+  LC08, LCE09 and LPO09 send the buyer's filing, LS09 and LV09 repeat the storefront's
+  interruption, and LSE09 reruns `market end`, each under its one key until answered, within
+  POLL_BOUND_SECONDS. LC08 no longer waits for the first period's end on the runner's clock, and
+  LCE08 no longer orders the runner's clock and the payment authority's, asserting only that the
+  claimed end is not the payer's, since respondent discovery contests every other end; the shared
+  evidence assertion no longer orders the storefront's availability and the claimed end; the
+  README's row for LC08's wait is gone.
+  C2: the README's "Live verification" says the ruling's `reverse` is of what the part still
+  holds after its stop and that stop's reversal.
+  Library integration: `kit/arkhai-mediation` 198 passed, mypy clean, its new cases a claim ahead
+  of the filer's clock, one pending until the authority's clock reaches it under one key and one
+  case, the five minutes' bounds, and other refusals final; `kit/deal-servicing` 243 passed, a
+  storefront's repeated end sending its one filing, the end unchanged; `kit/deal-lifecycle-buyer`
+  68, a repeated surrender sending its one pending filing until accepted. Application integration:
+  `make test-mediation-lane-double` 130 passed. Unit: `make test-e2e-unit` 1997 passed, 1 skipped,
+  then 8 passed. The suites of what installs the kit: the VM
+  storefront 1202 unit (1 skipped) and 786 integration, the VM buyer 360 (1 skipped); the
+  bare-metal storefront 817 and buyer 90; the API-credits storefront 335 and buyer 40.
+  `test-before` at 8j's commit: the mediation kit's file fails four cases, and the servicing kit's
+  its one, each answered rejected where pending or accepted is expected. The double's fails on
+  its fixture's new argument and `test_live_verification.py` as it is collected, which show less.
+  No lane meets the refusal: a lane's parties share one clock. No live run has shown it.
+  Fresh-context check: no functional defect in the adapter, the double or the resending. Taken:
+  LCE08's and the shared evidence assertion's orders of two parties' clocks, neither of which the
+  contest needs; D24 and the proposal saying the five minutes' limit and what it still loses; the
+  buyer quickstart named in 11.9; the claim that every filing stage resends, true of those filing
+  an end just passed; the proposal's `deal-lifecycle` line; tests of a repeated surrender and of
+  the harness's repeated filing; an unowned row for the real-provisioning lane's clock
+  requirement. Declined: a stage test of LC08's use of `contested_claim_end`, which would restate
+  the stage over fakes; and moving the two tests' refusing authority onto the kit's published
+  fixture, whose interface the producer's behaviour does not require to grow. The check was not
+  run again after these fixes, which touch assertions, their tests and text.
+  `change-workflow run pre-commit qualify-per-period-bare-metal-and-setup-charges`:
+  `after-functional-change`, `pre-commit-functional` (packaging, then `make test` in 827.7 s) and
+  `pre-commit` each passed by its own closing line, over these fixes, 8g's and 8j's. A first run
+  failed on two docstrings worded as history, corrected, and on `test_pack_chart.py`'s
+  `docker push` (8j's note).
 
 ## 8j. The minimum commits recorded
 
@@ -1867,10 +1916,19 @@ Records the commit the coordinator runs from. Implements D2's minimum commits, s
   Handoff to section 9: the coordinator runs from `13568c555` or later. A commit after it that
   changes a live module, a shared stage or the product code they exercise, a triage fix among
   them, moves every row.
+  Triage of validation 69, its observation A1, after the section: `scripts/tests/test_pack_chart.py`
+  drew a free port that Docker may refuse to publish, Windows reserving ranges of them under
+  WSL, and dropped Docker's message. It draws another port, five times at most, when Docker says
+  the port is not available, and a failed Docker command carries its message. Tooling unit tests:
+  the draw repeated on that answer, not on another, and its bound. The file holds its own fixture,
+  so `test-before` passes at 8j's commit and shows nothing. The file passed in some 20 runs of 23;
+  the other three failed at `docker push`, whose message names WSL's interop starting Docker
+  Desktop's Windows credential program. That is the cause 8d.4 and 8e.4 could not name, and stays
+  the unowned row in `openspec/changes/README.md`, narrowed to it.
 
 ## 9. The coordinator's live evidence
 
-Replanned against the reviewed design for rule systems (D5–D7, D17–D23).
+Replanned against the reviewed design for rule systems (D5–D7, D17–D24).
 
 Records D2's evidence, D6's ruling and D7's mechanical-remedy evidence. Implements D2,
 D6, D7 and D9, and the live half of `test-compatibility`'s modified "Rate deals and
@@ -1894,7 +1952,7 @@ coordinator writes, and the design's evidence requirements table.
   apply D9: every row but the paid-out case's made; the paid-out case made or unproven
   naming its requirement; a contested ruling made only with basis `adjudicator` by
   `contested-payer-end` (D6); a failure on the site's end before the buyer's case or the
-  setup charge alone held goes to section 10; a failure in what D17 to D23 add is this
+  setup charge alone held goes to section 10; a failure in what D17 to D24 add is this
   change's own defect, fixed here with the lowest-level test that shows it; any other
   failure goes to triage, returning to the change that owns the code (D9). Verify: the table names an
   outcome for every row, one row for each observation a module logs.
@@ -1940,7 +1998,7 @@ whatever the outputs, the descriptions that call these rows unqualified:
   change to implementation.
 - [ ] 11.2 Import placement: check the imports the change added in the paths 11.1 names; one
   that should move returns the change to implementation.
-- [ ] 11.3 Documentation compliance: re-check D1–D23 against
+- [ ] 11.3 Documentation compliance: re-check D1–D24 against
   [`openspec/README.md`, "Documentation placement"](../../README.md#documentation-placement)
   and the workflow's placement rules, and confirm each permanent document written
   describes the current state with no wording relative to the change.
@@ -2029,7 +2087,16 @@ whatever the outputs, the descriptions that call these rows unqualified:
     operator rule the contested case, "Private Service Dependencies" and "Live
     verification"; `e2e-tests/README.md` and the double's README as sections 8g–8i wrote
     them.
-  - D17–D21, D23, their specification text: through this change's deltas to
+  - D24: `openspec/specs/deal-lifecycle/architecture.md`, the passage on filing a
+    `delivery_end`, that the authority judges the claimed end on its own clock and that a
+    refusal near that end is sent again; `docs/operator-handbook.md`, "What each dispute
+    outcome shows", `filing_unanswered`'s row, a filing the authority's clock has not reached,
+    which the next cycle sends again; `docs/buyer-quickstart.md`, "7. On-demand and spot", its
+    "Disputes", that a surrender whose `case` is `pending` is finished by running the same
+    command again; `openspec/specs/test-compatibility/architecture.md`,
+    "The in-lane mediation double"; the mediation kit's and the double's READMEs as the triage
+    of review 67 wrote them.
+  - D17–D21, D23, D24, their specification text: through this change's deltas to
     `deal-lifecycle`, `settlement-configuration`, `registry-discovery`,
     `buyer-orchestration`, `deployment-state` and `test-compatibility`.
   - D12, D16: no permanent destination, as the proposal records.

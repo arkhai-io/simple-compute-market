@@ -1334,7 +1334,7 @@ def contested_available_at(record: list[Mapping[str, Any]], *, case_ref: str,
 def assert_contested_evidence(
     record: list[Mapping[str, Any]], *, case_ref: str, payee: str, buyer: Mapping[str, Any],
     seller: Mapping[str, Any], observation: Mapping[str, Any],
-    stop_snapshot: Mapping[str, Any], claimed_end: int, delivered_at: int,
+    stop_snapshot: Mapping[str, Any], delivered_at: int,
 ) -> None:
     """A buyer's case carrying its watchdog's observation and the payments
     service's signed snapshot of its stop, contested by the storefront with its
@@ -1363,8 +1363,7 @@ def assert_contested_evidence(
     case. By relation: the filed item is ``observation``, the buyer's own, as
     JSON equal to the item it kept; the filed snapshot equal to
     ``stop_snapshot``; the contest's body's ``available_at``, the instant the
-    storefront recorded the deal available, equal to ``delivered_at`` and no
-    later than ``claimed_end``, the end the buyer claims. The storefront's
+    storefront recorded the deal available, equal to ``delivered_at``. The storefront's
     other appended items, which it keeps of every exchange, and every
     envelope's own instant are ignored (module docstring).
     """
@@ -1381,8 +1380,6 @@ def assert_contested_evidence(
     (contest_matches, contest, body), contest_producer, contest_kind = (
         contests[0] if len(contests) == 1 else (_UNOPENED, ABSENT, ABSENT))
     available = field(body, "available_at")
-    before_claim = (ABSENT if available is ABSENT or available is None
-                    else int(available) <= claimed_end)
     case = f"case {case_ref}"
     require(f"the evidence of {case}", [
         Check(f"{case}: filed entries", len(filed), 1),
@@ -1414,7 +1411,4 @@ def assert_contested_evidence(
               case_ref),
         Check(f"{case}: the contest's available_at", available, delivered_at,
               "the instant the deal became available"),
-        Check(f"{case}: the contest's available_at no later than the claimed end", before_claim,
-              True, f"the storefront's available record {available!r}, the claimed end "
-              f"{claimed_end}"),
     ])

@@ -500,7 +500,7 @@ mediation double's own arithmetic — the site's end before the buyer's case, an
 setup charge alone held — the double's rule and the shared assertion are corrected to
 the authority's output in this change and the lane row runs again, which retires the two
 unowned rows that arithmetic carries in `openspec/changes/README.md`. A failure in what
-D17 to D23 add is this change's own defect. Any other failure
+D17 to D24 add is this change's own defect. Any other failure
 is a difference in code this repository computes and returns to the change that owns
 it; where that change is archived, it is a defect found during this change, sized as the
 workflow's guidance, "Defects found during a change", sizes one.
@@ -1074,6 +1074,59 @@ every module.
 
 Rejected: changing the live modules alone. Their lane twins would stop matching them, and
 the new term would first run in a live run.
+
+### D24 — A claimed end is judged on the authority's clock, and resent until that clock reaches it
+
+A `delivery_end` claim states when delivery ended, on its filer's clock. Whether that instant
+has come is the dispute authority's decision, made on the authority's own clock when the filing
+arrives. A filer whose clock runs ahead can send an honest claim the authority has not reached:
+it answers `400 invalid_request`, records nothing under the key, and accepts the identical
+request once its clock passes the claimed end. That refusal is the one a malformed filing gets.
+No party can guarantee how the two clocks stand to each other, so the design rests on neither
+being ahead.
+
+- **The adapter sends what it is given.** `kit/arkhai-mediation` refuses no `delivery_end` claim
+  on the filer's clock, which decides nothing at the authority. The free-form `effects` ruling
+  request, which is no claim of an end and which nothing in production files, keeps its check.
+- **A refusal close to the claimed end is pending.** Where the authority refuses a `delivery_end`
+  claim `400 invalid_request` while the filer's clock is within five minutes of the claimed end,
+  the adapter answers pending, and the caller sends the identical request again under the same
+  key, as it does any pending filing: the storefront's servicing cycle, or an operator's or
+  buyer's repeated command. Five minutes is the tolerance signed exchanges already allow
+  between two parties' clocks; it bounds how long a refused claim is sent again and orders no
+  two clocks. Further from the end the refusal is final, as the authority's other 4xx refusals
+  are at once.
+- **The storefront's own checks stay.** Its journal refuses an end or a filing later than its
+  own clock, which made both.
+- **The mediation double refuses the same**, on its own time, so a lane and a unit test can meet
+  the refusal.
+- **The live stages resend.** Each stage that files an end just passed sends its request again
+  under the same key while it is pending, within POLL_BOUND_SECONDS. The stages filing an end
+  well past, at the delivery deadline or at the site's end, take one servicing step. No stage
+  or README requirement needs one party's clock ahead of another's: the contested evidence's
+  claimed end and the payer's need only differ, since the storefront contests any end but the
+  one it recorded, and its availability is not compared with the buyer's claimed end.
+
+The five minutes leave one claim lost: where the authority's clock trails the filer's by that
+much or more and the filing is sent again after them, the refusal is final and the deal shows
+repair required. A distinct refusal code removes that limit too. A refused claim holds its
+order slot, as any refused claim does, so a claim of an end far in the future, which the
+storefront's journal refuses and no buyer command makes, would hold back its filer's later ones.
+
+A second cost is that a filing the authority refuses as malformed, close to its claimed end, shows
+pending for up to five minutes before it shows repair required. The kit validates every filing
+against the contract before it sends it, so that is a defect in this repository or a contract
+that differs, not an ordinary outcome.
+
+Rejected:
+
+- An allowance the filer waits or subtracts, or a requirement that the clocks agree within a
+  bound. Either rests on an order between two clocks that nobody can guarantee.
+- A distinct refusal code, or an authority that accepts the claim and holds it until its clock
+  arrives. Either is the better interface, and is the contract's to change: it is recorded as
+  unowned work for the contract's next version, which replaces the five-minute inference.
+- Resending in the live stages alone. A storefront or a buyer meets the same refusal in
+  production, where the claim was lost to a final rejection.
 
 ## Evidence requirements
 

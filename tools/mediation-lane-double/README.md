@@ -27,6 +27,9 @@ public description, authenticated by bearer token:
   any transport failure, answers the filing `error` with `protection_incomplete`,
   and a retry under the same key completes it. A case whose every part is not held
   is dismissed with `nothing_held`, as the contract dismisses one automatically.
+  A `delivery_end` claim whose end the double's time has not reached is refused
+  `400 invalid_request` before anything is kept under its key, so the identical
+  request files once that time comes.
 - `POST /append` records evidence from either party, and concurrence only from the
   payee (`mandate.to`); a closed case refuses an append.
 - `GET /cases/{case_ref}` answers a party with the case.

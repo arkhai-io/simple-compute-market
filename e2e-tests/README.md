@@ -714,9 +714,9 @@ above:
   basis `adjudicator`, and the authority applies the effects and closes the
   case, within POLL_BOUND_SECONDS of the contest. On a part still running, the
   contested case's, the effects are exactly a delivery end, a `stop` of the part
-  returning its period, and a `reverse` of what the part then holds, in that
-  order; a stop whose time has passed is applied with its reversal of the
-  earnings since. On a part its payer has already stopped, the contested
+  returning its period, and a `reverse` of what the part still holds after that
+  stop and its reversal, in that order; a stop whose time has passed is applied
+  with its reversal of the earnings since. On a part its payer has already stopped, the contested
   evidence's, they are exactly a delivery end and a `reverse` of what the part
   holds, in that order, with no `stop`. The ruled delivery end and the reverse
   amount are the adjudicator's and not compared. It leaves a case unruled when
@@ -764,9 +764,12 @@ above:
   | revision | the seller's filing before the Agreement's end: a term outlasting two periods and POLL_BOUND_SECONDS once the deal is delivered | MAXIMUM_TERM_SECONDS |
   | setup charge alone | the authority's stop inside the part's first period, which a PERIOD_SECONDS outlasting a minute, the filing and the authority's time to rule gives | PERIOD_SECONDS and POLL_BOUND_SECONDS |
   | site's end before the buyer's case | the buyer's surrender, a minute after the site's end, inside the part's second period, which a PERIOD_SECONDS outlasting POLL_BOUND_SECONDS by more than a minute gives | PERIOD_SECONDS and POLL_BOUND_SECONDS; MAXIMUM_TERM_SECONDS when the term would end first |
-  | contested case | the runner's clock no more than POLL_BOUND_SECONDS behind the payments authority's, so that the part's first period has ended on both before the buyer claims its end | no setting: the wait it refuses |
   | contested evidence | the watchdog's second failed probe, no earlier than two minutes after the Agreement's start, and its stop inside the part's first period | PERIOD_SECONDS; MAXIMUM_TERM_SECONDS when the second probe would fall at or past the Agreement's end |
-  | contested evidence | the deal delivered and watched soon enough that the first failed probe falls at least ten seconds before the second, so the buyer's claimed end precedes the payer's end | POLL_BOUND_SECONDS |
+  | contested evidence | the deal delivered and watched soon enough that the first failed probe falls at least ten seconds before the second, so the buyer's claimed end is not the payer's, which the storefront would not contest | POLL_BOUND_SECONDS |
+
+  No filing needs any two clocks in order. The dispute authority judges on its own
+  clock whether a claimed end has come, and a stage filing an end just passed sends
+  its filing again under its own key until it is answered, within POLL_BOUND_SECONDS.
 
 - **What the caller owes between runs.** Topping up the buyer, and closing a
   case a module left open: either contested case's, awaiting an operator, when
