@@ -2022,12 +2022,12 @@ coordinator writes, and the design's evidence requirements table.
 
 Handoff of section 9:
 
-- Waiting on the coordinator: another run, from this section's commit or later, never the
-  `8cf1ea0e0` the table still names (the next commit records the move), on a storefront with no open listing of an earlier run. It owes the surrender ruling with the
+- Waiting on the coordinator: another run, from this section's commit or later, on a
+  storefront with no open listing of an earlier run. It owes the surrender ruling with the
   revision, and both parties' evidence. 10.1 needs the first.
-- Waiting on the owner: what D7's row becomes while production's authority is from before rule
-  systems; and whether the rows made at `b9ec3c642` stand, since the design has a commit that
-  changes a stage move every row.
+- The owner decided the rows made at `b9ec3c642` stand, so that run needs only
+  `scenarios/vms/live/test_site_end_unheard.py` and `scenarios/vms/live/test_contested_evidence.py`.
+- Waiting on the owner: whether D7's row stays, its evidence being of production's deployment.
 - End-to-end, corrected: beside the coordinator's modules, the double's mapping item and the two
   shared contest stages run in `e2e_vm_rate_dispute` and `e2e_bare_metal_rate_dispute`, and the
   kept clients' transport in every lane. Validation's pipeline must show
@@ -2056,16 +2056,15 @@ whatever the outputs, the descriptions that call these rows unqualified:
   Open: no live run has read the revision's ruling. Runs A and C failed at `lse09`, before either
   ruling was read, on the expected end section 9 corrected, so there is no output to compare,
   and every description of it still says unqualified.
-- [ ] 10.2 For the setup charge alone held: the same for the penalty's rule taking a
+- [x] 10.2 For the setup charge alone held: the same for the penalty's rule taking a
   delivered deal's setup charge, the double's penalty rule and the assertion, and for
   `test_penalty_above_holdings.py`, which the same rule rules (D9).
-  Open on one decision, its work done. Run C made "the setup charge alone held", which the module
+  Matches. Run C made "the setup charge alone held", which the module
   logs only once `assert_payee_filing_ruled`, the lane row's own assertion, held the authority's
   record and payments to the double's rule: the Agreement's penalty, capped at what the parts hold,
   taken from the setup charge. So the double matches, and neither it nor the assertion changed. The
-  report gives no amounts. But run C ran `b9ec3c642`, before the table's minimum commit: whether
-  the rows made there stand is the owner's, and section 9 changed neither that module nor its
-  assertion. If they do not, the descriptions below wait on the next run.
+  report gives no amounts. Run C ran `b9ec3c642`, before the table's minimum commit; the owner
+  decided the rows made there stand.
   `test_penalty_above_holdings.py` rests on that same rule; no live run has seen one penalty take
   two parts, which its docstring, its README row and the marker's description say. The setup
   penalty is stated as qualified in those, in `test_setup_alone_held.py`'s docstring and README row,
@@ -2081,7 +2080,7 @@ whatever the outputs, the descriptions that call these rows unqualified:
   qualify-per-period-bare-metal-and-setup-charges` passing. End-to-end:
   `e2e_vm_rate_dispute` and `e2e_bare_metal_rate_dispute`, which validation's pipeline
   run must show passing.
-  Open with 10.1 and 10.2. What this section holds passes: `pre-commit` in full, whose `make test`
+  Open with 10.1. What this section holds passes: `pre-commit` in full, whose `make test`
   ran `make test-mediation-lane-double` (unit and library integration) and `make test-e2e-unit`
   (unit, 2014 passed and one skipped, and 8 library integration), and the strict validation of the
   amended delta. The kept clients run only in the lanes, and the real-host one only there.
@@ -2096,8 +2095,7 @@ Handoff of section 10:
   surrender instead. That module's first ruling shows such a reversal only where the payer's stop
   falls in a later period than the surrender, which on wall time it usually does not, so say of
   those rows only what the run showed.
-- 11.6 may retire the index's row on the setup penalty once the owner lets run C's row stand or
-  the next run makes it again, and the revision's only after 10.1.
+- 11.6 may retire the index's row on the setup penalty, and the revision's only after 10.1.
 - Outside the plan: three kept clients section 9 missed now drop an idle connection as the others
   do — Alice's provisioning client, the bare-metal purchase's registry client and the reapply
   scenario's bare-metal provisioning client. No live module or stage changed, so the table's

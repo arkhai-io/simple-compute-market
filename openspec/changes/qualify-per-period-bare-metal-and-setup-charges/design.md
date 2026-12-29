@@ -1168,7 +1168,8 @@ product code moves every row, and that commit or the next records it.
 The outcomes are those of the coordinator's runs of 2026-12-29, in
 [`live-verification.md`](../../../docs/attachments/qualify-per-period-bare-metal-and-setup-charges/live-verification.md);
 an observation failed in one run and made in another is made. They ran the commit the column
-names, before the minimum commit above; whether the rows made there stand is open. A ruling's basis and
+names, before the minimum commit above; by the owner's decision the rows made there stand, so
+the minimum commit binds only the two that failed. A ruling's basis and
 adjudicator are those its module's shared assertion requires; the report does not state them.
 
 The earlier observations not repeated — the buyer's stop, funds running out, the
