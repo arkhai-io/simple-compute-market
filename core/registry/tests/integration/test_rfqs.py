@@ -734,6 +734,14 @@ async def test_closing_names_a_replacement_the_owner_holds(owner, other) -> None
     assert (await owner.get_rfq(replaced.rfq_id)).replacement == replacement.rfq_id
 
 
+async def test_a_close_leaving_out_the_replacement_names_none(owner) -> None:
+    created = await owner.create_rfq({})
+
+    closed = await owner.close_rfq(created.rfq_id, RfqClose())
+
+    assert (closed.state, closed.replacement) == ("closed", None)
+
+
 async def test_a_close_naming_another_principal_s_rfq_is_refused(owner, other) -> None:
     mine = await owner.create_rfq({})
     theirs = await other.create_rfq({})

@@ -96,6 +96,12 @@ class TestApiKeyLifecycle:
         assert "key" not in row.to_dict()
         assert (row.id, row.name, row.revoked_at) == (created.id, "alice", None)
 
+    async def test_a_key_created_with_no_scope_reads_alone(self, admin):
+        unscoped = ApiKeyCreate(name="unscoped", scope=None)
+        assert "scope" not in unscoped.to_dict()
+
+        assert (await admin.create_api_key(unscoped)).scope == "read"
+
     async def test_revoke_marks_key_inactive(self, admin):
         created = await admin.create_api_key(ApiKeyCreate(name="bob"))
 

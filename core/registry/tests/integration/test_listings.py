@@ -268,6 +268,33 @@ class TestUpdateOrderAuth:
         )
         assert result.status == "closed"
 
+    async def test_an_update_leaving_out_the_status_changes_the_oracle_address_alone(self, registry_client):
+        await registry_client.publish_listing(_listing_request("address-alone"))
+        await registry_client.update_listing("address-alone", ListingUpdate(status="closed"))
+        before = await read_listing(registry_client, "address-alone")
+
+        await registry_client.update_listing("address-alone", ListingUpdate(oracle_address="0x" + "22" * 20))
+
+        after = await read_listing(registry_client, "address-alone")
+        assert (after["status"], after["oracle_address"]) == ("closed", "0x" + "22" * 20)
+        assert after["updates"]["status"] == before["updates"]["status"]
+        assert {name for name in after if after[name] != before.get(name)} <= {
+            "oracle_address", "updates", "updated_at"
+        }
+
+    async def test_an_update_with_a_null_status_is_refused_naming_it(self, registry_client):
+        await registry_client.publish_listing(_listing_request("null-status"))
+        before = await read_listing(registry_client, "null-status")
+        # The client leaves out a status of None, and sends a further member as it is given.
+        update = ListingUpdate(oracle_address="0x" + "22" * 20, additional_properties={"status": None})
+
+        with pytest.raises(RefusalError) as refused:
+            await registry_client.update_listing("null-status", update)
+
+        assert refused.value.status == 422
+        assert [problem["loc"] for problem in refused.value.body["detail"]] == [["body", "status"]]
+        assert await read_listing(registry_client, "null-status") == before
+
     @pytest.mark.parametrize("updates", [{"status": 7}, {"status": None}, {"oracle_address": 7}], ids=str)
     async def test_an_update_of_another_type_is_refused_and_changes_nothing(
         self, raw, registry_authority, ed25519_signer, updates
@@ -276,9 +303,10 @@ class TestUpdateOrderAuth:
         no null status. The raw request's signer owns the listing."""
         async with client_of(ed25519_signer, registry_authority) as owner:
             await owner.publish_listing(_listing_request("typed-update"))
+            before = await read_listing(owner, "typed-update")
             answer = await raw.request("PUT", "/listings/typed-update", json=updates, extensions=rejection_test(422))
             assert answer.status_code == 422
-            assert (await read_listing(owner, "typed-update"))["status"] == "open"
+            assert await read_listing(owner, "typed-update") == before
 
     async def test_non_owner_signature_rejected(
         self,

@@ -14,19 +14,14 @@ from fastapi.responses import JSONResponse
 from market_authenticated_requests import Admitted
 from market_identity import principal_text
 from market_introduction_custody import IntroductionCustody
+from pydantic import MISSING
 from sqlalchemy.orm import Session
 
 from core_registry.api.admission import admitted_request, require_account_write_access
 from core_registry.api.answers import answer
 from core_registry.api.api_key_auth import require_read_access
 from core_registry.api.filter_spec import FILTER_SPEC_ETAG_PARAM
-from core_registry.api.rfq_model import (
-    RfqAction,
-    RfqClose,
-    RfqDeadlineMove,
-    RfqResponseSubmission,
-    RfqSelection,
-)
+from core_registry.api.rfq_model import RfqResponseSubmission, RfqSelection
 from core_registry.api.write_attribution import report_target
 from core_registry.config import settings
 from core_registry.custody import RegistryCustody
@@ -34,6 +29,9 @@ from core_registry.db.database import get_db
 from core_registry.generated.models import (
     OwnRfqPage,
     OwnRfqResponsePage,
+    RfqAction,
+    RfqClose,
+    RfqDeadlineMove,
     RfqDeclaration,
     RfqDetail,
     RfqIntroduction,
@@ -183,7 +181,8 @@ async def close_rfq(
     _access: None = Depends(require_account_write_access),
     db: Session = Depends(get_db),
 ) -> JSONResponse:
-    detail = _rfqs(db).close(rfq_id, owner=_caller(admitted), replacement=close.replacement)
+    replacement = None if close.replacement is MISSING else close.replacement
+    detail = _rfqs(db).close(rfq_id, owner=_caller(admitted), replacement=replacement)
     return answer(RfqDetail.model_validate(detail))
 
 

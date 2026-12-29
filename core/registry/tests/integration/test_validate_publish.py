@@ -49,18 +49,22 @@ async def test_valid_listing_passes(registry_client) -> None:
 
 @pytest.mark.asyncio
 async def test_payload_omitting_optional_fields_authenticates(registry_client) -> None:
-    """A caller that omits optional fields is still authenticated.
-
-    The proof binds the document the caller hashed. `demands` and
-    `settlement_options` are optional and default to empty lists, so a server
-    that verified against its own parsed model would compare a body carrying
-    both against one carrying neither, and refuse a well-formed request with a
-    context mismatch.
-    """
+    """The proof binds the document as the caller sent it, so one leaving out optional
+    members is judged by what it holds."""
     payload = _valid_payload()
     assert "demands" not in payload and "settlement_options" not in payload
     result = await _validated(registry_client, payload)
     assert result.valid is True
+    assert result.settlement_options_count == 0
+
+
+@pytest.mark.asyncio
+async def test_a_listing_leaving_out_all_but_its_id_is_judged(registry_client) -> None:
+    result = await _validated(registry_client, {"listing_id": "bare"})
+
+    assert (result.valid, result.listing_id) == (False, "bare")
+    assert (result.accepted_escrows_count, result.settlement_options_count) == (0, 0)
+    assert result.errors and not any("None" in error for error in result.errors)
 
 
 @pytest.mark.asyncio

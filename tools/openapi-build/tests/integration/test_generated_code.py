@@ -85,6 +85,35 @@ for converted in ({"quantity": "1"}, {"quantity": 1, "due": 1700000000}):
     assert printed.split() == ["red", "True", "2026-01-02T03:04:05Z", "refused", "refused"]
 
 
+def test_a_closed_schemas_class_refuses_an_unknown_field_naming_it(generated: Settings) -> None:
+    printed = _python(generated, """
+from pydantic import ValidationError
+from orders_service.generated.models import OrderChange
+try:
+    OrderChange.model_validate({"note": "a", "colour": "red"})
+except ValidationError as refused:
+    print([(error["loc"], error["type"]) for error in refused.errors()])
+""")
+
+    assert printed.strip() == "[(('colour',), 'extra_forbidden')]"
+
+
+def test_a_member_left_out_is_missing_and_one_that_may_not_be_null_refuses_it(generated: Settings) -> None:
+    printed = _python(generated, """
+from pydantic import MISSING, ValidationError
+from orders_service.generated.models import OrderChange
+left_out = OrderChange.model_validate({})
+print(left_out.status is MISSING, left_out.note is MISSING, left_out.model_dump(), left_out.model_dump_json())
+print(OrderChange.model_validate({"note": None}).model_dump())
+try:
+    OrderChange.model_validate({"status": None})
+except ValidationError as refused:
+    print({error["loc"][0] for error in refused.errors()})
+""")
+
+    assert printed.splitlines() == ["True True {} {}", "{'note': None}", "{'status'}"]
+
+
 def test_the_client_has_one_class_with_every_operation_in_both_forms(generated: Settings) -> None:
     printed = _python(generated, """
 import inspect

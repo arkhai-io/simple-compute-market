@@ -15,6 +15,7 @@ from fastapi import Depends, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 from market_authenticated_requests import Admitted
 from market_identity import Identity
+from pydantic import MISSING
 from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
@@ -23,7 +24,6 @@ from core_registry.api.answers import answer
 from core_registry.api.api_key_auth import require_read_access
 from core_registry.api.filter_eval import FilterParamError, build_criteria, evaluate_all
 from core_registry.api.filter_spec import FILTER_SPEC_ETAG_PARAM, compute_etag, get_loaded_spec
-from core_registry.api.listing_model import ListingUpdate
 from core_registry.api.validate_routes import validate_listing_publication
 from core_registry.api.write_attribution import report_target
 from core_registry.api.utils import (
@@ -41,6 +41,7 @@ from core_registry.generated.models import (
     ListingPage,
     ListingPublication,
     ListingPublished,
+    ListingUpdate,
     ListingUpdated,
 )
 
@@ -239,9 +240,9 @@ async def update_listing(
         **(listing.updates or {}),
         **{name: evidence for name in body.model_fields_set},
     }
-    if "status" in body.model_fields_set:
+    if body.status is not MISSING:
         listing.status = validate_order_status(body.status)
-    if "oracle_address" in body.model_fields_set:
+    if body.oracle_address is not MISSING:
         listing.oracle_address = body.oracle_address
     listing.updated_at = utcnow()
     db.flush()

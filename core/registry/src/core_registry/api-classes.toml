@@ -1,14 +1,6 @@
 # The classes written by hand that stand in for a schema of `openapi.json`, by import path.
 [classes]
 Principal = "market_core.registry_descriptor.RegistryPrincipal"
-ListingCandidate = "core_registry.api.listing_model.ListingCandidate"
-ListingUpdate = "core_registry.api.listing_model.ListingUpdate"
 ApiKeyIssuanceRequest = "core_registry.api.key_issuance_model.ApiKeyIssuanceRequest"
-RfqDeadlineMove = "core_registry.api.rfq_model.RfqDeadlineMove"
-RfqClose = "core_registry.api.rfq_model.RfqClose"
-RfqAction = "core_registry.api.rfq_model.RfqAction"
-RfqRetentionShown = "core_registry.api.rfq_model.RfqRetentionShown"
-RfqResponseDisclosed = "core_registry.api.rfq_model.RfqResponseDisclosed"
-RfqSelectionDisclosed = "core_registry.api.rfq_model.RfqSelectionDisclosed"
 RfqResponseSubmission = "core_registry.api.rfq_model.RfqResponseSubmission"
 RfqSelection = "core_registry.api.rfq_model.RfqSelection"

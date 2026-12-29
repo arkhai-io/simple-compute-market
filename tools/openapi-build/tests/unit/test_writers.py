@@ -41,6 +41,7 @@ class Recorded:
             self.document = json.loads(Path(command[command.index("--input-spec") + 1]).read_bytes())
             (directory / "output" / "orders_client" / "generated").mkdir(parents=True)
         else:
+            self.document = json.loads(Path(command[command.index("--input") + 1]).read_bytes())
             Path(command[command.index("--output") + 1]).touch()
         return ""
 
@@ -102,3 +103,48 @@ def test_the_class_generator_runs_from_its_lock_on_its_own_python(settings: Sett
     assert before == ["uv", "run", "--isolated", "--locked", "--python", ">=3.13,<3.14",
                       "--project", str(writers.CLASS_GENERATOR)]
     assert json.loads(run.command[-1]) == {"Line": "orders_service.lines.Line"}
+
+
+def _classes_schemas(settings: Settings, into: Path) -> dict[str, Document]:
+    into.mkdir()
+    service, run = orders_service(settings), Recorded()
+    writers.write(settings.root, service, service.outputs[0], into, run)
+    schemas: dict[str, Document] = run.document["components"]["schemas"]  # type: ignore[index]
+    return schemas
+
+
+def test_the_class_generator_reads_every_open_schema_as_stated_open(settings: Settings, tmp_path: Path) -> None:
+    closed, typed = {"type": "object", "additionalProperties": False}, {"additionalProperties": {"type": "integer"}}
+    inner = {"properties": {"a": {"type": "string"}}}
+    edit_specification(settings.root, lambda document: document["components"]["schemas"].update(
+        Closed=closed, Typed={"type": "object", **typed}, Unevaluated={**inner, "unevaluatedProperties": False},
+        Listed={"type": "array", "items": inner}, Mapped={"type": "object", "additionalProperties": inner},
+        Either={"oneOf": [inner, closed]}, Both={"allOf": [inner]}, Nullable={"type": ["object", "null"]},
+        Named={"type": "object", "properties": {"properties": inner, "type": {"type": "string", "default": "object"}}},
+        Text={"type": "string", "default": "object"},
+        Any={"anyOf": [inner]}, Tuple={"prefixItems": [inner]}, Patterned={"patternProperties": {"^x-": inner}},
+        Defining={"$defs": {"Inner": inner}}))
+
+    schemas = _classes_schemas(settings, tmp_path / "into")
+
+    opened = {**inner, "additionalProperties": True}
+    assert schemas["Order"]["additionalProperties"] is True
+    assert schemas["OrderChange"]["additionalProperties"] is False
+    assert (schemas["Closed"], schemas["Typed"]) == (closed, {"type": "object", **typed})
+    assert schemas["Unevaluated"] == {**inner, "unevaluatedProperties": False}
+    assert schemas["Listed"]["items"] == schemas["Mapped"]["additionalProperties"] == opened
+    assert (schemas["Either"]["oneOf"], schemas["Both"]["allOf"]) == ([opened, closed], [opened])
+    assert schemas["Any"]["anyOf"] == schemas["Tuple"]["prefixItems"] == [opened]
+    assert schemas["Patterned"]["patternProperties"] == {"^x-": opened}
+    assert schemas["Defining"]["$defs"] == {"Inner": opened}
+    assert schemas["Nullable"]["additionalProperties"] is True
+    assert schemas["Named"]["properties"] == {"properties": opened, "type": {"type": "string", "default": "object"}}
+    assert schemas["Text"] == {"type": "string", "default": "object"}
+
+
+def test_marking_a_schema_open_leaves_the_specification_as_it_is(settings: Settings, tmp_path: Path) -> None:
+    before = (settings.root / SPECIFICATION).read_bytes()
+
+    _classes_schemas(settings, tmp_path / "into")
+
+    assert (settings.root / SPECIFICATION).read_bytes() == before

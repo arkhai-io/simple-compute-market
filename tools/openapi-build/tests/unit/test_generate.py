@@ -146,11 +146,12 @@ def test_what_determines_each_folder_is_its_specification_its_generator_and_what
     package = Path(writers.__file__).parent
 
     assert writers.input_files(settings.root, service, classes) == [
-        settings.root / SPECIFICATION, package / "writers.py", package / "programs.py", settings.root / MAPPING,
-        package / "class_generator" / "pyproject.toml", package / "class_generator" / "uv.lock"]
+        settings.root / SPECIFICATION, package / "writers.py", package / "programs.py",
+        package / "documents.py", settings.root / MAPPING, package / "class_generator" / "pyproject.toml",
+        package / "class_generator" / "uv.lock"]
     assert writers.input_files(settings.root, service, client) == [
         settings.root / SPECIFICATION, package / "writers.py", package / "programs.py",
-        package / "openapi_generator.py", package / "documents.py", openapi_generator.PINS_FILE]
+        package / "documents.py", package / "openapi_generator.py", openapi_generator.PINS_FILE]
 
 
 @pytest.mark.parametrize("output", [0, 1])

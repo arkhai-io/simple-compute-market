@@ -1890,23 +1890,46 @@ Files:
   `api-classes.toml` and `api/`; and its tests;
 - the locks holding `arkhai-core-registry`: the registry's and `core/buyer`'s.
 
-- [ ] 10c.1 Change what the tool gives the class generator (D27): each open schema is marked open
+- [x] 10c.1 Change what the tool gives the class generator (D27): each open schema is marked open
   in the tool's own copy of the specification, in place of `--extra-fields allow`, and the
   generator runs with `--use-missing-sentinel`. Review `--strict-nullable`, which the sentinel may
   make needless. Verify, over the sample service: the four scenarios of "A generated class keeps
   its schema's closed and null rules", and that the client generated for it is unchanged.
-- [ ] 10c.2 Move the registry to pydantic 2.14 and read its handlers for `MISSING` (D27): the
+  Done. External-process, in `test_generated_code.py`: the four scenarios, over classes the pinned
+  generator wrote. Unit, in `test_writers.py`: which schemas are marked, nested ones among them,
+  and that the specification is left as it is. Both of the sample repository's clients have the
+  same digests from the tool at 10b's commit and from this one, and the registry's client and the
+  shelf's keep 10b.1's.
+  - `--strict-nullable` stays. Without it a member with a default admits null: the same schema's
+    `n: StrictInt = 3` became `n: StrictInt | None = 3`.
+  - The generator is also told `--target-pydantic-version 2.14`, or it imports the sentinel from
+    where pydantic 2.12 had it.
+- [x] 10c.2 Move the registry to pydantic 2.14 and read its handlers for `MISSING` (D27): the
   close of an RFQ, the dry run of a publish, a listing's update and the issuance of a key each
   read a member a caller may leave out. Relock with `make lock`. A buyer's requirements do not
   change. Verify, by application integration, one test for each that leaves the member out, and:
   - an update with a new `oracle_address` and no `status` changes the address alone;
   - an update with `"status": null` is refused 422 naming `status`, the listing unchanged;
   - a field a closed schema does not name is refused, naming it.
-- [ ] 10c.3 Delete the eight classes D27 lists, from the code, the mapping and the agreement
+
+  Done: pydantic 2.14.4 in the registry's lock and `core/buyer`'s. Two handlers needed an edit: the
+  close of an RFQ, whose replacement left out is none, and the dry run, whose lists left out count
+  zero. The update compares with `MISSING` in place of `model_fields_set`, to the same effect, and a
+  key's `scope` has a default, so it never reads as `MISSING`. Application integration, on SQLite
+  and PostgreSQL, one test for each member left out and one for each case above; the unknown field
+  is a withdrawal's. With the handlers' comparisons taken out, the tests of the close, the dry run
+  and the update fail.
+- [x] 10c.3 Delete the eight classes D27 lists, from the code, the mapping and the agreement
   test. Before deleting each, run the agreement helper over the generated class and record the
   result here (D8). `Principal`, `ApiKeyIssuanceRequest`, `RfqResponseSubmission` and
   `RfqSelection` stay mapped, each still held to its schema. Verify: `make test-registry` passes.
-- [ ] 10c.4 Verification. Unit, library integration and application integration:
+  Done. The kit's `class_disagreements`, over each class generated with its row out of the mapping
+  and before its hand-written one was deleted, found none for any of the eight:
+  `ListingCandidate`, `ListingUpdate`, `RfqDeadlineMove`, `RfqClose`, `RfqAction`,
+  `RfqRetentionShown`, `RfqResponseDisclosed` and `RfqSelectionDisclosed`. `listing_model.py` is
+  gone with its two. The mapped RFQ classes nest two generated ones, whose module imports neither.
+  `make test-registry` passes: 446 unit tests, and 756 integration tests on SQLite.
+- [x] 10c.4 Verification. Unit, library integration and application integration:
   - `make test-openapi-build`, `make test-registry`, `make test-registry-postgres` with none
     skipped, `make test-registry-client` and `make test-core` pass;
   - `make check-api-specifications`, `make compare-api-specifications CHANGE_BASE=dev` and
@@ -1914,11 +1937,39 @@ Files:
   - `change-workflow run pre-commit establish-shared-sdk-contract` passes.
 
   The note names what a caller of the registry can see change, or says that nothing can.
+  Done, each as listed. `make test-openapi-build` 293 tests with `API_GENERATORS_REQUIRED=1`, none
+  skipped; `make test-registry` 446 unit and 756 integration on SQLite;
+  `make test-registry-postgres` 731 of the registry's and 116 of the custody kit's on PostgreSQL
+  16, none skipped; `make test-registry-client` 54; `make test-core` 996 over its four projects.
+  `make check-api-specifications` passes, and so does `make compare-api-specifications`, which has
+  nothing to compare yet. `change-workflow run pre-commit` passes whole, `make check-packaging` and
+  `make test` within it.
+
+  A caller of the registry can see nothing change. Its specification is untouched, and so is its
+  client. The eight hand-written classes on the pydantic 2.12.5 locked before, and the generated
+  ones on 2.14.4, were given the same 954 bodies, the variations the agreement helper makes: each
+  body was admitted by both, reading and writing the same, or refused by both with the same
+  location, type and message.
 
   End-to-end: `registry`, `multi_registry`, `e2e_buyer_rfq`, `e2e_account_login`, `e2e_buy`,
   `e2e_bare_metal_publication` and `e2e_credits_deal`, which publish to, search and close at the
   registry.
   Owed by validation (ci tests.yml): job `test · test-registry-postgres` — the registry passes on PostgreSQL with the sentinel's classes, none skipped.
+
+Outside the plan:
+
+- A schema stating `unevaluatedProperties: false` is closed too, and is not marked open.
+- `documents.py` is an input of the classes' stamp, now that it reads their specification.
+- The tool's README has a section on its Python classes, `MISSING` among it.
+
+Handoff:
+
+- A service converting next needs `pydantic>=2.14`, and each handler reading a member that may be
+  left out compares it with `MISSING`. A member with a default never is `MISSING`.
+- A class a mapping names may nest a generated one only while the generated module does not import
+  the mapped class, as it does where another generated schema refers to it.
+- `answer` leaves out what was not set, and `MISSING` is not written either, so answers needed no
+  edit.
 
 ## 10d. The API-credit service, its client, and its mode without an identity
 

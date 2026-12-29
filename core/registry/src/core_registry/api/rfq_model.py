@@ -1,6 +1,6 @@
 """The RFQ operations' request classes written by hand, which stand in for their schemas
-of the registry's specification: each refuses a member its schema does not state, and a
-contact is judged by introduction custody's own validator."""
+of the registry's specification: a contact is judged by introduction custody's own
+validator."""
 
 from __future__ import annotations
 
@@ -9,22 +9,7 @@ from typing import Literal, Optional
 from market_introduction_custody_contracts import validate_contact_payload
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, field_validator
 
-
-class RfqDeadlineMove(BaseModel):
-    """A deadline move: the RFQ version its owner read, and the new deadline."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    version: StrictInt = Field(ge=1)
-    respond_by: StrictStr
-
-
-class RfqClose(BaseModel):
-    """A close, naming the RFQ that replaces it, if any."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    replacement: Optional[StrictStr] = None
+from core_registry.generated.models import RfqResponseDisclosed, RfqSelectionDisclosed
 
 
 def _literal_true(value: object) -> object:
@@ -32,35 +17,6 @@ def _literal_true(value: object) -> object:
     if value is not True:
         raise ValueError("consent must be the literal true")
     return value
-
-
-class RfqRetentionShown(BaseModel):
-    """The retention disclosure a consenting party was shown, as the registry's
-    descriptor states it."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    window_seconds: StrictInt
-    basis: StrictStr
-    scope: StrictStr
-
-
-class RfqResponseDisclosed(BaseModel):
-    """What a respondent consents under: the retention disclosure and the RFQ's
-    latest deadline, which bounds how long its response may stay pending."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    retention: RfqRetentionShown
-    latest_respond_by: StrictStr
-
-
-class RfqSelectionDisclosed(BaseModel):
-    """What an owner consents under when it selects: the retention disclosure."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    retention: RfqRetentionShown
 
 
 class RfqResponseSubmission(BaseModel):
@@ -111,10 +67,3 @@ class RfqSelection(BaseModel):
         # Introduction custody's one validator, so a contact admitted here is
         # one custody holds.
         return validate_contact_payload(value)
-
-
-class RfqAction(BaseModel):
-    """A body stating nothing but what its path names: a withdrawal, a dismissal,
-    or an introduction's end."""
-
-    model_config = ConfigDict(extra="forbid")

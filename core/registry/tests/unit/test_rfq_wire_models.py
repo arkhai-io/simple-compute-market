@@ -1,5 +1,5 @@
-"""The RFQ operations' request classes written by hand: what a response, a selection and a
-withdrawal or dismissal admit.
+"""The RFQ operations' request classes written by hand: what a response and a selection
+admit.
 
 Unit: the classes validated alone, as a handler's body is before any service runs.
 """
@@ -9,7 +9,7 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from core_registry.api.rfq_model import RfqAction, RfqResponseSubmission, RfqSelection
+from core_registry.api.rfq_model import RfqResponseSubmission, RfqSelection
 
 RETENTION = {"window_seconds": 2_592_000, "basis": "current_policy", "scope": "introduction_record"}
 RESPONSE = {
@@ -75,9 +75,3 @@ def test_a_selection_is_admitted_naming_only_the_retention() -> None:
 def test_a_selection_out_of_its_shape_is_refused(change) -> None:
     with pytest.raises(ValidationError):
         RfqSelection.model_validate(SELECTION | change)
-
-
-def test_a_withdrawal_or_dismissal_states_nothing() -> None:
-    RfqAction.model_validate({})
-    with pytest.raises(ValidationError):
-        RfqAction.model_validate({"reason": "changed my mind"})

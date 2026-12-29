@@ -100,6 +100,20 @@ client's method, which the generator writes with `call_` before a few names it k
 itself, such as `json`, and the check that two operations do not give a client one method rests on
 that form.
 
+### Python classes
+
+The classes need pydantic 2.14 or later, and the program that imports them installs it.
+
+- A class refuses a field its schema does not name where the schema states
+  `additionalProperties: false` or `unevaluatedProperties: false`. Where the schema is open it
+  keeps the field and writes it back.
+- A member that may be left out and may not be null refuses null. Left out, a member that has no
+  default reads as pydantic's `MISSING`, and is not written back.
+- `MISSING` is true in a condition and has no length, so compare a member with it before reading
+  one: `if change.status is not MISSING:`.
+- A value is not converted to its schema's type, so text is no number, and a format is not
+  checked.
+
 ### Generated folders
 
 A generated folder holds a stamp, `stamp.json`: the digest of what determined it (the

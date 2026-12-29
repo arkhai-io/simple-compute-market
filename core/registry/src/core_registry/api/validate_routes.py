@@ -14,12 +14,12 @@ from fastapi import Depends, HTTPException
 from fastapi.responses import JSONResponse
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError
+from pydantic import MISSING
 
 from core_registry.api.answers import answer
 from core_registry.api.api_key_auth import require_read_access
 from core_registry.api.filter_spec import compute_etag, get_loaded_spec
-from core_registry.api.listing_model import ListingCandidate
-from core_registry.generated.models import ListingValidation
+from core_registry.generated.models import ListingCandidate, ListingValidation
 
 
 @lru_cache(maxsize=1)
@@ -160,8 +160,8 @@ async def validate_publish_listing(
         ListingValidation(
             valid=not errors,
             listing_id=body.listing_id,
-            accepted_escrows_count=len(body.accepted_escrows),
-            settlement_options_count=len(body.settlement_options),
+            accepted_escrows_count=0 if body.accepted_escrows is MISSING else len(body.accepted_escrows),
+            settlement_options_count=0 if body.settlement_options is MISSING else len(body.settlement_options),
             errors=errors,
         )
     )

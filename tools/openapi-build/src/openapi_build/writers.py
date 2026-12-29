@@ -9,6 +9,7 @@ import tempfile
 import tomllib
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 from openapi_build import documents, openapi_generator, programs
 from openapi_build.errors import Refused
@@ -22,9 +23,10 @@ CLASSES_MODULE = "models.py"
 #: The name a client's own copy of its specification takes.
 CLIENTS_SPECIFICATION = "openapi.json"
 
-#: A schema's unknown members are kept, its types are not converted and its formats are
-#: annotations, as the specification says of an instance, so a class admits what its schema
-#: does and gives text back as it was written.
+#: A schema's types are not converted and its formats are annotations, as the specification
+#: says of an instance, so a class admits what its schema does and gives text back as it was
+#: written. A member that may be left out and may not be null is pydantic's `MISSING` where
+#: it is left out, so null is refused; one with a default may not be null either.
 CLASS_SETTINGS = (
     "--input-file-type", "openapi",
     "--output-model-type", "pydantic_v2.BaseModel",
@@ -32,11 +34,16 @@ CLASS_SETTINGS = (
     "--formatters", "black", "isort",
     "--strict-types", "str", "bytes", "int", "float", "bool",
     "--read-format-as-annotation",
-    "--extra-fields", "allow",
     "--use-annotated",
     "--strict-nullable",
+    "--use-missing-sentinel",
+    "--target-pydantic-version", "2.14",
     "--disable-timestamp",
 )
+#: Where a schema holds others: by name, in a list, or alone.
+_NAMED_SCHEMAS = ("properties", "patternProperties", "$defs")
+_LISTED_SCHEMAS = ("allOf", "anyOf", "oneOf", "prefixItems")
+_ONE_SCHEMA = ("items", "additionalProperties")
 #: isort passes over a file with no setting for it, so this one states a default.
 _NO_SETTINGS = "[tool.datamodel-codegen]\n[tool.black]\n[tool.isort]\nforce_sort_within_sections = false\n"
 #: The stock Python templates' client over `httpx`, with a synchronous form of every
@@ -70,12 +77,33 @@ def input_files(root: Path, service: Service, output: Output) -> list[Path]:
     """The files that determine an output's: its specification, what pins its generator, and
     the tool's own that run it."""
 
-    own = [root / service.specification, Path(__file__).resolve(), Path(programs.__file__).resolve()]
+    own = [root / service.specification, Path(__file__).resolve(), Path(programs.__file__).resolve(),
+           Path(documents.__file__).resolve()]
     if output.kind is Kind.PYTHON_CLASSES:
         mapping = [] if output.mapping is None else [root / output.mapping]
         return [*own, *mapping, CLASS_GENERATOR / "pyproject.toml", CLASS_GENERATOR / "uv.lock"]
-    return [*own, Path(openapi_generator.__file__).resolve(), Path(documents.__file__).resolve(),
-            openapi_generator.PINS_FILE]
+    return [*own, Path(openapi_generator.__file__).resolve(), openapi_generator.PINS_FILE]
+
+
+def _mark_open(schema: Any) -> None:
+    """State of each object schema that says nothing of other members that it admits them.
+    The generator's class would drop them, and its one setting for them opens the closed
+    schemas too."""
+
+    if not isinstance(schema, dict):
+        return
+    kinds = schema.get("type")
+    is_object = "properties" in schema or "object" in (kinds if isinstance(kinds, list) else [kinds])
+    if is_object and not {"additionalProperties", "unevaluatedProperties"} & schema.keys():
+        schema["additionalProperties"] = True
+    for keyword in _NAMED_SCHEMAS:
+        for held in schema.get(keyword, {}).values():
+            _mark_open(held)
+    for keyword in _LISTED_SCHEMAS:
+        for held in schema.get(keyword, []):
+            _mark_open(held)
+    for keyword in _ONE_SCHEMA:
+        _mark_open(schema.get(keyword))
 
 
 def _write_classes(root: Path, service: Service, output: Output, into: Path, run: Run) -> None:
@@ -85,11 +113,18 @@ def _write_classes(root: Path, service: Service, output: Output, into: Path, run
     work = into / ".work"
     work.mkdir()
     (work / "pyproject.toml").write_text(_NO_SETTINGS, encoding="utf-8")
+    document = documents.read(root / service.specification)
+    with documents.reading():
+        for schema in document.get("components", {}).get("schemas", {}).values():
+            _mark_open(schema)
+    # The classes name the file they are made from.
+    specification = work / Path(service.specification).name
+    specification.write_text(json.dumps(document), encoding="utf-8")
     run([
         # The interpreter is the lock's, whatever one the caller's environment names.
         "uv", "run", "--isolated", "--locked", "--python", project["requires-python"],
         "--project", str(CLASS_GENERATOR), "datamodel-codegen",
-        "--input", str(root / service.specification), "--output", str(work / CLASSES_MODULE),
+        "--input", str(specification), "--output", str(work / CLASSES_MODULE),
         *CLASS_SETTINGS, "--type-overrides", json.dumps(mapped_classes(root, output)),
     ], work)
     shutil.copyfile(work / CLASSES_MODULE, into / CLASSES_MODULE)

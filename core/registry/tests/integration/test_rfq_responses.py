@@ -251,6 +251,19 @@ async def test_one_respondent_holds_one_pending_response_and_may_respond_again_o
     assert again.respondent_reference != pending.respondent_reference
 
 
+async def test_a_withdrawal_stating_an_unknown_field_is_refused_naming_it(owner, first) -> None:
+    rfq = await owner.create_rfq({})
+    pending = await _respond(first, rfq)
+
+    with pytest.raises(RefusalError) as refused:
+        await first.withdraw_rfq_response(rfq.rfq_id, pending.respondent_reference, {"colour": "red"})
+
+    assert refused.value.status == 422
+    assert [problem["loc"] for problem in refused.value.body["detail"]] == [["body", "colour"]]
+    (kept,) = (await first.list_own_rfq_responses()).items
+    assert kept.state == "pending"
+
+
 async def test_the_pending_response_cap_refuses_a_response_past_it(
     owner, first, monkeypatch, db_session, rfqs_offered
 ) -> None:
