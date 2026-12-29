@@ -152,6 +152,21 @@ class WorldSite(_CapacityClient):
         self._site = site
         self._clock = clock
         self.unreachable = False
+        #: The pools the site projects while its machines are free, and while a
+        #: deal holds one. Set, a commit shows the machine taken until
+        #: ``return_capacity``; unset, the projection is the test's alone.
+        self.projections: tuple[tuple[Any, ...], tuple[Any, ...]] | None = None
+
+    async def commit(self, **request: Any) -> Any:
+        committed = await super().commit(**request)
+        if self.projections is not None:
+            self._site.serve(*self.projections[1])
+        return committed
+
+    def return_capacity(self) -> None:
+        """The site returns the torn-down deal's machine."""
+        assert self.projections is not None
+        self._site.serve(*self.projections[0])
 
     async def activate_lease(self, **request: Any) -> Any:
         if self.activated_at is None and self._clock is not None:
@@ -364,7 +379,7 @@ async def recurring_world(
                 ) as buyer, LifecycleClient(url, BUYER_SIGNER, publisher) as buyer_lifecycle:
                     world = RecurringWorld(
                         admin, buyer, runtime.db, declarations, buyer_lifecycle, capacity, provisioning, url,
-                        registries=runtime.registry_configuration.recording,
+                        registries=getattr(runtime.registry_configuration, "recording", None),
                         runtime=runtime, app=app,
                     )
                     world.declare(treatments)
@@ -383,7 +398,7 @@ async def recurring_world(
             ) as buyer_lifecycle:
                 world = RecurringWorld(
                     admin, buyer, runtime.db, declarations, buyer_lifecycle, capacity, provisioning,
-                    registries=runtime.registry_configuration.recording,
+                    registries=getattr(runtime.registry_configuration, "recording", None),
                     runtime=runtime, app=app,
                 )
                 world.declare(treatments)

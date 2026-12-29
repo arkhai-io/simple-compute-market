@@ -132,10 +132,11 @@ async def _approve_change(world: PublicationApp) -> None:
 
 async def _open(
     world: PublicationApp, listing_id: str, *, amount: int = _LOW,
-    selected: bool = True,
+    selected: bool = True, seen: dict | None = None,
 ) -> dict:
-    """A buyer's opening on the listing's Alkahest option, as stored now."""
-    listing = await world.db.load_listing(listing_id=listing_id)
+    """A buyer's opening on the listing's Alkahest option, as ``seen`` or else
+    as stored now."""
+    listing = seen or await world.db.load_listing(listing_id=listing_id)
     (escrow,) = listing["accepted_escrows"]
     (option,) = [
         option for option in listing["settlement_options"]
@@ -219,6 +220,49 @@ async def _refused_for_good(
     assert _agreed(world, negotiation_id) == (None, None, None)
     reply = await world.buyer.negotiate_continue(negotiation_id, action="exit")
     assert reply["action"] == "exit"
+
+
+# -- an opening on terms since changed ----------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("changes", "reason"),
+    [
+        (None, "invalid_settlement_selection"),
+        ({"literal_fields": {"token": "0x" + "44" * 20}}, "escrow_field_mismatch"),
+        ({"demand_data": {"recipient": "0x" + "55" * 20}}, "selected_demand_not_allowed"),
+        ({"escrow_address": "0x" + "66" * 20}, "escrow_not_in_accepted_set"),
+    ],
+    ids=["repriced", "token", "release-condition", "contract"],
+)
+async def test_an_opening_on_terms_since_changed_is_refused_each_time(
+    world, changes, reason
+):
+    """``None`` approves and publishes a changed rate; each other case restates
+    the stored escrow or release condition."""
+    listing_id = await _published(world)
+    seen = await world.db.load_listing(listing_id=listing_id)
+    if changes is None:
+        world.set_settlement_clauses([settlement_clause(rate="250")])
+        await _approve_change(world)
+    else:
+        await _restate_escrow(world, listing_id, **changes)
+
+    reasons = []
+    for _ in range(2):
+        try:
+            reply = await _open(world, listing_id, amount=int(_LISTED), seen=seen)
+        except StorefrontClientError as refused:
+            reasons.append(str(refused))
+        else:
+            assert reply["action"] != "accept", reply
+            reasons.append(reply["reason"])
+
+    assert len(reasons) == 2
+    assert all(reason in refusal for refusal in reasons), reasons
+    assert _rows(
+        world, "SELECT agreed_at FROM negotiation_threads WHERE agreed_at IS NOT NULL"
+    ) == []
 
 
 # -- acceptance of an open thread, over each path ----------------------------
@@ -523,7 +567,7 @@ async def test_the_recorded_acceptance_matches_the_listing_as_then_stored(
 # -- what the guard leaves alone ----------------------------------------------
 
 
-@pytest.mark.parametrize("path", ("accept", "force"))
+@pytest.mark.parametrize("path", _PATHS)
 async def test_an_escrow_entrys_rate_alone_refuses_nothing(world, path):
     """The entry's rate changes and the option the buyer selected does not: the
     seller's countered amount and the proposal's pinned rate are what is
@@ -539,7 +583,11 @@ async def test_an_escrow_entrys_rate_alone_refuses_nothing(world, path):
 
     agreed_at, price, _state = _agreed(world, countered["negotiation_id"])
     assert agreed_at is not None
-    assert price == countered["proposal"]["fields"]["amount"]
+    # A further counter names the listed amount; the other paths take the
+    # seller's counter.
+    assert int(price) == int(
+        _LISTED if path == "counter" else countered["proposal"]["fields"]["amount"]
+    )
     ((data,),) = _rows(
         world,
         "SELECT settlement_data FROM negotiation_threads WHERE negotiation_id = "
@@ -567,6 +615,7 @@ async def _unreadable_declaration(world: PublicationApp) -> None:
     await world.client.admin_run_lifecycle_cycle("site-projections")
 
 
+@pytest.mark.parametrize("path", _PATHS)
 @pytest.mark.parametrize(
     "change, hinted",
     [
@@ -576,12 +625,12 @@ async def _unreadable_declaration(world: PublicationApp) -> None:
     ],
     ids=["pending", "unknown", "unreadable-settlements"],
 )
-async def test_a_hold_or_pending_change_refuses_nothing(world, change, hinted):
+async def test_a_hold_or_pending_change_refuses_nothing(world, change, hinted, path):
     listing_id = await _published(world, hinted=hinted)
     countered = await _countered(world, listing_id)
 
     await change(world)
-    await _take(world, listing_id, countered, "accept")
+    await _take(world, listing_id, countered, path)
 
     assert _agreed(world, countered["negotiation_id"])[0] is not None
 

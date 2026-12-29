@@ -740,10 +740,20 @@ async def test_a_removal_closes_without_approval(storefront, source, unknown):
     assert _epochs(storefront) == [(1, 1)]
 
 
-async def test_a_listing_closed_for_a_removal_returns_only_on_a_new_approval(storefront):
+@pytest.mark.parametrize("unknown", [False, True], ids=["ready", "unknown-mechanism"])
+@pytest.mark.parametrize("source", list(REMOVED_SOURCES))
+async def test_a_listing_closed_for_a_removal_returns_only_on_a_new_approval(
+    storefront, source, unknown
+):
     listing_id = await _published_from_hint(storefront)
-    storefront.sites["site-a"].serve(_hinted({"settlements": []}))
+    if unknown:
+        _publishing(
+            storefront, anvil_alkahest(SIGNER, chain_probe=unprobed_chain()), ()
+        )
+    storefront.sites["site-a"].serve(_hinted(REMOVED_SOURCES[source]))
     await storefront.run()
+    if unknown:
+        _publishing(storefront, anvil_alkahest(SIGNER), ())
     storefront.sites["site-a"].serve(_hinted({"settlements": HINT}))
 
     returned = await storefront.run()
@@ -951,6 +961,24 @@ async def test_a_resume_waits_for_the_cycles_send_and_sends_the_stored_terms(
     ]
 
 
+async def test_a_resume_waiting_its_turn_sends_terms_stored_while_it_waited(storefront):
+    listing_id, runtime, cycle = await _held_refresh(storefront)
+    registries = storefront.registries
+    resume = asyncio.create_task(resume_listing(runtime, listing_id))
+    await asyncio.wait_for(storefront.locks.second_turn.wait(), timeout=10)
+    (escrow,) = _row(storefront, listing_id)["accepted_escrows"]
+    newer = {**escrow, "rates": [{**escrow["rates"][0], "value": "7"}]}
+    await storefront.db.update_listing(listing_id=listing_id, accepted_escrows=[newer])
+
+    registries.release.set()
+    await asyncio.wait_for(asyncio.gather(cycle, resume), timeout=10)
+
+    sends = [body for operation, _, _, body in registries.sent if operation == "publish"]
+    held, *after = [body["accepted_escrows"] for body in sends]
+    assert held != [newer]
+    assert after and all(entries == [newer] for entries in after)
+
+
 async def test_a_sellers_close_commits_while_a_send_is_held(storefront):
     listing_id, runtime, cycle = await _held_refresh(storefront)
     registries = storefront.registries
@@ -995,6 +1023,61 @@ async def test_a_paused_listing_is_refreshed_and_published_as_before(storefront)
 
     assert [item["listing_id"] for item in actions(report, "refresh")] == [listing_id]
     assert ("publish", listing_id) in storefront.registries.operations()
+
+
+@pytest.mark.parametrize("delivery", ["cycle", "resume"])
+@pytest.mark.parametrize("record", ["first-send-unanswered", "legacy"])
+async def test_a_paused_listing_whose_registry_outcome_is_unknown_is_still_sent_to(
+    storefront, record, delivery
+):
+    """A paused listing no registry is known to hold is published to again, so
+    that a registry holding an earlier send cannot keep older terms."""
+    if record == "first-send-unanswered":
+        storefront.registries.failing = {("publish", REGISTRY_URL)}
+    listing_id = await _approved_listing(storefront)
+    await storefront.db.set_listing_paused(listing_id=listing_id, paused=True)
+    if record == "legacy":
+        with sqlite3.connect(storefront.db.db_path) as conn:
+            conn.execute("UPDATE publications SET published_payload_json = NULL")
+            conn.execute(
+                "INSERT INTO publication_acceptances (listing_id, registry_url) "
+                "VALUES (?, ?)",
+                (listing_id, REGISTRY_URL),
+            )
+    storefront.registries.failing = {("publish", REGISTRY_URL)}
+    _publishing(storefront, anvil_alkahest(SIGNER), _clauses("2"))
+    (entry,) = _awaiting(await storefront.run())
+    await _approve(storefront, entry)
+    await storefront.run()
+    storefront.registries.failing = set()
+
+    if delivery == "cycle":
+        await storefront.run()
+    else:
+        storefront.registries.sent.clear()
+        registries = storefront.registries
+        runtime = replace(
+            _settling_runtime(
+                storefront.db, SIGNER, storefront.composition, _clauses("2"),
+                sites=("site-a",),
+            ),
+            publication_approval_mode=PublicationApprovalMode.OPERATOR,
+            listing_locks=storefront.locks,
+            registry_configuration=SimpleNamespace(
+                urls=(REGISTRY_URL,), client_factory=lambda _signer: registries
+            ),
+        )
+        await resume_listing(runtime, listing_id)
+
+    sent = [body for operation, _, _, body in storefront.registries.sent
+            if operation == "publish"]
+    assert sent
+    assert sent[-1]["settlement_options"] == _row(storefront, listing_id)[
+        "settlement_options"
+    ]
+    assert sent[-1]["accepted_escrows"][0]["rates"] == _row(storefront, listing_id)[
+        "accepted_escrows"
+    ][0]["rates"]
 
 
 async def test_an_approved_rate_change_adds_no_identity_field(storefront):

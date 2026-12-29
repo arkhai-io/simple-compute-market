@@ -1866,7 +1866,7 @@ terms", "A storefront upgrades with published listings", "A seller removes every
 settlement choice"). Touches tests, and both storefronts' `dev` groups and locks. It
 supersedes tasks 6.1's and 6.2's recording doubles where a journey reads a registry back.
 
-- [ ] 6j.1 Add `arkhai-core-registry` to both compute storefronts' `dev` dependency groups,
+- [x] 6j.1 Add `arkhai-core-registry` to both compute storefronts' `dev` dependency groups,
   never their runtime dependencies, and relock; and in each a `tests/registry_app.py`
   running the registry's served application in process over a disposable SQLite database its
   own migration chain built, through the storefront's real multi-registry client and an
@@ -1875,7 +1875,7 @@ supersedes tasks 6.1's and 6.2's recording doubles where a journey reads a regis
   storefront's own, since shipping one from `core/registry` would release a test's needs.
   Verify that a published listing is read back through the buyer's registry client with its
   signature verified, and with `make check-architecture`.
-- [ ] 6j.2 Move both files' publish, restart, repeated-approval, lost-response, interrupted
+- [x] 6j.2 Move both files' publish, restart, repeated-approval, lost-response, interrupted
   and upgrade journeys
   (`domains/vms/storefront/tests/integration/test_publication_approval_journeys.py`,
   `domains/bare_metal/storefront/tests/integration/test_publication_approval_journeys.py`)
@@ -1887,7 +1887,7 @@ supersedes tasks 6.1's and 6.2's recording doubles where a journey reads a regis
   approval; one of two registries down through a change and repaired alone; a close racing a
   publication leaving neither registry open; and an approval previewed before a withdrawal
   refused after it through the real commands (D3, D9; 59 F4, F5).
-- [ ] 6j.3 Add one combined journey to each file over one site double serving the
+- [x] 6j.3 Add one combined journey to each file over one site double serving the
   projection and the deal's placement alike: a buyer accepts under one option; the
   configuration rules that option out; both registries stop offering it; a new selection of
   it is refused for the withdrawal, independently of availability, while the other option is
@@ -1903,6 +1903,108 @@ supersedes tasks 6.1's and 6.2's recording doubles where a journey reads a regis
   End-to-end: no scenario runs operator mode; it is proven here at application integration,
   as D14 settles, and none is owed. The `automatic`-mode scenarios sections 6a to 6i name
   cover the default.
+
+### 6j notes
+
+- 6j.1: `arkhai-core-registry>=0.10.1` in both compute storefronts' `dev` groups, both relocked.
+  `tests/registry_app.py`, the same file in each, serves `core_registry.main.app` for two
+  registries, each with its own database from the registry's migration chain and its own replay
+  store; the request's registry is named to the application's session and replay store by the
+  transport. The registry's lifespan is not run: the harness binds what startup binds and
+  restores it. Importing `core_registry.main` installs the registry's time source, so the harness
+  puts the process's back. `signed_terms` verifies a listing's publication and each later
+  update against the seller the test names. `make check-architecture`: passes.
+- 6j.2: the named journeys and the added ones run on the two registries (application
+  integration). The registries serve `available_until_utc` and `pricing` as signed; bare metal's
+  asking rate is signed as `pricing.asking_rate`, not on the resource. Harness changes beside the
+  plan: `publication_app(registries=)`, the VM site double's `rows`, `return_capacity` and
+  `activate-lease` (refusing a lease with no end, as `kit/site` does), and bare metal's
+  `WorldSite.projections`. The close-race journeys assert the close has not been granted the
+  send turn while the publication holds it.
+- 6j.3: `test_a_deal_is_delivered_serviced_and_ended_through_its_options_withdrawal` in both
+  journey files. VM repeats the refusal with nothing free at the site; bare metal shows it on the
+  machine still free, whose other option is then negotiated.
+- 6j.4 is not checked: one proof D14 lists has no test, below.
+
+#### D14's round 2 proofs and their tests
+
+Test names omit `test_`. VJ and BJ are the VM and bare-metal
+`tests/integration/test_publication_approval_journeys.py`; VP and BP the
+`test_publication_permissions.py` beside them; VA and VR the VM
+`test_publication_approval.py` and `..._routes.py`; VC the VM
+`test_publication_choices.py`; BA the bare-metal `tests/test_publication_approval.py`; BH the
+bare-metal `test_http_publication_approval.py`; KS, KSend and KAcc the kit's
+`test_approval_store.py`, `test_registry_sends.py` and `test_registry_acceptances.py`
+(library integration); KR, KG, KC and KL the kit's unit `test_approval_routes.py`,
+`test_publication_gate.py`, `test_registry_convergence.py` and `test_listing_locks.py`.
+
+| Proof | VM | Bare metal |
+|---|---|---|
+| Publish, restart, lost response and upgrade over a real registry (59 F10) | VJ `previewed_inventory…`, `repeated_approvals_and_a_lost…`, `an_upgraded_storefront…` | BJ, same names |
+| A withdrawal during the route's derivation | KR `a_withdrawal_during_the_derivation_records_nothing` | the same kit test |
+| Two writers on independent connections, each order | KS `an_approval_holding_the_write…`, `a_withdrawal_holding_the_write…` | the same kit tests |
+| Signed before a withdrawal, first run after it | VR `a_request_signed_before_a_withdrawal…` (the option never leaves); VR `an_approval_of_an_epoch_before_a_withdrawal…` (option returned, digest current) | BJ `a_request_signed_before_a_withdrawal…`; BJ `an_approval_of_an_epoch_before_a_withdrawal…` |
+| An exact retry across epochs | VR `an_exact_retry_is_answered_its_recorded_outcome…` | BJ, same name |
+| A missing and a malformed epoch | KR `a_request_naming_no_usable_epoch…` | the same kit test |
+| The epoch printed by the preview and required by approve | VM `tests/unit/cli/test_publish_command.py`, `an_approval_without_an_epoch_sends_nothing`; VJ's preview helper | BJ `the_command_requires_the_epoch_and_runs_as_reported` |
+| Stops after the narrowed write, after a registry accepted, and before a new listing's first send | VJ `a_stop_after_the_narrowed_write…`, `a_stop_around_a_new_listings_first_send…` | BJ, same names |
+| An older send in flight while newer terms are stored | VA `a_sellers_resume_waits_its_turn_and_sends_the_stored_terms` | BA `a_resume_waiting_its_turn_sends_terms_stored_while_it_waited` |
+| A lost first response, paused and not | VJ `repeated_approvals_and_a_lost…`; VA `a_withheld_listing_is_maintained_locally…[unknown-outcome]` | BJ, same name; BA `a_paused_listing_whose_registry_outcome_is_unknown…` |
+| One of two registries behind | VJ `a_registry_down_through_a_change…` | BJ, same name |
+| No accepted payload, and an earlier release's | KSend `a_record_without_the_current_payload_is_resent_once` | the same kit test |
+| A close racing a publication | VJ `a_close_racing_a_publication…` | BJ, same name |
+| Nothing sent: matching, closed, withheld, automatic | KSend `nothing_is_sent…`, `no_terms_are_resent…` | the same kit tests |
+| Nothing sent: held | VA's hold tests, run through the cycle | BA `an_unknown_mechanism_holds_a_pending_change…` |
+| An emptied and a deleted list close at once, an unknown mechanism beside; reopen on a fresh approval (59 F9) | VA `removing_every_choice_closes_until_a_fresh_approval` | BA `a_removal_closes_without_approval`, `a_listing_closed_for_a_removal_returns_only…` |
+| A partial removal waits | VA `a_partial_removal_awaits_approval` | BA `a_partial_removal_waits_for_approval` |
+| Closing nothing: projection not held, unreadable override, malformed hint, uncompilable clause, disabled mechanism | VA `a_projection_not_held…`, `an_override_nobody_can_read…`, `what_cannot_be_read…`, `a_clause_naming_a_disabled_mechanism…` | BA `a_stored_listing_whose_site_is_not_held…`, `an_override_nobody_can_read…`, `a_source_nobody_can_read…`, `a_clause_that_cannot_be_compiled…`, `clauses_naming_only_a_disabled_mechanism…` |
+| An accepted rental serviced and ended after the close | VJ `a_deal_is_delivered_serviced_and_ended…` | BJ, same name |
+| Each VM reopen path after a no-option close, beside a withdrawal, with the control (59 F1) | VA `a_marked_key_is_left_closed_outside_the_cycle`, `a_withdrawal_waits_for_a_reopen…`, `a_reopen_waits_for_a_withdrawal…`, `capacity_coming_back_reopens…`; the no-option close is its mark, written through the store | none: bare metal reopens nothing outside the cycle and the seller's resume |
+| An unused and a used chain failing (59 F2) | VA `a_chain_no_option_settles_on…`; VM `test_publication_approval_hook.py`, `readiness_is_judged_per_listing` | none: its hook already judged the listing's clauses |
+| Published-then-paused, never-published and uncertain listings through close and return (59 F3) | VA `a_paused_listing_a_registry_accepted_follows_its_source`, `a_withheld_listing_is_maintained_locally…` | none: bare metal withholds nothing |
+| Stored row and both registries after a refresh meeting a new identity field (59 F6) | not this side | `test_publication_cycle.py` `a_rate_change_adds_no_identity_field…` (automatic); BA `an_approved_rate_change_adds_no_identity_field` |
+| Both routes under an unread registry, with a real no-option control (59 F7) | VJ `the_approval_routes_name_the_unread_registry…`; VR `a_listing_with_no_option_left_is_refused…` | BJ `the_routes_name_the_unread_registry…`; BH `a_listing_with_no_option_to_derive…` |
+| A held key with no candidate, an unknown key, a failed site (59 F8) | VR `a_listing_with_no_candidate_is_refused…`, `a_key_nothing_derives…`, `a_failed_site_is_listed…` | BH, the same cases |
+| The combined journey (59 F11) | VJ `a_deal_is_delivered_serviced_and_ended…` | BJ, same name |
+| Start refused unmigrated, then started (59 F12) | VM `test_publication_approval_startup.py` `a_database_from_before_approval…` | `test_migrate_command.py` `the_application_refuses_a_database_from_before_approval…` |
+| The typed mode in both modes (59 F13) | VM `test_lifecycle_status.py` | `test_http_system.py` |
+| A close and a removal commit while a send is held (81 F1) | VA `a_close_and_a_removal_commit_while_a_send_is_held` | BA `a_sellers_close_commits…`, `a_removal_closes_while_a_send_is_held` |
+| No lock held across a request or a wait for a turn | the held-send tests; KL `a_turn_under_a_state_lock_is_refused…` | the same |
+| Recovery from a stop after the mark (81 F1, 90 F3) | VA `an_interrupted_close_completes…`; KS `a_stop_after_the_mark…` | BA `a_marked_open_listing_closes_at_the_next_cycle` |
+| The migration over each legacy state, run twice; the earlier image refusing (81 F2) | KAcc `only_published_records_without_a_payload_are_copied`; `test_migration_chain.py` `the_publication_acceptance_record_joins_the_chain` | the same |
+| A paused legacy listing whose resend gets no answer (81 F2) | VA `a_legacy_acceptance_outlives_a_resend_with_no_answer` | BA `a_paused_listing_whose_registry_outcome_is_unknown…[legacy-*]` |
+| A failed record stays withheld; convergence sends a withheld listing no republish (81 F3) | VA `…maintained_locally…[legacy-failed]`; KC `a_withheld_listing_is_sent_its_close_and_nothing_else` | none: bare metal withholds nothing |
+| A real publish's payload compares equal; a changed rate or option differs (81 F4) | VJ `a_registry_down…`; KSend `a_changed_rate_or_option_differs…` | BJ, same name; the same kit test |
+| A paused unknown-outcome listing's resume sends the permitted terms only (81 F5) | VP `a_resume_withdraws_a_ruled_out_option…`, `a_resume_meeting_a_removal…` | BP `a_resume_narrows…`, `a_removal_refuses_the_resume…`; BA `a_paused_listing_whose_registry_outcome_is_unknown…[*-resume]` |
+| Acceptance refused after a close, narrowing and removal, each order of a withdrawal | VP `a_closed_listing_refuses…`, `a_ruling_out_no_cycle_has_applied_refuses`, `a_proven_removal_no_cycle_has_applied_refuses`, `a_withdrawal_waits_until…`, `an_acceptance_waits_for_a_withdrawal…` | BP, same names |
+| Held and pending accept, another gate refusing, a rental unaffected (D15) | VP `a_hold_or_pending_change_refuses_nothing`, `an_unreadable_declaration_is_left_to_the_source_check`, `an_accepted_rental_outlives…` | BP, same names |
+| Resume and reopen send no withdrawn terms | VP's resume tests, `a_reopen_decided_before_a_withdrawal…` | BP, same names |
+| Wrong-shaped `pricing`, `.gpu`, `.gpu.<model>` close nothing (D4) | VA `what_cannot_be_read_closes_nothing`; VC `a_candidate_and_its_stored_listing_answer_alike` | BA `a_source_nobody_can_read_closes_nothing` |
+| The proof and a cycle agreeing, with no site or registry call (90 F1) | VC `a_candidate_and_its_stored_listing_answer_alike`; the unreadable source is shown by each alone: VC `an_unreadable_override_of_a_disabled_pool…`, VA `an_override_nobody_can_read…` | BA's removal and unreadable-source tests |
+| A repriced option refused on each path (90 F2) | VP `a_repriced_option_refuses`; at the opening, VP `an_opening_on_terms_since_changed…[repriced]` | at the opening only: BP `a_selection_repriced_while_its_opening_waits…`. A bare-metal thread is over an escrow entry and names no option |
+| A changed token or release condition refused; each refusal final (90 F2) | VP `a_changed_escrow_entry_refuses`, `an_opening_on_terms_since_changed…` | BP, same names |
+| A rate change alone accepts at the countered amount and pinned rate (90 F2) | VP `an_escrow_entrys_rate_alone_refuses_nothing` | BP, same name, which asserts the amount; a further counter's amount is the one it names |
+| **A later round priced from the new escrow entry (90 F2)** | **none** | **none** |
+| A reopen clears the mark, a local reopen of a withheld listing included (90 F3) | VP `a_seller_closed_listing_marked_closed…`; VA `a_withheld_listing_returns_from_a_removal…` | BA `a_listing_closed_for_a_removal_returns_only…` |
+
+The missing proof follows the implementation, not a missing test. A VM negotiation is over an
+option selection, whose option ID digests its rate, so an escrow entry's rate change alone
+prices no later VM round. A bare-metal continuation prices from the thread's opening record.
+D15's "a later round is priced from the current entry" therefore holds in neither domain, and
+D14 asks for a test of it. Showing it needs a behaviour change, and dropping it needs D14 and
+D15 reworded; both are the owner's.
+
+- End-to-end: no scenario runs operator mode; none is owed, as D14 settles.
+- Evidence: `change-workflow run pre-commit` passes, `make validate-local` included. In it, the
+  VM storefront's unit suite 1212 passed and 1 skipped, its integration suite 995 passed, and the
+  bare-metal storefront's suite 1000 passed. The journeys are application integration;
+  no test of this change is marked skip or an expected failure.
+- Fresh-context check: found a vacuous last assertion in bare metal's earlier-epoch journey,
+  close-race journeys that passed with send turns disabled, an upgrade journey comparing no
+  registry terms from before it, signatures verified against the publisher the registry named,
+  loose combined-journey assertions, a site double activating a lease with no end, and a harness
+  leaving the registry's binding behind. Each is fixed. Declined: VM's harness patching
+  `MultiRegistryClient` on `core_storefront`, the seam `publication_app` already uses.
 
 ## 7. The charts' seller examples and the operator handbook
 

@@ -53,7 +53,7 @@ from market_storefront.settlement_composition import (
 from market_storefront.utils import config as storefront_config
 from tests._settings_overrides import replaced_setting
 from tests.delivery_fakes import DeliveryProvisioning, DeliverySite
-from tests.fake_site import TEST_MARKETPLACE_SIGNER, TEST_SITE_AUTHORITIES
+from tests.fake_site import TEST_MARKETPLACE_SIGNER, TEST_SITE_AUTHORITIES, FakeSite
 from tests.publication_app import (
     BUYER_SIGNER,
     SELLER_WALLET,
@@ -62,6 +62,7 @@ from tests.publication_app import (
     PublicationApp,
     pool,
     publication_app,
+    recorded_registries,
     settlement_clause,
 )
 
@@ -207,7 +208,7 @@ class RecurringSettlement:
     provisioning: DeliveryProvisioning
     #: The buyer's typed client of the storefront's lifecycle routes.
     buyer_lifecycle: LifecycleClient
-    site: DeliverySite
+    site: DeliverySite | FakeSite
 
     async def delivered(self, negotiation_id: str) -> None:
         """Wait for the delivery drive the settlement started to return."""
@@ -254,6 +255,7 @@ async def settlement(
     *,
     payments: FakePaymentsClient | None = None,
     clock: Callable[[], int] | None = None,
+    site: FakeSite | None = None,
 ) -> AsyncIterator[RecurringSettlement]:
     """Compose the payments settle path over ``world``'s served storefront.
 
@@ -270,14 +272,21 @@ async def settlement(
     is the deal lifecycle's, wall time unless given. The deal-servicing loop
     runs the lifecycle's servicing cycle, and the lifecycle routes are
     mounted for the buyer's lifecycle client.
+
+    ``site`` places, commits and activates a deal at the world's own site, the
+    one its projection is served from, so a deal takes the capacity publication
+    reads; without it delivery has a capacity ledger of its own.
     """
     domain = world.app.db.domain_registry.resolve_mode("vm").contract
     payments = payments or FakePaymentsClient(signer=PAYMENTS_SERVICE)
     composition = replace(world.app.composition, domain=domain, payments_client_for_owner=payments)
     stage = composition.arkhai_payments_stage
     # The site stamps its activations at the lifecycle's clock.
-    site = DeliverySite(SITE, clock=clock)
-    capacity = delivery_capacity(site)
+    if site is None:
+        site = DeliverySite(SITE, clock=clock)
+        capacity = delivery_capacity(site)
+    else:
+        capacity = container.resolved_capacity_runtime
     provisioning = DeliveryProvisioning(site)
     coordinator = VmPaymentsCoordinator(
         domain=domain, db=world.app.db, stage=stage, capacity=capacity.effects(), fulfillment=provisioning,
@@ -329,6 +338,7 @@ async def recurring_world(
     pool_deadline: int | None = DELIVERY_DEADLINE_SECONDS,
     projected: Mapping[str, Any] | None = None,
     unconfirmed_funding_seconds: int | str | None = None,
+    registries: Callable[[], contextlib.AbstractContextManager[Any]] = recorded_registries,
 ) -> AsyncIterator[RecurringWorld]:
     """The VM storefront with one bounded pool publishing ``published``, by
     default the four clauses of ``clauses``.
@@ -388,6 +398,7 @@ async def recurring_world(
         async with publication_app(
             tmp_path,
             negotiation=True,
+            registries=registries,
             settlement_configuration=root,
             settlement_composition_factory=composition,
             # Payments builds no accepted obligation: this is the entry the

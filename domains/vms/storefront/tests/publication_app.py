@@ -655,6 +655,7 @@ async def publication_app(
     settlement_composition_factory: Callable[[Mapping[str, bool]], Any] = SettlementCompositionDouble,
     custody_keyset: str | None = None,
     migrate_database: Callable[[Path], Any] = migrate_storefront_database,
+    registries: Callable[[], contextlib.AbstractContextManager[Any]] = recorded_registries,
 ) -> AsyncIterator[PublicationApp]:
     """Run the VM storefront app for publication tests.
 
@@ -663,7 +664,9 @@ async def publication_app(
     ``negotiation`` adds the negotiation route, its runtime, and a buyer client,
     so a listing the loop published can be negotiated in the same app.
     Publication goes to two registries, recorded by ``RecordingRegistries``, as
-    a storefront always publishes to every configured registry.
+    a storefront always publishes to every configured registry. ``registries``
+    configures them and supplies the app's ``registries``, for a test that
+    serves real ones.
     ``second_site`` configures ``SITE_B`` after ``SITE``, with its own fake site,
     pool list, and projection cache; ``SITE`` stays the home site.
     ``contacts`` composes contact exchange, keyed by site, as the lifespan composes
@@ -698,7 +701,7 @@ async def publication_app(
         "anvil": ChainConfig(name="anvil", rpc_url="http://anvil.test", chain_id=31337)
     }
     with contextlib.ExitStack() as stack:
-        recording = stack.enter_context(recorded_registries())
+        recording = stack.enter_context(registries())
         stack.enter_context(settings_overrides(**{"wallet.address": SELLER_WALLET}))
         # Replaced rather than overridden: an override merges into the test
         # configuration's own values, which would append to its lists.

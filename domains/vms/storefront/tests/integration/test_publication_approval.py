@@ -15,6 +15,7 @@ development value that must never be used on a public network.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import sqlite3
 from dataclasses import asdict
 from datetime import datetime, timezone
@@ -683,6 +684,7 @@ class _Watched(ListingLocks):
         super().__init__()
         self.state_asked: asyncio.Event | None = None
         self.turn_asked: asyncio.Event | None = None
+        self.turn_granted = asyncio.Event()
 
     def state(self, listing_id: str):
         if self.state_asked is not None:
@@ -690,9 +692,17 @@ class _Watched(ListingLocks):
         return super().state(listing_id)
 
     def send_turn(self, listing_id: str):
-        if self.turn_asked is not None:
-            self.turn_asked.set()
-        return super().send_turn(listing_id)
+        turn = super().send_turn(listing_id)
+        if self.turn_asked is None:
+            return turn
+        self.turn_asked.set()
+        return self._granting(turn)
+
+    @contextlib.asynccontextmanager
+    async def _granting(self, turn):
+        async with turn:
+            self.turn_granted.set()
+            yield
 
 
 def _hold_first_publish(world):
@@ -1043,9 +1053,14 @@ async def test_a_withheld_listing_returns_from_a_removal_with_its_mark_cleared(w
     [
         ({"gpu": "H100"}, "settlement_clauses_unreadable"),
         ({"settlements": "all"}, "settlement_clauses_unreadable"),
+        ({"gpu": {"H100": "rates"}}, "settlement_clauses_unreadable"),
+        ("rates", "settlement_clauses_unreadable"),
         ({"settlements": [{"mechanism": "alkahest.v1"}]}, "payload_unbuildable"),
     ],
-    ids=["wrong-shaped-container", "wrong-shaped-list", "uncompilable"],
+    ids=[
+        "wrong-shaped-container", "wrong-shaped-list", "wrong-shaped-model",
+        "wrong-shaped-pricing", "uncompilable",
+    ],
 )
 async def test_what_cannot_be_read_closes_nothing(world, pricing, reason):
     listing_id, _ = await _published_from_hint(world)

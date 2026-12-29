@@ -270,11 +270,13 @@ def _listed(escrow: dict[str, Any]) -> int:
     return int(rate["value"])
 
 
-async def _open(world: _World, *, listed: bool = False) -> dict[str, Any]:
+async def _open(
+    world: _World, *, listed: bool = False, seen: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """A buyer's escrow opening on the listing as stored now: below the listed
     rate, which the seller counters, or at it, which the seller accepts."""
-    listing = await world.listing()
-    escrow = await _entry(world)
+    listing = seen or await world.listing()
+    (escrow,) = listing["accepted_escrows"]
     amount = _listed(escrow) if listed else _listed(escrow) * 95 // 100
     return await world.buyer.negotiate_new(
         listing_id=world.listing_id,
@@ -357,6 +359,40 @@ async def _refused_for_good(
     assert _agreed(world, negotiation_id)[0] is None
     reply = await world.buyer.negotiate_continue(negotiation_id, action="exit")
     assert reply["action"] == "exit"
+
+
+# -- an opening on terms since changed ----------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("changes", "reason"),
+    [
+        ({"literal_fields": {"token": "0x" + "44" * 20}}, "escrow_field_mismatch"),
+        ({"demand_data": {"recipient": "0x" + "55" * 20}}, "selected_demand_not_allowed"),
+        ({"escrow_address": "0x" + "66" * 20}, "escrow_not_in_accepted_set"),
+    ],
+    ids=["token", "release-condition", "contract"],
+)
+async def test_an_opening_on_terms_since_changed_is_refused_each_time(
+    tmp_path, monkeypatch, changes, reason
+):
+    async with _storefront(tmp_path, monkeypatch) as world:
+        seen = await world.listing()
+        await _restate(world, **changes)
+
+        reasons = []
+        for _ in range(2):
+            try:
+                reply = await _open(world, listed=True, seen=seen)
+            except StorefrontClientError as refused:
+                reasons.append(str(refused))
+            else:
+                assert reply["action"] != "accept", reply
+                reasons.append(reply["reason"])
+
+        assert len(reasons) == 2
+        assert all(reason in refusal for refusal in reasons), reasons
+        assert _agreements(world) == []
 
 
 # -- acceptance of an open thread, over each path ----------------------------
@@ -727,7 +763,7 @@ async def test_a_selection_repriced_while_its_opening_waits_is_refused(
 # -- what the guard leaves alone ----------------------------------------------
 
 
-@pytest.mark.parametrize("path", ("accept", "force"))
+@pytest.mark.parametrize("path", _PATHS)
 async def test_an_escrow_entrys_rate_alone_refuses_nothing(
     tmp_path, monkeypatch, path
 ):
@@ -742,7 +778,12 @@ async def test_an_escrow_entrys_rate_alone_refuses_nothing(
 
         agreed_at, price, _state = _agreed(world, countered["negotiation_id"])
         assert agreed_at is not None
-        assert price == countered["proposal"]["fields"]["amount"]
+        # A further counter names the listed amount; the other paths take the
+        # seller's counter.
+        assert price == (
+            countered["listed"] if path == "counter"
+            else countered["proposal"]["fields"]["amount"]
+        )
 
 
 async def test_an_approved_escrow_rate_change_refuses_nothing(tmp_path, monkeypatch):
@@ -783,6 +824,7 @@ async def _unreadable_settlements(world: _World) -> None:
     await world.poll(_pool(settlements="unreadable"))
 
 
+@pytest.mark.parametrize("path", _PATHS)
 @pytest.mark.parametrize(
     "change, hinted",
     [
@@ -793,13 +835,13 @@ async def _unreadable_settlements(world: _World) -> None:
     ids=["pending", "unknown", "unreadable-settlements"],
 )
 async def test_a_hold_or_pending_change_refuses_nothing(
-    tmp_path, monkeypatch, change, hinted
+    tmp_path, monkeypatch, change, hinted, path
 ):
     async with _storefront(tmp_path, monkeypatch, hinted=hinted) as world:
         countered = await _countered(world)
 
         await change(world)
-        await _take(world, countered, "accept")
+        await _take(world, countered, path)
 
         assert _agreed(world, countered["negotiation_id"])[0] is not None
 

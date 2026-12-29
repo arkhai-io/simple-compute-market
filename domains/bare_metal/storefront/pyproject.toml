@@ -91,6 +91,10 @@ dev = [
     # keyset builder, as an operator does with Tinkey. Test-only; the storefront
     # reaches Tink only through introduction custody.
     "tink>=1.16.1",
+    # The registry itself, whose served application the publication journeys
+    # run in process over a database its own migration chain built, to read what
+    # buyers read. Test-only; the storefront reaches a registry over HTTP.
+    "arkhai-core-registry>=0.10.1",
 ]
 
 [tool.uv]

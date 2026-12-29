@@ -16,6 +16,7 @@ import asyncio
 import sqlite3
 from typing import Any
 
+import httpx
 import pytest
 from market_capacity_publication import (
     SiteDerivationLog,
@@ -25,9 +26,10 @@ from market_capacity_publication import (
 from market_capacity_publication.approval_client import PublicationApprovalClient
 from market_core.schemas import derive_settlement_option_id
 from market_deal_lifecycle.configuration import DisputeConfig
+from market_identity import TrustedIdentitySet
 from market_settlement_runtime import ReadinessBlocker
 from market_storefront_kit.dispute_configuration import RegistryDisputePolicy
-from storefront_client import StorefrontClientError
+from storefront_client import StorefrontClient, StorefrontClientError
 
 import market_storefront.container as container
 from market_storefront import lifecycle
@@ -35,8 +37,10 @@ from market_storefront.startup import _start_lifecycle_loops
 
 from tests._settings_overrides import replaced_setting
 from tests.publication_app import (
+    ADMIN_SIGNER,
     SITE,
     SITE_B,
+    TEST_MARKETPLACE_SIGNER,
     SettlementCompositionDouble,
     pool,
     publication_app,
@@ -652,6 +656,49 @@ async def test_an_approval_of_an_epoch_before_a_withdrawal_records_nothing(world
     )
     assert approved.recorded is True
     assert (await _cycle(world))["counts"] == {"reopen": 1}
+
+
+class _HeldTransport(httpx.AsyncBaseTransport):
+    """Holds a signed request, built and not yet run, until released."""
+
+    def __init__(self, app) -> None:
+        self._app = httpx.ASGITransport(app=app)
+        self.signed = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def handle_async_request(self, request):
+        self.signed.set()
+        await self.release.wait()
+        return await self._app.handle_async_request(request)
+
+
+async def test_a_request_signed_before_a_withdrawal_and_run_after_it_records_nothing(world):
+    published = await _published(world)
+    recorded = _recorded(world)
+    held = _HeldTransport(world.app)
+    async with StorefrontClient(
+        "http://test", signer=ADMIN_SIGNER, caller_role="admin",
+        expected_publishers=TrustedIdentitySet(
+            identities=(TEST_MARKETPLACE_SIGNER.identity,)
+        ),
+        transport=held,
+    ) as admin:
+        approving = asyncio.create_task(
+            PublicationApprovalClient(admin).approve_publication(
+                published["derivation_key"], published["terms_digest"],
+                epoch=published["epoch"],
+            )
+        )
+        await asyncio.wait_for(held.signed.wait(), 5)
+        world.composition.alkahest_blocker = _RULED_OUT
+        await _cycle(world)
+        world.composition.alkahest_blocker = None
+        held.release.set()
+
+        status, detail = await _refused(approving)
+
+    assert (status, detail["reason"]) == (503, "withdrawn_during_approval")
+    assert _recorded(world) == recorded
 
 
 async def test_an_exact_retry_is_answered_its_recorded_outcome_in_a_later_epoch(world):

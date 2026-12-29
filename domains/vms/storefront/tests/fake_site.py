@@ -25,6 +25,7 @@ import hashlib
 import itertools
 import json
 from collections.abc import AsyncIterator
+from datetime import datetime, timezone
 from typing import Any
 from unittest.mock import patch
 
@@ -141,6 +142,18 @@ class FakeSite:
                 "occurred_at": "2026-01-01T00:00:00Z",
             }
         )
+
+    @property
+    def rows(self) -> dict[str, dict]:
+        """The reservations by ID, as the provisioning double reads a lease."""
+        return self.reservations
+
+    def return_capacity(self, capacity_reservation_id: str) -> None:
+        """The site returns a torn-down lease's capacity, as it does once its
+        provisioning service confirms the teardown."""
+        reservation = self.reservations[capacity_reservation_id]
+        reservation["state"] = "released"
+        self._emit("released", reservation["resource_id"])
 
     def _capacity(self, rid: str) -> dict[str, int]:
         row = self.resources[rid]
@@ -408,6 +421,26 @@ class FakeSite:
             reservation["lease_start_utc"] = body.get("lease_start_utc")
             reservation["lease_end_utc"] = body.get("lease_end_utc")
             self._emit("committed", reservation["resource_id"])
+            return httpx.Response(200, json={"reservation": reservation})
+
+        if path.endswith("/activate-lease"):
+            capacity_reservation_id = path.split("/")[-2]
+            reservation = self.reservations.get(capacity_reservation_id)
+            if reservation is None:
+                return httpx.Response(404, json={"detail": "not found"})
+            if reservation["state"] != "leased":
+                return httpx.Response(
+                    409, json={"detail": f"reservation is {reservation['state']}"}
+                )
+            if reservation.get("lease_end_utc") is None:
+                return httpx.Response(
+                    409, json={"detail": "has no lease tail; cannot activate"}
+                )
+            # The instant is the site's, and a retry answers the first one.
+            reservation.setdefault(
+                "activated_at_utc",
+                datetime.fromtimestamp(injected_time.now(), timezone.utc).isoformat(),
+            )
             return httpx.Response(200, json={"reservation": reservation})
 
         if path == "/api/v1/capacity/releases":

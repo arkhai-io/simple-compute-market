@@ -312,3 +312,28 @@ async def test_no_terms_are_resent_for_a_listing_that_owes_none(storefront, stat
     await storefront.runtime(operator=state != "automatic").converge()
 
     assert storefront.registries.sent == []
+
+
+def _priced_terms(rate: str) -> dict:
+    escrow = {"rates": [{"field": "amount", "per": "hour", "value": rate}]}
+    return {
+        "accepted_escrows": [escrow],
+        "settlement_options": [{"option_id": "option-" + rate, "price": escrow}],
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("field", ["accepted_escrows", "settlement_options"])
+async def test_a_changed_rate_or_option_differs_from_the_accepted_payload(storefront, field):
+    await storefront.store()
+    await storefront.db.update_listing(listing_id=LISTING, **_priced_terms("100"))
+    await storefront.publish(storefront.runtime())
+    assert await storefront.runtime().publication_divergence() == ()
+    storefront.registries.sent.clear()
+    await storefront.db.update_listing(
+        listing_id=LISTING, **{field: _priced_terms("200")[field]}
+    )
+
+    _, sent = await _restart_and_converge(storefront)
+
+    assert sorted(url for operation, url in sent if operation == "publish") == sorted([A, B])
