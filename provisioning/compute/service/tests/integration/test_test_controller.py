@@ -32,7 +32,7 @@ from .conftest import (
     SERVICE_AUTHORITIES,
     SERVICE_SIGNER,
     STOREFRONT_SIGNER,
-    _initialize_test_database,
+    _create_test_database,
     _install_signed_asgi_transport,
     mount_unless_served,
 )
@@ -44,7 +44,6 @@ from compute_provisioning_service.services.principal_authority import (
 
 from compute_provisioning_service import container as _container_module
 from compute_provisioning_service.controllers import test_jobs_controller
-from compute_provisioning_service.db.database import create_db_engine
 from compute_provisioning_service.main import _vm_mock_router, api, app
 from vm_provisioning_operator.models import CreateVmRequest
 from compute_provisioning_ansible.runner import AnsibleRunner
@@ -73,14 +72,10 @@ HOST = "kvm1"
 
 
 @pytest.fixture
-def db_engine(tmp_path):
+def db_engine(tmp_path, migrated_sqlite):
     """Use file-backed SQLite because this module runs DB sessions concurrently."""
 
-    engine = create_db_engine(
-        f"sqlite:///{tmp_path / 'test-controller.db'}",
-        is_sqlite=True,
-    )
-    _initialize_test_database(engine)
+    engine = _create_test_database(tmp_path / "test-controller.db", migrated_sqlite)
     yield engine
     engine.dispose()
 
