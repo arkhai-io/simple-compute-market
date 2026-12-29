@@ -238,8 +238,7 @@ TEST_PROCESSES ?= 4
 # `loadgroup` keeps the tests of one xdist_group in one process, as those sharing a
 # Docker fixture need, and hands out the rest as processes come free.
 test-release-tooling: dist-identity ## Run the scripts' tests, among them the release declaration's, its checks', and the wheelhouse's; TESTS names files or node ids to run alone, PYTEST_ARGS adds pytest's own options (-k, -x)
-	uv run --no-project --with pytest --with 'pytest-xdist>=3.5' --with 'eth-account>=0.13,<0.14' \
-		--with 'arkhai-kit-identity' --with pyyaml --find-links "$(DIST_DIR)" \
+	uv run --no-project --with-requirements scripts/tests/requirements.txt --find-links "$(DIST_DIR)" \
 		pytest -q -n $(TEST_PROCESSES) --dist loadgroup \
 		-o tmp_path_retention_policy=failed $(PYTEST_ARGS) $(or $(TESTS),scripts/tests)
 

@@ -29,10 +29,12 @@ whenever `GITHUB_ACTIONS` is set, which a local run never sees.
 A session runs some of the scripts' tests through the target that runs all of them,
 `make test-release-tooling TESTS=<files or node ids> PYTEST_ARGS=<options>`, which
 builds the wheels they import and runs pytest with the dependencies the whole suite
-has, never a hand-written `uv run … pytest` naming its own dependencies, which
-tests against an environment no other run of the suite has. A repository check runs
-through its Make target — `make check-comment-hygiene`, `make check-guidance` —
-never its script directly, and a helper a session starts is told so in its prompt.
+has, never a hand-written `uv run … pytest` naming its own dependencies, which tests
+against an environment no other run of the suite has. Those dependencies are
+`scripts/tests/requirements.txt`, which `scripts/test_before.py` reads too. A
+repository check runs through its Make target — `make check-comment-hygiene`, `make
+check-guidance` — never its script directly, and a helper a session starts is told so
+in its prompt.
 
 ## Suites run in several processes
 
