@@ -159,7 +159,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-apicredits-storefront"
-version = "0.26.0"
+version = "0.27.0"
 source = { editable = "." }
 dependencies = [
     { name = "alkahest-py" },
@@ -228,7 +228,7 @@ requires-dist = [
     { name = "arkhai-kit-schema-migrations", specifier = ">=0.2.0" },
     { name = "arkhai-kit-settlement-runtime", specifier = ">=0.10.0" },
     { name = "arkhai-kit-site-client", specifier = ">=0.14.0" },
-    { name = "arkhai-kit-storefront", specifier = "==0.14.0" },
+    { name = "arkhai-kit-storefront", specifier = "==0.15.0" },
     { name = "dynaconf", specifier = ">=3.0.0" },
     { name = "fastapi", specifier = "~=0.115.8" },
     { name = "fastapi-utils", extras = ["all"], specifier = ">=0.8.0" },
@@ -321,7 +321,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-core-storefront-client"
-version = "0.33.0"
+version = "0.34.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -329,7 +329,7 @@ dependencies = [
     { name = "httpx" },
 ]
 wheels = [
-    { path = "arkhai_core_storefront_client-0.33.0-py3-none-any.whl" },
+    { path = "arkhai_core_storefront_client-0.34.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -599,7 +599,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-storefront"
-version = "0.14.0"
+version = "0.15.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "alkahest-py" },
@@ -614,7 +614,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_storefront-0.14.0-py3-none-any.whl" },
+    { path = "arkhai_kit_storefront-0.15.0-py3-none-any.whl" },
 ]
 
 [[package]]

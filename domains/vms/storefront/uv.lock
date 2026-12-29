@@ -197,7 +197,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-bare-metal-storefront"
-version = "0.35.0"
+version = "0.36.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-bare-metal" },
@@ -241,7 +241,7 @@ dependencies = [
     { name = "uvicorn" },
 ]
 wheels = [
-    { path = "arkhai_bare_metal_storefront-0.35.0-py3-none-any.whl" },
+    { path = "arkhai_bare_metal_storefront-0.36.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -374,7 +374,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-core-storefront-client"
-version = "0.33.0"
+version = "0.34.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -382,7 +382,7 @@ dependencies = [
     { name = "httpx" },
 ]
 wheels = [
-    { path = "arkhai_core_storefront_client-0.33.0-py3-none-any.whl" },
+    { path = "arkhai_core_storefront_client-0.34.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -872,7 +872,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-storefront"
-version = "0.14.0"
+version = "0.15.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "alkahest-py" },
@@ -887,7 +887,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_storefront-0.14.0-py3-none-any.whl" },
+    { path = "arkhai_kit_storefront-0.15.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -1002,7 +1002,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-vms-storefront"
-version = "0.35.0"
+version = "0.36.0"
 source = { editable = "." }
 dependencies = [
     { name = "alkahest-py" },
@@ -1100,7 +1100,7 @@ dev = [
 requires-dist = [
     { name = "alkahest-py", specifier = "==1.1.2" },
     { name = "arkhai-bare-metal", specifier = ">=0.10.0" },
-    { name = "arkhai-bare-metal-storefront", specifier = "==0.35.0" },
+    { name = "arkhai-bare-metal-storefront", specifier = "==0.36.0" },
     { name = "arkhai-compute", specifier = ">=0.5.0" },
     { name = "arkhai-compute-delivery", specifier = ">=0.3.0" },
     { name = "arkhai-compute-provisioning-client", specifier = ">=0.13.0" },
@@ -1135,7 +1135,7 @@ requires-dist = [
     { name = "arkhai-kit-settlement-runtime", specifier = ">=0.10.0" },
     { name = "arkhai-kit-site", specifier = ">=0.15.0" },
     { name = "arkhai-kit-site-client", specifier = ">=0.14.0" },
-    { name = "arkhai-kit-storefront", specifier = "==0.14.0" },
+    { name = "arkhai-kit-storefront", specifier = "==0.15.0" },
     { name = "arkhai-vms", specifier = ">=0.9.0" },
     { name = "arkhai-vms-listings", extras = ["overrides"], specifier = ">=0.11.0" },
     { name = "arkhai-vms-negotiation", specifier = ">=0.8.0" },
