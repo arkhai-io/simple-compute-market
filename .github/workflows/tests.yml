@@ -69,6 +69,7 @@ jobs:
           - test-injected-time
           - test-build-inventory
           - test-drawio-svg
+          - test-openapi-build
           - test-keyset-aead
           - test-request-replay
           - test-eventing
@@ -131,7 +132,8 @@ jobs:
       # would skip fails instead, and pytest's summary names each skip and its reason
       # beside the failures and errors it lists by default, whose lines the CI evidence
       # reads failing tests from. `-v` cancels the target's `-q`, so the log names each
-      # test file as it runs.
+      # test file as it runs. The specification builder's own suite runs the same
+      # generators, and fails on their absence too.
       - name: make ${{ matrix.target }}
         env:
           PYTEST_ADDOPTS: ${{ matrix.target == 'test-deployment-packaging' && '-rfEs -v' || '' }}
@@ -139,7 +141,7 @@ jobs:
           HELM_REQUIRED: ${{ matrix.target == 'test-deployment-packaging' && '1' || '' }}
           COMPOSE_REQUIRED: ${{ matrix.target == 'test-deployment-packaging' && '1' || '' }}
           HELM_PACK_REQUIRED: ${{ matrix.target == 'test-deployment-packaging' && '1' || '' }}
-          API_GENERATORS_REQUIRED: ${{ matrix.target == 'test-deployment-packaging' && '1' || '' }}
+          API_GENERATORS_REQUIRED: ${{ (matrix.target == 'test-deployment-packaging' || matrix.target == 'test-openapi-build') && '1' || '' }}
           SERVICE_WHEELS_REQUIRED: ${{ matrix.target == 'test-deployment-packaging' && '1' || '' }}
           ARKHAI_TEST_POSTGRES_URL: ${{ matrix.target == 'test-registry-postgres' && 'postgresql://test:test@127.0.0.1:5432/test' || '' }}
           POSTGRES_REQUIRED: ${{ matrix.target == 'test-registry-postgres' && '1' || '' }}

@@ -14,8 +14,8 @@ from api_specifications import ROOT
 from uv_project import declared_distribution, locked_projects, normalise
 
 GENERATORS = {"datamodel-code-generator", "openapi-generator", "openapi-generator-cli"}
-#: The project that is the class generator, which no image installs.
-GENERATOR_PROJECT = "scripts/class-generator"
+#: The projects that are the class generator, which no image installs.
+GENERATOR_PROJECTS = {"scripts/class-generator", "tools/openapi-build/src/openapi_build/class_generator"}
 _NAMED = re.compile(
     r"datamodel-code(?:gen|-generator)|openapi-generator|openapi_generator|class-generator|generate_api_code"
     r"|\b(?:open)?jdk\b|\bjre\b|\bjava\b|temurin|openjdk|default-jre", re.IGNORECASE)
@@ -59,7 +59,7 @@ def projects_installing_a_generator(root: Path) -> list[str]:
     installing = []
     for project in locked_projects(root):
         name = project.relative_to(root).as_posix()
-        if name != GENERATOR_PROJECT and (held := _runtime_dependencies(project) & GENERATORS):
+        if name not in GENERATOR_PROJECTS and (held := _runtime_dependencies(project) & GENERATORS):
             installing.append(f"{name}: installs {', '.join(sorted(held))}")
     return installing
 

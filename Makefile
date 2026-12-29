@@ -66,10 +66,10 @@ DIST_DIR := ${CURDIR}/.dist
 	test-deployment test-deployment-packaging test-domains test-drawio-svg test-e2e-unit \
 	test-eventing test-frp-grant-admission test-frp-grant-admission-floor \
 	test-frp-grant-admission-frp test-injected-time test-keyset-aead test-kits \
-	test-lane-double-controls test-mediation-lane-double test-payments-lane-double \
-	test-provisioning test-provisioning-iac test-provisioning-iac-native test-registry \
-	test-registry-client test-registry-postgres test-release-tooling test-request-replay \
-	test-rl
+	test-lane-double-controls test-mediation-lane-double test-openapi-build \
+	test-payments-lane-double test-provisioning test-provisioning-iac \
+	test-provisioning-iac-native test-registry test-registry-client \
+	test-registry-postgres test-release-tooling test-request-replay test-rl
 .PHONY: architecture-report audit-secrets check-api-specifications check-architecture \
 	check-architecture-change check-architecture-dependencies check-architecture-kinds \
 	check-architecture-layers check-architecture-scope check-build-requirements \
@@ -305,7 +305,7 @@ test-deployment-packaging: test-release-tooling ## Run release tooling plus Helm
 dist-clean: ## Remove .dist/ directory
 	rm -rf $(DIST_DIR)
 
-test: test-domains test-core test-kits test-compute-provisioning-contracts test-compute-provisioning-client test-compute-provisioning test-compute-provisioning-ansible test-provisioning test-provisioning-iac test-registry test-registry-postgres test-registry-client test-e2e-unit test-deployment-packaging test-frp-grant-admission test-injected-time test-build-inventory test-drawio-svg test-keyset-aead test-request-replay test-eventing test-lane-double-controls test-payments-lane-double test-mediation-lane-double test-account-lane-double ## Run every unit and integration suite; the docker-compose e2e scenarios and cluster `helm test` are separate
+test: test-domains test-core test-kits test-compute-provisioning-contracts test-compute-provisioning-client test-compute-provisioning test-compute-provisioning-ansible test-provisioning test-provisioning-iac test-registry test-registry-postgres test-registry-client test-e2e-unit test-deployment-packaging test-frp-grant-admission test-injected-time test-build-inventory test-drawio-svg test-openapi-build test-keyset-aead test-request-replay test-eventing test-lane-double-controls test-payments-lane-double test-mediation-lane-double test-account-lane-double ## Run every unit and integration suite; the docker-compose e2e scenarios and cluster `helm test` are separate
 
 test-domains:
 	$(MAKE) -C domains test
@@ -396,6 +396,15 @@ test-build-inventory:
 # release component, so no dist- target builds it.
 test-drawio-svg:
 	$(MAKE) -C tools/drawio-svg test
+
+# The standalone builder from specifications under tools/: its type check, its unit
+# tests, the structure test holding its boundary among them, and the external-process
+# integration tests of what the pinned generators, oasdiff and the TypeScript compiler
+# make of a sample service, and of its built wheel installed with no checkout. It is
+# built here by its own `make build` and is no release component, so no dist- target
+# builds it.
+test-openapi-build:
+	$(MAKE) -C tools/openapi-build test
 
 # Every diagram's draw.io source: not the archived changes', whose diagrams are
 # records, nor the renderer's own test vectors, which its tests hold. The renderer

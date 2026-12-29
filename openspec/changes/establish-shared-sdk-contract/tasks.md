@@ -1596,7 +1596,7 @@ Files:
   `Makefile`, `pyproject.toml`, `uv.lock`, `src/openapi_build/` and `tests/`;
 - the root `Makefile`, for `test-openapi-build`; and `.github/workflows/tests.yml`.
 
-- [ ] 10a.1 Make the project and its settings reader (D25, D29, D31).
+- [x] 10a.1 Make the project and its settings reader (D25, D29, D31).
   - The distribution is `arkhai-openapi-build` 0.1.0, its import `openapi_build`, and it
     requires Python 3.11. Its one dependency is `openapi-spec-validator`, which `check` alone
     loads.
@@ -1608,7 +1608,13 @@ Files:
 
   Verify: unit tests of a file with every key, one service with no output, `ruby-client`, an
   unknown key, a missing specification, and `tests/shelf_client/generated`.
-- [ ] 10a.2 Move `generate` and `install` (D13, D25, D30, D31).
+  Done, unit: `test_settings.py`. `[compare]` and its two keys are required, a test
+  client takes `python-client` alone, and `release-tags` holds `{version}` once. A missing
+  specification is two cases: a service that states none is refused by the reader, and a file
+  that is not there by `check` and `generate`. That the reader needs nothing but the standard
+  library, and loads no other module of the tool but its errors, is shown by an interpreter
+  with no package installed (external-process, `test_wheel.py`).
+- [x] 10a.2 Move `generate` and `install` (D13, D25, D30, D31).
   - The pins, the generators' settings and the class generator's locked project are package
     data. The class generator runs from its lock, through `uv`.
   - Downloads and generated folders are kept in `~/.cache/openapi-build`, by digest.
@@ -1620,22 +1626,39 @@ Files:
   platform with no pin, and generation where the rules module is missing. External-process, with
   the real generators: a class and a client generated and used, and every method of the
   client's two forms compared by its whole signature (D21).
-- [ ] 10a.3 Move the general checks into `check`, and load the rules module (D25, D29). `check`
+  Done. Unit, over stand-ins for the generators and downloads: `test_generate.py`,
+  `test_writers.py`, `test_openapi_generator.py` and `test_programs.py`. External-process, with
+  the real generators: `test_generated_code.py`, the comparison of the client's forms among them.
+  That neither `generate` nor `install` loads the rules module is `test_wheel.py`'s, whose
+  settings name one that is not installed. The generators' settings are the scripts', so what they
+  write is too; 10b.1 is where that is shown on this repository's folders.
+- [x] 10a.3 Move the general checks into `check`, and load the rules module (D25, D29). `check`
   judges what the left column of D25's second table gives it. The module is imported by name
   from the running environment; one that is missing, or lacks `problems` or `differences`, is
   refused by name. Verify: unit tests of every scenario of "A specification no client can be made
   from is refused" and "A repository's own rules are a module it names", and of a name that is a
   Python keyword.
-- [ ] 10a.4 Move the comparison into `compare` (D16, D25). It judges paths, methods, keys,
+  Done, unit: `test_check.py` and `test_rules.py`. A refusal names the service and its file,
+  `orders (services/orders/openapi.json): …`. That `compare` reports a rules module's difference
+  is `integration/test_compare.py`'s, and "Another repository installs its rules beside the tool"
+  `test_wheel.py`'s, both external-process.
+- [x] 10a.4 Move the comparison into `compare` (D16, D25). It judges paths, methods, keys,
   parameters and bodies, and adds what the rules module gives. It looks for the branch locally
   and on every remote, takes the newest common commit, and finds releases by the settings'
   pattern. Verify: unit tests of each kind of difference; and external-process tests in
   temporary Git repositories of the scenarios of "An incompatible difference without its version
   is refused", with a branch it cannot find.
-- [ ] 10a.5 Move the TypeScript compile into `compile-typescript` (D25, D30). A test client is
+  Done. Unit: `test_compare.py` holds each difference in how an operation is called, which of
+  oasdiff's changes count, and the versions. External-process, with the pinned oasdiff and real
+  Git: `integration/test_compare.py`, those of what a client sends and reads moved
+  from `scripts/tests/` onto the sample service.
+- [x] 10a.5 Move the TypeScript compile into `compile-typescript` (D25, D30). A test client is
   not compiled, and nothing is left in the tree. Verify, external-process: the sample service
   compiles, and a specification whose client does not is refused by name.
-- [ ] 10a.6 Hold the boundary (D31). A structure test, over the source and the built wheel, holds
+  Done, external-process with Node and the pinned compiler: `test_typescript.py`. The refused
+  specification has two members, `placed_by` and `placedBy`, that a TypeScript client writes as
+  one. One the generator itself refuses is named too, beside the others.
+- [x] 10a.6 Hold the boundary (D31). A structure test, over the source and the built wheel, holds
   that no internal package is imported or declared, that nothing names a market concept, and that
   the modules `generate` and `install` load import the standard library alone. Verify,
   external-process, with the built wheel installed beside a sample rules package from a folder not
@@ -1643,21 +1666,82 @@ Files:
   - all five commands run and `check` and `compare` report the rules module's sentences;
   - a success prints one `OK:` line on standard output, and a refusal prints none, writes to
     standard error and exits non-zero.
-- [ ] 10a.7 Write the tool's `README.md` (D25, D29 to D31): the settings reference, the five
+  Done. Unit: `test_structure.py` over the source, with a planted breach for three of its rules:
+  a third-party import, a module that loads `check` as it is imported, and a market term; and
+  `test_cli.py` for the form a command reports in. External-process: `test_wheel.py`, over
+  the wheel `make build` writes. `check` is the one module importing a third-party library,
+  and the command line loads it when `check` runs. `install` and `generate` run from source in
+  an interpreter started with `-I -S`, which sees no installed package; `install` finds the
+  generator in the user's cache there, and downloads nothing.
+- [x] 10a.7 Write the tool's `README.md` (D25, D29 to D31): the settings reference, the five
   commands, what the machine supplies, the snake case rule, and how another repository installs
   the wheel by version and SHA-256 beside its own rules. Verify: a test loads each settings
   example the README gives.
-- [ ] 10a.8 Add `make test-openapi-build` to `make test`, its `.PHONY` group and the Tests
+  Done, unit: `test_readme.py`, which also holds that the two examples state every key between
+  them.
+- [x] 10a.8 Add `make test-openapi-build` to `make test`, its `.PHONY` group and the Tests
   workflow's matrix (D32). No root target builds the wheel. In that job
   `API_GENERATORS_REQUIRED` is set, so a generator that is absent fails and does not skip.
   Verify: `test_tests_workflow.py` passes.
-- [ ] 10a.9 Verification. Unit and external-process integration, of tooling:
+  Done: it passes, in 10a.9's run of the scripts' tests.
+- [x] 10a.9 Verification. Unit and external-process integration, of tooling:
   - `make test-openapi-build` passes with no test skipped;
   - `make test-release-tooling` and `make check-packaging` pass;
   - `change-workflow run pre-commit establish-shared-sdk-contract` passes.
 
+  Done. `API_GENERATORS_REQUIRED=1 make test-openapi-build`: 289 passed, none skipped, 187 of them
+  unit and 102 external-process; the unit tests pass on Python 3.11 too. `make check-packaging`
+  passes. In the pre-commit run every check passed but one part: `make test` stopped in
+  `make test-release-tooling`, where the three tests of `test_pack_chart.py` that push an image
+  failed as this machine's Docker credential helper did not answer. That file passed, 12 of 12,
+  run again by itself, and so did each target `make test` had not reached.
+
   End-to-end: none, and none is owed, since nothing deployed uses the tool.
   Owed by validation (ci tests.yml): job `test · test-openapi-build` — the tool's tests pass on a clean runner, its generators installed from their pins and none skipped.
+
+Outside the plan:
+
+- The class generator is given the Python its own project declares, so an environment that sets
+  `UV_PYTHON` to another does not stop it.
+- An install of the generator is made under a lock, as generation is: two commands installing at
+  once would each replace the other's.
+- What a check refuses names more than the scripts' copies did: a reference that leads nowhere, a
+  mapping that cannot be read, and an operation whose name is the raw form or the request of
+  another's in TypeScript.
+- An operation of a path stated by reference is seen by every command. The client generator writes
+  none of a path it is given by reference, and says nothing, so it is given each in place.
+- One service that cannot be read leaves the others judged, in `check`, `compare` and
+  `compile-typescript`, and so does a rules module that fails on it.
+- What the branch or a release holds that is no specification `check` accepts is said, and not
+  compared with: a repository that starts to use the tool could not mend it.
+- `compare` has oasdiff judge every parameter as a member of a body, where the scripts' copy did so
+  for lists alone: it is silent on a plain parameter's constant and on what an object holds. A
+  parameter of one value that becomes a list stays where it stands, since a caller writes it as it
+  did.
+- The class generator took formatter settings from any folder above the one it writes, the user's
+  own among them, which no stamp records. It now writes beside a file that ends the search.
+- The project declares Python 3.11.4, the first 3.11 whose `tarfile` takes an extraction filter.
+- The settings refuse an output's folder that holds a file they name, or another output, since the
+  folder is replaced whole.
+- `test_images_hold_no_generator.py` admits the tool's copy of the class generator's project beside
+  the scripts'. 10b.5 leaves the tool's alone.
+- A path's own extension that holds an object is no operation. The scripts' copies took one for
+  an operation with no `operationId`; no specification here states one.
+
+Handoff:
+
+- `openapi_build.programs` holds the verified download `install_gitleaks.py` is to take:
+  `Artifact`, `Fetch`, `InstallError`, `download`, `platform_name` and `verified` keep their
+  names and meanings. `Settings.generated_folders()` is what a check that skips generated code
+  reads, and `load(path)` the reader.
+- A stamp's inputs are `writers.input_files`: the specification, `writers.py` and the mapping, or
+  `openapi_generator.py` and `documents.py`, with the generator's pins or lock. A setting given to
+  a generator is in `writers.py` or `openapi_generator.py`, so that changing it regenerates. An
+  edit to `generate.py` alone does not.
+- `compare` takes the rules module's differences over the two documents as they are written; its
+  own are judged over a restated copy.
+- The tests keep generated folders in a cache of their own, and take the downloaded programs from
+  the user's. `API_GENERATORS_REQUIRED=1 make test-openapi-build` downloads what is missing.
 
 ## 10b. This repository builds through the tool
 
