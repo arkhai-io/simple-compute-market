@@ -420,7 +420,7 @@ Files:
   - `make check-sdk-coverage`, and so `make check-sdk-contract`, needs the wheels
     `make dist` builds and `uv`; a CI job running it must build them first.
   - An application added to the runtime service map, or an optional configuration added to
-    one, needs an entry in `APPLICATIONS` in `scripts/sdk_coverage.py`; no check finds one
+    one, needs an entry in `APPLICATIONS` in `sdk_coverage.py`; no check finds one
     that is missing.
 
 ## 4. The pinned generator and reproducible bindings
@@ -447,8 +447,8 @@ Files:
 - `sdk/generators/python-client/` and `sdk/generators/python-fastapi/`, the local
   templates and each generator's configuration;
 - `sdk_contract.py`, its `generate` and `check-bindings`;
-- the generated trees, `core/registry/tests/contract_bindings/discovery_client/` and
-  `core/registry/tests/contract_bindings/discovery_server/`;
+- the generated trees, `discovery_client/` and `discovery_server/` of `contract_bindings/`
+  in `core/registry/tests/`;
 - `core/registry/pyproject.toml`'s dev group and its lock;
 - the root `Makefile`'s `install-openapi-generator`, `generate-sdk-bindings` and
   `check-sdk-bindings` targets.
@@ -493,8 +493,8 @@ Files:
   field's `pattern`, a list's uniqueness, or a rule relating one field to another, which the
   README says.
 
-  Outside the plan's files: `core/registry/tests/unit/test_discovery_bindings.py` exercises
-  the four generated operations and routes over a stand-in transport and handlers, and
+  Outside the plan's files: in `core/registry/tests/unit/`, `test_discovery_bindings.py`
+  exercises the four generated operations and routes over a stand-in transport and handlers, and
   three of the client's models directly; the server's models come of the same templates. It
   verifies no signature and calls no registry handler, which are sections 5 and 7.
 - [x] 4.3 Write `sdk_contract.py generate` (D3, D1).
@@ -985,19 +985,69 @@ D18. Implements "A specification's version says when it breaks".
 Files:
 
 - in `scripts/`: `compare_api_specifications.py` and `compare_service_routes.py`, the second
-  made from `scripts/sdk_coverage.py`, with their tests in `scripts/tests/`;
+  made from the coverage inventory's `sdk_coverage.py`, with their tests in
+  `scripts/tests/`;
 - `.github/workflows/tests.yml`, `.github/workflows/e2e.yml` and the root `Makefile`;
-- deleted: `sdk/`, `scripts/sdk_contract.py`, `scripts/tests/test_sdk_contract.py`,
-  `scripts/tests/test_sdk_coverage.py`, `core/registry/tests/contract_bindings/` and
-  `core/registry/tests/unit/test_discovery_bindings.py`.
+- deleted: `sdk/`; in `scripts/`, `sdk_contract.py` and `sdk_coverage.py`, with their tests
+  `test_sdk_contract.py` and `test_sdk_coverage.py`; and in `core/registry/tests/`,
+  `contract_bindings/` and `test_discovery_bindings.py`.
 
-- [ ] 8.1 Choose the comparison's tool, before the section's other work (D16). Try existing
+- [x] 8.1 Choose the comparison's tool, before the section's other work (D16). Try existing
   OpenAPI comparison tools on pairs of OpenAPI 3.1 documents: a required answer field
   removed, a request field made required, a nullable type written the 3.1 way, an operation
   removed, a status removed, an added optional field. Record what each reports. Pin the one
   that judges them rightly, by version and digest. If none handles OpenAPI 3.1, stop here
   and put the finding to the owner. Verify: the trial's table is in this task's note.
-- [ ] 8.2 Write `make compare-api-specifications CHANGE_BASE=<branch>` (D16): each listed
+
+  Done: oasdiff 1.46.0 judges this task's six pairs rightly but for a refusal's status, and
+  is pinned for four platforms in `scripts/oasdiff-pins.toml`, each digest computed from a
+  download. Three tools were run,
+  without a network, over the shelf's specification and 37 edits of it; pb33f's
+  openapi-changes 0.6.0 and OpenAPITools' openapi-diff 2.1.8 are the others. Optic was not
+  run: its newest release is of August 2025. The last two columns say what each tool's exit
+  status said; oasdiff's says the level it gives.
+
+  | Edit | Is a break | oasdiff | openapi-changes | openapi-diff |
+  |---|---|---|---|---|
+  | A required answer field removed | yes | error | breaks | breaks |
+  | A request field made required | yes | error | breaks | breaks |
+  | An answer's `integer` made `["integer", "null"]` | yes | error | breaks | **no** |
+  | An answer's `$ref` made `anyOf` it and null | yes | error | **no** | **no** |
+  | An answer's `anyOf` with null made the `$ref` alone | no | information | **breaks** | no |
+  | A request's `["string", "null"]` made `string` | yes | error | breaks | **no** |
+  | An operation removed | yes | error | breaks | breaks |
+  | A success status removed | yes | error | breaks | breaks |
+  | A refusal's status removed | yes | **information** | breaks | breaks |
+  | A query parameter made required | yes | error | **no** | breaks |
+  | A field's type changed | yes | error | breaks | **no** |
+  | An `operationId` renamed | yes | **information** | breaks | **no** |
+  | A query parameter's default changed | yes | **information** | breaks | **no** |
+  | An optional field added, in an answer or a request | no | information | no | no |
+  | A role added in `x-scm-operation` | yes | nothing | no | no |
+
+  The table holds 15 of the edits, those that tell the tools apart or that the task names.
+
+  oasdiff names each change by an identifier, so `compare_api_specifications.py` corrects its
+  level by a short list with reasons: a refusal's status or an optional field or header of an
+  answer removed, a default changed in a request, and a union put on a request or taken from
+  an answer where that narrows or widens it. Its warnings count as breaks too, such as a
+  query parameter removed. It has 815 kinds of change and only reports 416.
+
+  It is silent on some breaks, found by trying some 80 edits more, most of them ones a
+  FastAPI service's models make. It excuses the removal of whatever was marked deprecated once
+  its sunset is past, and every change to an operation marked `alpha`, so those marks are
+  taken out before it compares. It compares no limit inside a parameter's union, which is how
+  FastAPI writes every optional parameter, so a value that may be null is written as one
+  schema first. It does not compare how a query's list is written, nor a path parameter's
+  name, so code here does.
+
+  What is known to be left:
+  - passed, though a break: a limit tightened on the items of a query parameter's list, and
+    an answer header's enum widened;
+  - refused, though compatible: a request's model, or a list's items, given a union it is a
+    branch of; one literal made an enum holding it; any object in an answer made a union of
+    models; a required request field made optional with a default.
+- [x] 8.2 Write `make compare-api-specifications CHANGE_BASE=<branch>` (D16): each listed
   specification against itself on the landing branch and at the newest release tag holding
   one, read from Git, through 8.1's tool, with code of ours for the two extensions and
   security alone. Any change of access, signed name, roles, resource, security, retry rule or
@@ -1006,7 +1056,15 @@ Files:
   say so and compare with the branch alone; one new on the branch has nothing to compare
   with. Verify: unit tests over temporary Git repositories for each scenario of the
   requirement.
-- [ ] 8.3 Extend the route reader into `make compare-service-routes SERVICE=<name>` (D14,
+
+  Done: `test_compare_api_specifications.py`, 73 tests. Those over temporary Git repositories
+  cover the requirement's four scenarios. They run Git, and those that judge what a client
+  sends or reads run the pinned oasdiff, so both are external-process integration; the rest
+  are unit tests. "The landing branch" is read at the merge base, as
+  every other check of a change reads it, so what `dev` gained since is not taken for the
+  change's. The archive kept in the user's cache is code `check-typescript-clients` had,
+  moved to `scripts/pinned_artifacts.py`.
+- [x] 8.3 Extend the route reader into `make compare-service-routes SERVICE=<name>` (D14,
   D22). It imports the application in each configuration that changes its routes — the default,
   injected time, the registry's RFQs, provisioning's mock profile — and compares with the
   specification every operation's access, signed name, roles, resource and retry rule, and
@@ -1014,29 +1072,86 @@ Files:
   requests, since today's are functions. It reads today's five kinds of declaration. Verify:
   unit tests over injected routes, one for each field that differs, and the external-process
   test over the registry, RFQs on and off, carried over.
-- [ ] 8.4 Add the job `check · api specifications` to the Tests workflow (D15, D16, D18):
+
+  Done: `test_compare_service_routes.py`, 38 tests: over injected routes; over a small
+  application declaring a route in each form, its own admission, a public operation's, a
+  contract's, an installed table's, and none; and the external-process test, which CI refuses
+  to skip (`SERVICE_WHEELS_REQUIRED`). Requests are made from the specification: the
+  examples of its parameters and bodies, a body and query of every member and of the required ones, values an encoded
+  resource changes, and an empty body. No service has a specification yet, so the command
+  itself is first run whole in section 9. By hand, its reader imported all six applications
+  in every configuration and read a declaration for each route: 14 operations more under the
+  registry's RFQs, 13 under provisioning's mock profile and 1 in each service under injected
+  time, as D22 counts them. The API-credit service's two contract tables, installed only
+  where it has an identity, are read that way alone, by no test.
+- [x] 8.4 Add the job `check · api specifications` to the Tests workflow (D15, D16, D18):
   `make check-api-specifications`, `make compare-api-specifications` against `dev`, with the
   branch and the tags fetched, and `make check-typescript-clients`. In every workflow that
   builds wheels, cache the generators and the generated code by their pins and inputs, so
   that a matrix of jobs does not download them each time. Verify: `make test-release-tooling
   TESTS=scripts/tests/test_tests_workflow.py` passes, and the job's commands pass locally in
   its order.
-- [ ] 8.5 Delete the earlier contract, listed above, with its Make targets and its place in
+
+  Done: both. The cache is one composite action, `.github/actions/api-code-cache/`, before
+  the wheels in each of the two workflows' jobs that build any, held by a test that reads the
+  `make` commands of every workflow. A saved cache is never rewritten, so the two jobs that
+  fetch more than the generators keep one each. The three commands cover no specification until section 9 lists the registry's.
+- [x] 8.5 Delete the earlier contract, listed above, with its Make targets and its place in
   the declared tooling dependencies (D18). `core/registry/tests/integration/test_discovery_contract_refusals.py`
   stays, reading no schema until section 9 gives the registry its specification. No name left
   behind holds "sdk". Where a completed section above cites a deleted path outside `sdk/`,
   respell it so that no citation breaks, changing nothing it says was done. Verify: `make
   test-registry` and `make test-release-tooling` pass, and a search of the tree finds no
   reference to a deleted path or target.
-- [ ] 8.6 Verification. Script tests, unit and external-process:
+
+  Done: both pass, and outside this change's documents the search finds none. The refusal
+  tests hold each status, and the code where they state one; the body is held again from
+  section 9 on. `jsonschema` left the scripts'
+  tests with the validator's. The design's two citations are respelled with this file's.
+- [x] 8.6 Verification. Script tests, unit and external-process:
   - `make test-deployment-packaging` passes;
   - `make check-api-specifications`, `make compare-api-specifications CHANGE_BASE=dev` and
     `make check-typescript-clients` pass;
   - `change-workflow run pre-commit establish-shared-sdk-contract` passes.
 
+  Done: the pre-commit passed, its `make test` running `make test-deployment-packaging`, where
+  the scripts' 2139 other tests and the stand-in packing image's three passed. The three
+  commands passed over no specification. The first run failed in those three alone: `docker
+  push` to the registry container the test starts exited 1, its message discarded. They
+  passed by themselves and in the second run. Outside the plan, `test_pack_chart.py` now says
+  what Docker answered. The cause is not known.
+
   End-to-end: none exercises the comparisons, and none is owed.
   Owed by validation (ci tests.yml): job `check · api specifications` — it checks, compares with `dev` and compiles in TypeScript the registry's specification, saying that no release holds one.
   Owed by validation (ci tests.yml): job `test · test-deployment-packaging` — the tooling's tests pass on a clean runner, the generator installed from its pins.
+
+Handoff:
+
+- `compare-service-routes` takes a service whose name is in both `SERVICES`
+  (`scripts/api_specifications.py`) and `APPLICATIONS` (`scripts/compare_service_routes.py`),
+  and a specification's condition holds in the configuration of the same name: `rfqs`,
+  `injected-time`, `mock-profile`. A condition by another name is reported.
+- It asks both sides for the declaration of the same requests. Where an application's own
+  code parses the body or the query, as an identity rotation's and a pool override's do, give
+  the body or the parameters an example that code accepts: without one the operation is
+  reported as refusing requests, and with one a refusal of a made-up request is not reported.
+- It compares no `security`: no route's declaration names a key. A service's tests hold it.
+- Its reader calls private members of `kit/authenticated-requests`: the three functions the
+  admission core itself binds a request with, and the one that says a route is open. It goes
+  at task 10i.4.
+- `compare-api-specifications` finds the earlier specification by its path, so one whose
+  package moves is new to it, and it says that none is there.
+- A compatible difference needs no new version, since the requirement asks none.
+- For the round's triage: `compare_api_specifications.py` judges more of the wire than D16's
+  "the two extensions alone", and two kinds of break are known to pass (8.1's note).
+  Whether to accept that, or to add code or another tool, is a design question.
+- For the round's triage: 8.5 respelled citations in this change's completed records, as it
+  was told to, while `documentation.md`, "Citations resolve", says a change's documents are
+  never reworded to follow a removal. `make check-doc-citations` refuses them unrespelled.
+- Task 10.3 moves the discovery refusals the client can send onto the client, a search's
+  inputs and a missing listing, and drops the assertions there on more than status and code.
+- The scripts' tests download oasdiff, 7 MB, the first time; without a network they skip
+  what runs it, except in CI.
 
 ## 9. The registry builds its routes from its specification
 

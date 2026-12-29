@@ -1,4 +1,4 @@
-# The OpenAPI Generator release that generates the client contract's bindings, the Java
+# The OpenAPI Generator release that generates each service's classes and clients, the Java
 # runtime it runs on, and where each comes from. `make install-openapi-generator`
 # (scripts/install_openapi_generator.py) verifies a download against its sha256 here
 # before unpacking or running anything.

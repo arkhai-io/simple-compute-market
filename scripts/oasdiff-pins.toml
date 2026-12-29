@@ -1,0 +1,22 @@
+# The oasdiff release that compares two versions of a service's specification
+# (scripts/compare_api_specifications.py), and each platform's archive of it, which holds
+# one program. Every sha256 was computed from a download of that archive.
+
+[oasdiff]
+version = "1.46.0"
+
+[oasdiff.archives.linux_x64]
+url = "https://github.com/oasdiff/oasdiff/releases/download/v1.46.0/oasdiff_1.46.0_linux_amd64.tar.gz"
+sha256 = "f426537c8798109d096d2b72e63b02bfcc1de03f3b732c215032b872f76b39c9"
+
+[oasdiff.archives.linux_arm64]
+url = "https://github.com/oasdiff/oasdiff/releases/download/v1.46.0/oasdiff_1.46.0_linux_arm64.tar.gz"
+sha256 = "10b4eaab5e1f43021a9963b9087710b0603c430cb14b24c5897568cffce275a9"
+
+[oasdiff.archives.darwin_x64]
+url = "https://github.com/oasdiff/oasdiff/releases/download/v1.46.0/oasdiff_1.46.0_darwin_all.tar.gz"
+sha256 = "a3e21a4d715f4b53ab2cef7cc5c8ec3da5916eefb60c318bf34a829ec0ab05ec"
+
+[oasdiff.archives.darwin_arm64]
+url = "https://github.com/oasdiff/oasdiff/releases/download/v1.46.0/oasdiff_1.46.0_darwin_all.tar.gz"
+sha256 = "a3e21a4d715f4b53ab2cef7cc5c8ec3da5916eefb60c318bf34a829ec0ab05ec"

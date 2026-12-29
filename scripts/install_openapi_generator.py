@@ -26,7 +26,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-from pinned_artifacts import Fetch, InstallError, download, platform_name, verified
+from pinned_artifacts import Artifact, Fetch, InstallError, download, platform_name, verified
 
 PINS_PATH = Path(__file__).resolve().with_name("openapi-generator-pins.toml")
 INSTALL_COMMAND = "make install-openapi-generator"
@@ -34,12 +34,6 @@ JAR_FILE = "openapi-generator-cli.jar"
 RUNTIME_DIRECTORY = "java"
 #: What the unpacked runtime held when it was installed, so a damaged one is found.
 RUNTIME_DIGEST_FILE = "java.sha256"
-
-
-@dataclass(frozen=True)
-class Artifact:
-    url: str
-    sha256: str
 
 
 @dataclass(frozen=True)

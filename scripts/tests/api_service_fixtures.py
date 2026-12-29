@@ -1,12 +1,14 @@
 """A small service in a tree of its own, for the scripts that read, check and generate
 from a specification. Its specification is the admission kit's shelf service's.
 
-A test that runs a pinned generator, or Node, skips where the machine has not got it,
-except under `API_GENERATORS_REQUIRED=1`, which CI's packaging job sets: the generator is
-then installed from its pins, and a machine without Node fails."""
+A test that runs a pinned generator, the pinned oasdiff, or Node skips where the machine has
+not got it, except under `API_GENERATORS_REQUIRED=1`, which CI's packaging job sets: the
+generator is then installed from its pins, and a machine without Node, or that cannot
+download oasdiff, fails."""
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import shutil
@@ -19,6 +21,7 @@ import pytest
 
 import install_openapi_generator
 from api_specifications import Service
+from compare_api_specifications import unpack_oasdiff
 
 SHELF = Service("shelf", "shelf/src/shelf_service", "shelf-client/src/shelf_client")
 _PROJECT = """[project]
@@ -79,3 +82,14 @@ def need_node() -> None:
         if os.environ.get("API_GENERATORS_REQUIRED") == "1":
             pytest.fail("API_GENERATORS_REQUIRED=1, and node is not on PATH")
         pytest.skip("node is not on PATH")
+
+
+def need_oasdiff(into: Path) -> Path:
+    """The pinned oasdiff's program, downloaded where no run has yet."""
+
+    try:
+        return unpack_oasdiff(into)
+    except (OSError, http.client.HTTPException) as exc:
+        if os.environ.get("API_GENERATORS_REQUIRED") == "1":
+            raise
+        pytest.skip(f"oasdiff could not be downloaded: {exc}")

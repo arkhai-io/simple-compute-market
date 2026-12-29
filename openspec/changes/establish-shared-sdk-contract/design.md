@@ -402,9 +402,9 @@ Rejected: a README beside each specification, which repeats it and can disagree 
 reader, generation with its stamp and cache, the signing kit, the answer check, the
 compatibility comparison and the TypeScript compile; then the registry's specification,
 its switch, its client and its callers. It deletes round 1 of the earlier design: `sdk/`,
-`scripts/sdk_contract.py`, the hand-written templates, the coverage inventory and the
-committed test bindings. The route reader in `scripts/sdk_coverage.py` is kept and
-extended for D14's comparison.
+its script in `scripts/`, `sdk_contract.py`, the hand-written templates, the coverage
+inventory and the committed test bindings. The route reader in that inventory's script,
+`sdk_coverage.py`, is kept and extended for D14's comparison.
 
 The registry is the service because it has nearly every kind of access: signed, public,
 administrator, read and write keys, and account certificates. It also has operations under

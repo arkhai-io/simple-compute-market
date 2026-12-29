@@ -216,8 +216,9 @@ def test_no_root_recipe_names_a_host_helm_package() -> None:
 
 
 def _docker(*args: str) -> str:
-    return subprocess.run(["docker", *args], capture_output=True, text=True,
-                          check=True).stdout.strip()
+    done = subprocess.run(["docker", *args], capture_output=True, text=True)
+    assert done.returncode == 0, f"docker {args[0]} exited {done.returncode}: {done.stderr.strip()}"
+    return done.stdout.strip()
 
 
 def _docker_runs() -> bool:

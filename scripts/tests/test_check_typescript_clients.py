@@ -13,8 +13,8 @@ import pytest
 from api_service_fixtures import SHELF, need_node, need_openapi_generator, shelf_tree
 from check_typescript_clients import COMPILER_OPTIONS, main, problems, read_pin, unpack_compiler
 from generate_api_code import GenerationError
-from install_openapi_generator import Artifact, Installed
-from pinned_artifacts import InstallError
+from install_openapi_generator import Installed
+from pinned_artifacts import Artifact, InstallError
 
 
 @pytest.fixture

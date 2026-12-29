@@ -14,7 +14,6 @@ from __future__ import annotations
 import http.client
 import io
 import json
-import os
 import sys
 import tarfile
 import tempfile
@@ -26,8 +25,7 @@ from typing import Any
 import install_openapi_generator as generator
 from api_specifications import ROOT, SERVICES, Service
 from generate_api_code import GenerationError, Run, Tools, openapi_generator, pinned_tools, run_tool
-from install_openapi_generator import Artifact
-from pinned_artifacts import Fetch, InstallError, download, verified
+from pinned_artifacts import Artifact, Fetch, InstallError, download, kept_archive
 
 PINS_PATH = Path(__file__).resolve().with_name("typescript-pins.toml")
 COMPILER_OPTIONS: Mapping[str, Any] = {
@@ -47,23 +45,12 @@ def read_pin() -> Artifact:
     return Artifact(pinned["url"], pinned["sha256"])
 
 
-def _archive(pin: Artifact, cache: Path, fetch: Fetch) -> bytes:
-    kept = cache / f"typescript-{pin.sha256}.tgz"
-    if not kept.is_file():
-        content = verified(pin.url, pin.sha256, fetch)
-        cache.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(dir=cache, delete=False) as partial:
-            partial.write(content)
-        os.replace(partial.name, kept)
-    return verified(str(kept), pin.sha256, lambda path: Path(path).read_bytes())
-
-
 def unpack_compiler(
     into: Path, *, pin: Artifact | None = None, cache: Path | None = None, fetch: Fetch = download,
 ) -> Path:
     """Unpack the pinned compiler into `into`, and give the program Node runs."""
 
-    archive = _archive(pin or read_pin(), cache or generator.default_cache().with_name("typescript"), fetch)
+    archive = kept_archive(pin or read_pin(), cache or generator.default_cache().with_name("typescript"), fetch)
     with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
         tar.extractall(into, filter="data")
     return into / "package" / "lib" / "tsc.js"
