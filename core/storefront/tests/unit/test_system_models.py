@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import get_args
 
 import pytest
+import storefront_client.client
 from market_identity import Ed25519Signer
 from pydantic import ValidationError
 from storefront_client.fixtures.system_status import validate_identity_report
@@ -15,7 +16,11 @@ from core_storefront.identity_authority import (
     InactiveCause,
     InactiveConfiguredPrincipal,
 )
-from core_storefront.models.system_models import HealthResponse, SystemStatusResponse
+from core_storefront.models.system_models import (
+    STAGE_EVENT_WAIT_CAP_SECONDS,
+    HealthResponse,
+    SystemStatusResponse,
+)
 
 # A deterministic development key; never used on any network.
 _OPERATOR = Ed25519Signer(b"\x61" * 32).identity
@@ -68,3 +73,7 @@ def test_an_entry_naming_an_unknown_cause_is_refused() -> None:
 def test_the_liveness_probes_model_carries_no_identity_report() -> None:
     assert "identity" not in HealthResponse.model_fields
     assert "identity" not in HealthResponse(status="healthy").model_dump()
+
+
+def test_the_client_splits_a_wait_at_the_bound_the_storefront_holds_a_read_to():
+    assert storefront_client.client.STAGE_EVENT_WAIT_CAP_SECONDS == STAGE_EVENT_WAIT_CAP_SECONDS

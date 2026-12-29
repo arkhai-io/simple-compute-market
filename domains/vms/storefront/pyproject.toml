@@ -20,9 +20,9 @@ dependencies = [
     "arkhai-kit-resource-pools-contracts>=0.7.0",
     "arkhai-core-registry-client>=0.15.0",
     "arkhai-core-storefront-client>=0.32.0",
-    "arkhai-core-storefront>=0.22.0",
+    "arkhai-core-storefront>=0.23.0",
     "arkhai-kit-authenticated-requests>=0.2.0",
-    "arkhai-kit-capacity-publication==0.14.2",
+    "arkhai-kit-capacity-publication==0.14.3",
     "arkhai-kit-pool-overrides==0.4.2",
     "arkhai-kit-site-client>=0.14.0",
     "arkhai-core>=0.6.0",
@@ -83,6 +83,7 @@ dev = [
     "arkhai-core-storefront-client>=0.32.0",
     "pytest>=8.3.4,<9.0.0",
     "pytest-asyncio>=0.23.8,<1.0.0",
+    "pytest-xdist>=3.5",
     "nest-asyncio>=1.6.0,<2.0.0",
     "wandb>=0.23.0",
     # The production VM buyer, its introduction client and its acceptance-bound
@@ -209,6 +210,7 @@ build-backend = "hatchling.build"
 
 
 [tool.pytest.ini_options]
+tmp_path_retention_policy = "failed"
 pythonpath = ["src"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"

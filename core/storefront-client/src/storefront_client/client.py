@@ -96,6 +96,10 @@ from storefront_client.models import (
     TimeSettingResponse,
 )
 
+#: The longest a storefront holds one stage-event read, its own bound on the read's
+#: ``wait_seconds``. A longer wait is several reads.
+STAGE_EVENT_WAIT_CAP_SECONDS = 30.0
+
 logger = logging.getLogger(__name__)
 
 #: The signed operation of every storefront's time-setting route, which acts on
@@ -766,9 +770,15 @@ class StorefrontClient(_StorefrontClientBase):
         stage: str | None = None,
         listing_id: str | None = None,
         negotiation_id: str | None = None,
+        wait_seconds: float = 0.0,
         request_id: str | None = None,
     ) -> StageEventListResponse:
-        """GET /api/v1/system/events through admin authentication."""
+        """GET /api/v1/system/events through admin authentication.
+
+        With ``wait_seconds``, the storefront holds a page that would be empty
+        until a matching event is written or the wait ends, and refuses a wait
+        past ``STAGE_EVENT_WAIT_CAP_SECONDS``.
+        """
         params: dict[str, Any] = {
             "since_id": since_id,
             "limit": limit,
@@ -780,6 +790,8 @@ class StorefrontClient(_StorefrontClientBase):
             params["listing_id"] = listing_id
         if negotiation_id is not None:
             params["negotiation_id"] = negotiation_id
+        if wait_seconds:
+            params["wait_seconds"] = str(wait_seconds)
         return StageEventListResponse.from_dict(
             await self._authenticated_get(
                 "/api/v1/system/events",
@@ -788,6 +800,7 @@ class StorefrontClient(_StorefrontClientBase):
                 operation="admin_system_events",
                 resource=None,
                 request_id=request_id,
+                timeout=wait_seconds + 10.0 if wait_seconds else None,
             )
         )
 
@@ -800,9 +813,8 @@ class StorefrontClient(_StorefrontClientBase):
         negotiation_id: str | None = None,
         since_id: int = 0,
         timeout: float = 30.0,
-        poll_interval: float = 0.5,
     ) -> StageEvent:
-        """Poll GET /api/v1/system/events until a matching event appears.
+        """Read GET /api/v1/system/events, held, until a matching event appears.
 
         Pass ``since_id`` to ignore events older than that id — useful
         when waiting for the *next* matching event after triggering an
@@ -815,21 +827,19 @@ class StorefrontClient(_StorefrontClientBase):
 
         deadline = _time.monotonic() + timeout
         cursor = since_id
-        while _time.monotonic() < deadline:
+        while (remaining := deadline - _time.monotonic()) > 0:
             result = await self.get_events(
                 since_id=cursor,
                 limit=100,
                 stage=stage,
                 listing_id=listing_id,
                 negotiation_id=negotiation_id,
+                wait_seconds=min(remaining, STAGE_EVENT_WAIT_CAP_SECONDS),
             )
             for ev in result.events:
                 cursor = max(cursor, ev.id)
                 if ev.stage == stage and ev.event == event:
                     return ev
-            import asyncio as _asyncio
-
-            await _asyncio.sleep(poll_interval)
         raise TimeoutError(
             f"Stage event stage={stage!r} event={event!r} "
             f"listing_id={listing_id!r} not seen within {timeout}s "
@@ -2130,9 +2140,15 @@ class SyncStorefrontClient(_StorefrontClientBase):
         stage: str | None = None,
         listing_id: str | None = None,
         negotiation_id: str | None = None,
+        wait_seconds: float = 0.0,
         request_id: str | None = None,
     ) -> StageEventListResponse:
-        """GET /api/v1/system/events through admin authentication."""
+        """GET /api/v1/system/events through admin authentication.
+
+        With ``wait_seconds``, the storefront holds a page that would be empty
+        until a matching event is written or the wait ends, and refuses a wait
+        past ``STAGE_EVENT_WAIT_CAP_SECONDS``.
+        """
         params: dict[str, Any] = {
             "since_id": since_id,
             "limit": limit,
@@ -2144,6 +2160,8 @@ class SyncStorefrontClient(_StorefrontClientBase):
             params["listing_id"] = listing_id
         if negotiation_id is not None:
             params["negotiation_id"] = negotiation_id
+        if wait_seconds:
+            params["wait_seconds"] = str(wait_seconds)
         return StageEventListResponse.from_dict(
             self._authenticated_get(
                 "/api/v1/system/events",
@@ -2152,6 +2170,7 @@ class SyncStorefrontClient(_StorefrontClientBase):
                 operation="admin_system_events",
                 resource=None,
                 request_id=request_id,
+                timeout=wait_seconds + 10.0 if wait_seconds else None,
             )
         )
 
@@ -2164,9 +2183,8 @@ class SyncStorefrontClient(_StorefrontClientBase):
         negotiation_id: str | None = None,
         since_id: int = 0,
         timeout: float = 30.0,
-        poll_interval: float = 0.5,
     ) -> StageEvent:
-        """Poll GET /api/v1/system/events until a matching event appears.
+        """Read GET /api/v1/system/events, held, until a matching event appears.
 
         Pass ``since_id`` to ignore events older than that id — useful
         when waiting for the *next* matching event after triggering an
@@ -2179,19 +2197,19 @@ class SyncStorefrontClient(_StorefrontClientBase):
 
         deadline = _time.monotonic() + timeout
         cursor = since_id
-        while _time.monotonic() < deadline:
+        while (remaining := deadline - _time.monotonic()) > 0:
             result = self.get_events(
                 since_id=cursor,
                 limit=100,
                 stage=stage,
                 listing_id=listing_id,
                 negotiation_id=negotiation_id,
+                wait_seconds=min(remaining, STAGE_EVENT_WAIT_CAP_SECONDS),
             )
             for ev in result.events:
                 cursor = max(cursor, ev.id)
                 if ev.stage == stage and ev.event == event:
                     return ev
-            _time.sleep(poll_interval)
         raise TimeoutError(
             f"Stage event stage={stage!r} event={event!r} "
             f"listing_id={listing_id!r} not seen within {timeout}s "

@@ -60,7 +60,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-core-storefront"
-version = "0.22.1"
+version = "0.23.0"
 source = { editable = "." }
 dependencies = [
     { name = "arkhai-core" },

@@ -20,6 +20,10 @@ MODULE ?= contracts
 # CLI instead; this variable is for local development only.
 DIST_DIR ?= ../.dist
 
+# How many processes the unit tests run in; 0 runs them in one, for debugging. The
+# scenarios run serially, since they share one stack.
+TEST_PROCESSES ?= 4
+
 .PHONY: build venv test test-unit test-integration test-e2e test-e2e-vm test-e2e-bare-metal test-e2e-apicredits \
 	pull-release-images e2e-vm-down e2e-vm-logs e2e-bare-metal-down e2e-bare-metal-logs e2e-apicredits-down e2e-apicredits-logs
 
@@ -64,7 +68,8 @@ test:
 	.venv/bin/pytest $(PYTEST_ARGS)
 
 test-unit: reinit ## Unit tests only; no stack or external services
-	.venv/bin/pytest tests/unit $(PYTEST_ARGS)
+	.venv/bin/pytest -n $(TEST_PROCESSES) --dist worksteal -o tmp_path_retention_policy=failed \
+		tests/unit $(PYTEST_ARGS)
 
 test-integration: reinit ## Integration tests of the harness's own helpers across a real boundary, such as a loopback server; no stack
 	.venv/bin/pytest tests/integration $(PYTEST_ARGS)
@@ -244,7 +249,7 @@ E2E_REQUIRE_PROVISIONING_MODE = $(if $(filter mock real,$(PROVISIONING_MODE)),,$
 # scripts/release_images.py, reading the declaration, checks that each release
 # image the lane's Compose files run is present before anything is torn down or
 # built, and once the stack is up records the manifest digest each runs in
-# .snapshot/e2e-release-images-<lane>.json. Unset, a lane builds every image.
+# .artifacts/e2e-release-images-<lane>.json. Unset, a lane builds every image.
 RELEASE_IMAGES ?=
 E2E_REQUIRE_RELEASE_IMAGES = $(if $(filter-out 1,$(RELEASE_IMAGES)),$(error RELEASE_IMAGES must be 1 or unset, not '$(RELEASE_IMAGES)'))
 RELEASE_IMAGES_SCRIPT := python3 scripts/release_images.py

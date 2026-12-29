@@ -448,6 +448,7 @@ No change owns this yet.
 | Change | Status | Depends on | Notes | Acceptance boundary |
 |---|---|---|---|---|
 | [`automate-seller-spot`](automate-seller-spot/) | ready for design | — | To be rescoped to the strategy runner and its decision evidence as a caller of the lifecycle kit's seller half; current scope is the earlier splitter-specific one | Residual active-deal view and client, splitter execution, reference runner, and durable cross-authority decision evidence |
+| [`service-only-unfinished-deals`](service-only-unfinished-deals/) | ready for design | — | Proposal only, 2026-12-29: each servicing cycle reads the authorities of every deal a storefront ever registered, which the VM lane shows growing from 1 deal to 36 in one run | A servicing cycle covers only deals something can still change, and a late case, report or request returns a finished deal to it |
 | [`add-alkahest-attestation-reference-query`](add-alkahest-attestation-reference-query/) | blocked in implementation | — | Requires an upstream Alkahest release exposing the query contract; nothing in this repository can unblock it | Bounded attestation lookup by reference UID, making ambiguous submissions automatically reconcilable. Blocked on an upstream release; nothing in this repository can unblock it |
 
 ### Unowned work found by Goal 8's design

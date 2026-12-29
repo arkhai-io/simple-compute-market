@@ -6,8 +6,8 @@ it through an engine of its own, as startup binds it.
 
 Every test runs on SQLite and on PostgreSQL. The PostgreSQL variant carries the
 ``postgresql`` mark and runs against the server ``ARKHAI_TEST_POSTGRES_URL``
-names, each test in a database of its own copied from one the chain migrated
-once per session, dropped after the test. With the URL unset the variant is
+names. On either, a test's database is its own copy of one the chain migrated once
+in the test process, and a PostgreSQL copy is dropped after the test. With the URL unset the variant is
 skipped, and under ``POSTGRES_REQUIRED=1`` it fails instead, so the gate running
 it (``make test-registry-postgres``) cannot pass on a skip. A test that reads
 what only SQLite has -- its file, its pragmas, the v0.3.0 release's SQLite
@@ -20,6 +20,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import shutil
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -229,14 +230,25 @@ def empty_database(dialect: str, tmp_path: Path, request: pytest.FixtureRequest)
         yield url
 
 
+@pytest.fixture(scope="session")
+def migrated_sqlite(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The SQLite file the migration chain built once, which tests copy and none opens."""
+
+    path = tmp_path_factory.mktemp("registry-template") / "registry.db"
+    migrate_database(f"sqlite:///{path}")
+    assert [entry.name for entry in path.parent.iterdir()] == [path.name], (
+        "the migrated database is not one file, so copying it would lose what the others hold"
+    )
+    return path
+
+
 @pytest.fixture
 def registry_database(dialect: str, tmp_path: Path, request: pytest.FixtureRequest) -> Iterator[str]:
     """The URL of a database the registry's migration chain built."""
 
     if dialect == "sqlite":
-        url = f"sqlite:///{tmp_path / 'served-registry.db'}"
-        migrate_database(url)
-        yield url
+        copy = shutil.copyfile(request.getfixturevalue("migrated_sqlite"), tmp_path / "served-registry.db")
+        yield f"sqlite:///{copy}"
         return
     with request.getfixturevalue("postgres_server").database(migrated=True) as url:
         yield url
@@ -502,9 +514,8 @@ class Registry:
 def other_database(dialect: str, tmp_path: Path, request: pytest.FixtureRequest) -> Iterator[str]:
     """A second registry's database, built by the chain."""
     if dialect == "sqlite":
-        url = f"sqlite:///{tmp_path / 'other-registry.db'}"
-        migrate_database(url)
-        yield url
+        copy = shutil.copyfile(request.getfixturevalue("migrated_sqlite"), tmp_path / "other-registry.db")
+        yield f"sqlite:///{copy}"
         return
     with request.getfixturevalue("postgres_server").database(migrated=True) as url:
         yield url

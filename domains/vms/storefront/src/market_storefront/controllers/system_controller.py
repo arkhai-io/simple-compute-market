@@ -25,6 +25,7 @@ from market_storefront.admission import (
 )
 from core_storefront.models.system_models import (
     STAGE_EVENT_PAGE_CAP,
+    STAGE_EVENT_WAIT_CAP_SECONDS,
     HealthResponse,
 )
 from market_storefront.models.system_status_models import VmSystemStatusResponse
@@ -90,6 +91,7 @@ class SystemController:
         stage: Annotated[str | None, Query()] = None,
         listing_id: Annotated[str | None, Query()] = None,
         negotiation_id: Annotated[str | None, Query()] = None,
+        wait_seconds: Annotated[float, Query(ge=0, le=STAGE_EVENT_WAIT_CAP_SECONDS)] = 0.0,
         _admitted: Admitted = admission(
             "admin_system_events", roles=(ADMIN_ROLE,), exact_retry=ExactRetry.RERUN
         ),
@@ -105,4 +107,5 @@ class SystemController:
             stage=stage,
             listing_id=listing_id,
             negotiation_id=negotiation_id,
+            wait_seconds=wait_seconds,
         )
