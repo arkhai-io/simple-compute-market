@@ -11,6 +11,7 @@ deterministic development fixtures, never for a public network.
 
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Iterator
 
@@ -18,7 +19,7 @@ import injected_time
 import pytest
 import pytest_asyncio
 from injected_time import InjectedTime
-from market_identity import TrustedIdentitySet, canonical_json
+from market_identity import TrustedIdentitySet
 from market_resource_pools import ResourcePoolFacts
 from market_site.ledger import CapacityLedgerService
 
@@ -116,12 +117,12 @@ def _consumer(session_factory, double: StorefrontPeerDouble, url: str = PEER):
     return lease_end_report_consumer(session_factory, peer, runner=event_runner(SITE)), peer
 
 
-def _stored(session_factory, capacity_reservation_id: str) -> bytes:
+def _stored(session_factory, capacity_reservation_id: str) -> dict:
     with session_factory() as db:
         (row,) = db.query(LeaseEndReport).filter_by(
             capacity_reservation_id=capacity_reservation_id
         ).all()
-        return row.report.encode()
+        return json.loads(row.report)
 
 
 # ---------------------------------------------------------------------------
@@ -132,7 +133,8 @@ def _stored(session_factory, capacity_reservation_id: str) -> bytes:
 def test_the_site_crashes_after_recording_an_end(session_factory, source):
     """Recovery delivers the stored event with its original identity, instant
     and cause, as signed when the end was recorded, though the restarted
-    process's time has moved on."""
+    process's time has moved on; the request's origin is the end's instant too,
+    so the storefront takes a repeat after the restart as the same request."""
     ledger = _ledger(session_factory)
     reservation = _leased(ledger, "escrow-crash")
     ended_at = injected_time.now()
@@ -148,7 +150,7 @@ def test_the_site_crashes_after_recording_an_end(session_factory, source):
 
     assert report.delivered == 1
     (sent,) = double.taken(LEASE_ENDED)
-    assert sent.content == stored
+    assert (sent.body, sent.origin) == (stored, ended_at)
     event = verify_lease_end(
         SignedLeaseEndedReport.model_validate_json(sent.content),
         capacity_reservation_id=reservation, site_id=SITE, expected_sites=SERVICE_AUTHORITIES,
@@ -221,7 +223,7 @@ def test_a_pending_report_past_its_retention_is_still_delivered(session_factory,
     peer.close()
 
     assert report.delivered == 1
-    assert [sent.content for sent in double.taken(LEASE_ENDED)] == [stored, stored]
+    assert [sent.body for sent in double.taken(LEASE_ENDED)] == [stored, stored]
 
 
 def test_a_report_no_longer_kept_is_abandoned_and_the_next_follows(
@@ -325,7 +327,7 @@ def _status(deliveries, consumer: str = LEASE_END_REPORT_CONSUMER):
 
 async def test_the_storefront_recovers_by_reading_the_lease(clients, seller, storefront_peer_double):
     """The authenticated lease read returns the original report's payload and
-    site proof, the bytes the peer was sent."""
+    site proof, those the peer was sent."""
     reservation = _committed("fixture-recover")
 
     await seller.terminate_lease(reservation, stated(LeaseTermination(reason="fixture maintenance")))
@@ -333,7 +335,7 @@ async def test_the_storefront_recovers_by_reading_the_lease(clients, seller, sto
 
     (sent,) = storefront_peer_double.taken(LEASE_ENDED)
     (pulled,) = (await seller.get_lease(reservation)).end_reports
-    assert canonical_json(pulled.to_dict()) == sent.content
+    assert pulled.to_dict() == sent.body
     event = verify_lease_end(
         SignedLeaseEndedReport.model_validate(pulled.to_dict()), capacity_reservation_id=reservation, site_id=SITE,
         expected_sites=SERVICE_AUTHORITIES,

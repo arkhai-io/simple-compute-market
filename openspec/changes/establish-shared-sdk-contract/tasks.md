@@ -3429,20 +3429,68 @@ Files:
   `deal_event_sink.py`, `lease_end_reports.py` and `system_status.py`, with the service's
   `app_runtime.py`, `examples/` and tests.
 
-- [ ] 10k.1 Move the bare-metal buyer's openings, settles, ends, watchdog and introductions
+- [x] 10k.1 Move the bare-metal buyer's openings, settles, ends, watchdog and introductions
   onto its storefront's client (D15, D19), and rewrite the tests bound to `core_buyer`'s
   transport. `market bare-metal teardown` stays the deprecated alias its requirement states.
   Verify: 10i.2's and 10i.3's cases for this buyer, a unit test holding its client to each
   Protocol it supplies, and the alias printing its notice and the end's progress alone.
-- [ ] 10k.2 Make provisioning's four storefront calls through the VM storefront's client, with
+  Done. `storefront_calls.py` supplies the shared loop's calls, the introductions' and the
+  lifecycle's from the bare-metal storefront's client, with the `result` and `access` reads, and
+  one function, `storefront_client`, builds every client the buyer opens; `fulfillment.py`, the
+  hand-built transport, is deleted, and `kit/contact-exchange`'s `DirectIntroductionCalls` with its
+  last caller. In the buyer's suite, unit: `test_storefront_calls.py` compares each call's
+  signature with its Protocol's for the three it supplies; `test_cli_completion.py`, a negotiation
+  the storefront refuses or does not answer ends `buy` and `request-introduction` with its reason
+  in one line; `test_rate_end_cli.py`, unchanged, `teardown` printing its notice and the end's
+  progress alone. Library integration, with the real run log or evidence store:
+  `test_run_log_recovery.py`, a run `buy` recorded recovered and read back, though no run log
+  written by an earlier release's own command; `test_watchdog_rate_stop.py`, unchanged, the stop
+  accepted and the hint unknown where no storefront answers. Application integration, in the
+  bare-metal storefront's suite, over the real application and database:
+  `test_buyer_storefront_calls.py`, a counter the policy rejects ended with `exit` and its reason,
+  and a settle whose first answer is lost sent again as the same request, delivery started once;
+  `test_buyer_lifecycle_recovery.py`, a once-only deal ended through the buyer half with neither a
+  stop nor a refund reaching the payments engine, its retry answered at the first receipt's time;
+  `test_spot_notice.py`, a rate deal's stop and hint both accepted; `test_http_introductions.py`,
+  `request-introduction` and `settlement contact introduce`; and `test_watchdog_buy.py`, `market
+  bare-metal buy --watchdog`. `test_buyer_storefront_calls.py` proves the calls and the storefront,
+  not a command: this buyer's commands bargain no amount, and commit through the lifecycle rather
+  than settle. A site's report read through the client matches the one sent, compared as JSON, in
+  `test_lifecycle_dispatch.py`; that the buyer keeps its bytes is the shared buyer half's, proved
+  in 10i.3 over the VM's client and not here.
+- [x] 10k.2 Make provisioning's four storefront calls through the VM storefront's client, with
   no setting naming the storefront's kind (D19). Verify: a test holds each request, and the
   parts of each answer the service reads, to both compute storefronts' specifications, and
   fails naming the storefront and the operation over an altered copy of the bare-metal one.
-- [ ] 10k.3 Verify that delivery behaves as it did: the outbox's retries, a report repeated
+  Done. The service reads one member of one answer, a lease-ended report's `status`, and reads it
+  from the storefront's own JSON: the VM's class admits `no_deal` alone, and the bare-metal
+  storefront also answers `recorded`. Of the others it reads the status code, a refusal's code and
+  reason, and that health is JSON. Unit: `test_storefront_calls.py` sends the four requests through
+  the service's own code, captures them, and holds each to both specifications; four copies of the
+  bare-metal one, each altered in what one operation admits, fail naming the storefront and the
+  operation. Written answers to the two reports, those each storefront gives, are read beneath the
+  answer check, and a copy whose lease-ended answer lacks `recorded` fails the same way. The
+  specifications come with the two client packages, the bare-metal one a development dependency of
+  the service. `test_lease_end_route.py` holds the provisioning contracts' `LEASE_ENDED_CALLBACK`
+  to both. Neither specification declares the `unsupported` status, nor a 405 or 501 answer: only
+  an older storefront gives them, and the service still parks on each.
+- [x] 10k.3 Verify that delivery behaves as it did: the outbox's retries, a report repeated
   under its identity, and a storefront that is down (D19). Verify: the service's
   `test_capacity_released_callbacks.py`, `test_lease_end_reports.py` and
   `test_operator_events_api.py` pass over the new client.
-- [ ] 10k.4 Verification. Unit, library integration and application integration:
+  Done. The three pass, with `test_paused_site_sends.py` and `test_storefront_outbox_migration.py`,
+  each over a stand-in for the storefront beneath the client. Application integration, the
+  service's running application through its typed clients: `test_capacity_released_callbacks.py`,
+  `test_operator_events_api.py`, `test_paused_site_sends.py` and the second half of
+  `test_lease_end_reports.py`. Library integration: that file's first half, and the migration's.
+  One thing changed, by intent: a lease-ended report now states as its origin the instant its event
+  was recorded, as the capacity callback already did, where it stated the time of the send. So a
+  report repeated after the service restarts is an exact retry to the storefront, where it was a
+  changed reuse of its request ID; both storefronts run both reports again on a repeat, so an old
+  origin is not refused. The client sends a report's members in another order than the service
+  stored them; the signed payload within is the same string, and six tests that compared the whole
+  body's bytes now compare what it reads as.
+- [x] 10k.4 Verification. Unit, library integration and application integration:
   - `make domains-test-bare-metal`, `make test-provisioning`, `make test-core`,
     `make test-kits` and `make check-packaging` pass;
   - `change-workflow run pre-commit establish-shared-sdk-contract` passes.
@@ -3451,6 +3499,94 @@ Files:
   `e2e_bare_metal_rate_watchdog` and `e2e_bare_metal_introduction` for the buyer;
   `e2e_compute_dynamic_listings`, `e2e_vm_rate_servicing` and `e2e_bare_metal_rate_servicing`
   for provisioning's calls to each storefront.
+  Done. `change-workflow run pre-commit establish-shared-sdk-contract` passes, with `make
+  check-packaging` and `make test`, each of the listed suites among them, within it; only this
+  sentence was added after that run. The counts, unit and integration together where one is given:
+  the bare-metal buyer 114, the bare-metal storefront 819, the provisioning service 298 unit and
+  736 integration,
+  `kit/contact-exchange` 150, `core/buyer` 370, and the lane's own 1780 unit, 1 skipped, and 34
+  integration. `make -C provisioning/compute/service first-use-lease-end`, the example, runs.
+
+  End-to-end, by reading, with none run here: the plan's scenarios for the buyer run its commands
+  against the deployed storefront, and so do `e2e_bare_metal_payment_deal` and
+  `e2e_bare_metal_rate_servicing`; `e2e_bare_metal_unbacked_introduction` and
+  `e2e_bare_metal_mock_deal` read a delivery or end through the client the lane now builds for its
+  buyer. For provisioning, `e2e_vm_rate_servicing` and `e2e_bare_metal_rate_servicing` step its
+  event delivery, which sends a capacity callback and a lease-ended report to each storefront, and
+  so do `e2e_deal` and `e2e_bare_metal_mock_deal`; `e2e_deal` also reads the service's status of
+  its storefront. `e2e_compute_dynamic_listings`, which the plan names, posts its release itself
+  and exercises none of these calls. None is owed by a push.
+
+What a buyer can see change:
+
+- `buy` and `request-introduction` report a negotiation the storefront refuses, or does not answer,
+  in one line with its reason, end the run's log and exit 1, where they ended in a traceback with
+  the same code and an open run. `result`, `access`, and a watched `buy` whose delivery read fails
+  report it the same way, the last leaving the deal unmonitored as before.
+- A refusal is reported by its operation, status and the storefront's detail, as 10i has it.
+
+What an operator can see change:
+
+- An abandoned capacity callback's recorded error gives the storefront's reason alone after its
+  status.
+- The provisioning service's status gives the client's words for a storefront it cannot reach.
+
+Outside the plan:
+
+- The lane's bare-metal conftests, drivers and helpers used the deleted transport, and use the
+  storefront's client with the answer check beneath; an end they send states an operation key.
+- `scripts/resolve-review-scope.py` names the consumers of both compute storefronts' clients, the
+  service among them, and no longer the service as the old client's, and the changes index's row on unverifiable refusals names the
+  error raised now.
+- The bare-metal storefront's fulfillment tests that needed a loopback server for the buyer's
+  `urllib` transport run the application in process.
+- `test-placement.md`'s sentence on the buyer's factories, `published-packages.md`'s rows, and
+  `physical-provisioning`'s architecture on what sends a report name what is there now, and so do
+  the designs of `buyers-use-the-storefront-client` and `kit-owned-storefront-shell` where they
+  cited the deleted transport. The first change's table still describes the VM and credits buyers'
+  requests as they were before 10e and 10i; its design says it is owed a reverification.
+
+A fresh-context check of the diff found two claims in these notes that were wrong, a payments stop no
+test counted and a lane scenario that makes none of these calls, and several that named a test's
+level or reach loosely; no altered answer among 10k.2's cases; a test replacing a name its command
+module imports; two bare mocks; an undeclared development dependency; the loopback server where the
+client takes a transport; and four comments and two records out of date. A second check, over the
+fixes, found that the lane's `fulfillment_or_none` took a 404 it could not verify for proof that no
+host was delivered; no test of a watched `buy` whose delivery read is refused; no entry for the
+bare-metal client in the review scope; and a false statement in another change's design, with two
+sentences that still said a report's bytes are kept. All are fixed, and the suites pass; those last
+fixes were not checked again. Both read by excerpt the description documents and the capabilities'
+documents, and neither read all the guidance: that on charts, images and migrations was left out.
+Declined:
+
+- Moving `test_http_introductions.py` off the loopback server: its introductions are the kit's
+  synchronous calls, made from inside the test's own event loop.
+- Splitting the buyer's flat `tests/` by level: its place predates this section, and the VM buyer's
+  has a row in the changes index; one for this buyer is added there.
+
+`change-workflow run test-before` at 0d1183861: the service's `test_lease_end_reports.py` fails in
+one test of 16, the report resent after a crash, whose origin was the time of the send. The
+buyer's `test_cli_completion.py` and the storefront's `test_buyer_lifecycle_recovery.py` fail as
+they are collected, over helpers this section adds, which shows nothing about behaviour. The new
+files import the clients and were not run there.
+
+Handoff:
+
+- 10l: `core_buyer.orchestration`'s `_signed_json` and `signed_storefront_json`, and
+  `core_buyer.direct_calls`, have no production caller. `kit/deal-lifecycle-buyer`'s
+  `tests/integration/test_negotiation_capture.py` still uses the last, beside `core/buyer`'s own
+  tests.
+- 10l: outside its own package, `core/storefront-client` is used by `core/storefront`'s
+  `test_admission.py` and `test_system_models.py` alone, `kit/site-client` by `kit/site`'s tests
+  alone, and `kit/deal-lifecycle-client` and `kit/resource-pools-client` by no package. Three
+  examples under `docs/attachments/` import `storefront_client` or `market_deal_lifecycle_client`.
+  `test-placement.md`'s contract-fixture example cites `core/storefront-client`.
+- 10l: `LEASE_ENDED_CALLBACK` in the provisioning contracts is read by tests and
+  `examples/README.md` alone.
+- In the bare-metal buyer's and the provisioning service's suites a test stands in for a storefront
+  beneath the client, through `tests/seller.py` and `storefront_peer_double.py`.
+- `RefusalError` has a status also when the answer could not be verified. Code that reads a 404 as
+  absence must look at `unverified` first, as the lane's `fulfillment_or_none` does.
 
 ## 10l. What nothing uses any more
 

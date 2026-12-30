@@ -45,11 +45,11 @@ from eventing import (
 from market_identity import Signer, canonical_json
 from market_site.events import SITE_LEASE_ENDED
 from sqlalchemy.orm import Session, sessionmaker
-from storefront_client import StorefrontClientError
+from vm_storefront_client import RefusalError
 
 from compute_provisioning_service.db.models import LeaseEndReport
 from compute_provisioning_service.event_names import LEASE_END_REPORT_CONSUMER, peer_destination
-from compute_provisioning_service.services.deal_event_sink import StorefrontPeer
+from compute_provisioning_service.services.deal_event_sink import StorefrontPeer, event_request_identity
 
 #: The table the signed reports are kept in, the column they age by, and the
 #: column naming the event each is kept for.
@@ -114,16 +114,18 @@ class LeaseEndReportDestination:
             report = SignedLeaseEndedReport.model_validate_json(row.report)
             capacity_reservation_id = str(row.capacity_reservation_id)
         try:
-            answer = self._peer.client().report_lease_ended(
+            answer = self._peer.client().report_lease_ended_sync_without_preload_content(
                 capacity_reservation_id,
                 report.model_dump(mode="json"),
-                request_id="lease-end-" + hashlib.sha256(event_id.encode()).hexdigest(),
+                _headers=event_request_identity(
+                    "lease-end-" + hashlib.sha256(event_id.encode()).hexdigest(), envelope
+                ),
             )
-        except StorefrontClientError as exc:
-            if exc.status_code in UNSUPPORTED_STATUSES:
-                raise ParkDestination(f"unsupported: HTTP {exc.status_code}") from exc
+        except RefusalError as exc:
+            if exc.status in UNSUPPORTED_STATUSES:
+                raise ParkDestination(f"unsupported: HTTP {exc.status}") from exc
             raise
-        if answer.get("status") == "unsupported":
+        if answer.json().get("status") == "unsupported":
             raise ParkDestination("unsupported")
 
 

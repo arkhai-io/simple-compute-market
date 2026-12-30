@@ -180,7 +180,7 @@ def test_a_report_is_pending_at_upgrade(tmp_path):
 
     assert report.delivered == 2
     first, second = double.taken(LEASE_ENDED)
-    assert (first.content, second.content) == (pending.encode(), later.encode())
+    assert (first.body, second.body) == (json.loads(pending), json.loads(later))
     assert (first.resource, second.resource) == ("r-2", "r-3")
 
 
@@ -206,7 +206,7 @@ def test_a_parked_report_stays_parked_at_upgrade(tmp_path):
     assert consumer.run_cycle().delivered == 1
     peer.close()
     (sent,) = double.taken(LEASE_ENDED)
-    assert sent.content == parked.encode()
+    assert sent.body == json.loads(parked)
 
 
 def test_a_former_peer_s_pending_report_is_retired_not_redirected(tmp_path):

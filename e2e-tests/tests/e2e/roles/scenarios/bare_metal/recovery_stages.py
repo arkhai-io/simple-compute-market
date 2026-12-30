@@ -30,7 +30,7 @@ from tests.e2e.roles.helpers.compute_deal_stages import (
 )
 from tests.e2e.roles.helpers.domain_deal import require_state
 from tests.e2e.roles.helpers.escrow import create_buyer_escrow
-from tests.helpers.storefront import open_negotiation
+from tests.helpers.storefront import lifecycle_read, open_negotiation
 
 log = logging.getLogger(__name__)
 
@@ -116,7 +116,7 @@ class BareMetalRecoveryActivatesTheReadyDelivery:
 class BareMetalSettlementFindsNoCapacity:
     def test_13a_a_settlement_placement_finding_no_capacity_is_the_seller_s_failure(
         self, storefront_client, storefront_admin_client, registry_client, deal_driver,
-        buyer_config, seller_wallet, buyer_fulfillment, deal_state,
+        buyer_config, seller_wallet, deal_state,
     ):
         """A deal whose machine is taken before settlement ends undelivered.
 
@@ -168,17 +168,17 @@ class BareMetalSettlementFindsNoCapacity:
             )
             log.info("[13a] settle answered %s", settled)
 
-            delivery = buyer_fulfillment.delivery(negotiation_id)["delivery"]
-            end = delivery["recorded_end"]
+            delivery = lifecycle_read(storefront_client, negotiation_id).delivery
+            end = delivery.recorded_end
             assert end is not None, f"no end was recorded for the undeliverable deal: {delivery}"
-            assert end["cause"] == "capacity_unavailable" and end["source"] == "delivery", end
+            assert end.cause == "capacity_unavailable" and end.source == "delivery", end
             ours = deal_driver.site_capacity.reservations_for_negotiation(negotiation_id)
             assert ours == [], f"delivery reserved capacity it could not find: {ours}"
 
             advance_storefront(storefront_admin_client, RECOVERY)
 
-            again = buyer_fulfillment.delivery(negotiation_id)["delivery"]
-            assert again["recorded_end"] == end, (end, again)
+            again = lifecycle_read(storefront_client, negotiation_id).delivery
+            assert again.recorded_end == end, (end, again)
             assert deal_driver.site_capacity.reservations_for_negotiation(negotiation_id) == []
         finally:
             deal_driver.release_reserved(blocker)

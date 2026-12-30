@@ -396,19 +396,6 @@ wheels = [
 ]
 
 [[package]]
-name = "arkhai-core-storefront-client"
-version = "0.32.1"
-source = { registry = "../../../.dist" }
-dependencies = [
-    { name = "arkhai-injected-time" },
-    { name = "arkhai-kit-identity" },
-    { name = "httpx" },
-]
-wheels = [
-    { path = "arkhai_core_storefront_client-0.32.1-py3-none-any.whl" },
-]
-
-[[package]]
 name = "arkhai-eventing"
 version = "0.1.0"
 source = { registry = "../../../.dist" }
@@ -581,7 +568,6 @@ version = "0.7.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-core" },
-    { name = "arkhai-core-storefront-client" },
     { name = "arkhai-kit-introduction-custody-contracts" },
     { name = "arkhai-kit-settlement-runtime" },
     { name = "arkhai-kit-signed-http" },

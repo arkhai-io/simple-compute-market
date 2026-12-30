@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
-import injected_time
+import httpx
 import pytest
 import typer
 from arkhai_bare_metal_buyer import cli
@@ -17,7 +17,6 @@ from arkhai_bare_metal_buyer.cli import (
     settlement_app,
 )
 from arkhai_bare_metal_buyer.config import load_bare_metal_buyer_config
-from arkhai_bare_metal_buyer.fulfillment import BareMetalFulfillmentTransport
 from arkhai_bare_metal_buyer.plugin import domain
 from arkhai_bare_metal_buyer.settlement_composition import buyer_term_context
 from core_buyer.cli import build_app
@@ -33,6 +32,7 @@ from registry_client.fixtures.listings import build_listing, build_listing_detai
 from registry_client.generated.models.filter_specification import FilterSpecification
 from registry_client.generated.models.listing_detail import ListingDetail
 from registry_client.generated.models.listing_page import ListingPage
+from seller import BUYER_SIGNER, SELLER_SIGNER, SELLER_TRUST, reaching
 
 PRINCIPAL = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 
@@ -120,96 +120,6 @@ def test_plugin_declares_real_buyer_capability() -> None:
     assert contract.buyer.register_commands is not None
 
 
-def test_physical_transport_uses_signed_buyer_routes(monkeypatch) -> None:
-    calls = []
-
-    def signed(url, body, **kwargs):
-        calls.append((url, body, kwargs))
-        return {"ok": True}
-
-    monkeypatch.setattr(
-        "arkhai_bare_metal_buyer.fulfillment.signed_storefront_json",
-        signed,
-    )
-    signer = create_signer(IdentityScheme.ED25519, bytes(range(32)))
-    trust = TrustedIdentitySet(
-        identities=(create_signer(IdentityScheme.ED25519, bytes([1]) * 32).identity,)
-    )
-    transport = BareMetalFulfillmentTransport(
-        seller_url="https://seller.example/",
-        principal=signer.identity,
-        signer=signer,
-        resolve_seller_principals=lambda: trust,
-    )
-
-    class Peer:
-        def __init__(self, url, signer, publishers, **kwargs):
-            assert url == "https://seller.example/"
-            assert signer is transport.signer and publishers == trust
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *_):
-            return None
-
-        async def end_delivery(self, negotiation_id):
-            assert negotiation_id == "neg-1"
-            return SimpleNamespace(model_dump=lambda **_: {"ok": True})
-
-    monkeypatch.setattr("arkhai_bare_metal_buyer.fulfillment.LifecycleClient", Peer)
-    assert transport.result("neg-1") == {"ok": True}
-    assert transport.access("neg-1") == {"ok": True}
-    assert transport.teardown("neg-1") == {"ok": True}
-
-    assert [
-        (url, kwargs["method"], kwargs["operation"], kwargs["resource"])
-        for url, _body, kwargs in calls
-    ] == [
-        (
-            "https://seller.example/api/v1/fulfillments/neg-1/result",
-            "GET",
-            "bare_metal_fulfillment_result",
-            "neg-1",
-        ),
-        (
-            "https://seller.example/api/v1/fulfillments/neg-1/access",
-            "GET",
-            "bare_metal_fulfillment_access",
-            "neg-1",
-        ),
-    ]
-    assert all(body is None for _url, body, _kwargs in calls)
-
-
-def test_an_exact_retry_of_a_physical_read_repeats_its_origin(monkeypatch) -> None:
-    origins = []
-    monkeypatch.setattr(
-        "arkhai_bare_metal_buyer.fulfillment.signed_storefront_json",
-        lambda url, body, **kwargs: origins.append((kwargs["request_id"], kwargs["origin"])) or {},
-    )
-    signer = create_signer(IdentityScheme.ED25519, bytes(range(32)))
-    transport = BareMetalFulfillmentTransport(
-        seller_url="https://seller.example",
-        principal=signer.identity,
-        signer=signer,
-        resolve_seller_principals=lambda: TrustedIdentitySet(identities=(signer.identity,)),
-    )
-    previous = injected_time.installed()
-    source = injected_time.install(injected_time.InjectedTime(1_800_000_000))
-    try:
-        transport.access("neg-1", request_id="read-1")
-        source.set(1_800_000_600)
-        transport.access("neg-1", request_id="read-1")
-        transport.status("neg-1")
-    finally:
-        injected_time.install(previous)
-
-    # A request ID sent again carries the origin it was first sent with; a read
-    # with no request ID is a new request, whose origin is its signing time.
-    assert origins == [("read-1", 1_800_000_000), ("read-1", 1_800_000_000), (None, None)]
-
-
 def test_json_output_serializes_nested_wire_models(capsys) -> None:
     class NestedWireModel(BaseModel):
         value: str
@@ -287,7 +197,6 @@ def test_the_context_builds_sinks_before_recovering_the_deal(monkeypatch) -> Non
 
     monkeypatch.setattr(cli, "load_buyer_delivery_sinks", sinks)
     monkeypatch.setattr(cli, "_recovered_deal", recovered)
-    monkeypatch.setattr(cli, "storefront_client", lambda *args: SimpleNamespace())
 
     run = cli._IntroductionContext().recover("run-1", None, deliver=True)
     assert order == ["sinks", "deal"]
@@ -302,18 +211,16 @@ def test_the_context_builds_sinks_before_recovering_the_deal(monkeypatch) -> Non
 def test_an_introduction_command_verifies_against_the_publisher_set_the_resolver_reads(
     monkeypatch,
 ) -> None:
-    """The command's storefront client is built once, from the resolver's current set.
+    """The command's storefront client trusts what the resolver reads, once a request.
 
     The run recorded the seller's first publisher set; the deal's trust resolver
     now reads a rotated one, and the rotated set is the one the command's
-    storefront client verifies the answer against.
+    storefront client addresses its request to and verifies the answer against.
     """
 
-    buyer = create_signer(IdentityScheme.ED25519, bytes(range(32)))
-    seller = create_signer(IdentityScheme.ED25519, bytes([1]) * 32)
-    rotated = TrustedIdentitySet(
-        identities=(create_signer(IdentityScheme.ED25519, bytes([2]) * 32).identity,)
-    )
+    buyer, seller = BUYER_SIGNER, SELLER_SIGNER
+    rotated_signer = create_signer(IdentityScheme.ED25519, bytes([3]) * 32)
+    rotated = TrustedIdentitySet(identities=(rotated_signer.identity,))
     settlement = {
         "schema": "contact-exchange.v1",
         "profile": "default",
@@ -347,45 +254,51 @@ def test_an_introduction_command_verifies_against_the_publisher_set_the_resolver
         resolved.append(rotated)
         return rotated
 
-    calls: list[tuple] = []
-
-    class Storefront:
-        def authenticated_request(self, method, path, **kwargs):
-            calls.append((method, path, kwargs))
-            return {
-                "obligation_ref": ref,
-                "mechanism": "contact-exchange.v1",
-                "revealed": True,
-                "introduction": {"listing_id": "listing-1"},
-                "counterparty_contact": {"email": "seller@example.test"},
-            }
-
-    built: list[tuple] = []
-
-    def storefront_client(seller_url, signer, publishers):
-        built.append((seller_url, signer, publishers))
-        return Storefront()
-
+    revealed = {
+        "obligation_ref": ref,
+        "mechanism": "contact-exchange.v1",
+        "revealed": True,
+        "introduction": {"listing_id": "listing-1"},
+        "counterparty_contact": {"email": "seller@example.test"},
+    }
     monkeypatch.setattr(cli, "_recovered_deal", lambda run_id, config: (deal, identity, trust))
-    monkeypatch.setattr(cli, "storefront_client", storefront_client)
 
-    result = CliRunner().invoke(settlement_app, ["contact", "introduction", "--run-id", "run-1"])
+    with reaching(lambda _request: revealed, signer=rotated_signer) as storefront:
+        result = CliRunner().invoke(settlement_app, ["contact", "introduction", "--run-id", "run-1"])
 
     assert result.exit_code == 0, result.output
     assert json.loads(result.output)["counterparty_contact"] == {"email": "seller@example.test"}
     assert resolved == [rotated]
-    assert built == [("https://seller.invalid", buyer, rotated)]
-    assert calls == [
-        (
-            "GET",
-            f"/api/v1/introductions/{ref}",
-            {
-                "role": "buyer",
-                "operation": "introduction_read",
-                "resource": ref,
-            },
-        )
-    ]
+    [request] = storefront.received
+    assert (request.method, str(request.url)) == ("GET", f"https://seller.invalid/api/v1/introductions/{ref}")
+    assert request.headers["market-operation"] == "introduction_read"
+    assert request.headers["market-resource"] == ref
+
+
+def _no_answer(request: httpx.Request) -> dict:
+    raise httpx.ConnectError("connection refused", request=request)
+
+
+@pytest.mark.parametrize("verb", ["result", "access"])
+@pytest.mark.parametrize(
+    ("answer", "said"),
+    [
+        (lambda _request: (409, {"detail": "outside an active lease"}), "outside an active lease"),
+        (_no_answer, "connection refused"),
+    ],
+    ids=["refused", "unanswered"],
+)
+def test_a_delivery_read_that_fails_says_why_in_one_line(monkeypatch, verb, answer, said) -> None:
+    deal = SimpleNamespace(negotiation_id="neg-1", seller_url="https://seller.invalid")
+    identity = SimpleNamespace(signer=BUYER_SIGNER, profile_id="profile-1")
+    monkeypatch.setattr(cli, "_recovered_deal", lambda run_id, config: (deal, identity, lambda: SELLER_TRUST))
+
+    with reaching(answer):
+        result = CliRunner().invoke(bare_metal_app, [verb, "--run-id", "run-1"])
+
+    assert result.exit_code == 1
+    [line] = result.stderr.splitlines()
+    assert line.startswith("Delivery read failed: ") and said in line
 
 
 # The two compute-schema filters these tests query, declared as a registry does.

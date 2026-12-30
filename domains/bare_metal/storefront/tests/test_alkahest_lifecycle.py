@@ -32,7 +32,6 @@ from settlement_compositions import (
     StringObligations,
     alkahest_composition,
 )
-from loopback import serving
 from arkhai_bare_metal import BareMetalLeaseReadyEvidenceDocument, bare_metal_digest
 from arkhai_bare_metal.evidence import canonical_bare_metal_json
 from arkhai_bare_metal.evidence_routes import evidence_resource, signed_lease_ready_evidence
@@ -49,7 +48,7 @@ from test_http_settlement import (
     _app,
     _buyer,
     _CapacityClient,
-    _fulfillment_client,
+    _buying,
     _ProvisioningClient,
 )
 
@@ -536,18 +535,18 @@ async def test_the_buyers_fulfillment_status_names_the_published_evidence(
         chain=chain,
         escrow=EscrowOnChain(),
     )
-    with serving(_app(runtime)) as base_url:
-        before = _fulfillment_client(base_url).status("neg-accepted")
+    async with _buying(_app(runtime)) as buyer:
+        before = await buyer.get_fulfillment_status("neg-accepted")
     for _ in range(3):
         await runtime.settlement_worker.service_obligation(obligation_ref)
-    with serving(_app(runtime)) as base_url:
-        after = _fulfillment_client(base_url).status("neg-accepted")
+    async with _buying(_app(runtime)) as buyer:
+        after = await buyer.get_fulfillment_status("neg-accepted")
 
     [(published, _ref_uid)] = chain.string_obligation.submitted
-    assert before["evidence_digest"] is None
-    assert after["evidence_digest"] == published
-    assert before["evidence_attestation_uid"] is None
-    assert after["evidence_attestation_uid"] == ATTESTATION_UID
+    assert before.evidence_digest is None
+    assert after.evidence_digest == published
+    assert before.evidence_attestation_uid is None
+    assert after.evidence_attestation_uid == ATTESTATION_UID
 
 
 async def test_a_rejected_publication_reports_its_digest_but_no_attestation(
@@ -559,12 +558,12 @@ async def test_a_rejected_publication_reports_its_digest_but_no_attestation(
         tmp_path, site=_Site("active"), chain=chain, escrow=EscrowOnChain()
     )
     await runtime.settlement_worker.service_obligation(obligation_ref)
-    with serving(_app(runtime)) as base_url:
-        status = _fulfillment_client(base_url).status("neg-accepted")
+    async with _buying(_app(runtime)) as buyer:
+        status = await buyer.get_fulfillment_status("neg-accepted")
 
     assert chain.string_obligation.submitted
-    assert status["evidence_digest"] is not None
-    assert status["evidence_attestation_uid"] is None
+    assert status.evidence_digest is not None
+    assert status.evidence_attestation_uid is None
     assert await runtime.settlement_runtime.manual_required_count() == 0
 
 

@@ -18,7 +18,6 @@ from .buyer_commands import (
 )
 from .calls import BuyerIntroductionCalls, OperatorIntroductionCalls, SellerIntroductionCalls
 from .client import ContactExchangeClient
-from .direct_calls import DirectIntroductionCalls
 from .introductions import (
     BuyerIntroductions,
     IntroductionPayloadsDeleted,
@@ -88,7 +87,6 @@ __all__ = [
     "ContactProfile",
     "ContactPublicationInput",
     "ContactSettlementConfig",
-    "DirectIntroductionCalls",
     "IntroductionCommandContext",
     "IntroductionDeletedOutcome",
     "IntroductionEnd",

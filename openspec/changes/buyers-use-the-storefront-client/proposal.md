@@ -179,7 +179,7 @@ and the package's exports), which gains the storefront client as a dependency; t
 buyer (`settlement_stages.py`, `arkhai_payments.py`, `buy_orchestrator.py`,
 `service_cli.py`, `common.py`, `escrow_client.py`); the API-credit buyer
 (`payments.py`, `settle_cli.py`, `escrow_client.py`), which gains the storefront
-client as a dependency; the bare-metal buyer (`fulfillment.py`, `cli.py`) and the
+client as a dependency; the bare-metal buyer (`storefront_calls.py`, `cli.py`) and the
 package that comes to hold its fulfillment client and response models (Q6);
 `kit/deal-lifecycle-client` (`seller.py`); the buyers' tests, the storefronts'
 heartbeat and fulfillment-read tests and `kit/deal-servicing`'s route tests. Under

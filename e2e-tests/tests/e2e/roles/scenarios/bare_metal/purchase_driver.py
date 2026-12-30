@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from arkhai_bare_metal_buyer.fulfillment import BareMetalFulfillmentTransport
+from bare_metal_storefront_client import BareMetalStorefrontClient
 from core_buyer.profile_service import BuyerProfileService
 from core_buyer.run_log import read_run_identity
 from market_core.schemas import SettlementOption, compute_rate_total
@@ -59,7 +59,7 @@ from tests.e2e.roles.scenarios.bare_metal.compute_deal_driver import (
     BareMetalDealLease,
 )
 from tests.helpers.registry import checked_registry_client
-from tests.helpers.storefront import checked_bare_metal_storefront_client
+from tests.helpers.storefront import checked_bare_metal_storefront_client, lifecycle_read
 
 #: The listed price of an hour of the whole host, in USD/6 base units.
 HOURLY_GROSS = 1_000_000
@@ -131,14 +131,11 @@ def purchase_signer(cli: BuyerCli, run_id: str | None = None) -> Any:
     )[1]
 
 
-def purchase_fulfillment_transport(cli: BuyerCli) -> BareMetalFulfillmentTransport:
-    """The purchase profile's own fulfillment transport."""
-    signer = purchase_signer(cli)
-    return BareMetalFulfillmentTransport(
-        seller_url=lane_setting("storefront_url"),
-        principal=signer.identity,
-        signer=signer,
-        resolve_seller_principals=lambda: _pinned("storefront"),
+def purchase_storefront_client(cli: BuyerCli) -> BareMetalStorefrontClient:
+    """The storefront's client, signed as the purchase profile rather than the lane buyer."""
+    return checked_bare_metal_storefront_client(
+        lane_setting("storefront_url"), signer=purchase_signer(cli), role="buyer",
+        trusted=_pinned("storefront"),
     )
 
 
@@ -167,8 +164,8 @@ def seller_refund(negotiation_id: str) -> Any:
 class BareMetalPurchaseParts:
     """The ``PurchaseDriver`` parts every bare-metal purchase supplies the same way.
 
-    Mixed into a bare-metal canonical deal's driver, whose ``fulfillment`` is
-    the purchase profile's transport; the driver supplies
+    Mixed into a bare-metal canonical deal's driver, whose ``storefront_client`` is
+    the storefront's client, signed as the purchase profile; the driver supplies
     ``purchase_registry``, ``storefront_pins``, ``config_path`` and
     ``buyer_config``.
     """
@@ -209,7 +206,7 @@ class BareMetalPurchaseParts:
     def purchase_fulfillment(self, negotiation_id: str) -> dict[str, Any]:
         # The command ended after the seller accepted its commit, which
         # dispatches the fulfillment.
-        return self.fulfillment.status(negotiation_id)
+        return self.storefront_client.get_fulfillment_status_sync(negotiation_id).to_dict()
 
     def check_run_ended(self, ended: dict[str, Any], deal_state: Any) -> None:
         """The run ended agreed, naming the transaction and the fulfillment its
@@ -305,10 +302,10 @@ class BareMetalPurchaseDriver(BareMetalPurchaseParts, BareMetalComputeDealDriver
         """The canonical deal's delivery, its receipt naming the purchase's
         fulfillment and host, and the whole machine held."""
         super().assert_delivery(deal_state)
-        receipt = self.fulfillment.result(deal_state.negotiation_id)["receipt"]
+        receipt = self.storefront_client.get_fulfillment_result_sync(deal_state.negotiation_id).to_dict()["receipt"]
         assert receipt["access_ref"]["fulfillment_id"] == deal_state.fulfillment_id, receipt
         assert receipt["host_id"] == self.host_id, receipt
-        assert self.fulfillment.access(deal_state.negotiation_id)["host"] == MACHINE_ADDRESS
+        assert self.storefront_client.get_fulfillment_access_sync(deal_state.negotiation_id).host == MACHINE_ADDRESS
         assert self.available_units() == 0
 
     def available_units(self) -> int:
@@ -352,7 +349,7 @@ class BareMetalRecurringPurchaseDriver(BareMetalPurchaseDriver):
         return ["bare-metal", "delivery", "--run-id", run_id, "--config", self.config_path]
 
     def lifecycle_read(self, negotiation_id: str) -> LifecycleRead:
-        return LifecycleRead.model_validate(self.fulfillment.delivery(negotiation_id))
+        return lifecycle_read(self.storefront_client, negotiation_id)
 
 
 #: How often the watched purchase's ``buy`` reads its deal while it waits for it.
@@ -383,7 +380,7 @@ class BareMetalRateWatchdogDriver(BareMetalRecurringPurchaseDriver):
 
     def disclosed_endpoint(self, negotiation_id: str) -> tuple[str, int]:
         # The purchase profile's own read of the deal's live access.
-        return _ssh_endpoint(self.fulfillment.access(negotiation_id))
+        return _ssh_endpoint(self.storefront_client.get_fulfillment_access_sync(negotiation_id).to_dict())
 
     def probed_endpoint(self, built_for: Any) -> tuple[str, int]:
         return _ssh_endpoint(built_for)

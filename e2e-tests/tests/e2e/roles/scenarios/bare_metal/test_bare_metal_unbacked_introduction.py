@@ -30,6 +30,7 @@ from typing import Any
 
 import pytest
 from e2e_harness.settings import settings
+from market_signed_http import RefusalError
 
 from tests.e2e.roles.buyer_cli import _toml_quote, create_profiled_buyer_cli
 from tests.e2e.roles.helpers.domain_deal import require_state
@@ -195,12 +196,12 @@ class TestStage03_SellerDelivery(Stage03_SellerDelivery):
 
 class TestStage04_NoFulfillment:
     def test_06_the_introduction_deal_has_no_fulfillment(
-        self, buyer_fulfillment, introduction_state: IntroductionState
+        self, storefront_client, introduction_state: IntroductionState
     ):
         """A deal settled by introduction has no fulfillment to read, and the
         storefront says so rather than failing on a binding that names no host."""
         require_state(introduction_state, "revealed", "negotiation_id")
-        with pytest.raises(RuntimeError) as refused:
-            buyer_fulfillment.status(introduction_state.negotiation_id)
-        assert "HTTP 404" in str(refused.value), refused.value
-        assert "has no fulfillment" in str(refused.value), refused.value
+        with pytest.raises(RefusalError) as refused:
+            storefront_client.get_fulfillment_status_sync(introduction_state.negotiation_id)
+        assert refused.value.status == 404, refused.value
+        assert "has no fulfillment" in refused.value.reason, refused.value

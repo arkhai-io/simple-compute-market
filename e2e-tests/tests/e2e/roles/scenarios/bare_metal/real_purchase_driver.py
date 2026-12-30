@@ -53,7 +53,9 @@ class RealBareMetalPurchaseDriver(BareMetalPurchaseParts, RealBareMetalComputeDe
     def purchase_status(self, negotiation_id: str) -> Optional[Any]:
         """The purchase's fulfillment, for its compensation; ``None`` where no
         host was delivered (``fulfillment_or_none``)."""
-        return fulfillment_or_none(self.fulfillment.status, negotiation_id)
+        return fulfillment_or_none(
+            lambda deal: self.storefront_client.get_fulfillment_status_sync(deal).to_dict(), negotiation_id,
+        )
 
     def end_purchase(self, negotiation_id: str, status: Any, known: Any) -> None:
         """End a failed purchase's tenancy through its lease's own reclaim, as

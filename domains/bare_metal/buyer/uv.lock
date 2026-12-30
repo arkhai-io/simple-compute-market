@@ -158,11 +158,11 @@ version = "0.12.0"
 source = { editable = "." }
 dependencies = [
     { name = "arkhai-bare-metal" },
+    { name = "arkhai-bare-metal-storefront-client" },
     { name = "arkhai-compute" },
     { name = "arkhai-core" },
     { name = "arkhai-core-buyer" },
     { name = "arkhai-core-registry-client" },
-    { name = "arkhai-core-storefront-client" },
     { name = "arkhai-injected-time" },
     { name = "arkhai-kit-alkahest" },
     { name = "arkhai-kit-arkhai-mediation" },
@@ -170,10 +170,11 @@ dependencies = [
     { name = "arkhai-kit-contact-exchange" },
     { name = "arkhai-kit-deal-lifecycle" },
     { name = "arkhai-kit-deal-lifecycle-buyer" },
-    { name = "arkhai-kit-deal-lifecycle-client" },
     { name = "arkhai-kit-deal-lifecycle-contracts" },
     { name = "arkhai-kit-identity" },
     { name = "arkhai-kit-settlement-runtime" },
+    { name = "arkhai-kit-signed-http" },
+    { name = "httpx" },
     { name = "pydantic" },
     { name = "typer" },
 ]
@@ -181,33 +182,54 @@ dependencies = [
 [package.dev-dependencies]
 dev = [
     { name = "pytest" },
+    { name = "pytest-asyncio" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "arkhai-bare-metal", specifier = ">=0.16.0" },
+    { name = "arkhai-bare-metal-storefront-client", specifier = ">=0.1.0" },
     { name = "arkhai-compute", specifier = ">=0.3.0" },
     { name = "arkhai-core", specifier = ">=0.8.0" },
     { name = "arkhai-core-buyer", specifier = ">=0.12.0" },
     { name = "arkhai-core-registry-client", specifier = "==0.17.0" },
-    { name = "arkhai-core-storefront-client", specifier = ">=0.31.0" },
     { name = "arkhai-injected-time", specifier = ">=0.1.0" },
     { name = "arkhai-kit-alkahest", specifier = ">=0.9.0" },
     { name = "arkhai-kit-arkhai-mediation", specifier = ">=0.3.1" },
     { name = "arkhai-kit-arkhai-payments", specifier = "==0.10.5" },
     { name = "arkhai-kit-contact-exchange", specifier = "==0.7.0" },
     { name = "arkhai-kit-deal-lifecycle", specifier = ">=0.3.0" },
-    { name = "arkhai-kit-deal-lifecycle-buyer", specifier = ">=0.4.0" },
-    { name = "arkhai-kit-deal-lifecycle-client", specifier = ">=0.3.0" },
+    { name = "arkhai-kit-deal-lifecycle-buyer", specifier = ">=0.5.0" },
     { name = "arkhai-kit-deal-lifecycle-contracts", specifier = ">=0.4.0" },
     { name = "arkhai-kit-identity", specifier = "==0.10.0" },
     { name = "arkhai-kit-settlement-runtime", specifier = "==0.9.4" },
+    { name = "arkhai-kit-signed-http", specifier = ">=0.1.0" },
+    { name = "httpx", specifier = ">=0.27" },
     { name = "pydantic", specifier = ">=2.7" },
     { name = "typer", specifier = ">=0.12" },
 ]
 
 [package.metadata.requires-dev]
-dev = [{ name = "pytest", specifier = ">=8.3.4,<10.0.0" }]
+dev = [
+    { name = "pytest", specifier = ">=8.3.4,<10.0.0" },
+    { name = "pytest-asyncio", specifier = ">=0.25,<2.0" },
+]
+
+[[package]]
+name = "arkhai-bare-metal-storefront-client"
+version = "0.1.0"
+source = { registry = "../../../.dist" }
+dependencies = [
+    { name = "arkhai-kit-identity" },
+    { name = "arkhai-kit-signed-http" },
+    { name = "httpx" },
+    { name = "pydantic" },
+    { name = "python-dateutil" },
+    { name = "typing-extensions" },
+]
+wheels = [
+    { path = "arkhai_bare_metal_storefront_client-0.1.0-py3-none-any.whl" },
+]
 
 [[package]]
 name = "arkhai-compute"
@@ -271,19 +293,6 @@ dependencies = [
 ]
 wheels = [
     { path = "arkhai_core_registry_client-0.17.0-py3-none-any.whl" },
-]
-
-[[package]]
-name = "arkhai-core-storefront-client"
-version = "0.32.1"
-source = { registry = "../../../.dist" }
-dependencies = [
-    { name = "arkhai-injected-time" },
-    { name = "arkhai-kit-identity" },
-    { name = "httpx" },
-]
-wheels = [
-    { path = "arkhai_core_storefront_client-0.32.1-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -390,7 +399,6 @@ version = "0.7.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-core" },
-    { name = "arkhai-core-storefront-client" },
     { name = "arkhai-kit-introduction-custody-contracts" },
     { name = "arkhai-kit-settlement-runtime" },
     { name = "arkhai-kit-signed-http" },
@@ -427,20 +435,6 @@ dependencies = [
 ]
 wheels = [
     { path = "arkhai_kit_deal_lifecycle_buyer-0.5.0-py3-none-any.whl" },
-]
-
-[[package]]
-name = "arkhai-kit-deal-lifecycle-client"
-version = "0.3.0"
-source = { registry = "../../../.dist" }
-dependencies = [
-    { name = "arkhai-injected-time" },
-    { name = "arkhai-kit-deal-lifecycle-contracts" },
-    { name = "arkhai-kit-identity" },
-    { name = "httpx" },
-]
-wheels = [
-    { path = "arkhai_kit_deal_lifecycle_client-0.3.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -1539,6 +1533,19 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/e4/47/b9efed96c114afcfa3c9d3fe98a76a1d14c74a9e266d397cf6eb64be5e01/pytest-9.1.1.tar.gz", hash = "sha256:1088fbde8f2b49d95a549a195707afa7a76a3ce9bcadc26b6d71f0ffda5fe313", size = 1636369, upload-time = "2026-06-19T10:58:32.857Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/24/25/1de2678b631f5a49215c6c96fff41ba892b0a34df68d6d80292b1b48aa7f/pytest-9.1.1-py3-none-any.whl", hash = "sha256:37a86b45efb9a47a61a36449063e8e18d0cab3161329fc099eb21783169c4f0c", size = 386536, upload-time = "2026-06-19T10:58:31.347Z" },
+]
+
+[[package]]
+name = "pytest-asyncio"
+version = "1.5.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pytest" },
+    { name = "typing-extensions", marker = "python_full_version < '3.13'" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/2c/de/80724f9b5b9eca1a654179cae6edc51aaa0a355a9834a736e2a188b91780/pytest_asyncio-1.5.0.tar.gz", hash = "sha256:92c8fa83ca419fd0d4bd6a34df6520dae435841d3733c319343249492adf37f7", size = 146227, upload-time = "2026-11-12T16:35:49.845Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/27/2d/e600d8f47597a803641704aba367c7266cd621f86561ec36da9888f160ec/pytest_asyncio-1.5.0-py3-none-any.whl", hash = "sha256:557f255ee03cc84f84a8d5f438bc9c6e0f714bf86970ae743c7ecb5a38d7e07d", size = 17215, upload-time = "2026-11-12T16:35:48.446Z" },
 ]
 
 [[package]]

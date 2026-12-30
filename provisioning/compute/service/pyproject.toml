@@ -39,7 +39,8 @@ dependencies = [
     "arkhai-request-replay>=0.1.0",
     # The executor classifying a failed run through the codec's classify.
     "arkhai-compute-provisioning-ansible>=0.11.0",
-    "arkhai-core-storefront-client==0.32.1",
+    # The storefront's client, whose four operations both compute storefronts declare.
+    "arkhai-vms-storefront-client>=0.1.0",
     "arkhai-kit-identity==0.10.0",
     "dynaconf>=3.0.0",
     "fastapi>=0.115.0",
@@ -95,6 +96,10 @@ dev = [
     "arkhai-core-storefront>=0.20.0",
     "arkhai-kit-authenticated-requests[class-agreement]>=0.3.0",
     "arkhai-kit-signed-http[answer-check]>=0.1.0",
+    # The bare-metal storefront's specification, which the service's calls are held to
+    # beside the VM storefront's.
+    "arkhai-bare-metal-storefront-client>=0.1.0",
+    "jsonschema>=4.23,<5",
     "pytest>=9.0.2",
     "pytest-asyncio>=0.23",
 ]

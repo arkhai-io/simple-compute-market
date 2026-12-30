@@ -21,10 +21,10 @@ from market_deal_lifecycle.adapters import (
     DisputeAdapterTable, DisputeBinding, PaymentAdapterTable, PaymentBinding, PaymentSelector,
 )
 from market_deal_lifecycle.terms import decode_terms
-from market_deal_lifecycle_buyer import BuyerDeal, BuyerLifecycle
-from market_deal_lifecycle_client import LifecycleClient
+from market_deal_lifecycle_buyer import BuyerDeal, BuyerLifecycle, SignedExchanges, StorefrontPeer
 from market_identity import Identity, canonical_json
 
+from . import storefront_calls
 from .evidence import evidence_store
 
 
@@ -83,7 +83,7 @@ class _MediationPort:
 
 @asynccontextmanager
 async def buyer_lifecycle(*, agreement_bytes, settlement_data, seller_url, signer,
-                          publishers, config, approval=None, store=None, transport=None):
+                          publishers, config, approval=None, store=None):
     """Use accepted bytes, profile identity and fresh publisher trust, not defaults."""
     raw = json.loads(agreement_bytes)
     agreement = Agreement.model_validate(raw)
@@ -137,10 +137,14 @@ async def buyer_lifecycle(*, agreement_bytes, settlement_data, seller_url, signe
         agreement.duration_seconds
     )
     try:
-        async with LifecycleClient(seller_url, signer, publishers, capture=store.capture,
-                                   timeout=config.timeout_seconds, transport=transport) as peer:
+        exchanges = SignedExchanges(store.capture)
+        async with storefront_calls.storefront_client(
+            seller_url, signer=signer, trusted=publishers, capture=exchanges, timeout=config.timeout_seconds,
+        ) as client:
             yield BuyerLifecycle(
-                deal=lambda negotiation_id: deal, peer=peer, operations=store,
+                deal=lambda negotiation_id: deal,
+                peer=StorefrontPeer(storefront_calls.BareMetalLifecycleCalls(client), exchanges),
+                operations=store,
                 payments=PaymentAdapterTable([(deal.payment.selector, lambda _: payment)] if payment else []),
                 disputes=DisputeAdapterTable(disputes), evidence=store,
                 end_journal=store.end_journal, watchdog=store.watchdog,

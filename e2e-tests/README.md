@@ -1236,7 +1236,7 @@ run_ended(status=agreed)`. It commits through `BuyerLifecycle` after approval.
 The scenario checks the transaction against its Agreement and receipt and the
 payer's balance drop against its debit, then reads readiness through the
 storefront's settle wait on the negotiation. Delivery reads use that purchase's
-signer and fulfillment transport. Re-drive recovers the original run's retained
+signer and its client of the storefront. Re-drive recovers the original run's retained
 profile and repeats canonical lifecycle `commit`, keeping both transaction and
 fulfillment unchanged; there is no bare-metal settle command. The buyer's
 `market bare-metal end` then ends delivery and starts mock reclaim, after

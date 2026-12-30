@@ -106,7 +106,7 @@ from tests.e2e.roles.scenarios.bare_metal.recovery_stages import (
     BareMetalRecoveryActivatesTheReadyDelivery, BareMetalRecoveryBeforeReadiness,
     BareMetalSettlementFindsNoCapacity,
 )
-from tests.helpers.storefront import open_negotiation
+from tests.helpers.storefront import lifecycle_read, open_negotiation
 
 log = logging.getLogger(__name__)
 
@@ -417,7 +417,7 @@ class TestStage12b_SecondDealAccepted:
 class TestStage12c_SecondDealActive:
     def test_12c_the_second_deal_settles_and_its_lease_becomes_active(
         self, storefront_client, provisioning_client, provisioning_test_client,
-        buyer_config, seller_wallet, buyer_fulfillment, deal_state: BareMetalDealState,
+        buyer_config, seller_wallet, deal_state: BareMetalDealState,
     ):
         require_state(deal_state, "second_negotiation_id", "_second_escrow_expiration_unix")
         escrow_uid = create_buyer_escrow(
@@ -435,14 +435,14 @@ class TestStage12c_SecondDealActive:
             buyer_evm_address=buyer_config["wallet_address"],
         )
         assert settled.status == "settlement_verified", settled
-        fulfillment_id = buyer_fulfillment.status(deal_state.second_negotiation_id).get(
-            "fulfillment_id"
-        )
+        fulfillment_id = storefront_client.get_fulfillment_status_sync(
+            deal_state.second_negotiation_id
+        ).fulfillment_id
         assert fulfillment_id, "the second settlement began no fulfillment"
 
         provisioning_test_client.drain(timeout=30)
         advance_fulfillment_to(provisioning_client, str(fulfillment_id), "active")
-        status = buyer_fulfillment.status(deal_state.second_negotiation_id)
+        status = storefront_client.get_fulfillment_status_sync(deal_state.second_negotiation_id).to_dict()
         assert status.get("state") == "active", status
         deal_state.second_fulfillment_id = str(fulfillment_id)
         deal_state._second_deal_active = True
@@ -450,7 +450,7 @@ class TestStage12c_SecondDealActive:
 
 class TestStage12d_BuyerTeardownSentTwice:
     def test_12d_a_repeated_teardown_is_the_same_operation(
-        self, provisioning_client, storefront_admin_client, buyer_fulfillment, deal_state: BareMetalDealState
+        self, provisioning_client, storefront_admin_client, storefront_client, deal_state: BareMetalDealState
     ):
         """The buyer's teardown, sent again, returns the operation it began.
 
@@ -460,15 +460,17 @@ class TestStage12d_BuyerTeardownSentTwice:
         require_state(deal_state, "_second_deal_active")
         assert_lease_watchdog_held(provisioning_client)
         negotiation_id = deal_state.second_negotiation_id
-        reservation_id = buyer_fulfillment.status(negotiation_id)["capacity_reservation_id"]
-        first = buyer_fulfillment.teardown(negotiation_id)
-        again = buyer_fulfillment.teardown(negotiation_id)
+        reservation_id = storefront_client.get_fulfillment_status_sync(negotiation_id).to_dict()["capacity_reservation_id"]
+        first, again = (
+            storefront_client.lifecycle_end_delivery_sync(negotiation_id, operation_key="surrender").to_dict()
+            for _ in range(2)
+        )
         assert first["delivery"]["progress"] == "tearing_down", first
         assert again["delivery"]["progress"] == "tearing_down", again
         for name in ("negotiation_id", "operation_key", "receipt_at", "selected_end"):
             assert again[name] == first[name], (name, first, again)
         advance_storefront(storefront_admin_client, "deal-servicing")
-        delivery = buyer_fulfillment.delivery(negotiation_id)["delivery"]
+        delivery = lifecycle_read(storefront_client, negotiation_id).model_dump(mode="json")["delivery"]
         assert delivery["progress"] == "tearing_down", delivery
         assert delivery["site_reports"], delivery
         for item in delivery["site_reports"]:
@@ -483,7 +485,7 @@ class TestStage12d_BuyerTeardownSentTwice:
 
 class TestStage12e_CapacityReleasedOnce:
     def test_12e_the_site_releases_the_machine_once(
-        self, provisioning_client, storefront_admin_client, buyer_fulfillment,
+        self, provisioning_client, storefront_admin_client, storefront_client,
         deal_state: BareMetalDealState,
     ):
         require_state(deal_state, "second_teardown", "second_fulfillment_id")
@@ -506,8 +508,8 @@ class TestStage12e_CapacityReleasedOnce:
             released[0].data.get("capacity_reservation_id")
             == deal_state.second_teardown.get("capacity_reservation_id")
         ), released
-        assert buyer_fulfillment.status(negotiation_id).get("state") == "released"
-        delivery = buyer_fulfillment.delivery(negotiation_id)["delivery"]
+        assert storefront_client.get_fulfillment_status_sync(negotiation_id).to_dict().get("state") == "released"
+        delivery = lifecycle_read(storefront_client, negotiation_id).model_dump(mode="json")["delivery"]
         assert delivery["progress"] == "released"
         assert delivery["site_reports"] == deal_state.second_teardown["site_reports"]
         deal_state._second_deal_released = True

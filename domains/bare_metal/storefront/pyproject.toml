@@ -57,17 +57,14 @@ dev = [
     "arkhai-kit-signed-http[answer-check]>=0.1.0",
     "pytest>=8.3.4,<10.0.0",
     "pytest-asyncio>=0.25,<2.0",
-    # The storefront's tests drive the fulfillment and introduction routes with the
-    # production buyer's own clients, and run the buyer's introduction and purchase
-    # commands against the storefront, through the core buyer application that
+    # The storefront's tests run the production buyer's calls to it, and the buyer's
+    # introduction and purchase commands, through the core buyer application that
     # composes them. Test-only; production code never imports either.
-    "arkhai-bare-metal-buyer>=0.10.0",
-    "arkhai-core-buyer>=0.9.0",
-    # The error those buyer clients raise for a refusal. Test-only.
-    "arkhai-kit-deal-lifecycle-client>=0.3.0",
+    "arkhai-bare-metal-buyer>=0.12.0",
+    "arkhai-core-buyer>=0.12.0",
     # The buyer half the bare-metal buyer composes, whose evidence store and
     # watchdog journal the purchase-command tests read back. Test-only.
-    "arkhai-kit-deal-lifecycle-buyer>=0.4.0",
+    "arkhai-kit-deal-lifecycle-buyer>=0.5.0",
     # The double-dispatch harness the route suites prove each re-run mutation
     # with. Test-only.
     "arkhai-request-replay>=0.1.0",

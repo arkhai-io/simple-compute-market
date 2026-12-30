@@ -17,7 +17,6 @@ from market_contact_exchange import (
 )
 from core_storefront.publication_runner import NoSettlementOption
 from market_core.schemas import derive_settlement_option_id
-from market_deal_lifecycle_client import LifecycleClientError
 from market_identity import (
     Eip191Signer,
     TrustedIdentitySet,
@@ -38,10 +37,10 @@ from arkhai_bare_metal_storefront.settlement_composition import (
 from arkhai_bare_metal_storefront.site_clients import BareMetalSiteBinding
 from arkhai_bare_metal_storefront.sqlite_client import SQLiteClient
 from arkhai_bare_metal.fixtures.listing import LISTING_HARDWARE
-from arkhai_bare_metal_buyer.fulfillment import BareMetalFulfillmentTransport
 from registry_client.fixtures.listings import build_listing
 from dataclasses import replace
 from buyer_commands import BuyerCommands
+from buyer_transport import Recorded, buying_through
 from loopback import serving
 from held_loops import held_loop_controller
 from market_resource_pools_contracts.backing import UNBACKED
@@ -420,53 +419,36 @@ async def test_reveal_refusals(tmp_path) -> None:
 # -- a deal settled by introduction has no settlement or fulfillment -----------
 
 
-def _fulfillment(base_url: str, signer=BUYER_SIGNER) -> BareMetalFulfillmentTransport:
-    """The production bare-metal buyer's fulfillment transport."""
-    return BareMetalFulfillmentTransport(
-        seller_url=base_url,
-        principal=signer.identity,
-        signer=signer,
-        resolve_seller_principals=lambda: TrustedIdentitySet(
-            identities=(SELLER_SIGNER.identity,)
-        ),
-    )
-
-
-def _buyer_storefront(base_url: str) -> BareMetalStorefrontClient:
+def _buyer_storefront(base_url: str, signer=BUYER_SIGNER) -> BareMetalStorefrontClient:
     return signed_client(
         base_url,
-        signer=BUYER_SIGNER,
+        signer=signer,
         role="buyer",
         trusted=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
         transport=reached(base_url),
     )
 
 
-_FULFILLMENT_READS = ("status", "access", "result", "teardown")
-
-
 async def _settlement_and_fulfillment_answers(base_url: str, negotiation_id: str) -> dict:
-    """What settle, settle status, and each fulfillment route answer the deal's
+    """What settle, settle status, each fulfillment read and the end answer the deal's
     buyer, and what fulfillment status answers another principal."""
     answers: dict[str, Any] = {}
-    async with _buyer_storefront(base_url) as buyer:
+    async with (
+        _buyer_storefront(base_url) as buyer, _buyer_storefront(base_url, OUTSIDER_SIGNER) as outsider
+    ):
         for name, call in (
             ("settle", buyer.settle_agreement(negotiation_id)),
             ("settle_status", buyer.get_settle_status(negotiation_id)),
+            ("status", buyer.get_fulfillment_status(negotiation_id)),
+            ("access", buyer.get_fulfillment_access(negotiation_id)),
+            ("result", buyer.get_fulfillment_result(negotiation_id)),
+            ("end", buyer.lifecycle_end_delivery(negotiation_id, operation_key="surrender")),
+            ("outsider", outsider.get_fulfillment_status(negotiation_id)),
         ):
             try:
                 answers[name] = await call
             except RefusalError as exc:
                 answers[name] = exc
-    for name in _FULFILLMENT_READS:
-        try:
-            answers[name] = getattr(_fulfillment(base_url), name)(negotiation_id)
-        except (RuntimeError, LifecycleClientError) as exc:
-            answers[name] = exc
-    try:
-        answers["outsider"] = _fulfillment(base_url, OUTSIDER_SIGNER).status(negotiation_id)
-    except RuntimeError as exc:
-        answers["outsider"] = exc
     return answers
 
 
@@ -474,28 +456,22 @@ def _assert_settled_by_introduction(answers: dict) -> None:
     """Spec scenarios "A buyer settles an introduction deal", "A buyer asks for
     an introduction deal's fulfillment", and "Another buyer asks about an
     introduction deal"."""
-    for name in ("settle", "settle_status"):
-        refused = answers[name]
-        assert isinstance(refused, RefusalError), (name, refused)
-        assert refused.status == 409
-        assert "completes by introduction, not settlement" in refused.reason
-    for name in _FULFILLMENT_READS:
-        refused = answers[name]
-        if name == "teardown":
-            assert isinstance(refused, LifecycleClientError), refused
-            assert refused.status_code == 409
-            assert "settlement-stage Agreement" in str(refused)
-        else:
-            assert isinstance(refused, RuntimeError), (name, refused)
-            assert "HTTP 404" in str(refused) and "has no fulfillment" in str(refused), refused
+    for names, status, reason in (
+        (("settle", "settle_status"), 409, "completes by introduction, not settlement"),
+        (("status", "access", "result"), 404, "has no fulfillment"),
+        (("end",), 409, "settlement-stage Agreement"),
+    ):
+        for name in names:
+            refused = answers[name]
+            assert isinstance(refused, RefusalError), (name, refused)
+            assert refused.status == status, (name, refused)
+            assert reason in refused.reason, (name, refused.reason)
     # Refused by the buyer authorization every deal's routes run before the
-    # stage is resolved, so the answer names nothing of the mechanism. The
-    # status is matched with its prefix: the message also names the loopback
-    # URL, whose port may contain any three digits.
+    # stage is resolved, so the answer names nothing of the mechanism.
     outsider = answers["outsider"]
-    assert isinstance(outsider, RuntimeError), outsider
-    assert "HTTP 403" in str(outsider), outsider
-    assert "HTTP 404" not in str(outsider) and "introduction" not in str(outsider)
+    assert isinstance(outsider, RefusalError), outsider
+    assert outsider.status == 403
+    assert "introduction" not in str(outsider.body)
 
 
 async def test_an_introduction_deal_answers_settle_and_fulfillment_from_its_stage(
@@ -625,14 +601,21 @@ async def test_the_buyer_commands_reach_an_introduction_over_their_own_run_log(
                 settlement_options=[option],
             )
         )
-        request = buyer.run(
-            "request-introduction", "intro-listing", "--option-id", option["option_id"]
-        )
-        introduced = buyer.run(
-            "settlement", "contact", "introduce",
-            "--run-id", request["run_id"], "--contact", contact,
-        )
+        transport = Recorded(reached(base_url))
+        with buying_through(transport):
+            request = buyer.run(
+                "request-introduction", "intro-listing", "--option-id", option["option_id"]
+            )
+            introduced = buyer.run(
+                "settlement", "contact", "introduce",
+                "--run-id", request["run_id"], "--contact", contact,
+            )
 
+    (_, opening), _introduce = transport.sent
+    # The option asks no price, so the opening names the selection beside a proposal
+    # that carries no amount.
+    assert opening["settlement_selection"]["option_id"] == option["option_id"]
+    assert "amount" not in (opening["proposal"].get("fields") or {})
     assert request["status"] == "agreed"
     assert introduced["counterparty_contact"] == _SELLER_CONTACT
     (event,) = [json.loads(line) for line in delivered.read_text().splitlines()]

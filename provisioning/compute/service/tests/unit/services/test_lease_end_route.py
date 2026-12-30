@@ -1,13 +1,17 @@
-"""The storefront client's lease-end report method addresses the route the
-provisioning contracts declare and the storefronts serve, so a change to either
-fails here rather than in a deployment."""
+"""The lease-end callback the provisioning contracts declare is the one both compute
+storefronts' specifications do, so a change to either fails here rather than in a
+deployment."""
 
+import bare_metal_storefront_client
+import pytest
+import vm_storefront_client
 from compute_provisioning_contracts import LEASE_ENDED_CALLBACK
-from storefront_client import client
 
 
-def test_the_client_sends_lease_end_reports_to_the_declared_route() -> None:
-    assert LEASE_ENDED_CALLBACK["method"] == "POST"
-    assert client.LEASE_ENDED_PATH == LEASE_ENDED_CALLBACK["path"]
-    assert client.LEASE_ENDED_OPERATION == LEASE_ENDED_CALLBACK["operation"]
-    assert LEASE_ENDED_CALLBACK["roles"] == ("service",)
+@pytest.mark.parametrize("storefront", [vm_storefront_client, bare_metal_storefront_client])
+def test_the_storefronts_declare_the_contracts_callback(storefront) -> None:
+    served = storefront.specification()["paths"][LEASE_ENDED_CALLBACK["path"]]
+
+    declared = served[LEASE_ENDED_CALLBACK["method"].lower()]["x-scm-operation"]
+    assert declared["signed_operation"] == LEASE_ENDED_CALLBACK["operation"]
+    assert tuple(declared["roles"]) == LEASE_ENDED_CALLBACK["roles"]

@@ -14,6 +14,7 @@ from market_deal_servicing import EndSession
 from market_deal_servicing.evidence import transaction
 from market_identity import TrustedIdentitySet
 
+from buyer_transport import buying_through
 from integration.test_payment_settlement_client import (
     ADMIN, BUYER, SELLER, PAYER, SERVICE, harness, enabled,
 )
@@ -79,16 +80,17 @@ async def test_bare_metal_seller_notice_and_normal_buyer_end_use_the_rate_author
     buyer_config = BareMetalBuyerConfig(
         registry_url="http://registry.example", registry_authority="fixture", registry_principals=(SELLER.identity,),
     )
-    async with buyer_lifecycle(
-        agreement_bytes=json.dumps(raw).encode(), settlement_data=data.to_wire(), seller_url="http://test",
-        signer=BUYER, publishers=trust, config=buyer_config,
-        approval=PaymentApproval(config, PAYER, client_for_owner=h.payments),
-        store=FileEvidenceStore(tmp_path / "buyer"), transport=transport,
-    ) as buyer:
-        progress = await buyer.end(h.negotiation_id)
-        assert progress.mode == "normal_stop" and progress.payment.status == progress.hint.status == "accepted"
-        assert progress.payment.records[0].at == now + 300 and progress.acknowledgement is None
-        assert (await buyer.read(h.negotiation_id)).authority.parts[0].pending_stop.at == now + 300
+    with buying_through(transport):
+        async with buyer_lifecycle(
+            agreement_bytes=json.dumps(raw).encode(), settlement_data=data.to_wire(), seller_url="http://test",
+            signer=BUYER, publishers=trust, config=buyer_config,
+            approval=PaymentApproval(config, PAYER, client_for_owner=h.payments),
+            store=FileEvidenceStore(tmp_path / "buyer"),
+        ) as buyer:
+            progress = await buyer.end(h.negotiation_id)
+            assert progress.mode == "normal_stop" and progress.payment.status == progress.hint.status == "accepted"
+            assert progress.payment.records[0].at == now + 300 and progress.acknowledgement is None
+            assert (await buyer.read(h.negotiation_id)).authority.parts[0].pending_stop.at == now + 300
     with transaction(lifecycle.path) as conn:
         assert EndSession(conn).requests(h.negotiation_id) == []
     h.payments.observed_at = now + 300

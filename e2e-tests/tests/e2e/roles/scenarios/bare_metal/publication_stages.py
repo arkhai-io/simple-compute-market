@@ -48,7 +48,7 @@ class BareMetalPublicationClosesListing:
 
 class BareMetalEvidencePublished:
     def test_09bb_servicing_publishes_the_lease_ready_evidence(
-        self, storefront_client, storefront_admin_client, buyer_fulfillment,
+        self, storefront_client, storefront_admin_client,
         buyer_config, deal_state: ComputeDealState,
     ):
         """One servicing step publishes the deal's evidence on chain.
@@ -66,7 +66,7 @@ class BareMetalEvidencePublished:
         result = advance_storefront(storefront_admin_client, "settlement-servicing")
         assert result.get("loop") == "settlement_servicing", result
 
-        status = buyer_fulfillment.status(deal_state.negotiation_id)
+        status = storefront_client.get_fulfillment_status_sync(deal_state.negotiation_id).to_dict()
         digest = status.get("evidence_digest")
         assert digest, f"no lease-ready evidence was stored: {status}"
         attestation_uid = status.get("evidence_attestation_uid")

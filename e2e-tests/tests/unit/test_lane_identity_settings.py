@@ -132,7 +132,7 @@ def test_bare_metal_mock_and_real_wallets_do_not_reuse_ed25519_seed(configured):
     assert actual["private_key"] == configured.BUYER.PRIVATE_KEY != BUYER_SEED
     assert Account.from_key(actual["private_key"]).address.lower() == actual["wallet_address"].lower()
     assert actual["rpc_url"] == configured.BUYER.CHAIN_RPC_URL
-    with _client(bm.storefront_client) as client:
+    with _client(bm.bare_metal_storefront_buyer) as client:
         assert _signs_and_trusts(client) == (buyer, TrustedIdentitySet(
             identities=(create_signer("ed25519", SELLER_SEED).identity,)))
     with _client(bm.bare_metal_registry) as client:

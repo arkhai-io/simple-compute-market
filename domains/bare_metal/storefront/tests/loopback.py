@@ -1,9 +1,9 @@
 """Serve the in-process storefront app on a loopback port.
 
-The production buyer's fulfillment client sends through ``urllib`` and cannot
-take an injected ASGI transport. To drive the routes it calls, and those a test
-calls with it, the real app runs under uvicorn in a background thread on
-``127.0.0.1`` with its lifespan, and each client is pointed at it.
+A command, or a synchronous call, runs its storefront client on an event loop of its
+own, which cannot share the loop a test runs the app on. For those the real app runs
+under uvicorn in a background thread on ``127.0.0.1`` with its lifespan, and the client
+is pointed at it. An asynchronous client takes ``served_storefront.served`` instead.
 """
 
 from __future__ import annotations

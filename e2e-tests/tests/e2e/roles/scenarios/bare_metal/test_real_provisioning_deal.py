@@ -153,11 +153,11 @@ def buyer_config(buyer_key):
 
 @pytest.fixture(scope="module")
 def deal_driver(real_bare_metal_target, bare_metal_site_operator, bare_metal_site_capacity,
-                provisioning_client, storefront_admin_client, buyer_fulfillment, site_capacity, buyer_config):
+                provisioning_client, storefront_admin_client, storefront_client, site_capacity, buyer_config):
     return RealBareMetalComputeDealDriver(
         site_operator=bare_metal_site_operator, site_capacity_admin=bare_metal_site_capacity,
         provisioning_client=provisioning_client, storefront_admin_client=storefront_admin_client,
-        fulfillment=buyer_fulfillment, site_capacity=site_capacity, buyer_config=buyer_config,
+        storefront_client=storefront_client, site_capacity=site_capacity, buyer_config=buyer_config,
         site_id=lane_setting("site_id"), target=real_bare_metal_target, jobs=JobWatch(provisioning_client),
     )
 

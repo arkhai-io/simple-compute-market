@@ -6,8 +6,6 @@ import base64
 import json
 import logging
 import os
-
-from market_deal_lifecycle.configuration import authorities_by_registry
 import webbrowser
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -19,7 +17,6 @@ from arkhai_bare_metal import (
     BareMetalProvisionTerms,
 )
 from core_buyer import (
-    DEFAULT_HTTP_TIMEOUT,
     BuyerActionHandler,
     ResolvedBuyerIdentity,
     deliver_introduction,
@@ -29,12 +26,10 @@ from core_buyer import (
     resolve_fresh_buyer_identity,
     resolve_recovery_buyer_identity,
 )
-from core_buyer.direct_calls import direct_storefront_calls
 from core_buyer.negotiation_client import negotiate_with_seller
 from core_buyer.registry_config import RegistryAuthority, registry_account_certificates
 from market_contact_exchange import MECHANISM as CONTACT_MECHANISM
 from market_contact_exchange import (
-    DirectIntroductionCalls,
     RecoveredIntroductionRun,
     create_contact_command_group,
 )
@@ -45,19 +40,19 @@ from core_buyer.deal_helpers import (
     settlement_acceptance_fields,
 )
 from core_buyer.run_log import RunLog
+from core_buyer.storefront_calls import STOREFRONT_FAILURES, failure_text
 from market_core.schemas import (
     SettlementOption,
     SettlementSelection,
 )
-from market_identity import Signer, TrustedIdentitySet
+from market_deal_lifecycle.configuration import authorities_by_registry
+from market_identity import TrustedIdentitySet
 from pydantic_core import to_jsonable_python
 from registry_client import RegistryClient, publisher_trust, signed_client
-from storefront_client import SyncStorefrontClient
 from registry_client.query import compile_resource_query
 from market_settlement_runtime import derive_obligation_ref
 
 from .config import BareMetalBuyerConfig, load_bare_metal_buyer_config
-from .fulfillment import BareMetalFulfillmentTransport
 from .evidence import evidence_store
 from .lifecycle import buyer_lifecycle, run_sync
 from market_arkhai_payments import PaymentApproval
@@ -78,6 +73,11 @@ from market_settlement_runtime.buyer_terms import (
 )
 from market_settlement_runtime.horizon import check_accepted_horizon
 from .settlement_stages import purchase_quote, require_quoted_agreement, requested_duration
+from .storefront_calls import (
+    BareMetalDeliveryCalls,
+    BareMetalIntroductionCalls,
+    bare_metal_storefront_calls,
+)
 
 # The commands build their collaborators through the factories below: a Typer
 # command has no constructor to inject through, so these are the seam a test
@@ -223,18 +223,11 @@ def _recovered_deal(
     )
 
 
-def _recovered_transports(
-    run_id: str,
-    config_path: str | None,
-) -> tuple[Any, Any, BareMetalFulfillmentTransport]:
+def _recovered_delivery(run_id: str, config_path: str | None) -> tuple[Any, BareMetalDeliveryCalls]:
+    """The run's deal, and the reads of what its storefront delivered."""
+
     deal, identity, trust = _recovered_deal(run_id, config_path)
-    fulfillment = BareMetalFulfillmentTransport(
-        seller_url=deal.seller_url,
-        principal=deal.buyer_principal,
-        signer=identity.signer,
-        resolve_seller_principals=trust,
-    )
-    return deal, identity, fulfillment
+    return deal, BareMetalDeliveryCalls(deal.seller_url, signer=identity.signer, trusted=trust)
 
 
 @bare_metal_app.command("list")
@@ -318,6 +311,16 @@ def _handle_action(action: dict[str, Any], requested: str | None) -> None:
     ).handle(action)
 
 
+def _read_delivery(read: Callable[[str], dict[str, Any]], negotiation_id: str) -> dict[str, Any]:
+    """The answer of ``read``, or the command's exit where the storefront gave none."""
+
+    try:
+        return read(negotiation_id)
+    except STOREFRONT_FAILURES as exc:
+        typer.secho(f"Delivery read failed: {failure_text(exc)}", err=True, fg=typer.colors.RED)
+        raise typer.Exit(1) from exc
+
+
 @bare_metal_app.command("result")
 def fulfillment_result(
     run_id: str = typer.Option(...),
@@ -325,8 +328,8 @@ def fulfillment_result(
 ) -> None:
     """Retrieve the durable buyer-safe physical result."""
 
-    deal, _, fulfillment = _recovered_transports(run_id, config)
-    _json(fulfillment.result(deal.negotiation_id))
+    deal, delivery = _recovered_delivery(run_id, config)
+    _json(_read_delivery(delivery.result, deal.negotiation_id))
 
 
 @bare_metal_app.command("access")
@@ -336,8 +339,8 @@ def fulfillment_access(
 ) -> None:
     """Retrieve transient buyer-authorized SSH coordinates."""
 
-    deal, _, fulfillment = _recovered_transports(run_id, config)
-    _json(fulfillment.access(deal.negotiation_id))
+    deal, delivery = _recovered_delivery(run_id, config)
+    _json(_read_delivery(delivery.access, deal.negotiation_id))
 
 
 def _run_lifecycle(run_id: str, config_path: str | None):
@@ -421,8 +424,8 @@ def _deliver_and_watch(run_id: str, config: str | None, *, timeout: float, poll_
         return {"run_id": run_id, "negotiation_id": target.negotiation_id, "available": False,
                 "watchdog": "ended" if waited == "ended" else None}
     try:
-        deal, _, fulfillment = _recovered_transports(run_id, config)
-        probe = watchdog_probe(fulfillment.access(deal.negotiation_id))
+        deal, delivery = _recovered_delivery(run_id, config)
+        probe = watchdog_probe(_read_delivery(delivery.access, deal.negotiation_id))
     except ValueError as exc:
         typer.echo(f"Watchdog not running: {exc}; the deal is unmonitored.", err=True)
         outcome = None
@@ -467,21 +470,6 @@ def _exit_on_refused_stop(result: Mapping[str, Any]) -> None:
         raise typer.Exit(WATCHDOG_REJECTED_EXIT_CODE)
 
 
-
-def storefront_client(
-    seller_url: str, signer: Signer, publishers: TrustedIdentitySet
-) -> SyncStorefrontClient:
-    """The storefront client one introduction command signs and verifies with."""
-
-    return SyncStorefrontClient(
-        seller_url,
-        signer=signer,
-        caller_role="buyer",
-        expected_publishers=publishers,
-        timeout=DEFAULT_HTTP_TIMEOUT,
-    )
-
-
 class _IntroductionContext:
     """The bare-metal buyer's run recovery and delivery for the introduction commands."""
 
@@ -490,10 +478,9 @@ class _IntroductionContext:
     ) -> RecoveredIntroductionRun:
         sinks = load_buyer_delivery_sinks(config) if deliver else None
         deal, identity, trust = _recovered_deal(run_id, config)
-        # Each command makes one request, so resolving the seller's publishers
-        # once here is resolving them per request: a rotation the registry
-        # publishes is the set this command's answer is verified against.
-        calls = DirectIntroductionCalls(storefront_client(deal.seller_url, identity.signer, trust()))
+        # The seller's publishers are resolved as the command's request is sent: a
+        # rotation the registry publishes is the set its answer is verified against.
+        calls = BareMetalIntroductionCalls(deal.seller_url, signer=identity.signer, trusted=trust)
 
         def record(name: str, **fields: Any) -> None:
             open_run_log(
@@ -534,6 +521,15 @@ settlement_app.add_typer(
     create_contact_command_group(_IntroductionContext),
     name="contact",
 )
+
+
+def _failed_negotiation(run_log: RunLog, what: str, exc: BaseException) -> typer.Exit:
+    """End the run of a negotiation that ``exc`` stopped, and give the command's exit."""
+
+    error = failure_text(exc)
+    run_log.end("error", error=error)
+    typer.secho(f"{what} failed: {error}", err=True, fg=typer.colors.RED)
+    return typer.Exit(1)
 
 
 @bare_metal_app.command("buy")
@@ -727,7 +723,7 @@ def buy_bare_metal(
         outcome = negotiate_with_seller(
             seller_url=seller_url,
             principal=identity.principal,
-            storefront_calls=direct_storefront_calls(
+            storefront_calls=bare_metal_storefront_calls(
                 identity.signer, capture=evidence_store().capture
             ),
             listing_id=listing_id,
@@ -765,6 +761,8 @@ def buy_bare_metal(
         _json({"run_id": run_log.run_id, "status": "exited", "reason": reason,
                "negotiation_id": refused.negotiation_id})
         raise typer.Exit(code=1) from None
+    except STOREFRONT_FAILURES as exc:
+        raise _failed_negotiation(run_log, "Buy", exc) from exc
     run_log.event(
         "negotiation_completed",
         status="agreed",
@@ -891,30 +889,33 @@ def request_introduction(
         source_registry_url=buyer_config.registry_url,
         source_registry_authority=buyer_config.registry_authority,
     )
-    outcome = negotiate_with_seller(
-        seller_url=seller_url,
-        principal=identity.principal,
-        storefront_calls=direct_storefront_calls(
-            identity.signer, capture=evidence_store().capture
-        ),
-        listing_id=listing_id,
-        resolve_seller_principals=lambda: publisher_principals,
-        initial_price=0.0,
-        max_price=0.0,
-        unit_count=duration_seconds / 3600,
-        provision_terms=BareMetalProvisionTerms(
-            payload={
-                "duration_seconds": duration_seconds,
-                "access_method": "none",
-            },
-        ),
-        decode_provision_terms=BareMetalProvisionTerms.model_validate,
-        settlement_selection=selection,
-        # The seller's accept reply is checked against the option the listing
-        # advertised; without it the buyer has nothing to hold the plan to.
-        policy_params={"_selected_settlement_option": selected.model_dump(mode="json")},
-        max_rounds=buyer_config.default_max_rounds,
-    )
+    try:
+        outcome = negotiate_with_seller(
+            seller_url=seller_url,
+            principal=identity.principal,
+            storefront_calls=bare_metal_storefront_calls(
+                identity.signer, capture=evidence_store().capture
+            ),
+            listing_id=listing_id,
+            resolve_seller_principals=lambda: publisher_principals,
+            initial_price=0.0,
+            max_price=0.0,
+            unit_count=duration_seconds / 3600,
+            provision_terms=BareMetalProvisionTerms(
+                payload={
+                    "duration_seconds": duration_seconds,
+                    "access_method": "none",
+                },
+            ),
+            decode_provision_terms=BareMetalProvisionTerms.model_validate,
+            settlement_selection=selection,
+            # The seller's accept reply is checked against the option the listing
+            # advertised; without it the buyer has nothing to hold the plan to.
+            policy_params={"_selected_settlement_option": selected.model_dump(mode="json")},
+            max_rounds=buyer_config.default_max_rounds,
+        )
+    except STOREFRONT_FAILURES as exc:
+        raise _failed_negotiation(run_log, "Introduction request", exc) from exc
     if outcome.status != "agreed" or outcome.negotiation_id is None:
         run_log.end("exited", reason=outcome.reason)
         _json({"run_id": run_log.run_id, **outcome.to_dict()})

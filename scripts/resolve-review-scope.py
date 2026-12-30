@@ -216,7 +216,6 @@ PROJECTS: dict[str, Project] = {
         ("provisioning/compute/service/tests",),
         (
             "dist-compute-provisioning-service",
-            "dist-storefront-client",
             "dist-core",
         ),
         (
@@ -276,6 +275,16 @@ IMPACT_EXPANSION: dict[str, tuple[str, ...]] = {
         "domains/vms/storefront",
         "domains/vms/provisioning/adapter",
         "domains/bare_metal/provisioning/adapter",
+        "e2e-tests",
+    ),
+    "domains/vms/storefront-client": (
+        "domains/vms/buyer",
+        "domains/vms/storefront",
+        "provisioning/compute/service",
+        "e2e-tests",
+    ),
+    "domains/bare_metal/storefront-client": (
+        "domains/bare_metal/storefront",
         "provisioning/compute/service",
         "e2e-tests",
     ),

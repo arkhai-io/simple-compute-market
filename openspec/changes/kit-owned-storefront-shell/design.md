@@ -330,12 +330,9 @@ server (its D11). Here it is edited only where a kit signature it calls changes,
 that it keeps running until then, and the requirement "An extracted concern leaves no
 domain-local implementation" is restated over the storefronts that remain. The
 bare-metal fulfillment routes are decided with the program that will serve them, in
-that change. They have no typed client: the bare-metal buyer package calls them
-through a hand-built transport
-(`domains/bare_metal/buyer/src/arkhai_bare_metal_buyer/fulfillment.py`), and their
-response models are in the bare-metal storefront's package. A typed client for them
-and where its closed response models live are `buyers-use-the-storefront-client`'s
-to settle.
+that change. The bare-metal buyer package calls them through the client generated from
+the storefront's specification
+(`domains/bare_metal/buyer/src/arkhai_bare_metal_buyer/storefront_calls.py`).
 
 Bare metal's program stays useful as a reference: it awaits its loops at shutdown,
 builds its routers from a table, and reads its services from what the kit's lifespan

@@ -76,8 +76,8 @@ from tests.e2e.roles.scenarios.bare_metal.conftest import (  # noqa: F401 (fixtu
     bare_metal_site_capacity,
     bare_metal_site_operator,
     bare_metal_storefront_admin,
+    bare_metal_storefront_buyer,
     bare_metal_storefront_loops_held,
-    buyer_fulfillment,
     lane_setting,
 )
 from tests.e2e.roles.scenarios.bare_metal.real_compute_deal_driver import (
@@ -220,13 +220,14 @@ def vm_driver(
 def bare_metal_driver(
     real_bare_metal_target, bare_metal_provisioning_client, bare_metal_site_reads,
     bare_metal_site_operator, bare_metal_site_capacity, bare_metal_storefront_admin,
-    buyer_fulfillment,
+    bare_metal_storefront_buyer,
 ) -> RealBareMetalComputeDealDriver:
     """The bare-metal host's canonical registration, as the real lanes reconcile it."""
     return RealBareMetalComputeDealDriver(
         site_operator=bare_metal_site_operator, site_capacity_admin=bare_metal_site_capacity,
         provisioning_client=bare_metal_provisioning_client,
-        storefront_admin_client=bare_metal_storefront_admin, fulfillment=buyer_fulfillment,
+        storefront_admin_client=bare_metal_storefront_admin,
+        storefront_client=bare_metal_storefront_buyer,
         site_capacity=bare_metal_site_reads, buyer_config={},
         site_id=lane_setting("site_id"), target=real_bare_metal_target,
         jobs=JobWatch(bare_metal_provisioning_client),

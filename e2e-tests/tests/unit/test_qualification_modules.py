@@ -230,8 +230,8 @@ def test_a_vm_purchase_refunded_before_any_delivery_has_no_guest(status):
 
 def test_a_bare_metal_purchases_tenancy_is_ended_by_its_negotiation_with_its_known_job():
     driver = object.__new__(_RecordingBareMetalDriver)
-    driver.fulfillment = SimpleNamespace(
-        status=lambda negotiation_id: {"fulfillment_id": "f-2", "state": "active"})
+    driver.storefront_client = SimpleNamespace(get_fulfillment_status_sync=lambda negotiation_id: SimpleNamespace(
+        to_dict=lambda: {"fulfillment_id": "f-2", "state": "active"}))
     status = driver.purchase_status("negotiation-2")
     assert status == {"fulfillment_id": "f-2", "state": "active"}
     known = SimpleNamespace(create_job_id="grant-2", delivered_access=None)

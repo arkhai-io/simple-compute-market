@@ -179,9 +179,9 @@ class RealBareMetalComputeDealDriver(BareMetalDealDriverBase, RealComputeObserva
         return listing
 
     def assert_delivery(self, deal_state: Any) -> None:
-        status = self.fulfillment.status(deal_state.negotiation_id)
+        status = self.storefront_client.get_fulfillment_status_sync(deal_state.negotiation_id).to_dict()
         assert status.get("state") == "active", status
-        delivered = self.fulfillment.result(deal_state.negotiation_id)
+        delivered = self.storefront_client.get_fulfillment_result_sync(deal_state.negotiation_id).to_dict()
         assert delivered["receipt"]["status"] == "ready", delivered
         result = delivered["result"]
         assert "host" not in result and "port" not in result, result
@@ -189,7 +189,7 @@ class RealBareMetalComputeDealDriver(BareMetalDealDriverBase, RealComputeObserva
         assert endpoint.user == result.get("ssh_user"), (endpoint, result)
 
     def delivered_access(self, deal_state: Any) -> SshEndpoint:
-        access = self.fulfillment.access(deal_state.negotiation_id)
+        access = self.storefront_client.get_fulfillment_access_sync(deal_state.negotiation_id).to_dict()
         assert all(access.get(field) for field in ("host", "port", "username")), access
         endpoint = SshEndpoint(str(access["host"]), int(access["port"]), str(access["username"]))
         relay = configured_relay(self.provisioning_client, self.target)
@@ -207,7 +207,7 @@ class RealBareMetalComputeDealDriver(BareMetalDealDriverBase, RealComputeObserva
         """Bound an uncertain settlement response, never assume no host effect from silence."""
         deadline = self.jobs.clock() + self.dispatch_bound
         while True:
-            status = self.fulfillment.status(state.negotiation_id)
+            status = self.storefront_client.get_fulfillment_status_sync(state.negotiation_id).to_dict()
             if status.get("fulfillment_id"):
                 return str(status["fulfillment_id"])
             if self.jobs.clock() >= deadline:

@@ -21,6 +21,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import pytest
 from arkhai_bare_metal_buyer import cli
 from arkhai_bare_metal_buyer.config import BareMetalBuyerConfig
@@ -38,13 +39,12 @@ from market_core.schemas import (
     SettlementSelection,
     derive_settlement_option_id,
 )
-from market_identity import Ed25519Signer
 from registry_client.fixtures.listings import build_listing, build_listing_detail
 from typer.testing import CliRunner
 
-# Deterministic development keys for these tests only; never used on any network.
-_BUYER = Ed25519Signer(bytes([1]) * 32)
-_SELLER = Ed25519Signer(bytes([2]) * 32)
+from seller import BUYER_SIGNER, SELLER_SIGNER, Answer, reaching
+
+_BUYER, _SELLER = BUYER_SIGNER, SELLER_SIGNER
 
 _DISPUTE = {
     "interface": "arkhai.mediation.v1", "origin": "https://dispute.example",
@@ -105,7 +105,7 @@ def _introduction_plan() -> SettlementPlan:
 
 
 def _compose(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, option: SettlementOption,
-             outcome: NegotiationOutcome, *, accept_inside: bool = False,
+             outcome: NegotiationOutcome | None, *, accept_inside: bool = False,
              bounds: dict[str, Any] | None = None,
              default_duration_seconds: int | None = None) -> dict[str, Any]:
     """Replace the command's collaborators; the returned record names what each saw.
@@ -113,7 +113,8 @@ def _compose(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, option: Settlement
     With ``accept_inside`` the negotiator calls the command's acceptance check on the
     accepted outcome before returning it, as the real negotiator does. ``bounds`` are
     the listing's advertised capacity bounds. ``default_duration_seconds`` is the
-    buyer's configured reserved default, left unconfigured when ``None``.
+    buyer's configured reserved default, left unconfigured when ``None``. With no
+    ``outcome`` the command negotiates for itself, through its storefront client.
     """
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     config = BareMetalBuyerConfig(
@@ -166,7 +167,8 @@ def _compose(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, option: Settlement
         ),
     )
     monkeypatch.setattr(cli, "registry_client", registry)
-    monkeypatch.setattr(cli, "negotiate_with_seller", negotiate)
+    if outcome is not None:
+        monkeypatch.setattr(cli, "negotiate_with_seller", negotiate)
     monkeypatch.setattr(cli, "BUYER_STAGES", {option.settlement_schema: stage})
     def approval(_config: Any, *, terms_policy: Any = None) -> object:
         seen["approval_policies"].append(terms_policy)
@@ -568,3 +570,41 @@ def test_request_introduction_records_dictionary_terms_when_the_deal_is_agreed(
     ended = _run_ended(tmp_path)
     assert ended["status"] == "agreed"
     assert ended["accepted_provision_terms"] == _ACCEPTED_TERMS
+
+
+def _refused(_request: httpx.Request) -> tuple[int, dict[str, str]]:
+    return 409, {"detail": "the listing is closed"}
+
+
+def _unanswered(request: httpx.Request) -> dict[str, str]:
+    raise httpx.ConnectError("nothing answers there", request=request)
+
+
+@pytest.mark.parametrize(
+    ("answer", "reason"),
+    [(_refused, "the listing is closed"), (_unanswered, "nothing answers there")],
+    ids=["refused", "unanswered"],
+)
+@pytest.mark.parametrize("command", ["buy", "request-introduction"])
+def test_a_negotiation_the_storefront_stops_ends_its_run_with_the_reason(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, command: str, answer: Answer, reason: str,
+) -> None:
+    option = _PAYMENT if command == "buy" else _INTRODUCTION
+    seen = _compose(monkeypatch, tmp_path, option, None)
+    key = ["--ssh-public-key", "ssh-ed25519 AAAA"] if command == "buy" else []
+
+    with reaching(answer) as seller:
+        result = CliRunner().invoke(
+            cli.bare_metal_app, [command, "listing-1", "--option-id", option.option_id, *key]
+        )
+
+    assert result.exit_code == 1, result.output
+    [failure] = [line for line in result.stderr.splitlines() if reason in line]
+    assert failure == result.stderr.splitlines()[-1]
+    assert isinstance(result.exception, SystemExit)
+    [opening] = seller.received
+    assert opening.url.path == "/api/v1/negotiate/new"
+    assert json.loads(opening.content)["settlement_selection"]["option_id"] == option.option_id
+    assert seen["settlements"] == []
+    ended = _run_ended(tmp_path)
+    assert ended["status"] == "error" and reason in ended["error"]

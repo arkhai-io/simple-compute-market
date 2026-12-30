@@ -82,7 +82,9 @@ _NEGOTIATION_ID = "negotiation-0001"
 _REGISTRY_URL = "https://registry.example"
 _REGISTRY_AUTHORITY = "registry-test"
 # A reserved documentation address standing in for the buyer's route to a host.
-_ACCESS = {"host": "192.0.2.10", "port": 22, "user": "tenant0000"}
+_ACCESS = {
+    "negotiation_id": _NEGOTIATION_ID, "method": "ssh", "host": "192.0.2.10", "port": 22, "username": "tenant0000",
+}
 
 _PAYMENTS = {
     # Never contacted: the approval's payments client is the in-memory fake.

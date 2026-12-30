@@ -22,9 +22,7 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
-from core_buyer.negotiation_client import AuthenticatedHTTPError
 from core_storefront import StorefrontFulfillmentContext, StorefrontFulfillmentPorts
-from loopback import serving
 from market_deal_lifecycle_contracts.models import Rejected
 from market_deal_servicing import Classification, EndSession, FinalRequest
 from market_deal_servicing.evidence import transaction
@@ -37,8 +35,8 @@ from test_http_settlement import (
     _accepted_runtime,
     _app,
     _CapacityClient,
-    _fulfillment_client,
     _ProvisioningClient,
+    _buying,
     _settle_body,
 )
 
@@ -47,7 +45,7 @@ from arkhai_bare_metal_storefront.fulfillment_service import (
     fulfill_bare_metal,
 )
 from arkhai_bare_metal_storefront.models import BareMetalSettleRequest
-from bare_metal_storefront_client import signed_client
+from bare_metal_storefront_client import RefusalError, request_identity, signed_client
 from served_storefront import run_cycle, served
 
 BUYER = BUYER_SIGNER.identity
@@ -392,23 +390,23 @@ def _end_recorded(runtime, negotiation_id) -> None:
 
 
 async def test_an_exact_access_retry_after_an_end_reads_again_and_is_refused(tmp_path) -> None:
-    """The buyer's transport repeats one request identity: the exact retry
+    """The buyer repeats one request exactly: the exact retry
     reads access again, and once an end is journaled it is refused rather
     than replayed. The route re-runs, so its reservation records no body."""
     runtime, negotiation_id = await _verified(tmp_path)
     await _deliver(runtime, negotiation_id)
     request_id = "access-retry-1"
-    with serving(_app(runtime)) as base_url:
-        buyer = _fulfillment_client(base_url)
-        first = buyer.access(negotiation_id, request_id=request_id)
-        retried = buyer.access(negotiation_id, request_id=request_id)
+    repeated = request_identity(request_id=request_id, origin=int(time.time()))
+    async with _buying(_app(runtime)) as buyer:
+        first = await buyer.get_fulfillment_access(negotiation_id, _headers=repeated)
+        retried = await buyer.get_fulfillment_access(negotiation_id, _headers=repeated)
         _end_recorded(runtime, negotiation_id)
-        with pytest.raises(AuthenticatedHTTPError) as refused:
-            buyer.access(negotiation_id, request_id=request_id)
+        with pytest.raises(RefusalError) as refused:
+            await buyer.get_fulfillment_access(negotiation_id, _headers=repeated)
 
     assert first == retried
-    assert (first["method"], first["username"]) == ("ssh", "tenant-a")
-    assert refused.value.status_code == 410
+    assert (first.method, first.username) == ("ssh", "tenant-a")
+    assert refused.value.status == 410
     with sqlite3.connect(runtime.db.db_path) as conn:
         resolution, status, body = conn.execute(
             "SELECT resolution, outcome_status, outcome_body FROM authenticated_request_replay "

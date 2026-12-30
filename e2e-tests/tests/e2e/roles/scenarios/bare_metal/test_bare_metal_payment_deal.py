@@ -33,7 +33,6 @@ from dataclasses import dataclass
 from typing import Any, Optional
 
 import pytest
-from arkhai_bare_metal_buyer.fulfillment import BareMetalFulfillmentTransport
 from core_buyer.run_log import read_run
 from market_arkhai_payments import ArkhaiPaymentsConfig, agreement_from_bytes
 from market_identity import Ed25519Signer
@@ -96,9 +95,9 @@ from tests.e2e.roles.scenarios.bare_metal.purchase_driver import (
     HOURLY_GROSS,
     BareMetalPurchaseDriver,
     bare_metal_purchase_cli,
-    purchase_fulfillment_transport,
     purchase_registry_client,
     purchase_signer,
+    purchase_storefront_client,
     seller_refund,
 )
 from tests.helpers.storefront import checked_bare_metal_storefront_client, lifecycle_read
@@ -155,9 +154,10 @@ def deal_state() -> BareMetalPurchaseState:
 
 
 @pytest.fixture(scope="module")
-def purchase_fulfillment(purchase_cli) -> BareMetalFulfillmentTransport:
-    """The purchase profile's own fulfillment transport."""
-    return purchase_fulfillment_transport(purchase_cli)
+def purchase_storefront(purchase_cli):
+    """The storefront's client, signed as the purchase profile rather than the lane buyer."""
+    with purchase_storefront_client(purchase_cli) as client:
+        yield client
 
 
 @pytest.fixture(scope="module")
@@ -169,7 +169,7 @@ def purchase_registry(purchase_cli):
 
 @pytest.fixture(scope="module")
 def deal_driver(
-    payments_config, purchase_cli, purchase_fulfillment, purchase_registry,
+    payments_config, purchase_cli, purchase_storefront, purchase_registry,
     bare_metal_site_operator, bare_metal_site_capacity, provisioning_client,
     provisioning_test_client, storefront_admin_client, site_capacity,
 ) -> BareMetalPurchaseDriver:
@@ -183,7 +183,7 @@ def deal_driver(
         provisioning_client=provisioning_client,
         provisioning_test_client=provisioning_test_client,
         storefront_admin_client=storefront_admin_client,
-        fulfillment=purchase_fulfillment,
+        storefront_client=purchase_storefront,
         site_capacity=site_capacity,
         buyer_config={"ssh_public_key": "ssh-ed25519 " + base64.b64encode(ssh_blob).decode("ascii")},
         site_id=lane_setting("site_id"),
@@ -195,10 +195,10 @@ def deal_driver(
     )
 
 
-def _release(transport, negotiation_id, fulfillment_id, provisioning_client, admin) -> dict:
-    teardown = transport.teardown(negotiation_id)
-    assert teardown["delivery"]["progress"] in {"tearing_down", "released"}, teardown
-    assert transport.status(negotiation_id)["fulfillment_id"] == fulfillment_id
+def _release(buyer, negotiation_id, fulfillment_id, provisioning_client, admin) -> dict:
+    ended = buyer.lifecycle_end_delivery_sync(negotiation_id, operation_key="cleanup").to_dict()
+    assert ended["delivery"]["progress"] in {"tearing_down", "released"}, ended
+    assert buyer.get_fulfillment_status_sync(negotiation_id).to_dict()["fulfillment_id"] == fulfillment_id
     advance_fulfillment_to(provisioning_client, fulfillment_id, "torn_down", max_advances=8)
     assert_event_delivery_held(provisioning_client)
     provisioning_client.check_leases_sync()
@@ -207,14 +207,14 @@ def _release(transport, negotiation_id, fulfillment_id, provisioning_client, adm
         event for event in admin.get_events_sync(stage="fulfillment", negotiation_id=negotiation_id).events
         if event.event == "capacity_released"
     ], "the storefront recorded no capacity_released after the release was delivered"
-    released = transport.status(negotiation_id)
+    released = buyer.get_fulfillment_status_sync(negotiation_id).to_dict()
     assert released["state"] == "released"
     return released
 
 
 @pytest.fixture(scope="module")
 def purchase_cleanup(
-    purchase_cli, purchase_fulfillment, deal_driver: BareMetalPurchaseDriver,
+    purchase_cli, purchase_storefront, deal_driver: BareMetalPurchaseDriver,
     deal_state: BareMetalPurchaseState, provisioning_client, provisioning_test_client,
     storefront_admin_client,
 ):
@@ -228,11 +228,11 @@ def purchase_cleanup(
     compensation = PurchaseCompensation(
         run_dir=purchase_cli.run_dir,
         status=lambda negotiation_id: fulfillment_or_none(
-            purchase_fulfillment.status, negotiation_id,
+            lambda deal: purchase_storefront.get_fulfillment_status_sync(deal).to_dict(), negotiation_id,
         ),
         refund=seller_refund,
         release=lambda negotiation_id, status: _release(
-            purchase_fulfillment, negotiation_id, str(status["fulfillment_id"]),
+            purchase_storefront, negotiation_id, str(status["fulfillment_id"]),
             provisioning_client, storefront_admin_client,
         ),
         retryable=refund_may_clear,
@@ -374,7 +374,7 @@ class TestPurchase09_PurchaseRunEnded(Purchase09_PurchaseRunEnded):
 
 class TestStage09d_SettlementReDriven:
     def test_09d_the_runs_commit_re_driven_is_the_same_settlement(
-        self, purchase_cli: BuyerCli, purchase_fulfillment, deal_state: BareMetalPurchaseState,
+        self, purchase_cli: BuyerCli, purchase_storefront, deal_state: BareMetalPurchaseState,
     ):
         """The original run's commit, repeated under its retained identity.
 
@@ -386,7 +386,7 @@ class TestStage09d_SettlementReDriven:
                       "fulfillment_id", "agreement", "settlement_status")
         run_id = deal_state.purchase_run.run_id
         signer = purchase_signer(purchase_cli, run_id)
-        assert signer.identity == purchase_fulfillment.principal
+        assert signer.identity == purchase_storefront.principal
         _, accepted, approved, ended = ordered_events(
             read_run(run_id, signer=signer, directory=purchase_cli.run_dir),
             "run_started", "negotiation_completed", "payment_approved", "run_ended",
@@ -396,7 +396,7 @@ class TestStage09d_SettlementReDriven:
         assert agreement_from_bytes(
             base64.b64decode(accepted["agreement_bytes"], validate=True)
         ) == deal_state.agreement
-        delivered = purchase_fulfillment.result(deal_state.negotiation_id)
+        delivered = purchase_storefront.get_fulfillment_result_sync(deal_state.negotiation_id).to_dict()
 
         with checked_bare_metal_storefront_client(
             lane_setting("storefront_url"), signer=signer, role="buyer",
@@ -411,9 +411,9 @@ class TestStage09d_SettlementReDriven:
             read = lifecycle_read(buyer, deal_state.negotiation_id)
             assert read.commitment_ref == deal_state.settlement_id, read
 
-        status = purchase_fulfillment.status(deal_state.negotiation_id)
+        status = purchase_storefront.get_fulfillment_status_sync(deal_state.negotiation_id).to_dict()
         assert status["fulfillment_id"] == deal_state.fulfillment_id, status
-        assert purchase_fulfillment.result(deal_state.negotiation_id) == delivered
+        assert purchase_storefront.get_fulfillment_result_sync(deal_state.negotiation_id).to_dict() == delivered
         log.info("[09d] Run %s re-committed Agreement %s under transaction %s; fulfillment %s "
                  "unchanged", run_id, deal_state.negotiation_id, deal_state.settlement_id,
                  deal_state.fulfillment_id)
@@ -469,12 +469,12 @@ class TestStage11c_LeaseEventsRecorded(Stage11c_LeaseEventsRecorded):
 
 class TestStage12_PurchaseEnded:
     def test_12_the_deal_is_released_and_the_whole_host_available(
-        self, purchase_fulfillment, deal_driver: BareMetalPurchaseDriver,
+        self, purchase_storefront, deal_driver: BareMetalPurchaseDriver,
         deal_state: BareMetalPurchaseState,
     ):
         """The buyer reads the deal released, and the site the whole machine free."""
         require_state(deal_state, "refund", "teardown_fulfillment_id")
-        released = purchase_fulfillment.status(deal_state.negotiation_id)
+        released = purchase_storefront.get_fulfillment_status_sync(deal_state.negotiation_id).to_dict()
         assert released["state"] == "released", released
         assert deal_driver.available_units() == WHOLE_HOST_CAPACITY["units"]
         deal_state.teardown = {

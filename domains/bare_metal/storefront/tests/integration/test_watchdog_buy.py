@@ -156,7 +156,7 @@ async def test_a_watched_purchase_is_monitored_from_available(tmp_path, monkeypa
         assert access["negotiation_id"] == negotiation_id and access["method"] == "ssh"
         assert (access["host"], access["port"], access["username"]) == ("203.0.113.25", 2222, "tenant-a")
         refused = buyer.invoke("access", "--run-id", purchase["run_id"])
-        assert refused.exit_code != 0 and "outside an active lease" in str(refused.exception)
+        assert refused.exit_code == 1 and "outside an active lease" in refused.stderr
         assert "Watchdog running" in bought.stderr
         assert payments.count("approve") == 1 and payments.count("submit_event") == 2
 

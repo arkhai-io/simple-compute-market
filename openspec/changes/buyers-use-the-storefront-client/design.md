@@ -40,9 +40,9 @@ production buyer makes:
 | `POST /api/v1/settle/{negotiation_id}`, the Agreement settle | by hand, the same function | the API-credit buyer alone (`payments.py`) |
 | `GET /api/v1/settle/{ref}/status` | by hand: the poll loop `wait_for_settlement` (`orchestration.py`) | core; the VM buyer (`settlement_stages.py`, `arkhai_payments.py`); the API-credit buyer (`payments.py`, `settle_cli.py`) |
 | `POST /api/v1/deals/{deal_ref}/heartbeat`, which the VM storefront alone serves | by hand: `send_heartbeat` over core's private `_signed_json` (`domains/vms/buyer/src/arkhai_vms_buyer/service_cli.py`) | the `market service` loop |
-| `GET /api/v1/fulfillments/{negotiation_id}/status`, `/access`, `/result`, which bare metal alone serves | by hand: `BareMetalFulfillmentTransport` over `core_buyer.signed_storefront_json`, with a request-ID memory of its own (`domains/bare_metal/buyer/src/arkhai_bare_metal_buyer/fulfillment.py`) | the `result` and `access` commands and the watchdog probe (`cli.py`) |
-| The lifecycle routes: `commit`, `hint`, `end_delivery`, read | typed: `LifecycleClient` (`kit/deal-lifecycle-client`) | the VM and bare-metal buyers |
-| The introduction routes: start, read, end | typed: `SyncIntroductionBuyerClient` over `SyncStorefrontClient.authenticated_request` (`kit/contact-exchange`) | the VM and bare-metal buyers |
+| `GET /api/v1/fulfillments/{negotiation_id}/status`, `/access`, `/result`, which bare metal alone serves | generated: the bare-metal storefront's client (`domains/bare_metal/buyer/src/arkhai_bare_metal_buyer/storefront_calls.py`, `BareMetalDeliveryCalls`), which reads the last two | the `result` and `access` commands and the watchdog probe (`cli.py`) |
+| The lifecycle routes: `commit`, `hint`, `end_delivery`, read | generated: each compute storefront's client, behind what `kit/deal-lifecycle-buyer` states (`LifecycleCalls`) | the VM and bare-metal buyers |
+| The introduction routes: start, read, end | generated: each compute storefront's client, behind what `kit/contact-exchange` states (`BuyerIntroductionCalls`) | the VM and bare-metal buyers |
 
 Nothing else a buyer calls is a storefront route: discovery and RFQs go to a registry
 through the registry client, login to the account issuer, approval to payments.
@@ -59,8 +59,9 @@ response verified in three places a buyer runs: `storefront_client.auth`, which
 serializes a body as RFC 8785 canonical JSON and sends with `httpx`;
 `_authenticated_json`, which serializes with `json.dumps` and sends with `urllib`;
 and `LifecycleClient`, which signs and verifies in its own `_request`. The memory
-that lets an exact retry repeat its origin exists three times as well: in the
-storefront client, in the lifecycle client and in `BareMetalFulfillmentTransport`.
+that lets an exact retry repeat its origin exists in the storefront client, in the
+lifecycle client, and in each buyer's own `storefront_calls.py`, over its generated
+client.
 
 **Where the two have diverged.**
 
@@ -167,7 +168,7 @@ path and operation written out, or sign it raw
   surrounding handler catches `AgreementOffQuote` alone, so an invalid demand leaves a
   started run that nothing ends. `request-introduction` has the same order.
 - *`result` and `access`.* Both print the verified body as received
-  (`fulfillment.py`, each read returning `dict[str, Any]`). The response models are in
+  (`storefront_calls.py`, each read returning `dict[str, Any]`). The response models are in
   the storefront's package, which a buyer does not install
   (`domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/models.py`), and of
   the three only the access model is closed. The plugin registers a result codec the

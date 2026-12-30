@@ -197,7 +197,7 @@ transaction, so the end, its event and its signed report commit or roll back
 together. The compute wire codec frames canonical payload bytes under
 `arkhai.site.lease-ended.v1`, and the table keeps the original signed wrapper,
 so every delivery and `LeaseView.end_reports`, the authenticated lease read,
-return the same bytes after a signer changes. The table has a retention of its
+carry the same signed payload, signer and proof after a signer changes. The table has a retention of its
 own, `retention_days.lease_end_reports`, unlimited by default
 ([configuration](configuration.md#operator-events)), and a report is kept
 while its event is, whatever that retention, so a delivery never finds its
@@ -334,9 +334,10 @@ the reporting site is a configured peer, as they check before recording against 
 storefront's `report_lease_ended` in `arkhai_bare_metal_storefront/api.py`). One
 administrative release therefore never parks the destination and holds back every
 later report until an administrator resumes it. The sender posts each report through
-the canonical storefront client's typed `report_lease_ended` operation
-(`core/storefront-client`), which owns the route, its `lease_ended` operation and the
-reservation resource, and sends the signed report's JSON object exactly as stored.
+the VM storefront's client (`domains/vms/storefront-client`), to a bare-metal storefront
+too, since both specifications declare the route, its `lease_ended` operation and the
+reservation resource alike, and sends the signed report's payload, signer and proof as
+stored.
 
 VM/bare-metal ingress verifies the configured selected-site binding, retains the
 exact wrapper idempotently, and records source/actor/cause in end service. Buyer

@@ -82,7 +82,8 @@ def driver(target=TARGET):
     return RealBareMetalComputeDealDriver(
         site_operator=authority,
         site_capacity_admin=MagicMock(spec=ComputeProvisioningClient),
-        provisioning_client=authority, storefront_admin_client=admin, fulfillment=MagicMock(),
+        provisioning_client=authority, storefront_admin_client=admin,
+        storefront_client=MagicMock(spec=BareMetalStorefrontClient),
         site_capacity=site, buyer_config={"ssh_public_key": "public-test-reference"}, site_id="site",
         target=target, jobs=JobWatch(authority),
     )
@@ -222,7 +223,8 @@ def delivered_driver(lease):
     authority = instance.provisioning_client
     authority.get_fulfillment_status_sync = lambda identity: SimpleNamespace(capacity_reservation_id="reservation", state="active")
     authority.list_relay_leases_sync = lambda identity: SimpleNamespace(leases=[lease])
-    instance.fulfillment.access.return_value = {"host": authority.relay.relay_addr, "port": 6300, "username": "tenant"}
+    instance.storefront_client.get_fulfillment_access_sync.return_value.to_dict.return_value = {
+        "host": authority.relay.relay_addr, "port": 6300, "username": "tenant"}
     return instance
 
 
@@ -264,7 +266,7 @@ def test_malformed_host_key_fails_in_target_loader_before_any_lane_fixture():
 
 def test_failure_finalizer_names_own_identities_and_never_releases_capacity_blindly():
     instance = driver()
-    instance.fulfillment.status.side_effect = RuntimeError("unreachable")
+    instance.storefront_client.get_fulfillment_status_sync.side_effect = RuntimeError("unreachable")
     state = RealBareMetalDealState(negotiation_id="our-negotiation", real_escrow_uid="our-escrow")
     with pytest.raises(AssertionError, match="operator recovery required.*our-negotiation"):
         instance.tear_down_after_failure(state)

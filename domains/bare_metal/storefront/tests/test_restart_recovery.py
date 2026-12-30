@@ -13,7 +13,6 @@ from dataclasses import replace
 from market_deal_servicing.journal import stable_ref
 
 from settlement_compositions import ChainClient, EscrowOnChain, StringObligations
-from loopback import serving
 from test_alkahest_lifecycle import (
     ATTESTATION_UID,
     _record,
@@ -21,7 +20,7 @@ from test_alkahest_lifecycle import (
     _Site,
     _stopped_after,
 )
-from test_http_settlement import BUYER, ESCROW_UID, _app, _buyer, _fulfillment_client
+from test_http_settlement import BUYER, ESCROW_UID, _app, _buyer, _buying
 from test_http_settlement import _settled as _settle_wire
 
 from arkhai_bare_metal_storefront.sqlite_client import SQLiteClient
@@ -92,19 +91,19 @@ async def test_a_restart_after_teardown_ends_the_lease_once(tmp_path) -> None:
         chain=ChainClient(StringObligations(uid=ATTESTATION_UID)),
         escrow=EscrowOnChain(),
     )
-    with serving(_app(runtime)) as base_url:
-        first = _fulfillment_client(base_url).teardown("neg-accepted")
+    async with _buying(_app(runtime)) as buyer:
+        first = await buyer.lifecycle_end_delivery("neg-accepted", operation_key="surrender")
 
     restarted = _restarted(runtime)
-    with serving(_app(restarted)) as base_url:
-        retried = _fulfillment_client(base_url).teardown("neg-accepted")
+    async with _buying(_app(restarted)) as buyer:
+        retried = await buyer.lifecycle_end_delivery("neg-accepted", operation_key="surrender")
 
-    assert first["delivery"]["progress"] == "tearing_down"
+    assert first.delivery.progress == "tearing_down"
     # The retried teardown is the first one: the same lease release, not a
     # second.
     for name in ("negotiation_id", "operation_key", "receipt_at", "selected_end", "delivery"):
-        assert retried[name] == first[name], name
-    assert site.terminations == [("reservation-a", stable_ref(first["negotiation_id"], "terminate", "terminate"))]
+        assert getattr(retried, name) == getattr(first, name), name
+    assert site.terminations == [("reservation-a", stable_ref(first.negotiation_id, "terminate", "terminate"))]
 
 
 async def _settle_status(app) -> dict:
@@ -124,25 +123,23 @@ async def test_a_restart_while_the_lease_is_active_reads_the_same_delivery(
         escrow=EscrowOnChain(),
     )
     capacity = runtime.capacity_client
-    with serving(_app(runtime)) as base_url:
-        buyer = _fulfillment_client(base_url)
-        status = buyer.status("neg-accepted")
-        result = buyer.result("neg-accepted")
-        access = buyer.access("neg-accepted")
+    async with _buying(_app(runtime)) as buyer:
+        status = await buyer.get_fulfillment_status("neg-accepted")
+        result = await buyer.get_fulfillment_result("neg-accepted")
+        access = await buyer.get_fulfillment_access("neg-accepted")
     settle_status = await _settle_status(_app(runtime))
 
     restarted = _restarted(runtime)
-    with serving(_app(restarted)) as base_url:
-        buyer = _fulfillment_client(base_url)
+    async with _buying(_app(restarted)) as buyer:
         # Each active status read re-derives the result and receipt from the
         # site's delivery and saves them, and both are write-once: reads after a
         # restart are idempotent only while they derive what is stored.
-        statuses = [buyer.status("neg-accepted") for _ in range(2)]
-        results = [buyer.result("neg-accepted") for _ in range(2)]
-        restarted_access = buyer.access("neg-accepted")
+        statuses = [await buyer.get_fulfillment_status("neg-accepted") for _ in range(2)]
+        results = [await buyer.get_fulfillment_result("neg-accepted") for _ in range(2)]
+        restarted_access = await buyer.get_fulfillment_access("neg-accepted")
     restarted_settle_status = await _settle_status(_app(restarted))
 
-    assert status["state"] == "active"
+    assert status.state == "active"
     assert statuses == [status, status]
     assert results == [result, result]
     assert restarted_access == access

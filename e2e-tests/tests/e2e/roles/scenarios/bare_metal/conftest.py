@@ -24,7 +24,6 @@ from dataclasses import dataclass
 from typing import Any, Optional
 
 import pytest
-from arkhai_bare_metal_buyer.fulfillment import BareMetalFulfillmentTransport
 from market_identity import Identity, TrustedIdentitySet, create_signer
 from compute_provisioning_client import ComputeProvisioningClient
 
@@ -164,13 +163,18 @@ def storefront_admin_client(bare_metal_storefront_admin):
 
 
 @pytest.fixture(scope="module")
-def storefront_client():
+def bare_metal_storefront_buyer():
     """Buyer-role storefront client: the buyer settling its own deal."""
     with checked_bare_metal_storefront_client(
         lane_setting("storefront_url"), signer=_signer("buyer"), role="buyer",
         trusted=_pinned("storefront"),
     ) as client:
         yield client
+
+
+@pytest.fixture(scope="module")
+def storefront_client(bare_metal_storefront_buyer):
+    return bare_metal_storefront_buyer
 
 
 @pytest.fixture(scope="module")
@@ -232,25 +236,13 @@ def buyer_principal():
 
 
 @pytest.fixture(scope="module")
-def buyer_fulfillment() -> BareMetalFulfillmentTransport:
-    """The production bare-metal buyer's own fulfillment transport."""
-    signer = _signer("buyer")
-    return BareMetalFulfillmentTransport(
-        seller_url=lane_setting("storefront_url"),
-        principal=signer.identity,
-        signer=signer,
-        resolve_seller_principals=lambda: _pinned("storefront"),
-    )
-
-
-@pytest.fixture(scope="module")
 def deal_driver(
     bare_metal_site_operator,
     bare_metal_site_capacity,
     provisioning_client,
     provisioning_test_client,
     storefront_admin_client,
-    buyer_fulfillment,
+    storefront_client,
     site_capacity,
     buyer_config,
 ) -> BareMetalComputeDealDriver:
@@ -261,7 +253,7 @@ def deal_driver(
         provisioning_client=provisioning_client,
         provisioning_test_client=provisioning_test_client,
         storefront_admin_client=storefront_admin_client,
-        fulfillment=buyer_fulfillment,
+        storefront_client=storefront_client,
         site_capacity=site_capacity,
         buyer_config=buyer_config,
         site_id=lane_setting("site_id"),

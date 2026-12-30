@@ -19,7 +19,6 @@ import pytest
 import pytest_asyncio
 from injected_time import InjectedTime
 from market_fulfillment import SettlementRecordState
-from market_identity import canonical_json
 
 from compute_provisioning_contracts import (
     LeaseForceRelease,
@@ -88,7 +87,7 @@ async def test_a_terminate_while_event_delivery_is_paused(
     await clients.operator.run_event_delivery_cycle()
 
     (sent,) = storefront_peer_double.taken(LEASE_ENDED)
-    assert sent.content == canonical_json(kept.to_dict())
+    assert sent.body == kept.to_dict()
     event = _ended(sent, reservation)
     assert (event.cause, event.effective_at) == ("termination", ended_at)
     (callback,) = storefront_peer_double.taken(CAPACITY_RELEASED)

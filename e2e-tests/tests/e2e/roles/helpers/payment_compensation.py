@@ -6,7 +6,7 @@ purchase in the buyer's run log — which records each step as it happens, so a
 purchase is found even when the buy command failed or timed out — refunds an
 approved payment, then releases a host or guest it finds; one it cannot read or
 end is reported by the purchase's negotiation and payment, not released. Each
-domain supplies the release: a mock lane's through its fulfillment transport, a
+domain supplies the release: a mock lane's through the storefront's client, a
 real lane's through its own recovery of the lease. Refund and release are
 idempotent, so the steps need know only whether the scenario settled the
 purchase itself, or had begun ending it.
@@ -28,7 +28,6 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from core_buyer.negotiation_client import AuthenticatedHTTPError
 from market_signed_http import RefusalError
 
 from tests.e2e.roles.helpers.cleanup import CleanupStep
@@ -84,16 +83,19 @@ def fulfillment_or_none(
     for a payment it has not verified and no fulfillment record. The route gives
     no structured reason, so that 409 is told apart by its signed detail; any
     other failure, including another 409, is raised, so a changed wording reports
-    a failed read rather than hide a host.
+    a failed read rather than hide a host. So is an answer that could not be
+    verified, whatever its status: the storefront did not give it.
     """
 
     try:
         return read(negotiation_id)
-    except AuthenticatedHTTPError as error:
-        if error.status_code == 404:
+    except RefusalError as error:
+        if error.unverified is not None:
+            raise
+        if error.status == 404:
             return None
         detail = error.body.get("detail") if isinstance(error.body, dict) else None
-        if error.status_code == 409 and detail == _UNVERIFIED_WITHOUT_FULFILLMENT:
+        if error.status == 409 and detail == _UNVERIFIED_WITHOUT_FULFILLMENT:
             return None
         raise
 

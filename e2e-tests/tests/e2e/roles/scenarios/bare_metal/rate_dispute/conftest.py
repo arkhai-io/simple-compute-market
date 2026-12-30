@@ -17,7 +17,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
-from arkhai_bare_metal_buyer.fulfillment import BareMetalFulfillmentTransport
 from market_arkhai_payments import ArkhaiPaymentsConfig
 from market_identity import Ed25519Signer
 
@@ -32,8 +31,8 @@ from tests.e2e.roles.scenarios.bare_metal.conftest import _pinned, lane_setting
 from tests.e2e.roles.scenarios.bare_metal.purchase_driver import (
     BareMetalRecurringPurchaseDriver,
     bare_metal_purchase_cli,
-    purchase_fulfillment_transport,
     purchase_registry_client,
+    purchase_storefront_client,
 )
 
 
@@ -90,9 +89,10 @@ def purchase_driver_type() -> type[BareMetalRecurringPurchaseDriver]:
 
 
 @pytest.fixture(scope="module")
-def purchase_fulfillment(purchase_cli) -> BareMetalFulfillmentTransport:
-    """The purchase profile's own fulfillment transport."""
-    return purchase_fulfillment_transport(purchase_cli)
+def purchase_storefront(purchase_cli):
+    """The storefront's client, signed as the purchase profile rather than the lane buyer."""
+    with purchase_storefront_client(purchase_cli) as client:
+        yield client
 
 
 @pytest.fixture(scope="module")
@@ -104,7 +104,7 @@ def purchase_registry(purchase_cli):
 
 @pytest.fixture(scope="module")
 def deal_driver(
-    payments_config, purchase_cli, purchase_fulfillment, purchase_registry,
+    payments_config, purchase_cli, purchase_storefront, purchase_registry,
     bare_metal_site_operator, bare_metal_site_capacity, provisioning_client,
     provisioning_test_client, storefront_admin_client, site_capacity,
     purchase_driver_type: type[BareMetalRecurringPurchaseDriver],
@@ -121,7 +121,7 @@ def deal_driver(
         provisioning_client=provisioning_client,
         provisioning_test_client=provisioning_test_client,
         storefront_admin_client=storefront_admin_client,
-        fulfillment=purchase_fulfillment,
+        storefront_client=purchase_storefront,
         site_capacity=site_capacity,
         buyer_config={
             "ssh_public_key": "ssh-ed25519 " + base64.b64encode(ssh_blob).decode("ascii"),
