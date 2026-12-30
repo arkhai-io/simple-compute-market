@@ -54,8 +54,9 @@ def test_the_named_dist_targets_are_read_and_anything_else_is_refused() -> None:
         test_before.dist_targets("test")
 
 
-def test_a_scripts_test_runs_as_before_with_no_wheelhouse(tmp_path: Path) -> None:
+def test_a_scripts_test_runs_with_the_checkouts_requirements_and_wheels(tmp_path: Path) -> None:
     checkout, root = _worktree(tmp_path)
+    (checkout / ".dist" / "arkhai_kit_identity-0.1.0-py3-none-any.whl").write_text("wheel", "utf-8")
     test = _test(root, "scripts/tests/test_x.py")
     ran: list[tuple[list[str], Path]] = []
 
@@ -63,8 +64,35 @@ def test_a_scripts_test_runs_as_before_with_no_wheelhouse(tmp_path: Path) -> Non
                               run=lambda command, cwd: ran.append((list(command), cwd)) or 0)
 
     assert status == 0
-    assert ran == [([*test_before.UNOWNED, "scripts/tests/test_x.py"], root)]
+    assert ran == [(["uv", "run", "--no-project",
+                     "--with-requirements", str(checkout / "scripts/tests/requirements.txt"),
+                     "--find-links", str(checkout / ".dist"),
+                     "pytest", "-q", "scripts/tests/test_x.py"], root)]
     assert not (root / ".dist").exists()
+
+
+def test_a_scripts_test_without_the_identity_wheel_names_the_target_that_builds_it(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    checkout, root = _worktree(tmp_path)
+    test = _test(root, "scripts/tests/test_x.py")
+    ran: list[list[str]] = []
+
+    status = test_before.main([str(test)], root=root, checkout=checkout, environ={},
+                              run=lambda command, cwd: ran.append(list(command)) or 0)
+
+    assert status == 2
+    assert ran == []
+    assert "make dist-identity" in capsys.readouterr().err
+
+
+def test_the_make_target_reads_the_same_requirements() -> None:
+    repository = Path(__file__).resolve().parents[2]
+    makefile = (repository / "Makefile").read_text("utf-8")
+    recipe = makefile.split("\ntest-release-tooling:", 1)[1].split("\n\n", 1)[0]
+
+    assert (repository / test_before.REQUIREMENTS).is_file()
+    assert f"--with-requirements {test_before.REQUIREMENTS.as_posix()} " in recipe
+    assert "--with " not in recipe
 
 
 def test_a_project_test_rebuilds_only_the_named_wheels_then_runs_the_one_file(tmp_path: Path) -> None:

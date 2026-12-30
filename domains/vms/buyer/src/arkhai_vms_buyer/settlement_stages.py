@@ -33,7 +33,7 @@ from market_alkahest.schemas import (
     accepted_recipient_address,
     accepted_token_address,
 )
-from market_arkhai_payments import PaymentSettlementData
+from market_arkhai_payments import MandatePolicyError, PaymentSettlementData
 from market_alkahest.token import TokenResolutionError, resolve_token
 from market_deal_lifecycle_buyer import WaitClock
 from rich.console import Console
@@ -321,7 +321,9 @@ class PaymentsBuyerStage:
             raise ValueError("run has no accepted Agreement and payment mandate")
         try:
             final = settle_payment(
-                buyer=payment_buyer(context.resolve_policy()),
+                buyer=payment_buyer(
+                    context.resolve_policy(), registry_url=deal.source_registry_url,
+                ),
                 agreement_bytes=deal.agreement_bytes, settlement_data=deal.settlement_data,
                 seller_url=deal.seller_url, principal=deal.buyer_principal,
                 signer=context.signer,
@@ -335,6 +337,9 @@ class PaymentsBuyerStage:
             # A wait that runs out ends the resumed run ``timeout``, as a fresh
             # buy's does; the run stays resumable from its log.
             final = {"status": "timeout", "reason": str(exc)}
+        except MandatePolicyError as exc:
+            # Nothing was approved: this buyer's policy refuses the terms.
+            final = {"status": "refused", "reason": str(exc)}
         log.end(final.get("status") or "unknown", escrow_uid=deal.negotiation_id)
         context.console.print(Panel(str(final), title="Settlement complete"))
         if final.get("status") != "ready":

@@ -43,9 +43,10 @@ empty body:
   ``Recurring09``'s balance and ``Recurring10``'s seller list.
 
 The rate servicing rows (``rate_servicing_stages.py``) share every stage up to
-``Recurring07`` and end their deals their own ways, and so do the VM live
-verification modules (``scenarios/vms/live/``), which run them against an
-external payments target on wall time.
+``Recurring07`` and end their deals their own ways, and so do the live
+verification modules of both domains (``scenarios/vms/live/``,
+``scenarios/bare_metal/live/``), which run them against an external payments
+target on wall time.
 ``tests/unit/test_recurring_purchase_stages.py`` holds every module to its
 order.
 
@@ -66,6 +67,7 @@ from typing import Any, Optional, Protocol
 
 import pytest
 from market_arkhai_payments import ARKHAI_PAYMENTS_MECHANISM, verify_receipt, verify_snapshot
+from market_arkhai_payments.models import SignedTransactionSnapshot
 from market_core.schemas import SettlementOption, compute_rate_total
 from market_deal_lifecycle_buyer import EndDeliveryProgress
 from market_deal_lifecycle_contracts.models import (
@@ -137,8 +139,8 @@ class RateTerms:
     The lanes' are ``LANE_RATE_TERMS``, a ``PERIOD`` long; a live run states
     its own period (``helpers/live_verification.py``), since on wall time a
     period passes only in real time. The option reserves one period ahead, so
-    approval reserves one period's price. A setup-priced option, which only a
-    lane's setup rows list, also charges ``setup_amount`` once: its mandate's
+    approval reserves one period's price. A setup-priced option, which a setup
+    row lists, also charges ``setup_amount`` once: its mandate's
     first part is that once part, owed from approval, and its rate part
     follows.
     """
@@ -296,6 +298,23 @@ def transaction_snapshot(payments_config: Any, payer: str, transaction: str) -> 
     with buyer_payments_client(payments_config, payer) as client:
         signed = client.get_transaction(transaction)
     return signed.snapshot.model_dump(mode="json", by_alias=True, exclude_none=True)
+
+
+def verified_snapshot(payments_config: Any,
+                      deal_state: RecurringPurchaseState) -> SignedTransactionSnapshot:
+    """The deal's transaction's signed snapshot, read with the payer's own token
+    and verified against the receipt keys the payments configuration trusts,
+    bound to the deal's Agreement and mandate."""
+    data = deal_state.payment_settlement
+    with buyer_payments_client(payments_config, str(deal_state.payer_account)) as client:
+        signed = client.get_transaction(data.transaction_id)
+    assert verify_snapshot(signed, payments_config.receipt_trust, mandate=data.mandate,
+                           agreement_json=deal_state.agreement,
+                           livemode=payments_config.livemode), (
+        f"the snapshot of {data.transaction_id} is not the pinned service's for this "
+        "Agreement and mandate"
+    )
+    return signed
 
 
 def payer_available(payments_config: Any, payer: str) -> dict[str, int]:
@@ -503,17 +522,11 @@ class Recurring04_MandateApproved:
 
         payer = str(deal_state.payer_account)
         payee = str(payment_setting("SELLER_ACCOUNT"))
-        with buyer_payments_client(payments_config, payer) as client:
-            signed = client.get_transaction(data.transaction_id)
-            after = available_balances(client.get_balance(payer))
-        trust = payments_config.receipt_trust
-        bound = {"mandate": data.mandate, "agreement_json": agreement,
-                 "livemode": payments_config.livemode}
-        assert verify_snapshot(signed, trust, **bound), (
-            f"the snapshot of {data.transaction_id} is not the pinned service's for this "
-            "Agreement and mandate"
-        )
-        assert verify_receipt(signed.snapshot.receipt, trust, **bound), (
+        signed = verified_snapshot(payments_config, deal_state)
+        after = payer_available(payments_config, payer)
+        assert verify_receipt(signed.snapshot.receipt, payments_config.receipt_trust,
+                              mandate=data.mandate, agreement_json=agreement,
+                              livemode=payments_config.livemode), (
             f"the receipt of {data.transaction_id} does not cover the Agreement's mandate"
         )
         receipt = signed.snapshot.receipt.receipt.model_dump(mode="json", by_alias=True, exclude_none=True)

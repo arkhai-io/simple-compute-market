@@ -117,7 +117,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-config"
-version = "0.6.6"
+version = "0.6.7"
 source = { registry = "../../.dist" }
 dependencies = [
     { name = "arkhai-kit-settlement-runtime" },
@@ -128,12 +128,12 @@ dependencies = [
     { name = "tomlkit" },
 ]
 wheels = [
-    { path = "arkhai_kit_config-0.6.6-py3-none-any.whl" },
+    { path = "arkhai_kit_config-0.6.7-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-kit-deal-lifecycle"
-version = "0.6.0"
+version = "0.7.0"
 source = { registry = "../../.dist" }
 dependencies = [
     { name = "arkhai-kit-deal-lifecycle-contracts" },
@@ -141,7 +141,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_deal_lifecycle-0.6.0-py3-none-any.whl" },
+    { path = "arkhai_kit_deal_lifecycle-0.7.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -171,7 +171,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "arkhai-injected-time", specifier = ">=0.1.0" },
-    { name = "arkhai-kit-deal-lifecycle", specifier = ">=0.6.0" },
+    { name = "arkhai-kit-deal-lifecycle", specifier = ">=0.7.0" },
     { name = "arkhai-kit-deal-lifecycle-contracts", specifier = ">=0.4.0" },
     { name = "arkhai-kit-identity", specifier = ">=0.6.0" },
     { name = "typer", specifier = ">=0.12" },
@@ -258,7 +258,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-settlement-runtime"
-version = "0.9.4"
+version = "0.10.1"
 source = { registry = "../../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -269,7 +269,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_settlement_runtime-0.9.4-py3-none-any.whl" },
+    { path = "arkhai_kit_settlement_runtime-0.10.1-py3-none-any.whl" },
 ]
 
 [[package]]

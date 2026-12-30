@@ -367,7 +367,7 @@ def _step(summary: object, name: str) -> object:
 
 
 def _attempt(tmp_path: Path, kind: str = "helm") -> Path:
-    return tmp_path / ".snapshot/evidence" / TREE / kind / ATTEMPT
+    return tmp_path / ".artifacts/evidence" / TREE / kind / ATTEMPT
 
 
 # --- local part ---------------------------------------------------------------
@@ -393,7 +393,7 @@ def test_a_part_says_when_each_step_starts_and_ends(tmp_path: Path) -> None:
 
     validator.validate_local(_validation(tmp_path, fake, "local", echo=said.append))
 
-    logs = f".snapshot/evidence/{TREE}/local/{ATTEMPT}"
+    logs = f".artifacts/evidence/{TREE}/local/{ATTEMPT}"
     assert said == [
         f"dist-clean: running (make dist-clean; log {logs}/dist-clean.log)",
         "dist-clean: passed in 1.0s",
@@ -435,7 +435,7 @@ def test_a_worktree_with_changes_is_tested_as_it_stands_and_kept_under_its_tree(
     assert summary.passed
     assert fake.ran() == ["make dist-clean", "make check-packaging", "make test"]
     assert (summary.tree, summary.commit) == (CHANGED_TREE, COMMIT)
-    assert (tmp_path / ".snapshot/evidence" / CHANGED_TREE / "local" / ATTEMPT
+    assert (tmp_path / ".artifacts/evidence" / CHANGED_TREE / "local" / ATTEMPT
             / "summary.json").is_file()
 
 
@@ -448,7 +448,7 @@ def test_a_tree_the_worktree_does_not_hold_is_refused_and_nothing_runs(
         _validation(tmp_path, fake, "local", given=CHANGED_TREE)
 
     assert fake.commands == []
-    assert not (tmp_path / ".snapshot").exists()
+    assert not (tmp_path / ".artifacts").exists()
 
 
 def test_a_step_that_rewrites_a_tracked_file_fails_and_stops_the_part(tmp_path: Path) -> None:
@@ -469,7 +469,7 @@ def test_each_attempt_keeps_its_own_logs_in_time_order(tmp_path: Path) -> None:
     first = validator.validate_local(_validation(tmp_path, Fake(fail=["test"]), "local"))
     second = validator.validate_local(_validation(tmp_path, Fake(), "local", now=later))
 
-    kind = tmp_path / ".snapshot/evidence" / TREE / "local"
+    kind = tmp_path / ".artifacts/evidence" / TREE / "local"
     assert (first.attempt, second.attempt) == (ATTEMPT, "20261022T070000.000005Z")
     attempts = sorted(kind.iterdir())
     written = [json.loads((attempt / "summary.json").read_text("utf-8"))
@@ -1039,7 +1039,7 @@ def test_a_restarted_containers_previous_log_is_kept(tmp_path: Path) -> None:
 
 def _earlier(tmp_path: Path, tree: str, namespace: str, resources: str,
              attempt: str) -> Path:
-    directory = tmp_path / ".snapshot/evidence" / tree / "helm" / attempt
+    directory = tmp_path / ".artifacts/evidence" / tree / "helm" / attempt
     directory.mkdir(parents=True)
     (directory / "summary.json").write_text(json.dumps({"namespace": namespace}), "utf-8")
     (directory / "resources.txt").write_text(resources, "utf-8")
@@ -1376,7 +1376,7 @@ def test_the_figure_is_the_latest_validations_last_helm_attempt_with_its_time_an
     assert validator.read_capacity(path) == validator.CapacityFigure(
         2 * GIB, "2026-10-22T06:00:00+00:00", CHANGE)
     assert said.startswith(f"Recorded {2 * GIB} bytes, measured 2026-10-22T06:00:00+00:00")
-    assert f".snapshot/evidence/{tree}/helm/20261022T060001.000000Z/summary.json" in said
+    assert f".artifacts/evidence/{tree}/helm/20261022T060001.000000Z/summary.json" in said
 
 
 def _committed(root: Path) -> None:
@@ -1393,13 +1393,13 @@ def test_the_worktrees_tree_is_the_tree_its_commit_then_holds(tmp_path: Path) ->
     script refuses any tree but the one it computes, so both must give this one."""
     _committed(tmp_path)
     assert validator.worktree_tree(tmp_path) == _git(tmp_path, "rev-parse", "HEAD^{tree}")
-    (tmp_path / ".gitignore").write_text(".snapshot/\n", "utf-8")
+    (tmp_path / ".gitignore").write_text(".artifacts/\n", "utf-8")
     (tmp_path / "slice.txt").write_text("staged\n", "utf-8")
     _git(tmp_path, "add", "slice.txt")
     (tmp_path / "slice.txt").write_text("staged, then edited\n", "utf-8")
     (tmp_path / "untracked.txt").write_text("new\n", "utf-8")
-    (tmp_path / ".snapshot").mkdir()
-    (tmp_path / ".snapshot" / "ignored.txt").write_text("ignored\n", "utf-8")
+    (tmp_path / ".artifacts").mkdir()
+    (tmp_path / ".artifacts" / "ignored.txt").write_text("ignored\n", "utf-8")
     index = (tmp_path / ".git" / "index").read_bytes()
 
     tree = validator.worktree_tree(tmp_path)
@@ -1678,7 +1678,7 @@ def _ci(tmp_path: Path, fake: CIFake, workflow: str = "tests.yml") -> object:
 
 
 def _ci_attempt(tmp_path: Path, workflow: str = "tests.yml") -> Path:
-    return tmp_path / ".snapshot/evidence" / COMMIT / f"ci-{workflow}" / ATTEMPT
+    return tmp_path / ".artifacts/evidence" / COMMIT / f"ci-{workflow}" / ATTEMPT
 
 
 def test_the_ci_part_keeps_the_run_its_baseline_and_each_jobs_classed_failures(

@@ -67,7 +67,7 @@ from release_components import (
 )
 
 _SKIPPED_DIRS = {".git", ".venv", "venv", "node_modules", ".dist", "__pycache__",
-                 "openspec", "target", ".snapshot"}
+                 "openspec", "target", ".artifacts", ".snapshot"}
 
 _GRANT = re.compile(r"(?<![\w-])(id-token|packages|attestations|contents)\s*:\s*['\"]?write\b")
 _WRITE_ALL = re.compile(r"\bpermissions\s*:\s*['\"]?write-all\b")

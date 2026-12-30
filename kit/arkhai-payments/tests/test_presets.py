@@ -10,7 +10,9 @@ import pytest
 from market_core.schemas import SettlementOption, derive_settlement_option_id
 from market_deal_lifecycle.configuration import DisputeEntry
 from market_settlement_runtime import SettlementPublicationClause
-from market_settlement_runtime.rate_publication import PoolDeliveryDeadline, RatePresetRefusal, derive_rate_preset
+from market_settlement_runtime.rate_publication import (
+    DisputeWindowUnstated, PoolDeliveryDeadline, RatePresetRefusal, derive_rate_preset,
+)
 from market_settlement_runtime.rate_servicing import RateServicing, RateServicingDeclaration
 
 from market_arkhai_payments.fixtures import dispute_lifecycle, recurring_options
@@ -20,11 +22,15 @@ from market_arkhai_payments.settlement_config import ARKHAI_PAYMENTS_MECHANISM, 
 from payment_terms import OTHER, PAYEE
 
 
-def _authority() -> DisputeEntry:
+def _authority(**facts: Any) -> DisputeEntry:
+    """The offered authority's entry, stating the dispute ``facts`` given; the
+    authority needs a case hold as long as the entry's, unbounded where it states none."""
     return DisputeEntry.model_validate({
+        **facts,
         **dispute_lifecycle(OTHER)["adjudication"]["dispute"],
         "advertisement": {"mechanisms": [ARKHAI_PAYMENTS_MECHANISM],
-                          "minimum_dispute_window_seconds": 0, "minimum_case_hold_seconds": None},
+                          "minimum_dispute_window_seconds": 0,
+                          "minimum_case_hold_seconds": facts.get("case_hold_max_seconds")},
     })
 
 
@@ -77,7 +83,9 @@ def test_build_refuses_another_mechanisms_declaration():
     assert isinstance(refusal, RatePresetRefusal) and refusal.code == "rate_servicing_undeclared"
 
 
-def _encoded(*, setup: str | None, **mechanism_input: Any) -> SettlementOption:
+def _derived(
+    *, setup: str | None = None, authority: DisputeEntry | None = None, **mechanism_input: Any,
+) -> SettlementOption | RatePresetRefusal:
     clause = _clause(**mechanism_input).model_copy(deep=True)
     recurring = {"period": "PT15M", "reserve_ahead_seconds": 1800, "payee_notice_seconds": 30,
                  **({"setup_amount": setup} if setup is not None else {})}
@@ -86,12 +94,64 @@ def _encoded(*, setup: str | None, **mechanism_input: Any) -> SettlementOption:
         ARKHAI_PAYMENTS_MECHANISM, frozenset({"charged", "returned"}), setup=setup is not None,
     )})
     option = derive_rate_preset(
-        clause, helper=PaymentsRatePresetHelper(), servicing=servicing, authorities=(_authority(),),
+        clause, helper=PaymentsRatePresetHelper(), servicing=servicing, authorities=(authority or _authority(),),
         max_duration_seconds=3600, available_until_utc=None, pool_deadline=PoolDeliveryDeadline(30),
         now=datetime(2027, 1, 1, tzinfo=timezone.utc), default_penalty_periods=24,
     )
-    assert not isinstance(option, RatePresetRefusal), option
-    return SettlementOption.model_validate(option)
+    return option if isinstance(option, RatePresetRefusal) else SettlementOption.model_validate(option)
+
+
+def _encoded(**derivation: Any) -> SettlementOption:
+    option = _derived(**derivation)
+    assert isinstance(option, SettlementOption), option
+    return option
+
+
+@pytest.mark.parametrize(("clause", "entry", "published"), [
+    ({"dispute_window_seconds": 7200}, {"dispute_window_seconds": 3600, "case_hold_max_seconds": 86400},
+     (7200, None)),
+    ({"dispute_window_seconds": None}, {"dispute_window_seconds": 3600, "case_hold_max_seconds": 86400},
+     (3600, 86400)),
+    ({"dispute_window_seconds": None}, {"dispute_window_seconds": 3600}, (3600, None)),
+], ids=["clause-window-alone", "entry-pair", "entry-window-alone"])
+def test_a_recurring_option_takes_its_window_and_hold_from_one_place(clause, entry, published):
+    adjudication = _encoded(authority=_authority(**entry), **clause).lifecycle["adjudication"]
+    assert (adjudication["dispute_window_seconds"], adjudication["case_hold_max_seconds"]) == published
+
+
+def test_a_recurring_option_whose_window_neither_place_states_is_refused_naming_both():
+    refusal = _derived(dispute_window_seconds=None)
+    assert isinstance(refusal, RatePresetRefusal) and refusal.code == "dispute_window_unstated"
+    assert "dispute_window_seconds in the payments clause" in refusal.detail
+    assert f"[[Dispute]] entry of {_authority().origin}" in refusal.detail
+
+
+def test_a_recurring_clause_stating_a_case_hold_alone_is_refused_whatever_its_entry_states():
+    entry = _authority(dispute_window_seconds=3600)
+    with pytest.raises(ValueError, match="case_hold_max_seconds requires dispute_window_seconds") as refused:
+        PaymentsRatePresetHelper().pricing(
+            _clause(dispute_window_seconds=None, case_hold_max_seconds=86400), (entry,),
+        )
+    assert not isinstance(refused.value, DisputeWindowUnstated)
+
+
+def test_a_recurring_option_whose_entry_window_is_short_of_its_delivery_deadline_is_refused():
+    # The clause's 25 seconds are under the pool's 30, so they are the option's deadline.
+    entry = _authority(dispute_window_seconds=20)
+    refusal = _derived(authority=entry, dispute_window_seconds=None, delivery_deadline_seconds=25)
+    assert isinstance(refusal, RatePresetRefusal)
+    assert refusal.code == "dispute_window_before_delivery_deadline"
+
+
+def test_a_recurring_option_names_its_entry_s_rule_system_in_its_terms_and_identity():
+    named = _encoded(authority=_authority(rule_system="mechanical-only"))
+    unnamed = _encoded()
+    assert named.lifecycle["adjudication"]["rule_system"] == "mechanical-only"
+    assert "rule_system" not in unnamed.lifecycle["adjudication"]
+    assert named.option_id != unnamed.option_id
+    # An option naming none is written in the bytes that carry no such key at
+    # all, so its identity is the one a stored listing already holds.
+    assert unnamed.option_id == "3ebeeef14687b8916063930de90eb2595163a255425839fc615b0950ca65ac0d"
 
 
 @pytest.mark.parametrize("setup", [None, "2500"])

@@ -9,7 +9,7 @@ from market_core.schemas import (
     SettlementOption, SettlementPrice, RateValue, derive_settlement_option_id,
 )
 from market_deal_lifecycle.configuration import DisputeEntry
-from market_deal_lifecycle.terms import Adjudication, LifecycleTerms, TermContext, encode_terms
+from market_deal_lifecycle.terms import LifecycleTerms, TermContext, encode_terms
 from market_settlement_runtime.horizon import RateTermProjections, RateTermTiming
 from market_settlement_runtime.presentation import amount_rate_quote
 from market_settlement_runtime.rate_publication import (
@@ -19,7 +19,8 @@ from market_settlement_runtime.rate_publication import (
 from .mandates import SUPPORTED_PARTIAL_PERIODS, PaymentsOptionParams, duration_seconds
 from .models import AccountId
 from .settlement_config import (
-    ARKHAI_PAYMENTS_MECHANISM, ArkhaiPaymentsPublicationInput, clause_rate_minor_units, payments_billing_basis,
+    ARKHAI_PAYMENTS_MECHANISM, ArkhaiPaymentsPublicationInput, clause_rate_minor_units, option_adjudication,
+    payments_billing_basis,
 )
 
 
@@ -85,10 +86,7 @@ class PaymentsRatePresetHelper:
         quote = amount_rate_quote(candidate, None, payments_billing_basis(candidate))
         if quote.amount <= 0:
             raise ValueError("rate must charge a positive minor-unit amount per period")
-        adjudication = Adjudication(
-            version=1, dispute=entry.authority, dispute_window_seconds=params.dispute_window_seconds,
-            case_hold_max_seconds=params.case_hold_max_seconds,
-        )
+        adjudication = option_adjudication(params, entry)
         return RatePresetPricing(
             quote, params.approval_seconds, adjudication,
             rate_context(authorities, LifecycleTerms(adjudication=adjudication)),

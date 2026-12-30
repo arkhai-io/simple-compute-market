@@ -10,7 +10,12 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from core_storefront.models.system_models import STAGE_EVENT_PAGE_CAP, AdminPauseResponse, StageEventResponse
+from core_storefront.models.system_models import (
+    STAGE_EVENT_PAGE_CAP,
+    STAGE_EVENT_WAIT_CAP_SECONDS,
+    AdminPauseResponse,
+    StageEventResponse,
+)
 from fastapi import HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
@@ -77,15 +82,22 @@ def storefront_handlers(
         stage: str | None = Query(default=None),
         listing_id: str | None = Query(default=None),
         negotiation_id: str | None = Query(default=None),
+        wait_seconds: float = Query(default=0.0, ge=0, le=STAGE_EVENT_WAIT_CAP_SECONDS),
     ) -> StageEventResponse:
-        """One page, chosen from the signed query alone; a stream request is refused, since
-        a signed answer is held whole before it is sent."""
+        """One page, chosen from the signed query alone and held for ``wait_seconds`` while
+        it would be empty; a stream request is refused, since a signed answer is held whole
+        before it is sent."""
         try:
             StageEventRouteService.check_stream(stream)
         except DealControlRouteError as exc:
             raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
         return await StageEventRouteService(get_repository()).page(
-            since_id=since_id, limit=limit, stage=stage, listing_id=listing_id, negotiation_id=negotiation_id
+            since_id=since_id,
+            limit=limit,
+            stage=stage,
+            listing_id=listing_id,
+            negotiation_id=negotiation_id,
+            wait_seconds=wait_seconds,
         )
 
     async def set_time(request: Request) -> JSONResponse:

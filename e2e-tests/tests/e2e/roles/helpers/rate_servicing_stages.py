@@ -159,6 +159,7 @@ from tests.e2e.roles.helpers.producer_assertions import (
     assert_payee_stop,
     assert_payee_stop_pending,
     assert_seller_failure_filed,
+    assert_setup_charge_kept,
     assert_term_end,
 )
 from tests.e2e.roles.helpers.recurring_purchase_stages import (
@@ -1053,8 +1054,8 @@ class SetupBaseline11_SetupChargeKept:
 
         The deal was delivered, so nothing established non-delivery: the once
         part, owed from approval, is kept for the payee, nothing of it reversed
-        or refunded, while the rate part's stop charged its started period
-        (``Recurring08``).
+        or refunded (``producer_assertions.assert_setup_charge_kept``), while
+        the rate part's stop charged its started period (``Recurring08``).
         """
         require_state(deal_state, "buyer_end", "payer_account", "settlement_id")
         terms = deal_driver.rate_terms
@@ -1062,10 +1063,7 @@ class SetupBaseline11_SetupChargeKept:
         snapshot = transaction_snapshot(payments_config, deal_state.payer_account,
                                         deal_state.settlement_id)
         assert len(snapshot["parts"]) == 2, snapshot["parts"]
-        setup = snapshot["parts"][0]
-        kept = int(setup["held"]) + int(setup["released"])
-        assert (int(setup["gross"]), kept) == (terms.setup_amount, terms.setup_amount), setup
-        assert (int(setup["reversed"]), int(setup["refunded"])) == (0, 0), setup
+        assert_setup_charge_kept(snapshot, setup_amount=terms.setup_amount)
         log.info("[sb11] Agreement %s's setup charge of %s kept for the seller",
                  deal_state.negotiation_id, terms.setup_amount)
 
@@ -1084,7 +1082,7 @@ def premature_stop_penalty(agreement: Any) -> int:
     return terms.early_termination.penalty
 
 
-def _delivery_allowance(agreement: Any) -> int:
+def delivery_allowance(agreement: Any) -> int:
     """The delivery deadline the Agreement accepted, in seconds after the later
     of the commitment and its start."""
     terms = decode_terms(agreement["settlement"]["lifecycle"])
@@ -1092,8 +1090,8 @@ def _delivery_allowance(agreement: Any) -> int:
     return int(terms.delivery_deadline_seconds)
 
 
-def _lease_unavailable(deal_driver: RecurringPurchaseDriver, deal_state: RateServicingState,
-                       *, activated: bool) -> tuple[Any, dict[str, Any]]:
+def lease_unavailable(deal_driver: RecurringPurchaseDriver, deal_state: RateServicingState,
+                      *, activated: bool) -> tuple[Any, dict[str, Any]]:
     """The deal's lease view and lease, its activation as ``activated`` says;
     and the storefront's read showing nothing delivered: no end, no filing,
     and the deal not available."""
@@ -1132,7 +1130,7 @@ class Undelivered05_NothingDeliveredAtTheStart:
         status = provisioning_client.get_fulfillment_status_sync(
             deal_state.fulfillment_id).to_dict()
         assert status.get("state") == "dispatching", status
-        lease_view, lease = _lease_unavailable(deal_driver, deal_state, activated=False)
+        lease_view, lease = lease_unavailable(deal_driver, deal_state, activated=False)
         rate = _snapshot_of(payments_config, deal_state)["parts"][deal_driver.rate_terms.rate_part]
         assert rate.get("started") is None, rate
         deal_state.deal_lease = lease_view
@@ -1180,7 +1178,7 @@ class Unstarted06_ActivatedWithNoBillingStart:
         require_state(deal_state, "_delivery_recovered", "negotiation_id", "payer_account",
                       "settlement_id")
         assert lane_double_rules.view("payments", DELIVERY_HELD_RULE).matched >= 1
-        lease_view, lease = _lease_unavailable(deal_driver, deal_state, activated=True)
+        lease_view, lease = lease_unavailable(deal_driver, deal_state, activated=True)
         snapshot = _snapshot_of(payments_config, deal_state)
         assert snapshot["parts"][deal_driver.rate_terms.rate_part].get("started") is None, snapshot
         assert _seller_events(snapshot) == [], snapshot["events"]
@@ -1228,7 +1226,7 @@ class Unavailable06_BillingStartedAndNotAvailable:
         require_state(deal_state, "_delivery_recovered", "negotiation_id", "payer_account",
                       "settlement_id")
         assert lane_double_rules.view("payments", DELIVERY_HELD_RULE).matched >= 1
-        lease_view, lease = _lease_unavailable(deal_driver, deal_state, activated=True)
+        lease_view, lease = lease_unavailable(deal_driver, deal_state, activated=True)
         snapshot = _snapshot_of(payments_config, deal_state)
         rate = snapshot["parts"][deal_driver.rate_terms.rate_part]
         activated = int(utc_instant(lease["activated_at_utc"]).timestamp())
@@ -1315,7 +1313,7 @@ class NonDelivery08_DeadlinePasses:
                       "settlement_id", "deal_lease")
         assert_lease_watchdog_held(provisioning_client)
         start = int(deal_state.agreement_start.timestamp())
-        deadline = start + _delivery_allowance(deal_state.agreement)
+        deadline = start + delivery_allowance(deal_state.agreement)
         past = start + PAST_THE_DEADLINE_SECONDS
         assert deadline < past, (deadline, past)
         deal_state._deal_ending = True

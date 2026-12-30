@@ -192,7 +192,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-arkhai-mediation"
-version = "0.4.0"
+version = "0.5.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -204,12 +204,12 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_arkhai_mediation-0.4.0-py3-none-any.whl" },
+    { path = "arkhai_kit_arkhai_mediation-0.5.0-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-kit-arkhai-payments"
-version = "0.10.5"
+version = "0.11.1"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -223,7 +223,7 @@ dependencies = [
     { name = "rfc8785" },
 ]
 wheels = [
-    { path = "arkhai_kit_arkhai_payments-0.10.5-py3-none-any.whl" },
+    { path = "arkhai_kit_arkhai_payments-0.11.1-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -258,7 +258,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-config"
-version = "0.6.6"
+version = "0.6.7"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-kit-settlement-runtime" },
@@ -269,7 +269,7 @@ dependencies = [
     { name = "tomlkit" },
 ]
 wheels = [
-    { path = "arkhai_kit_config-0.6.6-py3-none-any.whl" },
+    { path = "arkhai_kit_config-0.6.7-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -290,7 +290,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-deal-lifecycle"
-version = "0.6.0"
+version = "0.7.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-kit-deal-lifecycle-contracts" },
@@ -298,7 +298,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_deal_lifecycle-0.6.0-py3-none-any.whl" },
+    { path = "arkhai_kit_deal_lifecycle-0.7.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -406,7 +406,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-settlement-runtime"
-version = "0.9.4"
+version = "0.10.1"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -417,7 +417,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_settlement_runtime-0.9.4-py3-none-any.whl" },
+    { path = "arkhai_kit_settlement_runtime-0.10.1-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -452,7 +452,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-vms-buyer"
-version = "0.16.0"
+version = "0.17.0"
 source = { editable = "." }
 dependencies = [
     { name = "alkahest-py" },
@@ -505,16 +505,16 @@ requires-dist = [
     { name = "arkhai-core-buyer", specifier = ">=0.12.0" },
     { name = "arkhai-injected-time", specifier = ">=0.1.0" },
     { name = "arkhai-kit-alkahest", specifier = ">=0.12.0" },
-    { name = "arkhai-kit-arkhai-mediation", specifier = ">=0.3.1" },
-    { name = "arkhai-kit-arkhai-payments", specifier = ">=0.8.0" },
+    { name = "arkhai-kit-arkhai-mediation", specifier = ">=0.5.0" },
+    { name = "arkhai-kit-arkhai-payments", specifier = ">=0.11.0" },
     { name = "arkhai-kit-config", specifier = ">=0.5.0" },
     { name = "arkhai-kit-contact-exchange", specifier = "==0.7.0" },
-    { name = "arkhai-kit-deal-lifecycle", specifier = ">=0.3.0" },
+    { name = "arkhai-kit-deal-lifecycle", specifier = ">=0.7.0" },
     { name = "arkhai-kit-deal-lifecycle-buyer", specifier = ">=0.5.0" },
     { name = "arkhai-kit-deal-lifecycle-contracts", specifier = ">=0.4.0" },
     { name = "arkhai-kit-identity", specifier = "==0.10.0" },
     { name = "arkhai-kit-policy" },
-    { name = "arkhai-kit-settlement-runtime", specifier = "==0.9.4" },
+    { name = "arkhai-kit-settlement-runtime", specifier = "==0.10.1" },
     { name = "arkhai-kit-signed-http", specifier = ">=0.1.0" },
     { name = "arkhai-vms", specifier = ">=0.9.0" },
     { name = "arkhai-vms-listings", specifier = ">=0.9.0" },

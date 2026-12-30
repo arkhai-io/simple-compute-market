@@ -12,8 +12,9 @@ records as it ends. ``VmPurchaseDriver`` is the lane's, over
 which finds a VM hold by its negotiation whatever the settlement mechanism.
 ``VmRecurringPurchaseDriver`` is the lane's recurring purchase, whose listing's
 one settlement is a recurring option, on-demand or spot,
-``VmLiveRatePurchaseDriver`` that purchase under a live run's own terms, and
-``VmRateWatchdogDriver`` that purchase opting into the buyer's watchdog.
+``VmLiveRatePurchaseDriver`` that purchase under a live run's own terms,
+``VmRateWatchdogDriver`` that purchase opting into the buyer's watchdog, and
+``VmLiveRateWatchdogDriver`` the live purchase opting into it.
 """
 
 from __future__ import annotations
@@ -23,10 +24,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import pytest
 from market_core.schemas import SettlementOption, compute_rate_total
 from market_deal_lifecycle_contracts.models import LifecycleRead
 from registry_client import RegistryClient
 from registry_client.generated.models import Listing
+from vm_storefront_client import RefusalError
 
 from e2e_harness.settings import settings
 from tests.e2e.roles.buyer_cli import BuyerCli, _toml_quote, create_profiled_buyer_cli
@@ -67,6 +70,15 @@ HOURLY_GROSS = 1_000_000
 SETTLEMENT_TIMEOUT_SECONDS = 300
 #: How often it reads its settlement meanwhile.
 SETTLEMENT_POLL_SECONDS = 1.0
+#: The topology requirement a live module's storefront meets for its option,
+#: as ``e2e-tests/README.md``'s "Live verification" states it.
+LIVE_SERVICING_REQUIREMENT = (
+    "the topology's VM storefront declares rate servicing for charged and returned "
+    "with setup = true (e2e-tests/README.md, \"Live verification\")"
+)
+#: The publication diagnostic a storefront names when a recurring option's
+#: treatments or setup charge are missing from its rate servicing declaration.
+RATE_SERVICING_UNDECLARED = "rate_servicing_undeclared"
 
 
 def vm_purchase_cli(payments_config: Any, binary: Any, base: Path, *,
@@ -298,6 +310,11 @@ class VmRecurringPurchaseDriver(VmPurchaseDriver):
             terms=self.rate_terms,
         )
 
+    def create_listing(self, storefront_seller_client: Any, **listing: Any) -> Any:
+        """Create the module's listing through the seller's client, as the
+        rate listing stage asks; the lanes' storefront declares what it needs."""
+        return storefront_seller_client.create_listing_sync(listing)
+
     def check_purchase_option(self, listing: Listing, option: SettlementOption) -> None:
         published = listing.additional_properties
         assert published["listing_resource"]["gpu_model"] == self.gpu_model, listing
@@ -328,6 +345,21 @@ class VmLiveRatePurchaseDriver(VmRecurringPurchaseDriver):
         at = arguments.index("--duration-hours")
         arguments[at:at + 2] = ["--duration-seconds", str(self.term_seconds)]
         return arguments
+
+    def create_listing(self, storefront_seller_client: Any, **listing: Any) -> Any:
+        """The module's listing, created on the topology's storefront. A
+        storefront whose rate servicing declaration omits a treatment or the
+        setup charge the module's option names refuses the listing, naming
+        ``rate_servicing_undeclared`` in its refusal: that is the topology's
+        unmet requirement, a blocked skip naming it, so the observation is left
+        unproven rather than failed. Any other refusal fails the stage."""
+        try:
+            return super().create_listing(storefront_seller_client, **listing)
+        except RefusalError as error:
+            if error.status == 400 and RATE_SERVICING_UNDECLARED in error.reason:
+                pytest.skip(f"blocked: {LIVE_SERVICING_REQUIREMENT}; the storefront "
+                            f"refuses the module's listing: {error.reason}")
+            raise
 
 
 def _ssh_endpoint(connection_details: Any) -> tuple[str, int]:
@@ -361,3 +393,10 @@ class VmRateWatchdogDriver(VmRecurringPurchaseDriver):
 
     def probed_endpoint(self, built_for: Any) -> tuple[str, int]:
         return _ssh_endpoint(built_for)
+
+
+@dataclass(kw_only=True)
+class VmLiveRateWatchdogDriver(VmRateWatchdogDriver, VmLiveRatePurchaseDriver):
+    """VM's ``RateWatchdogDriver`` for a live verification scenario: the live
+    purchase under the run's own terms and term, its ``market buy`` opting
+    into the watchdog."""

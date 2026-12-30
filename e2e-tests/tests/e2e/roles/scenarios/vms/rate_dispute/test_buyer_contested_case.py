@@ -1,15 +1,16 @@
-"""A buyer's contested case on a running VM rate deal, ruled by an operator, on the mock VM lane.
+"""A buyer's contested case on a running VM rate deal, ruled by an adjudicator, on the mock VM lane.
 
 The lane's buyer buys a recurring on-demand option through ``market buy``, and
-the deal is delivered at the Agreement's start. A minute into the second period,
-with the first period's earnings held, the buyer files ``delivery_end`` through
-the mediation kit's dispute adapter, as its lifecycle would; the mediation double
-holds the part and rules nothing, and the storefront's respondent discovery
-contests the case. An operator decision through the typed control client then
-rules a stop returning the period in progress and a reverse of the held first
-period, closing the case. The storefront records the ruled end with no filing,
-the deal is torn down, the payer gets back everything the ruling did not leave
-the seller, and the seller's list shows the deal ended. The stages are the
+the deal is delivered at the Agreement's start. A minute into the second
+period, with the first period's earnings held, the buyer files ``delivery_end``
+through the mediation kit's dispute adapter, as its lifecycle would; the
+mediation double holds the part and rules nothing, and the storefront's
+respondent discovery contests the case. The ``contested-payer-end``
+adjudicator's ruling, programmed through the typed control client, then gives a
+stop returning the period in progress and a reverse of the held first period,
+closing the case. The storefront records the ruled end with no filing, the deal
+is torn down, the payer gets back everything the ruling did not leave the
+seller, and the seller's list shows the deal ended. The stages are the
 recurring purchase's through its accepted money, then
 ``rate_dispute_stages.py``'s. Lane-double evidence; mock delivery is never
 evidence of a real guest.
@@ -47,7 +48,7 @@ from tests.e2e.roles.helpers.compute_deal_stages import (
 from tests.e2e.roles.helpers.rate_dispute_stages import (
     ContestedCase08_BuyerFiles,
     ContestedCase09_StorefrontContests,
-    ContestedCase10_OperatorRules,
+    ContestedCase10_AdjudicatorRules,
     ContestedCase11_StorefrontRecordsTheRuling,
     RateDispute07_FirstPeriodHeld,
     RateDispute12_PayerReturned,
@@ -207,7 +208,7 @@ class TestContestedCase09_StorefrontContests(ContestedCase09_StorefrontContests)
     pass
 
 
-class TestContestedCase10_OperatorRules(ContestedCase10_OperatorRules):
+class TestContestedCase10_AdjudicatorRules(ContestedCase10_AdjudicatorRules):
     pass
 
 

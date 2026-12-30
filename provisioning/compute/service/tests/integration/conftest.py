@@ -26,6 +26,7 @@ rationale.
 from __future__ import annotations
 
 import asyncio
+import shutil
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -435,19 +436,36 @@ FAKE_CREATE_STDOUT = fake_create_stdout("agent-vm-01")
 
 
 # ---------------------------------------------------------------------------
-# Database fixture — fresh file-backed SQLite per test
+# Database fixture — file-backed SQLite per test, copied from one migrated once
 # ---------------------------------------------------------------------------
 
 
-def _initialize_test_database(engine, *, default_pool: bool = True):
-    # The schema is the migration chain's, as the deployed service's is: the
-    # models are read against it and never create it.
-    migrate_database(engine)
+@pytest.fixture(scope="session")
+def migrated_sqlite(tmp_path_factory) -> Path:
+    """The SQLite file the migration chain built once, which tests copy and none opens.
+
+    The schema is the chain's, as the deployed service's is: the models are read
+    against it and never create it."""
+    path = tmp_path_factory.mktemp("provisioning-template") / "provisioning.db"
+    engine = create_db_engine(f"sqlite:///{path}", is_sqlite=True)
+    try:
+        migrate_database(engine)
+    finally:
+        engine.dispose()
+    assert [entry.name for entry in path.parent.iterdir()] == [path.name], (
+        "the migrated database is not one file, so copying it would lose what the others hold"
+    )
+    return path
+
+
+def _create_test_database(path: Path, migrated: Path, *, default_pool: bool = True):
+    """An engine over a test's own copy, at ``path``, of the migrated database."""
+    engine = create_db_engine(f"sqlite:///{shutil.copyfile(migrated, path)}", is_sqlite=True)
     # Migration creates no pool. The suite's tests place hosts and declare
     # capacity in a pool named "default", so the harness stores one, serving
     # both compute modes, unless a module asks for a site with no pool.
     if not default_pool:
-        return
+        return engine
     from compute_provisioning_service.db.models import DEFAULT_POOL_ID, ResourcePool
     with Session(engine) as session:
         session.add(ResourcePool(
@@ -461,15 +479,15 @@ def _initialize_test_database(engine, *, default_pool: bool = True):
             },
         ))
         session.commit()
+    return engine
 
 
 @pytest.fixture
-def db_engine(tmp_path):
+def db_engine(tmp_path, migrated_sqlite):
     # Requests and background jobs need independent transactions. Sharing one
     # in-memory connection lets one session roll back another session's writes.
-    engine = create_db_engine(f"sqlite:///{tmp_path / 'provisioning.db'}", is_sqlite=True)
+    engine = _create_test_database(tmp_path / "provisioning.db", migrated_sqlite)
     try:
-        _initialize_test_database(engine)
         yield engine
     finally:
         engine.dispose()

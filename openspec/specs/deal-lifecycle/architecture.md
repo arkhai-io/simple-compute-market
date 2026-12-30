@@ -575,14 +575,32 @@ watchdog sends the same stop
 
 Case payloads include exact Agreement, commitment, terms, fixed claim and ordered
 exact evidence; no payment attachment is required. The mediation adapter alone
-owns interface requests and claim framing. Before filing a `delivery_end` it reads
+owns interface requests and claim framing, and its kit packages every evidence item,
+filed or appended, through one function that takes the producer from its caller: a
+party's own evidence names that party, and another service's signed document names that
+service. Before filing a `delivery_end` it reads
 the Agreement's record, and a claim equal to one already filed there, by either party,
 adopts that case's signed filed record. Any other claim is filed at once, as a plain
 `delivery_end` case naming no earlier case, under a single-writer reservation of its
 own fixed claim in caller-owned storage: only the claim's first caller writes it while
 its result is uncertain, its filing key derived from the claim, and another caller
 answers pending until it can adopt the signed case. A filing is never retried under a
-fresh key, and an append never amends a claim. The caller's claims also hold numbered
+fresh key, and an append never amends a claim.
+
+Whether a claimed end has come is the authority's decision, on its own clock when the
+filing arrives, and no party can guarantee how its clock stands to a filer's
+([`adversarial-design.md`, "A decision about time is made on its authority's clock"](../../../docs/guidance/engineering/adversarial-design.md#a-decision-about-time-is-made-on-its-authoritys-clock)).
+The adapter therefore refuses no `delivery_end` on its filer's clock and sends it as
+given. An authority whose clock has not reached the claimed end answers
+`400 invalid_request` and records nothing; while the filer's clock is within five minutes
+of that end the adapter answers pending, and the caller sends the identical request again
+under the same key, the storefront's servicing cycle or a repeated command, until the
+authority's clock reaches it. Five minutes is the tolerance signed exchanges allow
+between two parties' clocks; it bounds how long a refused claim is sent again and orders
+no two clocks. Further from the claimed end the refusal is final, as the authority's
+other refusals are at once.
+
+The caller's claims also hold numbered
 order slots in that storage, in the order it first sent them, and a changed claim stays
 `Pending` while the caller's own earlier claim is of unknown outcome, since one sent
 after it but accepted first would reverse the order in which the authority reads them
@@ -787,31 +805,56 @@ acts. A stop's `settled` figures are not restated after a later reversal, so
 reconciliation reads the recorded reversals, and approval answers
 `409 insufficient_funds` when the payer cannot cover the first reservation. Declaring
 any rate treatment presupposes that the payment authority executes the dispute
-entry's `chosen` stop, which no double can establish. SCM's VM live verification
-compared the hosted authorities' outputs with the lane doubles': a payer's stop under
-`charged`, exhaustion at `fundedThrough`, a payee's stop with notice and a part's end
-under `returned`, and the mechanical ruling of a payee's `delivery_end` filing, whose
-authority stop through the `chosen` entry returned its period beside the capped
-penalty; an operator's ruling of a contested case is unproven live, since no
-topology applied a ruling policy
-([live verification summary](../../../docs/attachments/switch-on-hosted-per-period-vm/live-verification.md)).
+entry's `chosen` stop, which no double can establish: SCM's live verification compared
+hosted authorities' stops and rulings, in test mode, with the lane doubles'
+([test compatibility, "Payment evidence ownership"](../test-compatibility/architecture.md#payment-evidence-ownership)).
 The producer's stop-retry vectors are fixed-clock fixtures.
+
+**Rule systems.** A case is ruled under a rule system: a named chain of adjudicators at
+the authority, each of which in order rules the case or declines it, and the dispute
+types the chain takes. A case none of them rules waits for the authority's operator. The
+Agreement may name one, in `settlement.lifecycle.adjudication.rule_system`; a case whose
+Agreement names none, or one the authority does not hold, takes the authority's default,
+and so does a case of a type its rule system does not take. The authority refuses no
+name. Its public description, which anyone may read, lists its rule systems, each its id,
+its dispute types and its chain, and names the default. The mechanical rules are one
+adjudicator of a chain, so one authority can hold a rule system that rules a payee's
+filing without a person beside one that leaves every case to its operator.
+
+SCM names a rule system and does nothing else with the name. A seller's options carry the
+one the authority's `[[Dispute]]` entry states, or omit the key, so an option naming none
+is the bytes it would be without the term; the Agreement then fixes it for the deal. A
+buyer whose own entry states one accepts no option naming another or none
+([buyer orchestration, "Compute terms before approval"](../buyer-orchestration/architecture.md#compute-terms-before-approval)).
+The storefront files, contests and services by what the authority records, whichever
+adjudicator ruled. Because a wrong name is refused nowhere, it is found only against the
+public description, which a storefront's `check-mediation` command reads when its operator
+runs it; publication never reads the authority, so an authority's outage stops no seller
+publishing. Two gaps follow: a well-formed name the authority does not hold is published
+and signed where nobody ran the command, and a rule system the authority drops while a
+seller is live shows only when the command is run again
+([operator handbook, "Payments access"](../../../docs/operator-handbook.md#payments-access)).
 
 Mediation verifies the case-carried Agreement against mandate.deal. Its one claim
 is delivery_end {ended_at, delivered, cause=payee|payer}. Signed concurrence binds
 the Agreement digest, exact claim and Agreement seller, framed through identity
 under arkhai.mediation.delivery-end-claim.v1 for ed25519/eip191. Mechanical rulings
-require payee filing or valid seller concurrence, clean Agreement mapping,
-non-prestart time and no prior mechanical delivery-end ruling, a revision apart
-(below). Other cases remain
-human-triaged; silence never rules. Signed basis is payee_filed/payee_signed/operator.
+require a rule system holding the mechanical rules, payee filing or valid seller
+concurrence, clean Agreement mapping, non-prestart time and no prior mechanical
+delivery-end ruling, a revision apart (below). Other cases go to the chain's next
+adjudicator, then to the operator; silence never rules. The signed basis is payee_filed,
+payee_signed, operator or adjudicator, and a ruling on the last names the adjudicator's
+id and record key, which SCM preserves. In test and mock modes alone the authority offers
+an adjudicator, `contested-payer-end`, that rules a payer's `delivery_end` the payee has
+contested, standing in for a person: a delivery end, a stop of a part still running, then
+a reverse.
 No response bound is asked of the authority and none is a gate: a binding bound ends
 cases filed faster than they can be ruled in default judgements against someone, and
 one large enough to avoid that is no bound
 ([`adversarial-design.md`, "A ruling is bounded in time where records decide it, and in cost where they do not"](../../../docs/guidance/engineering/adversarial-design.md#a-ruling-is-bounded-in-time-where-records-decide-it-and-in-cost-where-they-do-not)). Parties agree to their authority before
 the deal, and a seller mistreated by one chooses another for its next deals; the
-marketplace does not protect a party from its own chosen mediator. An advisory
-expected time to rule, if the authority publishes one, is shown as advisory.
+marketplace does not protect a party from its own chosen mediator. The authority's
+description states no time to rule, and SCM shows none.
 
 For cause=payee the authority stops rates now returned, and reverses held earnings
 since the fixed end and non-setup once unserved share. It then caps the penalty at
@@ -822,7 +865,8 @@ reverses 900, not 2400 or money already paid out. A never-delivered rate deal wh
 has everything earned since the Agreement start reversed, so its buyer's net charge
 is zero. For cause=payer it preserves priced
 notice/treatment, nets prior accepted/pending stops/effects, keeps non-setup once
-and applies no penalty. Missing/chosen payer entry goes to an operator. Past
+and applies no penalty. A missing or `chosen` payer entry is not
+ruled mechanically and goes on along the chain. Past
 remedies use present stop plus held-money adjustment, never a backdated stop
 ([`adversarial-design.md`, "A recorded instant does not move"](../../../docs/guidance/engineering/adversarial-design.md#a-recorded-instant-does-not-move)).
 Setup is once with encoded end at/before Agreement start and returns iff
@@ -842,23 +886,23 @@ authority for four things:
   the authority accepted them, when its `ended_at` is no later than that case's claim,
   whichever party filed that case. A revision is ruled mechanically, outside the
   once-per-Agreement guard on mechanical rulings, at most once per revised case. A
-  claim with a later end, or one the payee did not endorse, goes to an operator.
+  claim with a later end, or one the payee did not endorse, goes on along the chain.
 - **R2.** A revision's effects are its own claim's, net of what every earlier case on
   the Agreement applied: rate stops and reversals as for any later case, once parts
   only the unserved share not already reversed, and the premature-stop penalty at most
   once per Agreement. The operator's default effects net the same way.
 - **R3.** A revision is accepted and protected at once, and ruled only after every
   earlier case on the Agreement has closed or applied all its effects.
-- **R4.** The authority's advertisement says so, its `automatic_rulings.delivery_end`
-  naming `revisions`, and its published vectors carry a trace of a payee revision ruled
-  against an earlier mechanical ruling.
+- **R4.** The authority's public description says so, the mechanical rules of the rule
+  system the deal takes naming `revisions` for `delivery_end`, and its published vectors
+  carry a trace of a payee revision ruled against an earlier mechanical ruling.
 
 R1 keeps the endorsement principle above: the authority rules without a person only on
 a claim endorsed by the side it costs, and moving the end earlier costs the payee, who
 files it. The authority identifies the revised case from its own record, so nothing
-beyond the published filing goes on the wire: against an authority without R1–R4 the
-same filing is an ordinary second case on the Agreement, which its policy sends to an
-operator. Either way the deal shows `case_open` while the revision waits, and the
+beyond the published filing goes on the wire: under a rule system without R1–R4 the
+same filing is an ordinary second case on the Agreement, which goes on along the chain to
+its next adjudicator, then to an operator. Either way the deal shows `case_open` while the revision waits, and the
 storefront records the delivery end the revision's ruling applies as it records any
 ruling's, sending no stop or reversal of its own.
 
@@ -866,17 +910,16 @@ ruling's, sending no stop or reversal of its own.
 
 ![Interrupted case effects, and a revision ruled net of the earlier case](diagrams/rate-deal-interrupted-effects.svg)
 
-SCM's VM live verification observed the revision against a dispute authority
-advertising `revisions`: the seller's `delivery_end` ruled at a later end, then the
-storefront's revision to the site's earlier end, which it recorded only once event
-delivery and servicing were stepped, ruled mechanically with basis `payee_filed`,
-`end_delivery` at the earlier end and a stop whose reversal returned only the earnings
-between the two ends, the case closed. Its option owed no premature-stop penalty, so
-that the penalty is taken at most once per Agreement rests on the producer's
-`payee-revision-after-payee-ruling` trace, and a revision following the `payee_signed`
-ruling of a buyer's case is not run live
-(its summary is linked from
-[`ROADMAP.md`, Goal 8](../../../docs/development/ROADMAP.md#goal-8--sell-compute-by-the-period-until-either-party-stops)).
+A hosted authority whose mechanical rules name `revisions` rules a VM deal's revision,
+filed once the site's earlier end has reached the storefront, in two states. After the
+seller's own `delivery_end` ruled at a later end, the revision's basis is `payee_filed`,
+its effects `end_delivery` at the earlier end and a stop whose reversal returns only the
+earnings between the two ends. After a buyer's surrender ruled on basis `payee_signed`,
+the revision's stop reverses what the payer's own stop charged past the site's end, and
+the Agreement's first premature-stop penalty is taken from what is left. In neither does
+an earlier ruling take a penalty, so that the penalty is taken at most once per Agreement
+rests on the producer's `payee-revision-after-payee-ruling` trace
+([test compatibility, "Payment evidence ownership"](../test-compatibility/architecture.md#payment-evidence-ownership)).
 
 ## Current limits
 
@@ -887,8 +930,8 @@ ruling of a buyer's case is not run live
   publishes no retention commitment or rotation announcement; a key change is a
   drained cutover, run from the operator handbook, and addresses neither dispute
   identity history nor a signed successor hand-off.
-- How the dispute authority dismisses and rules cases, its advisory time to rule and
-  its continuity are its own published policy and procedures; SCM's operator
+- How the dispute authority dismisses and rules cases, which rules its rule systems hold
+  and its continuity are its own published policy and procedures; SCM's operator
   handbook states what SCM relies on and points to that policy rather than
   restating it.
 - An unresolvable unanswered counterparty case holds that deal's dispute cursor;
@@ -912,14 +955,19 @@ ruling of a buyer's case is not run live
   is out of reach, and the end on a funded instant no read confirms, with its
   resolution, is proven against the lane doubles alone. Rate deals' delivery and
   servicing, rate commands, the rate buyer end and seller notice are proven against
-  in-process authorities and the lane doubles; against deployed authorities only
-  VM's payment outputs and dispute filings are compared live, in mock provisioning,
-  each a boundary comparison testing nothing downstream of the authority's output.
-  Of a revision, only a payee's revision after a payee's ruling, on an option owing no
-  penalty, is observed live
-  ([External authorities](#external-authorities)); the premature-stop penalty taken at
-  most once per Agreement, a revision after a `payee_signed` ruling, bare metal and the
-  consolidated rate and ruling matrix are not qualified against a deployed authority.
+  in-process authorities and the lane doubles; against hosted authorities, in test mode
+  and on mock provisioning, payment outputs are compared live in both domains and dispute
+  filings and rulings on VM deals, each a boundary comparison testing nothing downstream
+  of the authority's output. A person's ruling of a contested case, the premature-stop
+  penalty taken at most once across two payee rulings, one penalty taking two parts, the
+  reversal a buyer's surrender ruling makes past that surrender, and the consolidated
+  rate and ruling matrix are not qualified against a hosted authority.
+- The mediation kit reads a refused claim's cause from its timing: the contract gives a
+  `delivery_end` whose end the authority's clock has not reached the refusal it gives a
+  malformed filing. So a claim whose authority's clock trails the filer's by five minutes
+  or more can be refused for good, and a malformed filing near its claimed end shows
+  pending until five minutes past it
+  ([Buyer surrender and cases](#buyer-surrender-and-cases)).
 - API-credit options carry authorities/holds and validate authority identity, but
   their roles compose no lifecycle evidence/watch/respondent or buyer filing path.
   Reversal consequences for already-issued credits are unspecified.

@@ -11,9 +11,10 @@ import injected_time
 import vm_storefront_client
 from bare_metal_storefront_client import BareMetalStorefrontClient
 from market_deal_lifecycle_contracts.models import DealPage, LifecycleRead
-from market_signed_http import NetworkTransport
 from market_signed_http.fixtures.answer_check import AnswerCheck
 from vm_storefront_client import VmStorefrontClient
+
+from tests.helpers.network import kept_transport
 
 #: How long past the storefront's own bound a caller waits for a long-poll's answer.
 _ANSWER_SECONDS = 10.0
@@ -24,14 +25,14 @@ def checked_storefront_client(url: str, **options: Any) -> VmStorefrontClient:
     storefront's API specification. ``options`` are its ``signed_client``'s: the signer, its
     role, and the principals trusted to answer."""
 
-    check = AnswerCheck(NetworkTransport(), vm_storefront_client.specification(), url)
+    check = AnswerCheck(kept_transport(), vm_storefront_client.specification(), url)
     return vm_storefront_client.signed_client(url, transport=check, **options)
 
 
 def checked_bare_metal_storefront_client(url: str, **options: Any) -> BareMetalStorefrontClient:
     """:func:`checked_storefront_client` for the bare-metal storefront."""
 
-    check = AnswerCheck(NetworkTransport(), bare_metal_storefront_client.specification(), url)
+    check = AnswerCheck(kept_transport(), bare_metal_storefront_client.specification(), url)
     return bare_metal_storefront_client.signed_client(url, transport=check, **options)
 
 
@@ -39,7 +40,7 @@ def public_bare_metal_storefront_client(url: str) -> BareMetalStorefrontClient:
     """A client that signs nothing, for what the bare-metal storefront at ``url`` answers
     anybody, its answers held to the specification as every other's are."""
 
-    check = AnswerCheck(NetworkTransport(), bare_metal_storefront_client.specification(), url)
+    check = AnswerCheck(kept_transport(), bare_metal_storefront_client.specification(), url)
     return bare_metal_storefront_client.unsigned_client(url, transport=check)
 
 

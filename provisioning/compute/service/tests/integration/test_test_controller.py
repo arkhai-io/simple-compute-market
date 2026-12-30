@@ -22,7 +22,7 @@ from compute_provisioning_ansible.runner import MaterializedInventory
 import pytest_asyncio
 
 from .conftest import (
-    _initialize_test_database,
+    _create_test_database,
     ADMIN_SIGNER,
     app,
     finished_job,
@@ -41,7 +41,6 @@ from compute_provisioning_service.services.principal_authority import (
 )
 
 from compute_provisioning_service import container as _container_module
-from compute_provisioning_service.db.database import create_db_engine
 from vm_provisioning_adapter.models.vm_request_model import CreateVmRequest
 from compute_provisioning_ansible.runner import AnsibleRunner
 from vm_provisioning_adapter.codec import VmAnsibleCodec
@@ -63,14 +62,10 @@ HOST = "kvm1"
 
 
 @pytest.fixture
-def db_engine(tmp_path):
+def db_engine(tmp_path, migrated_sqlite):
     """Use file-backed SQLite because this module runs DB sessions concurrently."""
 
-    engine = create_db_engine(
-        f"sqlite:///{tmp_path / 'test-controller.db'}",
-        is_sqlite=True,
-    )
-    _initialize_test_database(engine)
+    engine = _create_test_database(tmp_path / "test-controller.db", migrated_sqlite)
     yield engine
     engine.dispose()
 

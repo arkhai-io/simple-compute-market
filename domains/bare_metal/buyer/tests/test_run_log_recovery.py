@@ -350,6 +350,7 @@ def test_a_deal_bought_is_recovered_from_the_run_log_buy_wrote(
                 buyer_config.payer_account,
                 client_for_owner=payments,
                 terms_policy=terms_policy,
+                registry_url=buyer_config.registry_url,
             )
 
         def no_fresh_identity() -> ResolvedBuyerIdentity:
@@ -466,7 +467,7 @@ def _purchase(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, seller: _Seller, 
         monkeypatch.setattr(cli, "registry_client", registry_client)
         monkeypatch.setattr(cli, "payment_approval", lambda buyer_config, *, terms_policy=None: PaymentApproval(
             buyer_config.arkhai_payments, buyer_config.payer_account, client_for_owner=payments,
-            terms_policy=terms_policy,
+            terms_policy=terms_policy, registry_url=buyer_config.registry_url,
         ))
         return CliRunner().invoke(cli.bare_metal_app, [
             "buy", _LISTING_ID, "--option-id", _OPTION.option_id,

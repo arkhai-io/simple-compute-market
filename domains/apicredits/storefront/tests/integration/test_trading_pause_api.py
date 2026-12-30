@@ -9,6 +9,8 @@ in the other integration tests.
 
 from __future__ import annotations
 
+import asyncio
+
 import httpx
 import injected_time
 import pytest
@@ -17,6 +19,7 @@ from apicredits_storefront.negotiation_runtime import (
     build_api_credit_negotiation_runtime,
 )
 from apicredits_storefront_client import CreditsStorefrontClient, RefusalError
+from core_storefront import stage_log
 from core_storefront.stage_log import set_stage_event_db_path, stage_event
 from market_identity import Ed25519Signer, MarketRequest, TrustedIdentitySet, sign_market_request
 from market_negotiation_runtime import StorefrontPausedError
@@ -110,6 +113,26 @@ async def test_a_signed_stream_request_is_refused_signed_before_the_log_is_read(
 
     assert (refused.value.status, refused.value.unverified) == (400, None)
     assert container.resolved_sqlite_client.pages == 0
+
+
+async def test_a_held_read_is_answered_by_the_event_it_waits_for(storefront, monkeypatch):
+    app, db, _runtime = storefront
+    monkeypatch.setattr(stage_log, "_db_path", db.db_path)
+    log = container.resolved_sqlite_client
+    page = log.list_stage_events_page
+
+    async def written_after_the_first_read(**kwargs):
+        monkeypatch.setattr(log, "list_stage_events_page", page)
+        found = await page(**kwargs)
+        stage_log.stage_event("provision", "job_submitted")
+        return found
+
+    monkeypatch.setattr(log, "list_stage_events_page", written_after_the_first_read)
+
+    async with _admin(app) as admin, asyncio.timeout(10):
+        read = await admin.get_events(stage="provision", wait_seconds=30)
+
+    assert [event.event for event in read.events] == ["job_submitted"]
 
 
 class _Rewriting(httpx.AsyncBaseTransport):

@@ -77,6 +77,7 @@ packages = ["src/compute_provisioning_service"]
 artifacts = ["src/compute_provisioning_service/generated/"]
 
 [tool.pytest.ini_options]
+tmp_path_retention_policy = "failed"
 pythonpath = ["src"]
 testpaths = ["tests/unit", "tests/integration"]
 asyncio_mode = "auto"
@@ -102,6 +103,7 @@ dev = [
     "jsonschema>=4.23,<5",
     "pytest>=9.0.2",
     "pytest-asyncio>=0.23",
+    "pytest-xdist>=3.5",
 ]
 
 # The reads of the process environment that are not settings, each by its file

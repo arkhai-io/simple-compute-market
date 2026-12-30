@@ -41,7 +41,8 @@ The workflow is how this repository is changed, not part of how it is validated,
 builds, tests, and releases on a machine without it (MCW-w7nb). CI installs no
 workflow; no suite `make test` runs and no release target calls `change-workflow`. The
 `Makefile` includes the workflow's fragment, at the path `change-workflow fragment`
-prints, only where the command is on the path, printing nothing where it is not: there
+prints, only where the command is on the path, printing nothing where it is not, or
+where `WITHOUT_CHANGE_WORKFLOW` is set, as the scripts' tests set it: there
 every build, suite, and release target works, and asking for one of the workflow's
 gets make's own "no rule" error. The checks the workflow's steps run here — `make
 check-repository`, the guidance check, the citation check scoped to a change, and
@@ -86,8 +87,8 @@ what a plan names for it — where the scenarios are named, which CI workflows m
 owed, and the owed line's form. The guides restate none of the configuration.
 
 `local` and `helm` describe the Git tree they ran on, and keep their evidence under
-`.snapshot/evidence/<tree>/<kind>/`; `pipeline` and `ci` describe the commit, under
-`.snapshot/evidence/<commit>/pipeline/` and `.snapshot/evidence/<commit>/ci-<workflow>/`,
+`.artifacts/evidence/<tree>/<kind>/`; `pipeline` and `ci` describe the commit, under
+`.artifacts/evidence/<commit>/pipeline/` and `.artifacts/evidence/<commit>/ci-<workflow>/`,
 since the run each collects is the one dispatched for that commit (MCW-zk52, MCW-7hr1)
 and the CI kind's baseline is chosen by the commit's ancestry (MCW-2lzw), so neither
 may stand for another commit sharing its tree. Each attempt is a directory named by
@@ -169,7 +170,7 @@ memory with the active changes. Without a change named, the kind's target deploy
 `make validate-parallel CLONES="<clone> <clone>"` checks that isolation on the
 development cluster: it runs two clones' Helm validations at the same moment and reports
 whether each kept to its own namespace, tags, and scenario pod, and left the other's
-release, volumes, and pods untouched, under `.snapshot/parallel-validation/<time>/`.
+release, volumes, and pods untouched, under `.artifacts/parallel-validation/<time>/`.
 It deploys two changes' releases, so it is a check of the tooling run by hand, not
 part of any change's validation.
 
@@ -613,9 +614,9 @@ before validation and cleanup before archive cleanup are all it needs around a s
 
 | Role | Provided by |
 |---|---|
-| Local validation of a commit: the repository's own checks and suites against the commit, built from it | the configuration's validation preflight, then its `local` evidence kind, which `pre-commit-functional` also runs, and its guide `.agents/evidence/local.md`; `scripts/validate_slice.py`, which runs the local and Helm kinds against the tree, clearing the wheelhouse first, and writes their evidence under `.snapshot/evidence/`; the family `make validate-*` the steps that fix code run |
+| Local validation of a commit: the repository's own checks and suites against the commit, built from it | the configuration's validation preflight, then its `local` evidence kind, which `pre-commit-functional` also runs, and its guide `.agents/evidence/local.md`; `scripts/validate_slice.py`, which runs the local and Helm kinds against the tree, clearing the wheelhouse first, and writes their evidence under `.artifacts/evidence/`; the family `make validate-*` the steps that fix code run |
 | Validation in a deployed environment: the change's services built and run as the repository deploys them | the configuration's `helm` kind, after `local`, and its guide `.agents/evidence/helm.md`; `make validate-parallel*`, and the chart's render checks `make -C helm test-render`, in the change's own namespace, within the capacity `helm/validation-capacity.toml` records |
-| The end-to-end pipeline: a run whose head is the commit, its logs fetched | the configuration's `pipeline` kind, dispatching the run and collecting its logs into `.snapshot/evidence/`, and its guide `.agents/evidence/pipeline.md`; the scenarios under `e2e-tests/`; `make run-e2e*`, which the steps that fix code leave to validation's gathering |
+| The end-to-end pipeline: a run whose head is the commit, its logs fetched | the configuration's `pipeline` kind, dispatching the run and collecting its logs into `.artifacts/evidence/`, and its guide `.agents/evidence/pipeline.md`; the scenarios under `e2e-tests/`; `make run-e2e*`, which the steps that fix code leave to validation's gathering |
 | CI evidence only a push produces: the workflows validation may dispatch, from a fixed list | the configuration's owed `ci` kind, dispatching only the workflows `scripts/ci_evidence.py` lists, and its guide `.agents/evidence/ci.md` |
 | Removing a change's validation resources, and recording what they used, at archive cleanup | the `helm` kind's `cleanup`, recording the capacity measured into `helm/validation-capacity.toml`, then removing the change's namespace and images |
 | The repository's tests and environments: the suites, locks, builds, and environment refreshes a change's work runs | the configuration's `after-functional-change`, `make lock`, and `pre-commit-functional`, `make validate-local`, which clears the wheelhouse, checks packaging, and runs every suite; and its `[sandbox]`, whose `writable.common` gives every step, the review included, the tool state those write outside the checkout: uv's `~/.local/share/uv`, the cluster client's `~/.kube/cache`, the cloud CLI's `~/.config/gcloud`, Docker's `~/.docker`, and npm's `~/.npm`, the cache of the OpenSpec command `scripts/openspec` runs through `npx`. The steps that fix code write the whole checkout, where they run `make test`, the scripts' suite as `make test-release-tooling` (`make test-release-tooling TESTS=*`, one failing test run alone), a project's tests as `make -C <package> test` or `uv run --directory <package> pytest`, `make lock`, `make dist`, `make init`, `make reinit`, and a project's own `make -C <package> typecheck` and `make -C <package> first-use`; `uv lock --directory <package>`, a new project's first lock; a section's local bring-up, `make -C <package> migrate`, `docker run --rm`, and `docker compose -p` under a project name of the session's own; `make build-*`, the images a lane runs, `make -C e2e-tests e2e-*-down`, a lane's teardown, and `make -C e2e-tests e2e-*-logs`, its containers' logs; `make helm-values-schema`; internal dependencies from wheels and locks through `scripts/uv_project.py` |

@@ -1,20 +1,21 @@
 """A lost answer to the storefront's filing on a VM rate deal, on the mock VM lane.
 
 The lane's buyer buys a recurring on-demand option through ``market buy``, and
-the deal is delivered at the Agreement's start. A minute into the second period,
-with the first period's earnings held, a rule on the mediation double drops its
-answer to the payee's filing once the double has committed it. The storefront's
-administrator ends the delivery as a failure: the storefront records the end and
-files ``delivery_end`` as the payee, the double opens the case, but the answer is
-lost, so the filing's outcome is unknown and the seller's list names it
-``filing_unanswered``. With the rule removed, a servicing step dispatches the
-filing again, and the dispute adapter, reading the authority's record, adopts
-the case the double committed for the same claim, sending no filing. An operator decision
-rules the case as the seller's filing is ruled; the storefront records the
-authority's stop with no further filing, the deal is torn down, the payer gets
-back what the ruling returned, and the seller's list shows the deal ended with
-the one case. The stages are the recurring purchase's through its accepted money,
-then ``rate_dispute_stages.py``'s. Lane-double evidence; mock delivery is never
+the deal is delivered at the Agreement's start. A minute into the second
+period, with the first period's earnings held, a rule on the mediation double
+drops its answer to the payee's filing once the double has committed it. The
+storefront's administrator ends the delivery as a failure: the storefront
+records the end and files ``delivery_end`` as the payee, the double opens the
+case, but the answer is lost, so the filing's outcome is unknown and the
+seller's list names it ``filing_unanswered``. With the rule removed, a
+servicing step dispatches the filing again, and the dispute adapter, reading
+the authority's record, adopts the case the double committed for the same
+claim, sending no filing. A programmed decision rules the case as the seller's
+filing is ruled; the storefront records the authority's stop with no further
+filing, the deal is torn down, the payer gets back what the ruling returned,
+and the seller's list shows the deal ended with the one case. The stages are
+the recurring purchase's through its accepted money, then
+``rate_dispute_stages.py``'s. Lane-double evidence; mock delivery is never
 evidence of a real guest.
 """
 

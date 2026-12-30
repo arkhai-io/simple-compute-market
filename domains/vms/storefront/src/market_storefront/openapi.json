@@ -123,7 +123,7 @@
       "get": {
         "operationId": "get_events",
         "summary": "Read the stage events.",
-        "description": "Paged by the last event's `id`. The events are read a page at a time; there is no stream.",
+        "description": "Paged by the last event's `id`. The events are read a page at a time; there is no stream. A reader waiting for an event states `wait_seconds`.",
         "x-scm-operation": {
           "access": "signed",
           "signed_operation": "admin_system_events",
@@ -191,6 +191,18 @@
             "description": "Only the events of this negotiation.",
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "wait_seconds",
+            "in": "query",
+            "required": false,
+            "description": "How long to hold a page that would be empty. It is answered as soon as the storefront writes an event the query matches, and empty when the wait ends. A longer wait is several reads.",
+            "schema": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 30,
+              "default": 0
             }
           }
         ],

@@ -10,7 +10,7 @@ and deliver credentials through the same signed status channel.
 from __future__ import annotations
 
 from types import SimpleNamespace
-from typing import Optional
+from typing import Any, Optional
 
 import typer
 from core_buyer.buyer_config import ResolvedBuyerIdentity
@@ -27,7 +27,9 @@ from core_buyer.run_log import read_run
 from core_buyer.storefront_calls import STOREFRONT_FAILURES, failure_text
 from market_alkahest.proposals import derive_accepted_escrow_terms
 from market_alkahest.settlement_config import alkahest_billing_basis
+from market_core.schemas import Agreement
 from market_identity import Signer
+from market_settlement_runtime.buyer_terms import rule_system_row
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
@@ -99,6 +101,19 @@ def render_credentials(console: Console, credentials: dict) -> None:
             border_style="green",
         )
     )
+
+
+def payment_header(run_id: str, deal: Any) -> Panel:
+    """The accepted payment deal a resumed run shows before it approves it."""
+    header = Table.grid(padding=(0, 2))
+    header.add_column(style="bold")
+    header.add_column()
+    header.add_row("Run ID", run_id)
+    header.add_row("Seller", deal.seller_url)
+    header.add_row("Negotiation", deal.negotiation_id)
+    header.add_row("Agreed amount (total)", str(deal.agreed_amount))
+    header.add_row(*rule_system_row(Agreement.model_validate(deal.agreement).settlement))
+    return Panel(header, title="market credits settle", border_style="cyan")
 
 
 def _refuse_without_release_condition(log, reason: str) -> None:
@@ -196,14 +211,7 @@ def run_settle_from_log(
             listing=listing,
             on_update=lambda event, fields: log.event(event, **fields),
         )
-        header = Table.grid(padding=(0, 2))
-        header.add_column(style="bold")
-        header.add_column()
-        header.add_row("Run ID", run_id)
-        header.add_row("Seller", deal.seller_url)
-        header.add_row("Negotiation", deal.negotiation_id)
-        header.add_row("Agreed amount (total)", str(deal.agreed_amount))
-        console.print(Panel(header, title="market credits settle", border_style="cyan"))
+        console.print(payment_header(run_id, deal))
         try:
             transaction, final = settle_api_credit_payment(
                 seller_url=deal.seller_url,

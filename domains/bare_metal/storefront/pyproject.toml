@@ -1,6 +1,6 @@
 [project]
 name = "arkhai-bare-metal-storefront"
-version = "0.35.0"
+version = "0.37.0"
 license = "MIT"
 description = "Seller-side storefront composition for the Arkhai bare-metal domain."
 requires-python = ">=3.12,<3.14"
@@ -8,9 +8,9 @@ dependencies = [
     "arkhai-compute>=0.5.0",
     "arkhai-compute-delivery>=0.4.0",
     "arkhai-injected-time>=0.1.0",
-    "arkhai-kit-arkhai-mediation>=0.4.0",
+    "arkhai-kit-arkhai-mediation>=0.5.0",
     "arkhai-kit-deal-servicing>=0.7.0",
-    "arkhai-kit-deal-lifecycle>=0.6.0",
+    "arkhai-kit-deal-lifecycle>=0.7.0",
     "arkhai-kit-deal-lifecycle-contracts>=0.4.0",
     "arkhai-compute-provisioning-contracts>=0.18.0",
     "arkhai-kit-resource-pools-contracts>=0.8.0",
@@ -22,7 +22,7 @@ dependencies = [
     "arkhai-compute-provisioning-client>=0.15.0",
     "arkhai-core>=0.6.0",
     "arkhai-core-registry-client>=0.17.0",
-    "arkhai-core-storefront>=0.23.0",
+    "arkhai-core-storefront>=0.24.0",
     "arkhai-bare-metal-storefront-client>=0.1.0",
     "arkhai-kit-alkahest>=0.14.0",
     "arkhai-kit-config>=0.6.0",
@@ -31,10 +31,10 @@ dependencies = [
     "arkhai-kit-identity==0.10.0",
     "arkhai-kit-capacity-publication==0.15.0",
     "arkhai-kit-pool-overrides==0.5.0",
-    "arkhai-kit-arkhai-payments==0.10.5",
-    "arkhai-kit-settlement-runtime>=0.9.0",
+    "arkhai-kit-arkhai-payments==0.11.1",
+    "arkhai-kit-settlement-runtime>=0.10.0",
     "arkhai-kit-schema-migrations>=0.2.0",
-    "arkhai-kit-storefront==0.14.0",
+    "arkhai-kit-storefront==0.16.0",
     "arkhai-kit-authenticated-requests>=0.3.0",
     "dynaconf>=3.0.0",
     "fastapi~=0.115.8",
@@ -60,11 +60,12 @@ dev = [
     # The storefront's tests run the production buyer's calls to it, and the buyer's
     # introduction and purchase commands, through the core buyer application that
     # composes them. Test-only; production code never imports either.
-    "arkhai-bare-metal-buyer>=0.12.0",
+    "arkhai-bare-metal-buyer>=0.13.0",
     "arkhai-core-buyer>=0.12.0",
     # The buyer half the bare-metal buyer composes, whose evidence store and
     # watchdog journal the purchase-command tests read back. Test-only.
     "arkhai-kit-deal-lifecycle-buyer>=0.5.0",
+    "pytest-xdist>=3.5",
     # The double-dispatch harness the route suites prove each re-run mutation
     # with. Test-only.
     "arkhai-request-replay>=0.1.0",
@@ -106,6 +107,7 @@ packages = ["src/arkhai_bare_metal_storefront"]
 artifacts = ["src/arkhai_bare_metal_storefront/generated/"]
 
 [tool.pytest.ini_options]
+tmp_path_retention_policy = "failed"
 pythonpath = ["src"]
 testpaths = ["tests"]
 asyncio_mode = "auto"

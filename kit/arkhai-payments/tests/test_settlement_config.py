@@ -29,7 +29,7 @@ from market_settlement_runtime import (
     SettlementConfigurationRegistry,
     SettlementPublicationClause,
 )
-from market_settlement_runtime.rate_publication import PoolDeliveryDeadline
+from market_settlement_runtime.rate_publication import DisputeWindowUnstated, PoolDeliveryDeadline
 
 import payment_terms
 
@@ -43,12 +43,16 @@ OVERLAY_KEY = "sk_test_secret_overlay_canary"
 SERVICE_IDENTIFIER = Ed25519Signer(bytes(range(32))).identity.identifier
 
 
-def _resources(clause):
+def _resources(clause, **facts: Any):
+    """What publication hands the builder, the authority's entry stating the
+    dispute ``facts`` given; the authority needs a case hold as long as the
+    entry's, unbounded where it states none."""
     authority = DisputeEntry.model_validate({
+        **facts,
         **dispute_lifecycle(DISPUTE_AUTHORITY)["adjudication"]["dispute"],
         "advertisement": {"mechanisms": [ARKHAI_PAYMENTS_MECHANISM],
                           "minimum_dispute_window_seconds": 0,
-                          "minimum_case_hold_seconds": None},
+                          "minimum_case_hold_seconds": facts.get("case_hold_max_seconds")},
     })
     return {"publication_clause": clause, "dispute_authorities": (authority,),
             "dispute_interfaces": frozenset({authority.interface})}
@@ -370,12 +374,65 @@ def test_publication_builder_refuses_a_window_short_of_the_pool_s_deadline_as_it
         arkhai_payments_option_builder(config, readiness, resources, "seller")
 
 
-def _deadline_clause(configured: int | None, *, dispute_window_seconds: int = 604800) -> SettlementPublicationClause:
+def _once_option(monkeypatch: pytest.MonkeyPatch, clause: SettlementPublicationClause, **facts: Any) -> dict:
+    monkeypatch.setenv(API_KEY_ENV, "test-secret")
+    config = _config()
+    readiness = asyncio.run(arkhai_payments_preflight(config, {}, "seller"))
+    (option,) = arkhai_payments_option_builder(
+        config, readiness, {**_resources(clause, **facts), "compute": True}, "seller",
+    )["settlement_options"]
+    return option
+
+
+@pytest.mark.parametrize(("window", "entry", "published"), [
+    (7200, {"dispute_window_seconds": 3600, "case_hold_max_seconds": 86400}, (7200, None)),
+    (None, {"dispute_window_seconds": 3600, "case_hold_max_seconds": 86400}, (3600, 86400)),
+    (None, {"dispute_window_seconds": 3600}, (3600, None)),
+], ids=["clause-window-alone", "entry-pair", "entry-window-alone"])
+def test_a_once_option_takes_its_window_and_hold_from_one_place(monkeypatch, window, entry, published) -> None:
+    # An explicit null, as a stored clause may hold it, states no window.
+    option = _once_option(monkeypatch, _deadline_clause(None, dispute_window_seconds=window), **entry)
+    adjudication = option["lifecycle"]["adjudication"]
+    assert (adjudication["dispute_window_seconds"], adjudication["case_hold_max_seconds"]) == published
+
+
+def test_a_once_option_whose_window_neither_place_states_is_refused_naming_both(monkeypatch) -> None:
+    with pytest.raises(DisputeWindowUnstated) as refused:
+        _once_option(monkeypatch, _deadline_clause(None, dispute_window_seconds=None))
+    assert "dispute_window_seconds in the payments clause" in str(refused.value)
+    assert "[[Dispute]] entry of" in str(refused.value) and DISPUTE_AUTHORITY in str(refused.value)
+
+
+def test_a_once_clause_stating_a_case_hold_alone_is_refused_whatever_its_entry_states(monkeypatch) -> None:
+    clause = _deadline_clause(None, dispute_window_seconds=None, case_hold_max_seconds=86400)
+    with pytest.raises(ValueError, match="case_hold_max_seconds requires dispute_window_seconds"):
+        _once_option(monkeypatch, clause, dispute_window_seconds=3600)
+
+
+def test_a_once_option_whose_entry_window_is_short_of_its_delivery_deadline_is_refused(monkeypatch) -> None:
+    with pytest.raises(DisputeWindowBeforeDeadline):
+        _once_option(monkeypatch, _deadline_clause(1200, dispute_window_seconds=None), dispute_window_seconds=600)
+
+
+def test_a_once_option_names_its_entry_s_rule_system_in_its_terms_and_identity(monkeypatch) -> None:
+    named = _once_option(monkeypatch, _deadline_clause(None), rule_system="mechanical-only")
+    unnamed = _once_option(monkeypatch, _deadline_clause(None))
+    assert named["lifecycle"]["adjudication"]["rule_system"] == "mechanical-only"
+    assert "rule_system" not in unnamed["lifecycle"]["adjudication"]
+    assert named["option_id"] != unnamed["option_id"]
+    # An option naming none is written in the bytes that carry no such key at
+    # all, so its identity is the one a stored listing already holds.
+    assert unnamed["option_id"] == "17cdbb6fc52dce6efbeb43c2009bc41b553ab770421afd8e00ea0cb8e2af6ecd"
+
+
+def _deadline_clause(
+    configured: int | None, *, dispute_window_seconds: int | None = 604800, **mechanism_input: Any,
+) -> SettlementPublicationClause:
     return SettlementPublicationClause.model_validate({
         "mechanism": ARKHAI_PAYMENTS_MECHANISM, "asset": "USD/2", "rate": "1.25", "per": "hour",
         "mechanism_input": {
             "payee_account": PAYEE, "asset": "USD/2", "window": "P7D",
-            "dispute_window_seconds": dispute_window_seconds,
+            "dispute_window_seconds": dispute_window_seconds, **mechanism_input,
             **({"delivery_deadline_seconds": configured} if configured is not None else {}),
         },
     })

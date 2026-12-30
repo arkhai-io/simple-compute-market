@@ -115,7 +115,7 @@ class BuyerCommands:
             "payment_approval",
             lambda config, *, terms_policy=None: PaymentApproval(
                 config.arkhai_payments, config.payer_account, client_for_owner=payments,
-                terms_policy=terms_policy,
+                terms_policy=terms_policy, registry_url=config.registry_url,
             ),
         )
 

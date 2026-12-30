@@ -22,7 +22,8 @@ package = false
 # installed -- which means the YAML parser has to be declared here. jinja2: the
 # guest policy and guest interface tests render the roles' templates with the
 # engine, and the block trimming, Ansible renders templates with.
-dev = ["pytest>=8.0", "pyyaml>=6.0", "jinja2>=3.1"]
+dev = ["pytest>=8.0", "pytest-xdist>=3.5", "pyyaml>=6.0", "jinja2>=3.1"]
 
 [tool.pytest.ini_options]
+tmp_path_retention_policy = "failed"
 pythonpath = ["tests"]

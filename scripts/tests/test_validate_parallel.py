@@ -20,7 +20,7 @@ RELEASE = "arkhai-node-operator"
 POD = f"{RELEASE}-e2e-tests-e2e-scenarios"
 FIRST, SECOND = "pilot", "other-change"
 ATTEMPT_NAME = "20261021T190001.000000Z"
-ATTEMPT = Path(".snapshot/evidence/0123456789abcdef0123456789abcdef01234567/helm",
+ATTEMPT = Path(".artifacts/evidence/0123456789abcdef0123456789abcdef01234567/helm",
                ATTEMPT_NAME)
 STARTED = datetime(2026, 10, 21, 19, 0, 0, 500000, tzinfo=timezone.utc)
 

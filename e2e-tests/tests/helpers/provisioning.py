@@ -18,9 +18,10 @@ from compute_provisioning_contracts import (
     RelayLeaseListResponse,
     RelayLeaseView,
 )
-from market_signed_http import NetworkTransport
 from market_signed_http.fixtures.answer_check import AnswerCheck
 from pydantic import BaseModel
+
+from tests.helpers.network import kept_transport
 
 
 def checked_provisioning_client(url: str, **options: Any) -> ComputeProvisioningClient:
@@ -29,7 +30,7 @@ def checked_provisioning_client(url: str, **options: Any) -> ComputeProvisioning
     the principals trusted to answer, and a timeout."""
 
     return signed_client(
-        url, transport=AnswerCheck(NetworkTransport(), specification(), url), **options
+        url, transport=AnswerCheck(kept_transport(), specification(), url), **options
     )
 
 

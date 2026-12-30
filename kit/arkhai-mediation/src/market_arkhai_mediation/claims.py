@@ -2,11 +2,15 @@
 
 from jsonschema.exceptions import ValidationError as SchemaValidationError
 from market_identity import (
-    Identity, SignatureProof, Signer, frame_fields, get_identity_verifier,
+    Identity, IdentityScheme, SignatureProof, Signer, frame_fields, get_identity_verifier,
 )
 
 from .contract import validate, wire
 from .models import DeliveryEndClaim, SignedDeliveryEndClaim
+
+# The only last bytes the contract admits in an EIP-191 proof: a recovery id, bare or
+# offset by 27. The marketplace verifier also recovers from other values.
+_EIP191_RECOVERY_VALUES = frozenset({0, 1, 27, 28})
 
 
 def claim_message(*, agreement: str, claim: DeliveryEndClaim, signer: Identity) -> bytes:
@@ -37,7 +41,11 @@ def verify_claim(
     signed: SignedDeliveryEndClaim, *, agreement: str, seller: Identity,
     claim: DeliveryEndClaim | None = None,
 ) -> bool:
-    """Check proof plus Agreement, seller and optional exact case-claim binding."""
+    """Check proof plus Agreement, seller and optional exact case-claim binding.
+
+    An EIP-191 proof is also held to the last bytes the contract admits, which the
+    marketplace verifier does not check.
+    """
     value = wire(signed)
     try:
         validate("SignedDeliveryEndClaim", value)
@@ -48,6 +56,10 @@ def verify_claim(
             and identity == seller
             and (claim is None or value["claim"] == wire(claim))
             and proof.scheme == identity.scheme
+            and (
+                identity.scheme is not IdentityScheme.EIP191
+                or proof.to_bytes()[-1] in _EIP191_RECOVERY_VALUES
+            )
             and get_identity_verifier(identity.scheme).verify_signature(
                 identity,
                 claim_message(

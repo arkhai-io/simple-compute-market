@@ -48,6 +48,20 @@ from tests.integration.conftest import (
     served,
 )
 
+# Reserved example identity, never production trust.
+_RECOMMENDATION = {
+    "interface": "example.dispute.v1",
+    "origin": "https://dispute.example",
+    "account": "acct_example",
+    "record_key": "example-public-key",
+    "params": {},
+    "advertisement": {
+        "mechanisms": ["example.payment.v1"],
+        "minimum_dispute_window_seconds": 60,
+        "minimum_case_hold_seconds": None,
+    },
+}
+
 
 async def test_the_client_reads_authority_authenticated_descriptor(
     registry_client,
@@ -63,23 +77,11 @@ async def test_the_client_reads_authority_authenticated_descriptor(
         registry_authority.identity.identifier
     )
     assert "recommendedDisputeAuthorities" not in descriptor.to_wire()
-    recommendation = {
-        "interface": "example.dispute.v1",
-        "origin": "https://dispute.example",
-        "account": "acct_example",
-        "record_key": "example-public-key",
-        "params": {},
-        "advertisement": {
-            "mechanisms": ["example.payment.v1"],
-            "minimum_dispute_window_seconds": 60,
-            "minimum_case_hold_seconds": None,
-        },
-    }
     app.state.registry_descriptor = RegistryDescriptor.model_validate(
-        descriptor.to_wire() | {"recommendedDisputeAuthorities": [recommendation]}
+        descriptor.to_wire() | {"recommendedDisputeAuthorities": [_RECOMMENDATION]}
     )
     recommended = await registry_client.read_descriptor()
-    assert recommended.recommended_dispute_authorities == [recommendation]
+    assert recommended.recommended_dispute_authorities == [_RECOMMENDATION]
     reports = []
     recommendations = {"http://test": recommended.recommended_dispute_authorities}
     opted_in = authorities_by_registry(
@@ -101,6 +103,37 @@ async def test_the_client_reads_authority_authenticated_descriptor(
     )
     assert seller["http://test"] == ()
     assert "No dispute authority is available" in reports[-1]
+
+
+async def test_startup_serves_each_recommendation_with_the_optional_keys_it_states(
+    tmp_path, monkeypatch, registry_database, registry_authority
+) -> None:
+    stating = _RECOMMENDATION | {
+        "account": "acct_other", "rule_system": "mechanical-only",
+        "dispute_window_seconds": 1_296_000, "case_hold_max_seconds": 86_400,
+    }
+    configure_startup(
+        tmp_path, monkeypatch, registry_database, registry_authority,
+        registry_descriptor_recommended_dispute_authorities=[_RECOMMENDATION, stating],
+    )
+
+    async with lifespan(app):
+        descriptor = await _bootstrapped()
+
+    assert descriptor.recommended_dispute_authorities == [_RECOMMENDATION, stating]
+
+
+async def test_startup_refuses_a_recommendation_a_role_s_configuration_would_refuse(
+    tmp_path, monkeypatch, registry_database, registry_authority
+) -> None:
+    configure_startup(
+        tmp_path, monkeypatch, registry_database, registry_authority,
+        registry_descriptor_recommended_dispute_authorities=[_RECOMMENDATION | {"rule_system": "Mechanical Only"}],
+    )
+
+    with pytest.raises(ValueError, match="rule_system"):
+        async with lifespan(app):
+            pass
 
 
 async def _bootstrapped() -> RegistryDescriptor:

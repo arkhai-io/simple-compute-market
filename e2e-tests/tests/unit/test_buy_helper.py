@@ -19,6 +19,7 @@ from types import SimpleNamespace
 import pytest
 
 from tests.e2e.roles.buyer_cli import MarketRun
+from tests.e2e.roles.helpers import buy
 from tests.e2e.roles.helpers.buy import buy_to_ready
 from tests.unit.provisioning_fakes import fulfillment_answer
 
@@ -93,7 +94,8 @@ class FakeStorefrontAdmin:
         self.calls = calls
         self.logged = logged
 
-    def get_events_sync(self, *, stage, negotiation_id, since_id, listing_id, limit):
+    def get_events_sync(self, *, stage, negotiation_id, since_id, listing_id, limit,
+                        wait_seconds, _request_timeout):
         self.calls.append(("events", stage, negotiation_id))
         logged = SimpleNamespace(id=1, stage=stage, event="job_submitted")
         return SimpleNamespace(events=[logged] if self.logged else [])
@@ -185,7 +187,8 @@ def test_a_missing_settlement_submitted_event_names_its_step_and_terminates_once
     assert run.terminations == 1
 
 
-def test_a_dispatch_the_storefront_never_logs_names_its_step_and_terminates_once():
+def test_a_dispatch_the_storefront_never_logs_names_its_step_and_terminates_once(monkeypatch):
+    monkeypatch.setattr(buy, "STAGE_EVENT_TIMEOUT_SECONDS", 0.0)
     calls: list = []
     run = FakeRun(calls, terminal=_ready())
 
@@ -265,7 +268,8 @@ class RealBuyerCli:
         return MarketRun(run_dir=self.run_dir, popen=popen)
 
 
-def test_a_failed_buy_kills_and_reaps_a_process_that_ignores_sigterm(tmp_path: Path):
+def test_a_failed_buy_kills_and_reaps_a_process_that_ignores_sigterm(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(buy, "STAGE_EVENT_TIMEOUT_SECONDS", 0.0)
     calls: list = []
     cli = RealBuyerCli(tmp_path)
     try:

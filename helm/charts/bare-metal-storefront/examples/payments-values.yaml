@@ -1,0 +1,152 @@
+# A production-shaped release of the bare-metal storefront offering on-demand
+# and spot hosts paid by the period through Arkhai payments in live mode, each
+# with a setup charge. Every principal, account, address, URL, Secret and
+# storage class name below is a placeholder that names nothing real; replace
+# each with the operator's own before deploying. No secret is a value here: the
+# runtime Secret (`secret`) holds, in its storefront.secrets.toml, the payments
+# key as [Settlement.arkhai_payments] api_key and the [[DisputeCredential]] for
+# the dispute authority the storefront's registry recommends, which the values
+# schema refuses in `config`. The release runs on wall time, as every release
+# outside the end-to-end lanes does, so `config` sets no [Time] source.
+image:
+  repository: registry.example.com/arkhai
+  name: arkhai
+  tag: bare-metal-storefront
+  digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  pullPolicy: IfNotPresent
+
+port: 8000
+
+service:
+  type: ClusterIP
+
+identity:
+  credentialSecret:
+    name: bare-metal-storefront-identity
+    key: credential
+
+secret:
+  secretName: bare-metal-storefront-runtime
+  configKey: storefront.secrets.toml
+
+# The seller's payee account, whose balance the payments check test pod reads.
+tests:
+  paymentsAccount: "00000000-0000-4000-8000-0000000000aa"
+
+config:
+  base_url: https://bare-metal.example.com
+  Identity:
+    principal:
+      scheme: ed25519
+      identifier: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+    administrators:
+      operator:
+        principals:
+          - scheme: ed25519
+            identifier: EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE
+    # Each site is trusted through exactly one service peer bound to it, which
+    # the storefront seeds into its durable identity state when it starts.
+    service_peers:
+      site_a_authority:
+        role: service
+        site_id: site-a
+        principals:
+          - scheme: ed25519
+            identifier: IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII
+  capacity:
+    placement: fill_first
+    sites:
+      site-a: https://site-a.example.com
+  registry:
+    urls:
+      - https://registry.example.com
+    authorities:
+      https://registry.example.com:
+        authority: registry
+        principals:
+          - scheme: ed25519
+            identifier: MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM
+  # How often introduction custody re-encrypts contacts under its primary
+  # key, read while contact exchange is configured. Custody's keyset is
+  # [introduction_custody] keyset in the runtime Secret's
+  # storefront.secrets.toml, which the values schema refuses here.
+  introduction_custody:
+    rekey_interval_seconds: 3600
+  Settlement:
+    schema_version: 1
+    priority:
+      - arkhai.payments.v1
+    # The payments service in live mode: its origin, the identity its receipts
+    # are signed by, and the fee it publishes, in basis points.
+    arkhai_payments:
+      enabled: true
+      service_url: https://payments.example.com
+      service_identity:
+        scheme: ed25519
+        identifier: QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ
+      fee_bps: 250
+      livemode: true
+    # The partial-period treatments the storefront services rate deals with:
+    # the payer's stop charges its started period, and a spot seller's stop and
+    # the term end return the period in progress; and a setup charge, which the
+    # seller keeps once the host is delivered and the dispute authority returns
+    # when it rules the deal never delivered. Removing this table withdraws the
+    # recurring options: new ones stop publishing, and the deals already
+    # accepted are still serviced.
+    rate_servicing:
+      arkhai_payments:
+        treatments:
+          - charged
+          - returned
+        setup: true
+  pricing:
+    # The longest deal, a day: a recurring option publishes only under a finite
+    # term, which leaves room for approval, the delivery deadline and a whole
+    # period.
+    default_max_duration_seconds: 86400
+    # An on-demand and a spot option, each USD 4.00 an hour paid by the hour to
+    # the seller's account, with ten minutes to approve, and a USD 50.00 setup
+    # charge, since provisioning a host costs the seller whatever the deal's
+    # length. Each promises delivery within an hour, a deadline the storefront
+    # enforces, and covers it for disputes with a fifteen-day window: the
+    # authority's fourteen-day minimum filing window, and a day beside it.
+    settlements:
+      - mechanism: arkhai.payments.v1
+        asset: USD/6
+        rate: "4.00"
+        per: hour
+        recurring:
+          period: PT1H
+          reserve_ahead_seconds: 3600
+          setup_amount: "50000000"
+        mechanism_input:
+          payee_account: "00000000-0000-4000-8000-0000000000aa"
+          asset: USD/6
+          approval_window: PT10M
+          delivery_deadline_seconds: 3600
+          dispute_window_seconds: 1296000
+      # The spot option: the seller may also stop, two minutes after its
+      # notice.
+      - mechanism: arkhai.payments.v1
+        asset: USD/6
+        rate: "4.00"
+        per: hour
+        recurring:
+          period: PT1H
+          reserve_ahead_seconds: 3600
+          setup_amount: "50000000"
+          payee_notice_seconds: 120
+        mechanism_input:
+          payee_account: "00000000-0000-4000-8000-0000000000aa"
+          asset: USD/6
+          approval_window: PT10M
+          delivery_deadline_seconds: 3600
+          dispute_window_seconds: 1296000
+
+persistence:
+  enabled: true
+  existingClaim: ""
+  storageClass: encrypted-rwo
+  size: 10Gi
+  accessMode: ReadWriteOnce
+  mountPath: /var/lib/arkhai

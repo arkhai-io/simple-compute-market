@@ -5,6 +5,7 @@ temporary database, called through its client with the answer check beneath.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import sqlite3
 from unittest.mock import patch
@@ -17,6 +18,7 @@ from compute_provisioning_client import ProvisioningSite
 from compute_provisioning_contracts import COMPUTE_PROVISIONING_CONTRACT_VERSION
 from market_authenticated_requests import AuthenticatedApplication
 from market_identity import Ed25519Signer, Identity, TrustedIdentitySet
+from core_storefront import stage_log
 from core_storefront.models.system_models import STAGE_EVENT_PAGE_CAP
 from core_storefront.service_peers import ServicePeerTrust
 from vm_storefront_client import RefusalError, VmStorefrontClient, request_identity
@@ -1260,6 +1262,24 @@ class TestStageEventRead:
 
         assert response.status_code == 400
         assert reads == []
+
+    async def test_a_held_read_is_answered_by_the_event_it_waits_for(self, client, monkeypatch):
+        c, db = client
+        monkeypatch.setattr(stage_log, "_db_path", db.db_path)
+        page = db.list_stage_events_page
+
+        async def written_after_the_first_read(**kwargs):
+            monkeypatch.setattr(db, "list_stage_events_page", page)
+            found = await page(**kwargs)
+            stage_log.stage_event("provision", "job_submitted", negotiation_id="neg-1")
+            return found
+
+        monkeypatch.setattr(db, "list_stage_events_page", written_after_the_first_read)
+
+        async with asyncio.timeout(10):
+            read = await c.get_events(stage="provision", negotiation_id="neg-1", wait_seconds=30)
+
+        assert [event.event for event in read.events] == ["job_submitted"]
 
     async def test_a_last_event_id_header_does_not_move_the_page(self, admin_app, db):
         _seed_stage_events(db, 100)

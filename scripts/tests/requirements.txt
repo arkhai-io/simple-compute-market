@@ -1,0 +1,8 @@
+# What the scripts' tests import, for every command that runs them: the Makefile's
+# test-release-tooling and scripts/test_before.py. arkhai-kit-identity is this
+# repository's own, resolved from the wheel `make dist-identity` builds into .dist/.
+arkhai-kit-identity
+eth-account>=0.13,<0.14
+pytest
+pytest-xdist>=3.5
+pyyaml

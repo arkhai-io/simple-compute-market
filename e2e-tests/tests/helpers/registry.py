@@ -7,9 +7,10 @@ from typing import Any
 
 import pytest
 from market_identity import Identity, TrustedIdentitySet, create_signer
-from market_signed_http import NetworkTransport
 from market_signed_http.fixtures.answer_check import AnswerCheck
 from registry_client import RegistryClient, signed_client, specification
+
+from tests.helpers.network import kept_transport
 
 
 def checked_registry_client(url: str, **options: Any) -> RegistryClient:
@@ -18,7 +19,7 @@ def checked_registry_client(url: str, **options: Any) -> RegistryClient:
     principals trusted to answer, and any keys."""
 
     return signed_client(
-        url, transport=AnswerCheck(NetworkTransport(), specification(), url), **options
+        url, transport=AnswerCheck(kept_transport(), specification(), url), **options
     )
 
 

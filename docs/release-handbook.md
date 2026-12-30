@@ -332,7 +332,7 @@ make -C e2e-tests test-e2e-apicredits RELEASE_IMAGES=1 IMAGE_SUFFIX=-<rev9>
 the name the lanes' Compose files run. The registry is passed in and never committed.
 A lane in this mode builds no release image, checks that each release image its Compose
 files run is present under the suffix before it tears down or builds anything, and,
-once its stack is up, writes and prints `.snapshot/e2e-release-images-<lane>.json`:
+once its stack is up, writes and prints `.artifacts/e2e-release-images-<lane>.json`:
 
 ```json
 {"lane": "bare-metal", "image_suffix": "-<rev9>",

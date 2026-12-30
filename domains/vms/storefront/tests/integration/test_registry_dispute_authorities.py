@@ -1,4 +1,7 @@
-"""A VM storefront reads again, at publication, a registry it could not read.
+"""What a VM storefront takes from its registries' recommended dispute authorities.
+
+It reads again, at publication, a registry it could not read, and a payments
+option's rule system and window come from the recommended entry.
 
 The real ``VmSettlementComposition`` runs over the publication harness, and its
 dispute policy reads its registries' descriptors as the storefront's startup
@@ -15,8 +18,9 @@ from __future__ import annotations
 
 import contextlib
 import json
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -62,9 +66,9 @@ _ROOT = {
 _POOL = "bounded"
 
 
-def _descriptor(url: str) -> RegistryDescriptor:
+def _descriptor(url: str, **facts: object) -> RegistryDescriptor:
     """``url``'s descriptor, as its client returns it once verified,
-    recommending the payments dispute authority."""
+    recommending the payments dispute authority with the dispute ``facts`` given."""
     return RegistryDescriptor.model_validate({
         "access": {"posture": "public"},
         "authority": {
@@ -78,7 +82,7 @@ def _descriptor(url: str) -> RegistryDescriptor:
         "accountIssuers": [],
         "writeAdmission": {"gated": False},
         "rfqs": {"offered": False},
-        "recommendedDisputeAuthorities": [DISPUTE_ENTRY.model_dump(mode="json")],
+        "recommendedDisputeAuthorities": [{**DISPUTE_ENTRY.model_dump(mode="json", exclude_unset=True), **facts}],
     })
 
 
@@ -95,13 +99,14 @@ def _token_cache(path: Path) -> str:
 
 @contextlib.asynccontextmanager
 async def _storefront(
-    tmp_path: Path, *, local_entries: Sequence[DisputeEntry] = ()
+    tmp_path: Path, *, local_entries: Sequence[DisputeEntry] = (), clause: Mapping[str, Any] | None = None,
 ) -> AsyncIterator[PublicationApp]:
     """A payments storefront using its registries' recommendations, whose
     startup read has run while every registry's descriptor read fails.
 
     ``local_entries`` are its ``[[Dispute]]`` entries; with none, it relies on
-    registry recommendations alone.
+    registry recommendations alone. ``clause`` is the publication clause, a
+    payments clause stating its own window unless given.
     """
 
     def composition(_fulfillment) -> VmSettlementComposition:
@@ -141,7 +146,7 @@ async def _storefront(
             container.resolved_settlement_composition = world.composition
             try:
                 await world.composition.disputes.refresh(_make_registry_client)
-                world.set_settlement_clauses([payment_clause()])
+                world.set_settlement_clauses([dict(clause or payment_clause())])
                 world.pools.append(pool(_POOL, backing="backed", capacity_bounds={"vm": {
                     "max_duration_seconds": 7200,
                     "available_until_utc": "2035-01-01T00:00:00Z",
@@ -221,3 +226,17 @@ async def test_a_storefront_with_local_authorities_publishes_while_its_registry_
     assert payments["ready"] is True and payments["blockers"] == []
     assert [entry["registry"] for entry in
             payments["public_details"]["dispute_authorities_unread"]] == list(REGISTRY_URLS)
+
+
+async def test_a_listing_takes_its_rule_system_and_window_from_the_recommended_entry(tmp_path):
+    async with _storefront(tmp_path, clause=payment_clause(dispute_window_seconds=None)) as world:
+        for url in REGISTRY_URLS:
+            world.registries.descriptors[url] = _descriptor(
+                url, rule_system="mechanical-only", dispute_window_seconds=1209600,
+            )
+        await _publish(world)
+        (option,) = await _payment_options(world)
+
+    adjudication = option["lifecycle"]["adjudication"]
+    assert adjudication["rule_system"] == "mechanical-only"
+    assert (adjudication["dispute_window_seconds"], adjudication["case_hold_max_seconds"]) == (1209600, None)

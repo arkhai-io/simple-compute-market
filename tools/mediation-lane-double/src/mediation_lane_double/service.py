@@ -52,6 +52,7 @@ from market_arkhai_payments.fixtures.arithmetic import add_duration, periods_thr
 from market_identity import SignatureProof, canonical_json
 
 from mediation_lane_double.authority import AuthorityFixture
+from mediation_lane_double.mapping import mapping_evidence
 from mediation_lane_double.protection import not_held_reason
 from mediation_lane_double.rules import Entry, RuleBook, check_ruling
 
@@ -181,6 +182,11 @@ class MediationDouble:
     def file(self, actor: str, key: str | None, body: bytes) -> dict[str, Any]:
         idempotency_key = _key(key)
         filing = _payload(body, "Filing")
+        claim = filing["request"]
+        if claim["kind"] == "delivery_end" and claim["ended_at"] > self._clock():
+            # An end the authority's clock has not reached is refused before the
+            # key is read or remembered, so the same request files once it has.
+            raise ApiRefusal(400, "invalid_request")
         with self._lock:
             replay = self._replay(actor, idempotency_key, "/cases", filing)
             if replay is not None:
@@ -224,7 +230,11 @@ class MediationDouble:
                         parts=parts, filed_at=self._clock(), filed_record_ref="")
             self._cases[case_ref] = case
             self._order.append(case_ref)
-            filed = self._record(case, actor, "filed", filing=deepcopy(filing))
+            # The record holds the filing as sent, then the authority's own envelope.
+            recorded = deepcopy(filing)
+            recorded["items"].append(mapping_evidence(
+                filing["agreement"], account=self.authority.account, at=case.filed_at))
+            filed = self._record(case, actor, "filed", at=case.filed_at, filing=recorded)
             # The respondent listing's filing time is the signed filed entry's.
             case.filed_record_ref = filed["entry"]["record_ref"]
             case.filed_at = filed["entry"]["at"]
@@ -353,7 +363,7 @@ class MediationDouble:
                                    if self._cases[ref].transaction == transaction])
 
     def decide(self, case_ref: str, ruling: Ruling) -> CaseView:
-        """Rule an open case as its operator, or continue that ruling's application."""
+        """Rule an open case as ``ruling`` states, or continue that ruling's application."""
 
         check_ruling(ruling)
         with self._lock:
@@ -507,7 +517,7 @@ class MediationDouble:
                         "state": "prepared"} for number, effect in enumerate(ruling.effects, 1))
         case.ruling, case.outcome, case.state = ruling, outcome, "applying"
         case.rule_id = rule.rule_id if rule is not None else None
-        self._record(case, self.authority.account, "ruled", basis=ruling.basis,
+        self._record(case, self.authority.account, "ruled", **_ruler(ruling),
                      outcome=deepcopy(outcome))
         if held:
             self.rules.set_waiting(case.rule_id, case.case_ref, True)
@@ -561,7 +571,7 @@ class MediationDouble:
             # A later ruled entry attests the effects applied, when the ruling's
             # entry left any prepared; the case stays open.
             if prepared:
-                self._record(case, self.authority.account, "ruled", basis=case.ruling.basis,
+                self._record(case, self.authority.account, "ruled", **_ruler(case.ruling),
                              outcome=deepcopy(case.outcome))
             case.state = "open"
         self.rules.set_waiting(case.rule_id, case.case_ref, False)
@@ -862,6 +872,14 @@ def _payload(body: bytes, definition: str) -> dict[str, Any]:
         raise ApiRefusal(400, "invalid_request") from None
     assert isinstance(payload, dict)
     return payload
+
+
+def _ruler(ruling: Ruling) -> dict[str, Any]:
+    """Who ruled, as a ruled entry states it: the basis, and an adjudicator's identity."""
+
+    if ruling.adjudicator is None:
+        return {"basis": ruling.basis}
+    return {"basis": ruling.basis, "adjudicator": deepcopy(ruling.adjudicator)}
 
 
 def _failure(code: str, message: str) -> dict[str, Any]:

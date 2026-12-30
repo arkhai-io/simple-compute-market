@@ -5,7 +5,10 @@ throwaway worktree, copies the test file in as `HEAD` holds it, and runs this
 script there with the file's path. The engine runs the checkout's copy of the
 script, not the worktree's, since an earlier commit may predate it.
 
-- A test no project owns, as the scripts' own, runs with no built environment.
+- A test no project owns, as the scripts' own, runs with the distributions the
+  checkout's `scripts/tests/requirements.txt` names, since an earlier commit may
+  predate that file. One is this repository's own, so the checkout's wheelhouse holds
+  its wheel, which `make dist-identity` builds.
 - A test a project owns runs in that project's environment, synced against a
   wheelhouse in the worktree. The wheelhouse starts as a copy of the checkout's,
   so nothing is rebuilt by default: the project's own code is the worktree's
@@ -29,9 +32,10 @@ from pathlib import Path
 
 WHEELHOUSE = ".dist"
 TARGETS_VARIABLE = "TEST_BEFORE_DIST"
-# What a test no project owns runs with: the scripts' suites' own requirements.
-UNOWNED = ("uv", "run", "--no-project", "--with", "pytest", "--with", "pyyaml",
-           "pytest", "-q")
+# What a test no project owns runs with: the scripts' tests' own requirements, which
+# `make test-release-tooling` reads too.
+REQUIREMENTS = Path("scripts/tests/requirements.txt")
+IDENTITY_WHEEL = "arkhai_kit_identity-*.whl"
 
 Runner = Callable[[Sequence[str], Path], int]
 
@@ -55,11 +59,22 @@ def dist_targets(value: str | None) -> list[str]:
     return targets
 
 
-def plan(root: Path, test: Path, targets: Sequence[str]) -> tuple[list[tuple[list[str], Path]], tuple[list[str], Path]]:
+def unowned_command(checkout: Path, test: Path) -> list[str]:
+    """The run of a test no project owns, with the checkout's requirements and wheels."""
+    wheelhouse = checkout / WHEELHOUSE
+    if not any(wheelhouse.glob(IDENTITY_WHEEL)):
+        raise FileNotFoundError(f"{wheelhouse} holds no {IDENTITY_WHEEL}: "
+                                "run `make dist-identity` in the checkout first")
+    return ["uv", "run", "--no-project", "--with-requirements", str(checkout / REQUIREMENTS),
+            "--find-links", str(wheelhouse), "pytest", "-q", str(test)]
+
+
+def plan(root: Path, checkout: Path, test: Path,
+         targets: Sequence[str]) -> tuple[list[tuple[list[str], Path]], tuple[list[str], Path]]:
     """The preparing commands, in order, and the test run, each with its directory."""
     project = owning_project(root, test)
     if project is None:
-        return [], ([*UNOWNED, str(test)], root)
+        return [], (unowned_command(checkout, test), root)
     preparing = [(["make", target, f"DIST_DIR={root / WHEELHOUSE}"], root) for target in targets]
     preparing.append((["python3", str(root / "scripts" / "uv_project.py"), "reinit",
                        "--project", str(project)], root))
@@ -98,9 +113,10 @@ def main(argv: Sequence[str] | None = None, *, root: Path | None = None,
     test = Path(args[0])
     try:
         targets = dist_targets((os.environ if environ is None else environ).get(TARGETS_VARIABLE))
-        preparing, testing = plan(root, test, targets)
+        checkout = (checkout or checkout_root(root)).resolve()
+        preparing, testing = plan(root, checkout, test, targets)
         if preparing:
-            seed_wheelhouse((checkout or checkout_root(root)).resolve(), root)
+            seed_wheelhouse(checkout, root)
     except (ValueError, OSError, subprocess.CalledProcessError) as exc:
         print(f"test_before: {exc}", file=sys.stderr)
         return 2

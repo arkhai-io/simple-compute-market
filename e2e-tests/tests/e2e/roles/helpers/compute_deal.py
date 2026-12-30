@@ -332,6 +332,13 @@ def registry_loops_held(registry) -> Iterator[dict]:
         log.info("[hold] registry %s loops resumed", registry.name)
 
 
+#: The longest the storefront holds one read of its event feed open, which is
+#: the most its specification lets a read ask for.
+_HELD_READ_SECONDS = 30.0
+#: How long past the hold it asked for a held read waits for its answer.
+_ANSWER_SECONDS = 10.0
+
+
 def find_stage_event(
     client: Any,
     stage: str,
@@ -343,7 +350,8 @@ def find_stage_event(
     timeout: float = 30.0,
 ) -> Any | None:
     """The first matching stage event after ``since_id`` that the storefront's event feed
-    shows within ``timeout`` seconds; None where it shows none.
+    shows within ``timeout`` seconds; None where it shows none. The storefront holds each
+    read open until it has an event to answer with.
 
     ``client`` is the storefront's administrator. Waiting for the *next* event after an
     action takes ``latest_stage_event_id``'s mark, read before the action, as ``since_id``.
@@ -353,16 +361,16 @@ def find_stage_event(
     deadline = time.monotonic() + timeout
     cursor = since_id
     while True:
+        held = min(max(deadline - time.monotonic(), 0.0), _HELD_READ_SECONDS)
         page = client.get_events_sync(since_id=cursor, limit=100, stage=stage,
-                                      listing_id=listing_id, negotiation_id=negotiation_id)
+                                      listing_id=listing_id, negotiation_id=negotiation_id,
+                                      wait_seconds=held, _request_timeout=held + _ANSWER_SECONDS)
         for found in page.events:
             cursor = max(cursor, found.id)
             if (found.stage, found.event) == (stage, event):
                 return found
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
+        if time.monotonic() >= deadline:
             return None
-        time.sleep(min(0.5, remaining))
 
 
 def wait_for_stage_event(

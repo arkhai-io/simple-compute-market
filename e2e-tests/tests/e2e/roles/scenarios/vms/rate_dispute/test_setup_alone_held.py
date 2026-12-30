@@ -18,9 +18,10 @@ seller's list shows the deal ended. The stages are the recurring purchase's
 through its accepted money, then ``rate_dispute_stages.py``'s seller filing
 and its penalty's cap; the ruling falls inside the part's first reservation,
 so the row reserves nothing further. No published trace rules a penalty on a
-delivered deal's setup charge, so what the penalty takes is the mediation
-double's execution over the payments engine, unqualified against the dispute
-authority. Lane-double evidence; mock delivery is never evidence of a real
+delivered deal's setup charge; this row's live twin,
+``e2e_vm_live_dispute``'s ``test_setup_alone_held.py``, qualifies the mediation
+double's penalty there against the dispute authority, through the same
+assertion. Lane-double evidence; mock delivery is never evidence of a real
 guest.
 """
 

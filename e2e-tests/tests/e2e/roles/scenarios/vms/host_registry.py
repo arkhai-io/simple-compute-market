@@ -120,6 +120,13 @@ E2E_LIVE_TERM_END_HOST = "kvm-live-term-end"
 E2E_LIVE_SELLER_FILING_HOST = "kvm-live-seller-filing"
 E2E_LIVE_CONTESTED_CASE_HOST = "kvm-live-contested-case"
 E2E_LIVE_EARLIER_EVIDENCE_HOST = "kvm-live-earlier-evidence"
+E2E_LIVE_NOTICE_BUYER_STOP_HOST = "kvm-live-notice-buyer-stop"
+E2E_LIVE_LATE_START_HOST = "kvm-live-late-start"
+E2E_LIVE_UNDELIVERED_HOST = "kvm-live-undelivered"
+E2E_LIVE_SETUP_ALONE_HELD_HOST = "kvm-live-setup-alone-held"
+E2E_LIVE_SITE_END_UNHEARD_HOST = "kvm-live-site-end-unheard"
+E2E_LIVE_CONTESTED_EVIDENCE_HOST = "kvm-live-contested-evidence"
+E2E_LIVE_PAID_OUT_HOST = "kvm-live-paid-out"
 
 #: One pool per scenario, for the same reason as one executor per scenario: a
 #: pool's `listing_mode` is resolved per pool, and its structural default flips to
@@ -176,6 +183,13 @@ E2E_LIVE_TERM_END_POOL_ID = "compute-e2e-live-term-end-pool"
 E2E_LIVE_SELLER_FILING_POOL_ID = "compute-e2e-live-seller-filing-pool"
 E2E_LIVE_CONTESTED_CASE_POOL_ID = "compute-e2e-live-contested-case-pool"
 E2E_LIVE_EARLIER_EVIDENCE_POOL_ID = "compute-e2e-live-earlier-evidence-pool"
+E2E_LIVE_NOTICE_BUYER_STOP_POOL_ID = "compute-e2e-live-notice-buyer-stop-pool"
+E2E_LIVE_LATE_START_POOL_ID = "compute-e2e-live-late-start-pool"
+E2E_LIVE_UNDELIVERED_POOL_ID = "compute-e2e-live-undelivered-pool"
+E2E_LIVE_SETUP_ALONE_HELD_POOL_ID = "compute-e2e-live-setup-alone-held-pool"
+E2E_LIVE_SITE_END_UNHEARD_POOL_ID = "compute-e2e-live-site-end-unheard-pool"
+E2E_LIVE_CONTESTED_EVIDENCE_POOL_ID = "compute-e2e-live-contested-evidence-pool"
+E2E_LIVE_PAID_OUT_POOL_ID = "compute-e2e-live-paid-out-pool"
 
 #: The resource each VM dispute scenario lists. A listing's binding to its
 #: resource outlives the listing, so no two scenarios on one stack list the same.
@@ -186,7 +200,7 @@ E2E_DISPUTE_MEDIATION_UNAVAILABLE_RESOURCE_ID = "compute-e2e-dispute-mediation-u
 E2E_DISPUTE_PAYMENTS_HOLD_RESOURCE_ID = "compute-e2e-dispute-payments-hold-001"
 E2E_DISPUTE_HOLD_PASSED_RESOURCE_ID = "compute-e2e-dispute-hold-passed-001"
 #: The resource each VM rate servicing row, the watchdog cases and each rate-deal
-#: dispute row list, and the GPU model only it declares, which the module's
+#: dispute row list, and the GPU model no other lane module declares, which the module's
 #: ``market buy`` discovers it by. Each model is one the registry's filter spec admits
 #: (``core_registry/filter-spec.yaml``): its publication route refuses a listing
 #: naming a model outside that list, so the storefront holds the listing open
@@ -259,6 +273,27 @@ E2E_LIVE_CONTESTED_CASE_RESOURCE_ID = "compute-e2e-live-contested-case-001"
 E2E_LIVE_CONTESTED_CASE_GPU_MODEL = "RTX 3070"
 E2E_LIVE_EARLIER_EVIDENCE_RESOURCE_ID = "compute-e2e-live-earlier-evidence-001"
 E2E_LIVE_EARLIER_EVIDENCE_GPU_MODEL = "RTX 5000 Ada"
+#: The filter spec admits too few models for every lane row and live module to
+#: declare its own, so the live modules below declare their lane twins'. A lane
+#: and a live topology are separate stacks: on a lane's, a live module
+#: registers none of its supply, its first prerequisite refusing the lane's own
+#: payments double before any stage, and a live topology runs only the live modules
+#: (``e2e-tests/README.md``, "Live verification"). The live modules' models
+#: differ among themselves.
+E2E_LIVE_NOTICE_BUYER_STOP_RESOURCE_ID = "compute-e2e-live-notice-buyer-stop-001"
+E2E_LIVE_NOTICE_BUYER_STOP_GPU_MODEL = E2E_RATE_NOTICE_BUYER_STOP_GPU_MODEL
+E2E_LIVE_LATE_START_RESOURCE_ID = "compute-e2e-live-late-start-001"
+E2E_LIVE_LATE_START_GPU_MODEL = E2E_RATE_LATE_START_GPU_MODEL
+E2E_LIVE_UNDELIVERED_RESOURCE_ID = "compute-e2e-live-undelivered-001"
+E2E_LIVE_UNDELIVERED_GPU_MODEL = E2E_RATE_UNDELIVERED_GPU_MODEL
+E2E_LIVE_SETUP_ALONE_HELD_RESOURCE_ID = "compute-e2e-live-setup-alone-held-001"
+E2E_LIVE_SETUP_ALONE_HELD_GPU_MODEL = E2E_RATE_SETUP_ALONE_HELD_GPU_MODEL
+E2E_LIVE_SITE_END_UNHEARD_RESOURCE_ID = "compute-e2e-live-site-end-unheard-001"
+E2E_LIVE_SITE_END_UNHEARD_GPU_MODEL = E2E_RATE_SITE_END_UNHEARD_GPU_MODEL
+E2E_LIVE_CONTESTED_EVIDENCE_RESOURCE_ID = "compute-e2e-live-contested-evidence-001"
+E2E_LIVE_CONTESTED_EVIDENCE_GPU_MODEL = E2E_RATE_CONTESTED_EVIDENCE_GPU_MODEL
+E2E_LIVE_PAID_OUT_RESOURCE_ID = "compute-e2e-live-paid-out-001"
+E2E_LIVE_PAID_OUT_GPU_MODEL = E2E_RATE_PAID_OUT_GPU_MODEL
 
 
 def resource_gpus(resource: dict[str, Any]) -> tuple[int, str] | None:

@@ -101,10 +101,12 @@ def payment_clause(
     *,
     recurring: Mapping[str, Any] | None = None,
     delivery_deadline_seconds: int | None = None,
+    dispute_window_seconds: int | None = 604800,
 ) -> dict[str, Any]:
     """One payments publication clause, recurring when ``recurring`` is given,
-    stating no rate of its own when ``rate`` is ``None``, and configuring
-    ``delivery_deadline_seconds`` when it is given."""
+    stating no rate of its own when ``rate`` is ``None``, configuring
+    ``delivery_deadline_seconds`` when it is given, and stating no dispute
+    window when ``dispute_window_seconds`` is ``None``."""
     return {
         "mechanism": MECHANISM,
         "asset": "USD/6",
@@ -113,7 +115,8 @@ def payment_clause(
             "asset": "USD/6",
             "payee_account": PAYEE,
             "window": "PT5M",
-            "dispute_window_seconds": 604800,
+            **({"dispute_window_seconds": dispute_window_seconds}
+               if dispute_window_seconds is not None else {}),
             **({"delivery_deadline_seconds": delivery_deadline_seconds}
                if delivery_deadline_seconds is not None else {}),
         },
@@ -312,6 +315,7 @@ async def recurring_world(
     pool_deadline: int | None = DELIVERY_DEADLINE_SECONDS,
     projected: Mapping[str, Any] | None = None,
     unconfirmed_funding_seconds: int | str | None = None,
+    dispute_entry: DisputeEntry = DISPUTE_ENTRY,
 ) -> AsyncIterator[RecurringWorld]:
     """The VM storefront with one bounded pool publishing ``published``, by
     default the four clauses of ``clauses``.
@@ -328,7 +332,8 @@ async def recurring_world(
     metadata carries, ``None`` for none and any other value as written: the
     world's pool is the first, and each other is a copy of it.
     ``unconfirmed_funding_seconds`` is the bound every pool's policy tags
-    state, a number or ``none``; ``None`` states nothing.
+    state, a number or ``none``; ``None`` states nothing. ``dispute_entry`` is
+    the seller's own entry for the one authority it offers.
     """
     # The port reads the projection state the app builds after the composition.
     built: list[Any] = []
@@ -357,7 +362,7 @@ async def recurring_world(
                 "chains": dict(storefront_config.CHAINS),
                 "clients": {"anvil": object()},
             },
-            disputes=RegistryDisputePolicy(DisputeConfig(entries=[DISPUTE_ENTRY])),
+            disputes=RegistryDisputePolicy(DisputeConfig(entries=[dispute_entry])),
             rate_servicing=servicing,
             delivery_deadline_for_pool=(
                 (lambda site, pool_id: built[0].site_projections.pool_delivery_deadline(site, pool_id))

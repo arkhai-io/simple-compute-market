@@ -130,7 +130,8 @@ provisioning:
 registry:
   persistence:
     retainOnUninstall: false
-  # The mediation lane double's identity, params and advertisement
+  # The mediation lane double's identity, params and advertisement, and the one of
+  # its rule systems, which the release's deals name
   # (tools/mediation-lane-double/fixtures/authority.toml), which sellers and
   # buyers take from the registry's recommendations, as the Compose lanes'
   # registries recommend it. Public development values: its origin is a service
@@ -146,6 +147,7 @@ registry:
         advertisement:
           mechanisms: [arkhai.payments.v1]
           minimum_dispute_window_seconds: 0
+        rule_system: mechanical-and-contested
   # The registry smoke test signs its reads as the release's development buyer.
   # Its credential is never here: it layers the e2e-tests chart's out-of-band
   # Secret's config-e2e-secret.yml, whose buyer.marketplace_credential

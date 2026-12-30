@@ -29,6 +29,9 @@ __pycache__/
 build/
 develop-eggs/
 dist/
+# The load's build copies its wheels, binary, chart and record here
+# (scripts/load.py); a file here must never make the tree uncommitted.
+.dist/
 downloads/
 eggs/
 .eggs/
@@ -227,6 +230,8 @@ helm/charts/*.tgz
 helm/.port-forward.pids
 provisioning-service/settings.local.toml
 provisioning-service/src/config/config-local.yml
+.artifacts/*
+# The name .artifacts/ had before, which older checkouts still hold.
 .snapshot/*
 
 # Per-env deployment scratch dirs (carry keys + per-env configs)

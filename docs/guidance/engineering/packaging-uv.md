@@ -66,12 +66,13 @@ store, every distribution of the repository resolved from there.
 
 ## Locks are written by a stated minimum uv
 
-uv releases write `uv.lock` differently, and whenever one rewrites a lock it writes its
-own lock revision: a newer uv raises an older one's lock, and an older uv lowers a
-newer one's back, as surely. `uv lock --check` asks only whether a lock satisfies its
-project, so it passes a lock at any revision. A repository therefore states a minimum
-uv, the first release that writes the revision every committed lock carries, and holds
-the locks to it twice:
+The version stated for uv is a minimum ([Packaging](packaging.md), "A lock is written
+by a stated version of its tool"). uv releases write `uv.lock` differently, and
+whenever one rewrites a lock it writes its own lock revision: a newer uv raises an
+older one's lock, and an older uv lowers a newer one's back, as surely. `uv lock
+--check` asks only whether a lock satisfies its project, so it passes a lock at any
+revision. A repository therefore states a minimum uv, the first release that writes
+the revision every committed lock carries, and holds the locks to it twice:
 
 - The commands that relock or refresh an environment refuse an older uv before running
   it, naming both versions.

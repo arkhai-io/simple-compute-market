@@ -7,7 +7,7 @@ license = "MIT"
 dependencies = [
   "arkhai-core==0.8.0",
   "arkhai-kit-introduction-custody-contracts>=0.1.0",
-  "arkhai-kit-settlement-runtime==0.9.4",
+  "arkhai-kit-settlement-runtime==0.10.1",
   "arkhai-kit-signed-http>=0.1.0",
   "pydantic>=2.7",
   "typer>=0.12.0",

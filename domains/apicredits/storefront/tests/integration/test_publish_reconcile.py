@@ -105,8 +105,8 @@ class _SettlementComposition:
         self,
         _facts,
         _clauses,
-    ) -> tuple[list[dict], list[dict], tuple[()]]:
-        return [], [], ()
+    ) -> tuple[list[dict], list[dict], tuple[()], tuple[()]]:
+        return [], [], (), ()
 
     def release_conditions(self, _accepted_escrows, *, readiness) -> list[dict]:
         return []
@@ -190,6 +190,7 @@ class _ChainJudgedComposition(_SettlementComposition):
                     mechanism="alkahest.v1", configured=True, enabled=True, ready=True
                 ),
             ),
+            (),
         )
 
 
@@ -640,7 +641,7 @@ class _PaymentComposition(_SettlementComposition):
         self._option = option
 
     async def publication_artifacts(self, _facts, _clauses):
-        return [], [dict(self._option)], ()
+        return [], [dict(self._option)], (), ()
 
 
 #: The API-credit registry's own listing schema, as the registry validates a

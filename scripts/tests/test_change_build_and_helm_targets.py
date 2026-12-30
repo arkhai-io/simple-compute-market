@@ -5,11 +5,13 @@ The build targets append `IMAGE_SUFFIX` to every image tag they write, and every
 through `make -n`, which prints a target's commands without running them; the
 helper scripts behind `forward`, `unforward`, `resume`, and `topology-secrets` run
 for real against fake `kubectl`, `helm`, and `cast` executables on `PATH`, the
-process boundary they wrap.
+process boundary they wrap. The local release's committed values are also held to
+the lanes' profile where both state the mediation double's recommendation.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import signal
@@ -709,6 +711,20 @@ def test_topology_secrets_gives_bob_his_compose_dispute_credential(tmp_path: Pat
         (stored / "arkhai-bare-metal-storefront-runtime" / "storefront.secrets.toml").read_text()
     )
     assert "DisputeCredential" not in bare_metal
+
+
+def test_the_local_release_recommends_the_mediation_double_as_every_lane_does() -> None:
+    """One recommendation, in the two forms a registry takes it: the Helm values'
+    and the lanes' registry profile's, which test_committed_stack_values.py holds
+    to the double's fixture."""
+    local = yaml.safe_load((HELM / "local-values.yaml").read_text())
+    name = "REGISTRY_DESCRIPTOR_RECOMMENDED_DISPUTE_AUTHORITIES="
+    profile = (REPO_ROOT / "dev-env/registry/config-payments-lane.env").read_text()
+    (line,) = [line for line in profile.splitlines() if line.startswith(name)]
+
+    recommended = local["registry"]["descriptor"]["recommendedDisputeAuthorities"]
+
+    assert recommended == json.loads(line.removeprefix(name).strip("'"))
 
 
 def _dotted(document: dict, path: str) -> object:

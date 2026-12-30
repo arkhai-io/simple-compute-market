@@ -38,6 +38,7 @@ from market_settlement_runtime import (
     SettlementSQLiteRepository,
     compile_settlement_publication_clause,
 )
+from market_settlement_runtime.rate_publication import DisputeWindowUnstated
 
 from apicredits_storefront.services.issuance_evidence import (
     ApiCreditPrivateResultRepository,
@@ -198,13 +199,15 @@ class ApiCreditsSettlementComposition:
         resources: Mapping[str, Any],
         clauses: list[SettlementPublicationClause | Mapping[str, Any]] | None = None,
     ) -> tuple[
-        list[dict[str, Any]], list[dict[str, Any]], tuple[MechanismReadiness, ...]
+        list[dict[str, Any]], list[dict[str, Any]], tuple[MechanismReadiness, ...], tuple[str, ...]
     ]:
         """Compile each complete ready clause without suppressing ready peers.
 
         A clause whose mechanism is unready compiles nothing, so with none ready
         no artifact is returned; the readiness returned beside them says why,
-        which the caller judges.
+        which the caller judges. A clause whose option has no dispute window,
+        its own or its authority's entry's, is refused alone, and the last value
+        returned says why for each.
 
         This storefront composes a listing's options when the listing is
         created, so a registry whose recommendations could not be read is read
@@ -260,6 +263,7 @@ class ApiCreditsSettlementComposition:
         )
         accepted_escrows: list[dict[str, Any]] = []
         settlement_options: list[dict[str, Any]] = []
+        refusals: list[str] = []
         for status, option_resources in work:
             if status is None:
                 raise RuntimeError("settlement clause has no registered mechanism")
@@ -279,12 +283,17 @@ class ApiCreditsSettlementComposition:
             if status.mechanism not in SELLER_STAGES:
                 continue
             SELLER_STAGES[status.mechanism].validate_publication(option_resources)
-            envelope = self.configuration_registry.build_option(
-                status,
-                self.settlement_config,
-                role="seller",
-                resources=option_resources,
-            )
+            try:
+                envelope = self.configuration_registry.build_option(
+                    status,
+                    self.settlement_config,
+                    role="seller",
+                    resources=option_resources,
+                )
+            except DisputeWindowUnstated as exc:
+                logger.warning("[SETTLEMENT] option refused mechanism=%s: %s", status.mechanism, exc)
+                refusals.append(str(exc))
+                continue
             if not isinstance(envelope, Mapping):
                 raise RuntimeError("settlement option builder returned no envelope")
             accepted_escrows.extend(
@@ -293,7 +302,7 @@ class ApiCreditsSettlementComposition:
             settlement_options.extend(
                 dict(item) for item in envelope.get("settlement_options", ())
             )
-        return accepted_escrows, settlement_options, readiness
+        return accepted_escrows, settlement_options, readiness, tuple(refusals)
 
 
 def alkahest_ready(readiness: Sequence[MechanismReadiness]) -> bool:

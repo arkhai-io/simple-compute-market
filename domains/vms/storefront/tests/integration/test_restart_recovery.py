@@ -18,22 +18,28 @@ import time
 from arkhai_vms import make_vm_provision_terms
 from market_arkhai_payments import PaymentSettlementData
 from market_arkhai_payments.fixtures import FakePaymentsClient
+from market_deal_lifecycle.configuration import DisputeEntry
 from market_deal_servicing import EndSession
 from market_deal_servicing.evidence import transaction
 
 from tests.admission import open_negotiation, run_cycle
 from tests.integration.test_lifecycle_ends import recorded_end
 from tests.integration.test_rate_delivery import PAYER, _published, approve
-from tests.recurring_world import MECHANISM, PAYMENTS_SERVICE, PERIOD_SECONDS, recurring_world, settlement
+from tests.recurring_world import (
+    DISPUTE_ENTRY, MECHANISM, PAYMENTS_SERVICE, PERIOD_SECONDS, recurring_world, settlement,
+)
 
 #: The spot preset's seller notice, which ``tests.recurring_world`` publishes.
 SPOT_NOTICE_SECONDS = 120
 
 
-async def _delivered(tmp_path, payments, *, spot: bool) -> tuple[str, PaymentSettlementData]:
+async def _delivered(
+    tmp_path, payments, *, spot: bool, dispute_entry: DisputeEntry = DISPUTE_ENTRY,
+) -> tuple[str, PaymentSettlementData]:
     """A recurring deal, on-demand or spot, negotiated, settled and delivered by a
-    storefront that then stops."""
-    async with recurring_world(tmp_path) as world, settlement(world, payments=payments) as settled:
+    storefront, offering ``dispute_entry``'s authority, that then stops."""
+    async with recurring_world(tmp_path, dispute_entry=dispute_entry) as world, \
+            settlement(world, payments=payments) as settled:
         listing = await _published(world)
         option = next(
             option for option in listing["settlement_options"]
@@ -111,6 +117,34 @@ async def test_an_ending_deal_ends_when_the_restarted_storefront_reads_its_stop(
 
     assert before is None
     assert after.cause == "payer" == stop.cause and classification.kind == "entitled_stop"
+
+
+async def test_a_deal_keeps_its_agreement_s_rule_system_after_the_entry_names_another(tmp_path):
+    """The seller's entry names another rule system once the storefront restarts.
+    Its next listing offers the new name, the deal accepted under the old one
+    keeps it in its Agreement, and the servicing cycle under the new entry
+    records the buyer's stop as that deal's entitled end."""
+    named = DISPUTE_ENTRY.model_copy(update={"rule_system": "mechanical-only"})
+    renamed = DISPUTE_ENTRY.model_copy(update={"rule_system": "another"})
+    payments = FakePaymentsClient(signer=PAYMENTS_SERVICE)
+    negotiation_id, data = await _delivered(tmp_path, payments, spot=False, dispute_entry=named)
+    payments.observed_at = int(time.time())
+    payments.engine.submit(data.transaction_id, {
+        "account": PAYER, "requestId": "buyer-stop", "event": {"kind": "stop"},
+    })
+
+    async with recurring_world(tmp_path, dispute_entry=renamed) as world, \
+            settlement(world, payments=payments) as settled:
+        await world.app.client.admin_pause_lifecycle_loops()
+        await world.app.client.admin_run_lifecycle_cycle("deal-servicing")
+        stop, classification = recorded_end(world.app.db.db_path, negotiation_id)
+        agreement, _ = settled.lifecycle.accepted(negotiation_id)
+        offered = (await _published(world))["settlement_options"]
+
+    assert agreement["settlement"]["lifecycle"]["adjudication"]["rule_system"] == "mechanical-only"
+    assert stop.cause == "payer" and classification.kind == "entitled_stop"
+    assert {option["lifecycle"]["adjudication"]["rule_system"] for option in offered
+            if option["settlement"]["schema"] == MECHANISM} == {"another"}
 
 
 async def test_a_pending_seller_stop_takes_effect_at_its_instant_after_a_restart(tmp_path):

@@ -1,4 +1,7 @@
-"""A bare-metal storefront reads again, at publication, a registry it could not read.
+"""What a bare-metal storefront takes from its registry's recommended dispute authority.
+
+It reads again, at publication, a registry it could not read, and its payments
+options' rule system and window come from the recommended entry.
 
 The running app's real settlement composition relies on its registry's
 recommended dispute authorities alone. Startup reads the registry's descriptor
@@ -25,9 +28,9 @@ pytestmark = pytest.mark.asyncio
 _REGISTRY_SIGNER = Ed25519Signer(b"\x5b" * 32)
 
 
-def _descriptor() -> RegistryDescriptor:
+def _descriptor(**facts: object) -> RegistryDescriptor:
     """The registry's descriptor, as its client returns it once verified,
-    recommending the payments authority."""
+    recommending the payments authority with the dispute ``facts`` given."""
     return RegistryDescriptor.model_validate({
         "access": {"posture": "public"},
         "authority": {
@@ -41,7 +44,7 @@ def _descriptor() -> RegistryDescriptor:
         "accountIssuers": [],
         "writeAdmission": {"gated": False},
         "rfqs": {"offered": False},
-        "recommendedDisputeAuthorities": [DISPUTE_ENTRY.model_dump(mode="json")],
+        "recommendedDisputeAuthorities": [{**DISPUTE_ENTRY.model_dump(mode="json", exclude_unset=True), **facts}],
     })
 
 
@@ -82,3 +85,22 @@ async def test_a_storefront_that_started_before_its_registry_publishes_once_it_a
     assert option["lifecycle"]["adjudication"]["dispute"]["account"] == DISPUTE_ENTRY.account
     # Startup's read, the first step's, and the step after the registry answered.
     assert world.registries.descriptor_reads == [[REGISTRY_URL]] * 3
+
+
+async def test_a_listing_takes_its_rule_system_and_window_from_the_recommended_entry(tmp_path):
+    """Both the once and the recurring options, whose clauses state no window."""
+    async with recurring_world(
+        tmp_path, registry_recommendations=True, clause_dispute_window=None,
+    ) as world:
+        world.registries.descriptors[REGISTRY_URL] = _descriptor(
+            rule_system="mechanical-only", dispute_window_seconds=1209600,
+        )
+        report = await world.publish()
+        (published,) = [item for item in report["actions"] if item["action"] == "publish"]
+        listing = await world.admin.get_listing(str(published["listing_id"]))
+
+    adjudications = [option["lifecycle"]["adjudication"] for option in _payment_options(listing)]
+    assert len(adjudications) == 3
+    for adjudication in adjudications:
+        assert adjudication["rule_system"] == "mechanical-only"
+        assert (adjudication["dispute_window_seconds"], adjudication["case_hold_max_seconds"]) == (1209600, None)

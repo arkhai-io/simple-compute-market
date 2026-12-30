@@ -62,7 +62,8 @@ def run_settle_from_log(
     context = BuyerResumeContext(
         run_id=run_id, deal=deal, log=log, signer=signer,
         resolve_seller_principals=make_deal_publisher_trust_resolver(run_id, deal, signer),
-        resolve_policy=resolve_buyer_settlement_policy,
+        # The run's own waivers, with the dispute authorities this buyer accepts now.
+        resolve_policy=lambda: resolve_buyer_settlement_policy(identity=identity, waivers=waivers),
         resolve_address_book=chain_address_book,
         poll_interval=poll_interval, timeout=settlement_timeout,
         console=console or Console(), clock=clock,

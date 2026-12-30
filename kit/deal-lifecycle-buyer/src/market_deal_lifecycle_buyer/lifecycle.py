@@ -140,7 +140,9 @@ class BuyerLifecycle:
         adapter = self.disputes.resolve(deal.dispute) if deal.dispute is not None else None
         if adapter is None:
             return Rejected(reason="no dispute adapter for the Agreement authority")
-        payload = adapter.build_append(case_ref, items)
+        if deal.buyer is None:
+            return Rejected(reason="the deal names no buyer to state as the evidence's producer")
+        payload = adapter.build_append(case_ref, items, producer=deal.buyer)
         if isinstance(payload, Rejected):
             return payload
         return await self.submit(LifecycleCommand(

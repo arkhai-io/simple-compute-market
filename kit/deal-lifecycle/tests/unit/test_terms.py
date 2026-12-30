@@ -1,5 +1,6 @@
 """The term codec refuses malformed or unrealizable accepted rights."""
 
+import json
 from copy import deepcopy
 from dataclasses import replace
 
@@ -64,6 +65,10 @@ def change(data, path, value):
     ("adjudication.case_hold_max_seconds", True),
     ("adjudication.case_hold_max_seconds", 1.5),
     ("adjudication.dispute_window_seconds", -1),
+    ("adjudication.rule_system", None), ("adjudication.rule_system", ""),
+    ("adjudication.rule_system", "Mechanical Only"), ("adjudication.rule_system", "-leading"),
+    ("adjudication.rule_system", "a" * 65), ("adjudication.rule_system", "name\n"),
+    ("adjudication.rule_system", 1),
     ("delivery_deadline_seconds", 0), ("delivery_deadline_seconds", -1),
     ("delivery_deadline_seconds", 1.5), ("delivery_deadline_seconds", True),
 ])
@@ -150,6 +155,32 @@ def test_authority_compatibility_and_exact_identity():
             validate_terms(terms(), context(buyer=True, accepted_authorities=(accepted,)))
 
 
+@pytest.mark.parametrize("stated,named,accepted", [
+    ("mechanical-only", "mechanical-only", True),
+    ("mechanical-only", "arbiter-first", False),
+    ("mechanical-only", None, False),
+    (None, "mechanical-only", True),
+    (None, "arbiter-first", True),
+    (None, None, True),
+])
+def test_a_buyer_holds_an_option_to_the_rule_system_its_entry_states(stated, named, accepted):
+    data = terms()
+    if named is not None:
+        data["adjudication"]["rule_system"] = named
+    seller = context(authority=replace(context().authority, rule_system=stated))
+    buyer = replace(seller, buyer=True, accepted_authorities=(DisputeAuthority(**AUTHORITY),))
+
+    # A seller's accepted deal keeps the name it was agreed under.
+    assert validate_terms(data, seller) == decode_terms(data)
+    if accepted:
+        assert validate_terms(data, buyer) == decode_terms(data)
+        return
+    with pytest.raises(ValueError) as refused:
+        validate_terms(data, buyer)
+    assert stated in str(refused.value)
+    assert (named or "the authority's default applies") in str(refused.value)
+
+
 def test_once_no_adapter_and_reserved_bond():
     data = terms()
     del data["early_termination"]
@@ -196,6 +227,37 @@ def test_codec_roundtrip_and_term_identity():
         settlement={"schema": "example.v1"}, lifecycle=changed
     )
     assert first != second
+
+
+def test_a_named_rule_system_round_trips_and_is_part_of_the_term_identity():
+    data = change(terms(), "adjudication.rule_system", "mechanical-only")
+    encoded = encode_terms(validate_terms(data, context()))
+    assert encoded == data
+    named, unnamed = (
+        derive_settlement_option_id(settlement={"schema": "example.v1"}, lifecycle=value)
+        for value in (encoded, terms())
+    )
+    assert named != unnamed
+
+
+def test_terms_naming_no_rule_system_keep_their_bytes():
+    """An option's id is derived from these terms, so a key added where none is named,
+    even a null one, would move it; an unbounded case hold keeps its null."""
+    encoded = json.dumps(encode_terms(decode_terms(terms())), separators=(",", ":"))
+    assert encoded == (
+        '{"adjudication":{"version":1,"dispute":{"interface":"dispute.example.v1",'
+        '"origin":"https://disputes.example","account":"adjudicator","record_key":"record-key",'
+        '"params":{}},"dispute_window_seconds":120,"case_hold_max_seconds":null},'
+        '"early_termination":{"version":1,"entitlements":{"payer":{"notice_seconds":0,'
+        '"settles_through":"started_period"}},"settles_through":"last_boundary",'
+        '"premature_stop_penalty":"100"},"delivery_deadline_seconds":60}'
+    )
+
+
+@pytest.mark.parametrize("name", ["a", "0", "mechanical-only", "a_b-9", "a" * 64])
+def test_a_rule_system_the_contract_admits_is_accepted(name):
+    data = change(terms(), "adjudication.rule_system", name)
+    assert decode_terms(data).adjudication.rule_system == name
 
 
 def test_absent_and_zero_penalty_both_mean_none():
