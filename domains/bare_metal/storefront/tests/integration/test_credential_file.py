@@ -16,11 +16,9 @@ from __future__ import annotations
 import logging
 from dataclasses import replace
 
-import httpx
 import pytest
 from market_identity import TrustedIdentitySet
 from market_identity.credential_file import RETIRED_CREDENTIAL_VARIABLE
-from storefront_client import StorefrontClient
 
 from arkhai_bare_metal_storefront.config import load_storefront_settings
 from arkhai_bare_metal_storefront.domain_runtime import get_market_domain_contract
@@ -42,6 +40,8 @@ from storefront_configuration import (
     publishable_configuration,
     write_configuration,
 )
+from bare_metal_storefront_client import BareMetalStorefrontClient, signed_client
+from served_storefront import served, system_status
 
 pytestmark = pytest.mark.asyncio
 
@@ -66,13 +66,13 @@ def _app():
     )
 
 
-def _admin(app) -> StorefrontClient:
-    return StorefrontClient(
+def _admin(app) -> BareMetalStorefrontClient:
+    return signed_client(
         "http://seller",
         signer=ADMIN,
-        caller_role="admin",
-        expected_publishers=TrustedIdentitySet(identities=(SELLER.identity,)),
-        transport=httpx.ASGITransport(app=app),
+        role="admin",
+        trusted=TrustedIdentitySet(identities=(SELLER.identity,)),
+        transport=served(app),
     )
 
 
@@ -90,10 +90,10 @@ async def test_a_storefront_given_its_file_starts_and_signs_as_its_principal(
 
     async with app.router.lifespan_context(app):
         async with _admin(app) as admin:
-            status = await admin.get_system_status()
+            status = await system_status(admin)
 
     settings = load_storefront_settings()
-    assert status.status in {"ok", "degraded"}
+    assert status["status"] in {"ok", "degraded"}
     assert settings.identity.credential_file == document["Identity"]["credential_file"]
     assert SELLER_CREDENTIAL not in settings.model_dump_json()
     assert SELLER_CREDENTIAL not in caplog.text

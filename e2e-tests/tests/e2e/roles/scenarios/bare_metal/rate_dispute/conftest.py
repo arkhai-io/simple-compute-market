@@ -20,7 +20,6 @@ import pytest
 from arkhai_bare_metal_buyer.fulfillment import BareMetalFulfillmentTransport
 from market_arkhai_payments import ArkhaiPaymentsConfig
 from market_identity import Ed25519Signer
-from market_pool_overrides import SyncPoolOverrideClient
 
 from tests.e2e.roles.buyer_cli import BuyerCli
 from tests.e2e.roles.helpers.cleanup import run_cleanup
@@ -129,7 +128,6 @@ def deal_driver(
         },
         site_id=lane_setting("site_id"),
         purchase_registry=purchase_registry,
-        pool_overrides=SyncPoolOverrideClient(storefront_admin_client),
         storefront_pins=_pinned("storefront"),
         config_path=str(purchase_cli.config_path),
         seller_account=str(payment_setting("SELLER_ACCOUNT")),

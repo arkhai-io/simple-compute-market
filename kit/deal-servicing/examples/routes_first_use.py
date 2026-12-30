@@ -1,31 +1,30 @@
-"""Drive the mounted lifecycle router with the shipped signed client.
+"""Drive the lifecycle handlers through the buyer's shipped lifecycle peer.
 
-The router is mounted as a storefront mounts it, under an admission core over the
-storefront's database, which verifies every request, reserves it and signs every
-answer.
+The handlers are mounted as a storefront mounts them, from a specification of their
+operations, under an admission core over the storefront's database, which verifies every
+request, reserves it and signs every answer.
+
+Run by ``make -C kit/deal-servicing first-use``, which puts the kit's tests, whose
+``lifecycle_app`` is the storefront here, on the path.
 """
 
 import asyncio
-import sqlite3
 import time
 import uuid
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import httpx
-from fastapi import FastAPI
-from market_authenticated_requests import (
-    SQLITE_REPLAY_TABLE_MIGRATION, AdmissionCore, Unauthenticated, install, sqlite_replay_store,
-)
+from lifecycle_app import buyer_peer, lifecycle_app
 from market_deal_lifecycle.adapters import DisputeAdapterTable, PaymentAdapterTable, PaymentSelector
-from market_deal_lifecycle_client import LifecycleClient, LifecycleClientError
 from market_deal_lifecycle_contracts.models import Accepted, CommitMessage, HintMessage, SubmitResponse
 from market_identity import Ed25519Signer, MarketRequest, TrustedIdentitySet, canonical_json, sign_market_request
+from market_signed_http import RefusalError
 
 from market_deal_servicing import (
     DealWatch, DeliveryIngress, DeliveryRecord, EndService, EndSession, PhysicalResult, VerifiedSiteEnd, LifecycleRouteBinding, LifecycleRouteServices,
-    SellerDeal, SellerServicing, SellerSession, create_lifecycle_router, create_payment_observations,
-    create_schema, lifecycle_outcome_capture,
+    SellerDeal, SellerServicing, SellerSession, create_payment_observations,
+    create_schema,
 )
 from market_deal_servicing.evidence import transaction
 
@@ -50,7 +49,6 @@ async def main():
             # The storefront chain's migrations, which no session runs.
             create_schema(conn)
             create_payment_observations(conn)
-            SQLITE_REPLAY_TABLE_MIGRATION.apply(conn)
             EndSession(conn).register(DeliveryRecord(
                 negotiation_id="example", seller=seller.identity, commitment_ref="fixture-commitment",
                 start_at=now, committed_at=now, term_end=now + 1000, progress="active",
@@ -87,26 +85,12 @@ async def main():
             seller=servicing, binding=binding, peer=peer, ingress=ingress, end=end,
         )
         administrators = TrustedIdentitySet(identities=(admin.identity,))
-
-        class AnyVerifiedPrincipal:
-            # The buyer role admits any verified principal; each buyer route
-            # admits only its Agreement's buyer.
-            def allows(self, identity):
-                return True
-
-        core = AdmissionCore(
-            signer=lambda: seller,
-            trust=lambda role: administrators if role == "admin" else AnyVerifiedPrincipal(),
-            store=sqlite_replay_store(lambda: sqlite3.connect(path)),
-            on_signed_outcome=lifecycle_outcome_capture(lambda: services),
-        )
-        router_app = FastAPI()
-        router_app.include_router(create_lifecycle_router(lambda: services, core=core))
-        transport = httpx.ASGITransport(app=install(router_app, core, unauthenticated=Unauthenticated.of()))
+        app = lifecycle_app(path, lambda: services, seller=seller, administrators=administrators)
+        transport = httpx.ASGITransport(app=app)
         trust = TrustedIdentitySet(identities=(seller.identity,))
         captures = []
-        async with LifecycleClient("http://fixture", buyer, trust, transport=transport,
-                                   capture=captures.append) as client:
+        calls_made, client = buyer_peer(app, buyer, trusted=trust, keep=captures.append)
+        async with calls_made:
             assert (await client.commit(CommitMessage(
                 negotiation_id="example", commitment_ref="fixture-commitment", operation_key="commit",
             ))).outcome.status == "accepted"
@@ -114,11 +98,12 @@ async def main():
                 negotiation_id="example", operation_key="hint",
             ))).outcome.status == "accepted"
             assert (await client.read("example")).authority.outcome.status == "rejected"
-        async with LifecycleClient("http://fixture", stranger, trust, transport=transport) as client:
+        calls_made, client = buyer_peer(app, stranger, trusted=trust)
+        async with calls_made:
             try:
                 await client.hint(HintMessage(negotiation_id="example", operation_key="wrong-owner"))
-            except LifecycleClientError as exc:
-                assert exc.status_code == 403
+            except RefusalError as exc:
+                assert exc.status == 403
             else:
                 raise AssertionError("wrong buyer was admitted")
 
@@ -159,13 +144,14 @@ async def main():
         # its opaque payload or proof. Production supplies the site wire verifier.
         report = b'{"payload": "fixture-original-bytes", "proof": "fixture-only"}'
         ingress.site_report("example", body=report, headers={"fixture-site-proof": "unchanged"})
-        async with LifecycleClient("http://fixture", buyer, trust, transport=transport) as client:
+        calls_made, client = buyer_peer(app, buyer, trusted=trust)
+        async with calls_made:
             kept = await client.read("example")
             assert kept.delivery.site_reports[0].body == report
         assert (await raw(stranger, "buyer", "lifecycle_buyer_read", "example", None, "GET", url)).status_code == 403
         assert len(captures) == 6
         print("receipt-time surrender and retry keep one physical intent; supplied times and introduction refuse; exact site bytes are owner-only")
-        print("mounted typed-client commit/hint/read; wrong buyer/admin and authority relay refused; six exact signed records")
+        print("mounted lifecycle-peer commit/hint/read; wrong buyer/admin and authority relay refused; six exact signed records")
 
 
 if __name__ == "__main__":

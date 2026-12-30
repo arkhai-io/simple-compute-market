@@ -3,7 +3,6 @@
 import json
 from datetime import datetime, timezone
 
-import httpx
 import pytest
 from arkhai_bare_metal_buyer.config import BareMetalBuyerConfig
 from arkhai_bare_metal_buyer.lifecycle import buyer_lifecycle
@@ -11,15 +10,15 @@ from arkhai_bare_metal_storefront.lifecycle_records import register_agreement
 from market_arkhai_payments import PaymentApproval, PaymentSettlementData, derive_mandate, mandate_policy_for_agreement, transaction_id
 from market_core.schemas import derive_settlement_option_id
 from market_deal_lifecycle_buyer import FileEvidenceStore
-from market_deal_lifecycle_client import SellerLifecycleClient
 from market_deal_servicing import EndSession
 from market_deal_servicing.evidence import transaction
 from market_identity import TrustedIdentitySet
-from storefront_client import StorefrontClient
 
 from integration.test_payment_settlement_client import (
     ADMIN, BUYER, SELLER, PAYER, SERVICE, harness, enabled,
 )
+from bare_metal_storefront_client import signed_client
+from served_storefront import deal_page, seller_read, served
 
 
 def approve_rate(h, *, payee=True):
@@ -70,14 +69,13 @@ async def test_bare_metal_seller_notice_and_normal_buyer_end_use_the_rate_author
     lifecycle = h.runtime.lifecycle
     raw, data, now = approve_rate(h)
     config = h.runtime.settlement_composition.arkhai_payments_stage().config
-    transport = httpx.ASGITransport(app=h.app)
+    transport = served(h.app, base_url="http://test")
     trust = TrustedIdentitySet(identities=(SELLER.identity,))
-    async with StorefrontClient("http://test", signer=ADMIN, caller_role="admin",
-                                expected_publishers=trust, transport=transport) as admin:
-        seller = SellerLifecycleClient(admin)
-        assert (await seller.notice(h.negotiation_id, operation_key="seller")).outcome.status == "accepted"
-        assert (await seller.read(h.negotiation_id)).authority.parts[0].pending_stop.at == now + 600
-        assert (await seller.list()).deals[0].parts[0].pending_stop.at == now + 600
+    async with signed_client("http://test", signer=ADMIN, role="admin", trusted=trust, transport=transport) as admin:
+        seller = admin
+        assert (await seller.lifecycle_notice(h.negotiation_id, operation_key="seller")).outcome.status == "accepted"
+        assert (await seller_read(seller, h.negotiation_id)).authority.parts[0].pending_stop.at == now + 600
+        assert (await deal_page(seller)).deals[0].parts[0].pending_stop.at == now + 600
     buyer_config = BareMetalBuyerConfig(
         registry_url="http://registry.example", registry_authority="fixture", registry_principals=(SELLER.identity,),
     )

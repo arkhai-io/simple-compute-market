@@ -2,11 +2,11 @@
 
 from contextlib import contextmanager
 from copy import deepcopy
+from functools import partial
 import json
 
-import httpx
+import bare_metal_storefront_client
 import pytest
-from fastapi.testclient import TestClient
 from arkhai_bare_metal_storefront import deals_cli as bare_metal_deals
 from arkhai_bare_metal_storefront.cli import app as bare_metal_cli
 from arkhai_vms_buyer.lifecycle import buyer_lifecycle
@@ -23,11 +23,9 @@ from market_core.schemas import derive_settlement_option_id
 from market_deal_lifecycle.adapters import submit_payment, PaymentAdapterTable, PaymentBinding
 from market_deal_lifecycle_buyer import FileEvidenceStore
 from market_deal_lifecycle_contracts.models import LifecycleCommand
-from market_deal_lifecycle_client import SyncSellerLifecycleClient
 from market_deal_servicing import EndSession
 from market_deal_servicing.evidence import transaction
 from market_identity import TrustedIdentitySet
-from storefront_client import SyncStorefrontClient
 from typer.testing import CliRunner
 
 from tests.buyer_transport import buying_through
@@ -45,20 +43,17 @@ def operator_cli(h, domain, monkeypatch):
         monkeypatch.setattr(vm_deals, "lifecycle_client", lambda _: _client(SELLER, "admin", h.transport))
         yield vm_cli
         return
-    with TestClient(h.app) as server:
-        def handle(request):
-            answer = server.request(request.method, str(request.url), content=request.content, headers=request.headers)
-            return httpx.Response(answer.status_code, content=answer.content, headers=answer.headers)
-
-        @contextmanager
-        def factory(_):
-            trust = TrustedIdentitySet(identities=(SELLER.identity,))
-            with SyncStorefrontClient("http://testserver", signer=SELLER, caller_role="admin",
-                                      expected_publishers=trust, transport=httpx.MockTransport(handle)) as core:
-                yield SyncSellerLifecycleClient(core)
-
-        monkeypatch.setattr(bare_metal_deals, "lifecycle_client", factory)
-        yield bare_metal_cli
+    # Each command closes the client it was given, so each is given its own.
+    client = partial(
+        bare_metal_storefront_client.signed_client,
+        "http://test",
+        signer=SELLER,
+        role="admin",
+        trusted=TrustedIdentitySet(identities=(SELLER.identity,)),
+        transport=h.transport,
+    )
+    monkeypatch.setattr(bare_metal_deals, "lifecycle_client", lambda _: client())
+    yield bare_metal_cli
 
 
 class LossyPayments(FakePaymentsClient):

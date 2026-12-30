@@ -23,15 +23,15 @@ from .trading_pause import TradingPause, TradingPauseRouteService
 
 def storefront_handlers(
     *,
-    trading_pause: TradingPause,
+    get_trading_pause: Callable[[], TradingPause],
     get_loops: Callable[[], StorefrontLoopController | None],
     get_repository: Callable[[], Any],
 ) -> dict[str, Callable[..., Any]]:
     """The handler of each operation, by its ``operationId``: the trading pause, the
     lifecycle loops, the stage events and the time.
 
-    ``get_loops`` and ``get_repository`` are called per request, so a storefront may
-    resolve both from its own container. A request that finds no loops is answered 503.
+    Each argument is called per request, so a storefront may resolve what it gives from
+    its own container. A request that finds no loops is answered 503.
     """
 
     def loops() -> StorefrontLifecycleRouteService:
@@ -42,11 +42,11 @@ def storefront_handlers(
 
     async def admin_pause() -> AdminPauseResponse:
         """Refuse new negotiations until resumed or the process restarts."""
-        return TradingPauseRouteService(trading_pause).pause()
+        return TradingPauseRouteService(get_trading_pause()).pause()
 
     async def admin_resume() -> AdminPauseResponse:
         """Open new negotiations again."""
-        return TradingPauseRouteService(trading_pause).resume()
+        return TradingPauseRouteService(get_trading_pause()).resume()
 
     async def admin_pause_lifecycle_loops() -> dict[str, Any]:
         """Hold every timer loop at its next cycle boundary; trading is unaffected."""

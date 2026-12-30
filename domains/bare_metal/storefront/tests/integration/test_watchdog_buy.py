@@ -110,7 +110,7 @@ async def test_a_watched_purchase_is_monitored_from_available(tmp_path, monkeypa
     async with recurring_world(tmp_path, payments=payments, serve=True) as world:
         report = await world.publish()
         (listing_id,) = [item["listing_id"] for item in report["actions"] if item["action"] == "publish"]
-        options = (await world.admin.get_listing(listing_id)).extra["settlement_options"]
+        options = (await world.admin.get_listing(listing_id)).settlement_options
         on_demand = next(
             option for option in options
             if "period" in option["settlement"]

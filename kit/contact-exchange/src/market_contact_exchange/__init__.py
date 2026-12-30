@@ -3,15 +3,12 @@
 The mechanism's half every party installs: its registration, the route
 contract and wire models of its introduction routes, the calls the buyer, the
 seller and the operator make of a storefront and what is done around them, and
-the buyer's introduction commands. The
-storefront's runtime of the mechanism is ``market_contact_exchange_storefront``,
-which depends on this package; this package never imports it, introduction
+the buyer's introduction commands. The storefront's runtime of the mechanism is
+``market_contact_exchange_storefront``, which depends on this package; this package never imports it, introduction
 custody's store, SQLAlchemy or Tink, so a buyer installs none of them. See
 docs/guidance/repository/package-layers.md, "Scope".
 """
 
-from .admin_client import IntroductionAdminClient, SyncIntroductionAdminClient
-from .buyer_client import IntroductionBuyerClient, SyncIntroductionBuyerClient
 from .buyer_commands import (
     IntroductionCommandContext,
     RecoveredIntroductionRun,
@@ -46,7 +43,6 @@ from .routes import (
     ObligationRef,
     validate_obligation_ref,
 )
-from .seller_client import IntroductionSellerClient, SyncIntroductionSellerClient
 from .settlement_config import (
     CONTACT_CONFIG_KEY,
     DEFAULT_RETENTION_SECONDS,
@@ -93,15 +89,12 @@ __all__ = [
     "ContactPublicationInput",
     "ContactSettlementConfig",
     "DirectIntroductionCalls",
-    "IntroductionAdminClient",
-    "IntroductionBuyerClient",
     "IntroductionCommandContext",
     "IntroductionDeletedOutcome",
     "IntroductionEnd",
     "IntroductionPayloadsDeleted",
     "IntroductionPayloadsDeletion",
     "IntroductionReveal",
-    "IntroductionSellerClient",
     "IntroductionStart",
     "ObligationRef",
     "OperatorIntroductionCalls",
@@ -109,9 +102,6 @@ __all__ = [
     "RecoveredIntroductionRun",
     "SellerIntroductionCalls",
     "SellerIntroductions",
-    "SyncIntroductionAdminClient",
-    "SyncIntroductionBuyerClient",
-    "SyncIntroductionSellerClient",
     "contact_accepted_obligation_builder",
     "contact_buyer_compatibility",
     "contact_channel_projection",

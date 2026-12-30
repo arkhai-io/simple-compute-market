@@ -10,14 +10,14 @@ from typing import Any
 import pytest
 from market_contact_exchange import MECHANISM as CONTACT_MECHANISM
 from market_contact_exchange import (
-    IntroductionAdminClient,
+    BuyerIntroductions,
     IntroductionPayloadsDeleted,
     IntroductionReveal,
-    IntroductionSellerClient,
-    SyncIntroductionBuyerClient,
+    IntroductionStart,
 )
 from core_storefront.publication_runner import NoSettlementOption
 from market_core.schemas import derive_settlement_option_id
+from market_deal_lifecycle_client import LifecycleClientError
 from market_identity import (
     Eip191Signer,
     TrustedIdentitySet,
@@ -39,7 +39,6 @@ from arkhai_bare_metal_storefront.site_clients import BareMetalSiteBinding
 from arkhai_bare_metal_storefront.sqlite_client import SQLiteClient
 from arkhai_bare_metal.fixtures.listing import LISTING_HARDWARE
 from arkhai_bare_metal_buyer.fulfillment import BareMetalFulfillmentTransport
-from market_deal_lifecycle_client import LifecycleClientError
 from registry_client.fixtures.listings import build_listing
 from dataclasses import replace
 from buyer_commands import BuyerCommands
@@ -47,9 +46,10 @@ from loopback import serving
 from held_loops import held_loop_controller
 from market_resource_pools_contracts.backing import UNBACKED
 from source_sites import SourceSite, SourceSites, listing_source_projection, source_projections
-from storefront_client import StorefrontClient, StorefrontClientError, SyncStorefrontClient
 from test_http_system import _REGISTRY_TRUST, _RecordedRegistries
 from test_publication_cycle import REGISTRY_URL
+from bare_metal_storefront_client import BareMetalStorefrontClient, RefusalError, signed_client, unsigned_client
+from served_storefront import introductions, open_negotiation, preview_cycle, reached, run_cycle
 
 BUYER_SIGNER = Eip191Signer(bytes.fromhex("22" * 32))
 SELLER_SIGNER = Eip191Signer(bytes.fromhex("11" * 32))
@@ -185,15 +185,25 @@ def _opening(option: dict) -> dict:
     }
 
 
-def _introductions(base_url: str, signer=BUYER_SIGNER) -> SyncIntroductionBuyerClient:
-    """The buyer's introduction client, over the sync storefront client the
-    buyer's commands sign with, pointed at ``base_url``."""
-    return SyncIntroductionBuyerClient(
-        SyncStorefrontClient(
-            base_url,
-            signer=signer,
-            caller_role="buyer",
-            expected_publishers=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
+def _introductions(
+    base_url: str, signer=BUYER_SIGNER, *, headers: dict[str, str] | None = None
+) -> BuyerIntroductions:
+    """``signer``'s introductions as a buyer, at the storefront ``base_url`` serves."""
+    client = signed_client(
+        base_url,
+        signer=signer,
+        role="buyer",
+        trusted=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
+        transport=reached(base_url),
+    )
+    return introductions(client, headers=headers)
+
+
+def _start(introduced: BuyerIntroductions, negotiation_id: str, obligation_ref: str) -> IntroductionReveal:
+    """Start the introduction with the buyer's contact."""
+    return introduced.start(
+        IntroductionStart(
+            negotiation_id=negotiation_id, obligation_ref=obligation_ref, contact_payload=_BUYER_CONTACT
         )
     )
 
@@ -201,19 +211,20 @@ def _introductions(base_url: str, signer=BUYER_SIGNER) -> SyncIntroductionBuyerC
 async def _negotiate_contact(base_url: str, option: dict) -> dict:
     """Open a negotiation for the contact listing through the buyer's typed client."""
     opening = _opening(option)
-    async with StorefrontClient(
+    async with signed_client(
         base_url,
         signer=BUYER_SIGNER,
-        caller_role="buyer",
-        expected_publishers=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
+        role="buyer",
+        trusted=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
+        transport=reached(base_url),
     ) as storefront:
-        return await storefront.negotiate_new(
+        return await open_negotiation(
+            storefront,
             listing_id=opening["listing_id"],
             initial_amount=None,
             provision_terms=opening["provision_terms"],
             proposal_fields=opening["proposal"]["fields"],
             settlement_selection=opening["proposal"]["settlement_selection"],
-            selection_only=True,
             buyer_agent_url=opening["buyer_agent_url"],
         )
 
@@ -235,22 +246,20 @@ async def _accept_and_start(
 ) -> tuple[str, str, IntroductionReveal]:
     """Accept the contact listing and reveal, through the buyer's typed clients."""
     negotiation_id, obligation_ref = await _accept_typed(base_url, option)
-    started = _introductions(base_url).start_introduction(
-        obligation_ref, negotiation_id=negotiation_id, contact_payload=_BUYER_CONTACT
-    )
+    started = _start(_introductions(base_url), negotiation_id, obligation_ref)
     return negotiation_id, obligation_ref, started
 
 
 async def _seller_read(base_url: str, obligation_ref: str) -> dict:
-    """Re-read one introduction as its seller, through the seller's typed client."""
-    async with StorefrontClient(
+    """Re-read one introduction as its seller, through the storefront's client."""
+    async with signed_client(
         base_url,
         signer=SELLER_SIGNER,
-        caller_role="seller",
-        expected_publishers=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
+        role="seller",
+        trusted=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
+        transport=reached(base_url),
     ) as seller:
-        reveal = await IntroductionSellerClient(seller).read_introduction(obligation_ref)
-    return reveal.model_dump(exclude_none=True)
+        return (await seller.read_introduction_without_preload_content(obligation_ref)).json()
 
 
 async def test_contact_options_publish_through_the_composition() -> None:
@@ -297,7 +306,7 @@ async def test_introduction_start_reveals_and_completes(tmp_path) -> None:
         negotiation_id, obligation_ref, projection = await _accept_and_start(
             base_url, option
         )
-        read = _introductions(base_url).read_introduction(obligation_ref)
+        read = _introductions(base_url).read(obligation_ref)
         seller_read = await _seller_read(base_url, obligation_ref)
     assert projection.revealed is True
     assert projection.counterparty_contact == _SELLER_CONTACT
@@ -329,7 +338,7 @@ async def test_introduction_survives_a_storefront_restart(tmp_path) -> None:
         _, obligation_ref, _ = await _accept_and_start(base_url, option)
 
     with serving(_app(_runtime(path))) as base_url:
-        read = _introductions(base_url).read_introduction(obligation_ref)
+        read = _introductions(base_url).read(obligation_ref)
     assert read.counterparty_contact == _SELLER_CONTACT
 
 
@@ -343,9 +352,7 @@ async def test_accepted_introduction_survives_contact_disable(
     with serving(_app(runtime)) as base_url:
         negotiation_id, obligation_ref = await _accept_typed(base_url, option)
         if revealed_before_disable:
-            _introductions(base_url).start_introduction(
-                obligation_ref, negotiation_id=negotiation_id, contact_payload=_BUYER_CONTACT
-            )
+            _start(_introductions(base_url), negotiation_id, obligation_ref)
 
     restarted = _runtime(path, contact_enabled=False)
     # A disabled contact section publishes no new option: configuration rules
@@ -367,25 +374,21 @@ async def test_accepted_introduction_survives_contact_disable(
     with serving(app) as base_url:
         buyer = _introductions(base_url)
         if revealed_before_disable:
-            read = buyer.read_introduction(obligation_ref)
+            read = buyer.read(obligation_ref)
             assert read.counterparty_contact == _SELLER_CONTACT
 
-        revealed = buyer.start_introduction(
-            obligation_ref, negotiation_id=negotiation_id, contact_payload=_BUYER_CONTACT
-        )
+        revealed = _start(buyer, negotiation_id, obligation_ref)
         assert revealed.counterparty_contact == _SELLER_CONTACT
         assert (
-            buyer.start_introduction(
-                obligation_ref, negotiation_id=negotiation_id, contact_payload=_BUYER_CONTACT
-            )
+            _start(buyer, negotiation_id, obligation_ref)
             == revealed
         )
-        assert buyer.read_introduction(obligation_ref) == revealed
+        assert buyer.read(obligation_ref) == revealed
 
         # Fresh contact work stays refused while the mechanism is disabled.
-        with pytest.raises(StorefrontClientError) as refused:
+        with pytest.raises(RefusalError) as refused:
             await _negotiate_contact(base_url, option)
-        assert refused.value.status_code == 400
+        assert refused.value.status == 400
 
         # The seller re-reads the same persisted reveal after disablement.
         seller_read = await _seller_read(base_url, obligation_ref)
@@ -404,14 +407,14 @@ async def test_reveal_refusals(tmp_path) -> None:
     runtime = _runtime(str(tmp_path / "storefront.db"))
     option = await _insert_contact_listing(runtime)
     with serving(_app(runtime)) as base_url:
-        with pytest.raises(StorefrontClientError) as unknown:
-            _introductions(base_url).read_introduction("ee" * 32)
+        with pytest.raises(RefusalError) as unknown:
+            _introductions(base_url).read("ee" * 32)
 
         _, obligation_ref, _ = await _accept_and_start(base_url, option)
-        with pytest.raises(StorefrontClientError) as outsider:
-            _introductions(base_url, OUTSIDER_SIGNER).read_introduction(obligation_ref)
-    assert unknown.value.status_code == 404
-    assert outsider.value.status_code == 403
+        with pytest.raises(RefusalError) as outsider:
+            _introductions(base_url, OUTSIDER_SIGNER).read(obligation_ref)
+    assert unknown.value.status == 404
+    assert outsider.value.status == 403
 
 
 # -- a deal settled by introduction has no settlement or fulfillment -----------
@@ -429,12 +432,13 @@ def _fulfillment(base_url: str, signer=BUYER_SIGNER) -> BareMetalFulfillmentTran
     )
 
 
-def _buyer_storefront(base_url: str) -> StorefrontClient:
-    return StorefrontClient(
+def _buyer_storefront(base_url: str) -> BareMetalStorefrontClient:
+    return signed_client(
         base_url,
         signer=BUYER_SIGNER,
-        caller_role="buyer",
-        expected_publishers=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
+        role="buyer",
+        trusted=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
+        transport=reached(base_url),
     )
 
 
@@ -452,7 +456,7 @@ async def _settlement_and_fulfillment_answers(base_url: str, negotiation_id: str
         ):
             try:
                 answers[name] = await call
-            except StorefrontClientError as exc:
+            except RefusalError as exc:
                 answers[name] = exc
     for name in _FULFILLMENT_READS:
         try:
@@ -472,9 +476,9 @@ def _assert_settled_by_introduction(answers: dict) -> None:
     introduction deal"."""
     for name in ("settle", "settle_status"):
         refused = answers[name]
-        assert isinstance(refused, StorefrontClientError), (name, refused)
-        assert refused.status_code == 409
-        assert "completes by introduction, not settlement" in str(refused)
+        assert isinstance(refused, RefusalError), (name, refused)
+        assert refused.status == 409
+        assert "completes by introduction, not settlement" in refused.reason
     for name in _FULFILLMENT_READS:
         refused = answers[name]
         if name == "teardown":
@@ -556,28 +560,26 @@ async def test_an_unbacked_listing_published_by_the_storefront_reaches_an_introd
     app = _app(runtime)
     with serving(app) as base_url:
         async with _admin(base_url) as admin:
-            report = await admin.admin_run_lifecycle_cycle("publication")
+            report = await run_cycle(admin, "publication")
         # What the registry was sent is what a buyer discovers.
         ((operation, _url, listing_id, sent),) = registries.recording.sent
         published = sent["listing_resource"]
         (option,) = [dict(item) for item in sent["settlement_options"]]
         async with _buyer_storefront(base_url) as buyer:
-            accepted = await buyer.negotiate_new(
+            accepted = await open_negotiation(
+                buyer,
                 listing_id=listing_id,
                 initial_amount=None,
                 provision_terms=_opening(option)["provision_terms"],
                 proposal_fields={},
                 settlement_selection=_opening(option)["proposal"]["settlement_selection"],
-                selection_only=True,
                 buyer_agent_url="https://buyer.example",
             )
         negotiation_id = accepted["negotiation_id"]
         obligation_ref = derive_obligation_ref(
             negotiation_id, 0, accepted["settlement_plan"]["obligations"][0]
         )
-        revealed = _introductions(base_url).start_introduction(
-            obligation_ref, negotiation_id=negotiation_id, contact_payload=_BUYER_CONTACT
-        )
+        revealed = _start(_introductions(base_url), negotiation_id, obligation_ref)
         answers = await _settlement_and_fulfillment_answers(base_url, negotiation_id)
 
     assert [item["action"] for item in report["actions"]] == ["publish"]
@@ -650,12 +652,13 @@ async def test_the_buyer_commands_reach_an_introduction_over_their_own_run_log(
 _ONE_DAY = 86_400
 
 
-def _admin(base_url: str) -> StorefrontClient:
-    return StorefrontClient(
+def _admin(base_url: str) -> BareMetalStorefrontClient:
+    return signed_client(
         base_url,
         signer=ADMIN_SIGNER,
-        caller_role="admin",
-        expected_publishers=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
+        role="admin",
+        trusted=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
+        transport=reached(base_url),
     )
 
 
@@ -697,10 +700,10 @@ async def test_readiness_discloses_the_window_the_reveal_carries(tmp_path) -> No
     )
     option = await _insert_contact_listing(runtime)
     with serving(_app(runtime)) as base_url:
-        async with StorefrontClient(base_url) as anonymous:
+        async with unsigned_client(base_url, transport=reached(base_url)) as anonymous:
             readiness = await anonymous.get_health()
         _, obligation_ref, started = await _accept_and_start(base_url, option)
-        read = _introductions(base_url).read_introduction(obligation_ref)
+        read = _introductions(base_url).read(obligation_ref)
     expected = {
         "window_seconds": _ONE_DAY,
         "basis": "current_policy",
@@ -716,7 +719,7 @@ async def test_an_indefinite_window_is_disclosed_explicitly(tmp_path) -> None:
         str(tmp_path / "storefront.db"), contact={"retention_seconds": "indefinite"}
     )
     with serving(_app(runtime)) as base_url:
-        async with StorefrontClient(base_url) as anonymous:
+        async with unsigned_client(base_url, transport=reached(base_url)) as anonymous:
             readiness = await anonymous.get_health()
     assert readiness.disclosures["introduction_retention"]["window_seconds"] is None
 
@@ -724,15 +727,13 @@ async def test_an_indefinite_window_is_disclosed_explicitly(tmp_path) -> None:
 async def test_no_retention_is_disclosed_without_contact_exchange(tmp_path) -> None:
     runtime = _runtime(str(tmp_path / "storefront.db"), contact_enabled=False)
     with serving(_app(runtime)) as base_url:
-        async with StorefrontClient(base_url) as anonymous:
+        async with unsigned_client(base_url, transport=reached(base_url)) as anonymous:
             readiness = await anonymous.get_health()
         async with _admin(base_url) as admin:
-            with pytest.raises(StorefrontClientError) as refused:
-                await IntroductionAdminClient(admin).delete_introduction_payloads(
-                    "ab" * 32
-                )
-    assert readiness.disclosures == {}
-    assert refused.value.status_code == 404
+            with pytest.raises(RefusalError) as refused:
+                await admin.delete_introduction_payloads("ab" * 32)
+    assert not readiness.disclosures
+    assert refused.value.status == 404
     assert "introduction-retention" not in runtime.loops.step_routes()
 
 
@@ -749,16 +750,13 @@ async def test_operator_deletion_keeps_the_deal_and_stops_every_reveal(tmp_path)
         negotiation_id, obligation_ref, _ = await _accept_and_start(base_url, option)
         assert deliveries == [obligation_ref]
         async with _admin(base_url) as admin:
-            introductions_admin = IntroductionAdminClient(admin)
-            deleted = await introductions_admin.delete_introduction_payloads(obligation_ref)
-            again = await introductions_admin.delete_introduction_payloads(obligation_ref)
+            deleted = await admin.delete_introduction_payloads(obligation_ref)
+            again = await admin.delete_introduction_payloads(obligation_ref)
         with pytest.raises(IntroductionPayloadsDeleted) as on_read:
-            _introductions(base_url).read_introduction(obligation_ref)
+            _introductions(base_url).read(obligation_ref)
         # A fresh request identity, so not an exact replay of the first start.
         with pytest.raises(IntroductionPayloadsDeleted) as on_start:
-            _introductions(base_url).start_introduction(
-                obligation_ref, negotiation_id=negotiation_id, contact_payload=_BUYER_CONTACT
-            )
+            _start(_introductions(base_url), negotiation_id, obligation_ref)
 
     assert deleted.obligation_ref == obligation_ref
     assert deleted.redacted is True
@@ -786,23 +784,21 @@ async def test_held_retention_sweep_deletes_what_it_previewed(
     with serving(_app(runtime)) as base_url:
         async with _admin(base_url) as admin:
             held = await admin.admin_pause_lifecycle_loops()
-            assert held["loops"]["introduction_retention"] == "paused"
+            assert held.loops["introduction_retention"] == "paused"
             _, expired_ref, _ = await _accept_and_start(base_url, option)
             _, fresh_ref, _ = await _accept_and_start(base_url, option)
             _backdate_reveal(db_path, expired_ref, days=2)
 
-            preview = await admin.admin_dry_run_lifecycle_cycle(
-                "introduction-retention"
-            )
+            preview = await preview_cycle(admin, "introduction-retention")
             assert preview["eligible"] == [expired_ref]
-            assert _introductions(base_url).read_introduction(expired_ref)
+            assert _introductions(base_url).read(expired_ref)
 
-            stepped = await admin.admin_run_lifecycle_cycle("introduction-retention")
+            stepped = await run_cycle(admin, "introduction-retention")
             assert (stepped["loop"], stepped["deleted"]) == ("introduction_retention", 1)
             with pytest.raises(IntroductionPayloadsDeleted):
-                _introductions(base_url).read_introduction(expired_ref)
+                _introductions(base_url).read(expired_ref)
             assert (
-                _introductions(base_url).read_introduction(fresh_ref).counterparty_contact
+                _introductions(base_url).read(fresh_ref).counterparty_contact
                 == _SELLER_CONTACT
             )
             await admin.admin_resume_lifecycle_loops()

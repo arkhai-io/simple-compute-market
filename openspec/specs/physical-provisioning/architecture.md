@@ -331,7 +331,7 @@ for a reservation none of their deals holds with `{"status": "no_deal"}` and rec
 nothing, after checking that the report names the reservation its path does and that
 the reporting site is a configured peer, as they check before recording against a deal
 (the VM storefront's `market_storefront/controllers/lease_reports.py`; the bare-metal
-storefront's `lease_ended` in `arkhai_bare_metal_storefront/api.py`). One
+storefront's `report_lease_ended` in `arkhai_bare_metal_storefront/api.py`). One
 administrative release therefore never parks the destination and holds back every
 later report until an administrator resumes it. The sender posts each report through
 the canonical storefront client's typed `report_lease_ended` operation

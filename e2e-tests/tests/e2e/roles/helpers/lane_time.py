@@ -54,19 +54,19 @@ import injected_time
 import pytest
 from apicredits_service_client.generated.models import TimeSet as CreditsServiceTimeSet
 from apicredits_storefront_client.generated.models import TimeSet as CreditsStorefrontTimeSet
+from bare_metal_storefront_client.generated.models import TimeSet as BareMetalStorefrontTimeSet
 from injected_time import InjectedTime, TimeFile, check_instant
 from lane_double_controls import ControlClient
 from market_identity import Identity, TrustedIdentitySet, create_signer
 from registry_client import RegistryClient
 from registry_client.generated.models import TimeSet as RegistryTimeSet
-from storefront_client import SyncStorefrontClient
 from vm_storefront_client.generated.models import TimeSet as VmStorefrontTimeSet
 
 from e2e_harness.settings import settings
 from tests.helpers.apicredits import checked_credits_service_client, checked_credits_storefront_client
 from tests.helpers.provisioning import checked_provisioning_client, service_status
 from tests.helpers.registry import checked_registry_client
-from tests.helpers.storefront import checked_storefront_client
+from tests.helpers.storefront import checked_bare_metal_storefront_client, checked_storefront_client
 
 Mode = Literal["injected", "wall"]
 MODES: tuple[Mode, ...] = ("injected", "wall")
@@ -76,8 +76,8 @@ T = TypeVar("T")
 #: double's due state never runs ahead of the service that acts on it, then the
 #: doubles and the sample app, then the chain, then the buyer's file.
 SET_ORDER: tuple[str, ...] = (
-    "storefront", "vm-storefront", "credits-storefront", "provisioning", "registry", "credits",
-    "control", "chain", "buyer",
+    "bare-metal-storefront", "vm-storefront", "credits-storefront", "provisioning", "registry",
+    "credits", "control", "chain", "buyer",
 )
 #: Kinds whose status names no time source: the chain reports its latest
 #: block's stamp, and the buyer's file holds only an instant.
@@ -461,12 +461,13 @@ def _pinned(entry: Mapping[str, Any], prefix: str) -> TrustedIdentitySet:
         identifier=str(_required(entry, f"{prefix}_identifier"))),))
 
 
-def _storefront(entry: Mapping[str, Any]) -> TimeParty:
-    client = SyncStorefrontClient(_required(entry, "url"), _signer(entry, "admin"),
-                                  caller_role="admin",
-                                  expected_publishers=_pinned(entry, "publisher"))
-    return ClientParty(entry["name"], "storefront", client.set_time,
-                       lambda: client.get_system_status().time)
+def _bare_metal_storefront(entry: Mapping[str, Any]) -> TimeParty:
+    client = checked_bare_metal_storefront_client(
+        _required(entry, "url"), signer=_signer(entry, "admin"), role="admin",
+        trusted=_pinned(entry, "publisher"))
+    return ClientParty(entry["name"], "bare-metal-storefront",
+                       lambda now: client.set_time_sync(BareMetalStorefrontTimeSet(now=now)),
+                       lambda: client.get_system_status_sync().time)
 
 
 def _vm_storefront(entry: Mapping[str, Any]) -> TimeParty:
@@ -556,7 +557,7 @@ def _buyer(entry: Mapping[str, Any]) -> TimeParty:
 
 
 _BUILDERS: dict[str, Callable[[Mapping[str, Any]], TimeParty]] = {
-    "storefront": _storefront, "vm-storefront": _vm_storefront,
+    "bare-metal-storefront": _bare_metal_storefront, "vm-storefront": _vm_storefront,
     "credits-storefront": _credits_storefront, "provisioning": _provisioning,
     "registry": _registry, "credits": _credits, "control": _control, "chain": _chain,
     "buyer": _buyer,

@@ -4,13 +4,11 @@ version = "0.5.0"
 description = "Storefront pool overrides: a durable, site-scoped store, the live-site write check, and their status"
 requires-python = ">=3.12,<3.14"
 license = "MIT"
-# A storefront-side kit. It depends on the identity kit's signing vocabulary and
-# the error every generated client raises, never on a market: each market supplies its
-# vocabulary, and the site's client, when it composes the kit. Its typed client needs only a transport
-# offering `authenticated_request`, not the core client package.
+# A storefront-side kit. It depends on the error every generated client raises, never on
+# a market: each market supplies its vocabulary, and the site's client, when it composes
+# the kit.
 dependencies = [
     "arkhai-injected-time>=0.1.0",
-    "arkhai-kit-identity==0.10.0",
     "arkhai-kit-schema-migrations>=0.1.0",
     "arkhai-kit-signed-http>=0.1.0",
     # The parameters of `market_pool_overrides.handlers`.

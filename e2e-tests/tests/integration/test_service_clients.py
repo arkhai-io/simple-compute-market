@@ -1,6 +1,6 @@
-"""The harness's clients of the VM storefront, the API-credit storefront and the API-credit
-service hold what a real server answers to each one's API specification, and lane time reaches
-each party through its own.
+"""The harness's clients of each storefront and of the API-credit service hold what a real
+server answers to each one's API specification, and lane time reaches each party through its
+own.
 
 Integration across a real boundary: a loopback HTTP server answers in each one's place, with
 no stack. Every key is a deterministic offline fixture, never used on a public network.
@@ -21,7 +21,7 @@ from market_signed_http.fixtures.answer_check import AnswerDisagrees
 from tests.e2e.roles.helpers.lane_time import TimeReading, parties_from
 from tests.helpers.apicredits import checked_credits_service_client, checked_credits_storefront_client
 from tests.helpers.loopback import answering, serving
-from tests.helpers.storefront import checked_storefront_client
+from tests.helpers.storefront import checked_bare_metal_storefront_client, checked_storefront_client
 
 ADMIN_KEY = "0x" + "11" * 32
 ADMIN = create_signer("eip191", ADMIN_KEY)
@@ -30,15 +30,28 @@ SET_TO = 1_794_821_400
 
 CLIENTS = pytest.mark.parametrize(
     "client_of",
-    [checked_storefront_client, checked_credits_storefront_client, checked_credits_service_client],
-    ids=["vm-storefront", "credits-storefront", "credits-service"])
+    [checked_storefront_client, checked_bare_metal_storefront_client,
+     checked_credits_storefront_client, checked_credits_service_client],
+    ids=["vm-storefront", "bare-metal-storefront", "credits-storefront", "credits-service"])
 
-#: How both storefronts are reached, and what each one's status must say.
+#: What the bare-metal storefront's health and status must both say beside what every service's
+#: does.
+BARE_METAL_READINESS: dict[str, Any] = {
+    "paused": False, "principal": AUTHORITY.identity.model_dump(mode="json"), "sites": [],
+    "site_projections": {}, "disclosures": {},
+}
+
+#: How every storefront is reached, and what each one's status must say.
 STOREFRONT: dict[str, Any] = {
     "status_operation": "admin_system_status", "time_path": "/api/v1/admin/time",
     "time_operation": "admin_time",
     "status": {"status": "ok", "checks": {}, "paused": False, "lifecycle": None,
                "settlement": None, "identity": {"inactive_configured": []}},
+}
+BARE_METAL_STOREFRONT: dict[str, Any] = {
+    **STOREFRONT,
+    "status": {**STOREFRONT["status"], **BARE_METAL_READINESS, "provisioning_contract_version": "1.0.0",
+               "lifecycle": {}, "publication_derivation": {}, "unserviceable_deals": []},
 }
 
 
@@ -58,7 +71,9 @@ def _health(client_of: Callable[..., Any], body: dict[str, Any]) -> Any:
 
 @CLIENTS
 def test_an_answer_the_specification_declares_is_read(client_of) -> None:
-    assert _health(client_of, {"status": "ok", "checks": {"db": "ok"}}).status == "ok"
+    health = {**BARE_METAL_READINESS, "status": "ok", "checks": {"db": "ok"}}
+
+    assert _health(client_of, health).status == "ok"
 
 
 @CLIENTS
@@ -107,12 +122,13 @@ class HeldService:
     ("kind", "pin", "service"),
     [
         ("vm-storefront", "publisher", STOREFRONT),
+        ("bare-metal-storefront", "publisher", BARE_METAL_STOREFRONT),
         ("credits-storefront", "publisher", STOREFRONT),
         ("credits", "authority", dict(
             status_operation="credits_system_status", time_path="/api/v1/system/time",
             time_operation="credits_system_time", status={})),
     ],
-    ids=["vm-storefront", "credits-storefront", "credits-service"],
+    ids=["vm-storefront", "bare-metal-storefront", "credits-storefront", "credits-service"],
 )
 def test_a_party_the_profile_names_is_set_and_read_through_its_client(
     kind: str, pin: str, service: dict[str, Any]

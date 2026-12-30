@@ -30,7 +30,6 @@ from market_deal_lifecycle_contracts.models import LifecycleRead
 from market_identity import IdentityScheme, ProfileRepository, TrustedIdentitySet, create_signer
 from registry_client import RegistryClient, publisher_trust
 from registry_client.generated.models import Listing
-from storefront_client import SyncStorefrontClient
 
 from tests.e2e.roles.buyer_cli import BuyerCli, _toml_quote, create_profiled_buyer_cli
 from tests.e2e.roles.helpers.compute_deal_stages import DURATION_HOURS
@@ -60,6 +59,7 @@ from tests.e2e.roles.scenarios.bare_metal.compute_deal_driver import (
     BareMetalDealLease,
 )
 from tests.helpers.registry import checked_registry_client
+from tests.helpers.storefront import checked_bare_metal_storefront_client
 
 #: The listed price of an hour of the whole host, in USD/6 base units.
 HOURLY_GROSS = 1_000_000
@@ -157,11 +157,11 @@ def seller_refund(negotiation_id: str) -> Any:
         lane_setting("storefront_scheme"), str(payment_setting("SELLER_MARKETPLACE_CREDENTIAL")),
     )
     assert seller.identity in _pinned("storefront").identities
-    with SyncStorefrontClient(
-        lane_setting("storefront_url"), signer=seller, caller_role="seller",
-        expected_publishers=_pinned("storefront"),
+    with checked_bare_metal_storefront_client(
+        lane_setting("storefront_url"), signer=seller, role="seller",
+        trusted=_pinned("storefront"),
     ) as storefront:
-        return storefront.refund_settlement(negotiation_id)
+        return storefront.refund_settlement_sync(negotiation_id)
 
 
 class BareMetalPurchaseParts:
@@ -235,8 +235,6 @@ class BareMetalPurchaseDriver(BareMetalPurchaseParts, BareMetalComputeDealDriver
 
     #: The registry, signed as the buyer's purchase profile.
     purchase_registry: RegistryClient
-    #: The storefront's pool overrides, as its administrator.
-    pool_overrides: Any
     #: The storefront principal every listing and response is pinned to.
     storefront_pins: TrustedIdentitySet
     #: The purchase profile's buyer configuration file.
@@ -253,7 +251,7 @@ class BareMetalPurchaseDriver(BareMetalPurchaseParts, BareMetalComputeDealDriver
     def seed_supply(self) -> None:
         """The canonical deal's supply, offered in ``arkhai.payments.v1`` alone."""
         super().seed_supply()
-        self.pool_overrides.put_pool_override({
+        self.storefront_admin_client.put_pool_override_sync({
             "site_id": self.site_id, "pool_id": self.pool_id,
             "offering_mode": BARE_METAL,
             "settlements": [self.pool_settlement()],
@@ -277,7 +275,7 @@ class BareMetalPurchaseDriver(BareMetalPurchaseParts, BareMetalComputeDealDriver
         }
 
     def remove_pool_override(self) -> None:
-        self.pool_overrides.delete_pool_override(self.site_id, self.pool_id, BARE_METAL)
+        self.storefront_admin_client.delete_pool_override_sync(self.site_id, self.pool_id, BARE_METAL)
 
     def open_gates(self) -> None:
         """Resume this deal's gates that still hold, so no job stays parked."""

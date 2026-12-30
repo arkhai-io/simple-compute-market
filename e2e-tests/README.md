@@ -420,7 +420,7 @@ end with no filing; once a servicing step has carried out that end at the site
 (bare metal's hint already has, VM's servicing cycle does), the lease is
 released through the shared teardown stages; the payer's balance is down by
 exactly one period's price; and after one more servicing step the seller's
-list, read through the typed seller lifecycle client, shows the deal `ended`
+list, read through the storefront's client, shows the deal `ended`
 with no outstanding code. The seller's refund refuses a rate deal, so a failed
 run's cleanup ends an approved deal by the buyer's own `end` too. Neither waits
 for the delivery deadline.
@@ -444,7 +444,7 @@ accepted money, then ending its deal one way:
   storefront records that end there with no filing and tears the deal down, and
   the buyer's `delivery` read says a top-up cannot revive it;
 - a spot seller's preemption: the storefront's administrator submits the
-  seller's notice through the typed seller lifecycle client, the call `deals
+  seller's notice through the storefront's client, the call `deals
   preempt` makes; the double holds it as a pending stop until lane time reaches
   the request's time plus the 120-second notice, when the storefront records the
   seller's stop at that instant with no filing and tears the deal down, and the
@@ -468,7 +468,7 @@ accepted money, then ending its deal one way:
 Each lane runs these last two to exercise its own storefront's refusal and
 servicing of a notice; neither runs the storefront's `deals preempt` command
 itself, which signs with the storefront's own configured identity, but sends the
-typed seller lifecycle client's notice that the command sends.
+notice that the command sends, through the storefront's client.
 
 The VM lane runs five more. Two end a delivered deal too: the maximum term
 after a late start, the site activating past the Agreement's start so its end
@@ -666,7 +666,7 @@ make test-module MODULE=e2e_vm_live_rate_servicing ACTIVE_PROFILES=<the topology
 |---|---|---|---|
 | `test_buyer_stop.py` | the buyer's stop, twin of `e2e_vm_recurring_purchase`'s buyer end | the buyer's own `market end`, a payer stop with no notice, sent no earlier than a minute after the Agreement's start, as its twin's is | the part stopped with cause `payer` and `charged`, the started periods settled, the rest refunded (`assert_payer_stop`) |
 | `test_funds_exhausted.py` | funds running out, twin of the rate servicing row | none beyond the purchase: the rate payer's balance, three periods' price | a `terms` stop at the funded boundary the snapshot last reported, three periods settled (`assert_funds_exhausted`) |
-| `test_preemption.py` | a spot seller's preemption, twin of the rate servicing row | the seller's notice through the typed seller lifecycle client, as `deals preempt` sends it | a pending `payee` stop due the notice after its receipt (`assert_payee_stop_pending`), then the final stop then, `returned`, the unstarted remainder refunded (`assert_payee_stop`) |
+| `test_preemption.py` | a spot seller's preemption, twin of the rate servicing row | the seller's notice through the storefront's client, as `deals preempt` sends it | a pending `payee` stop due the notice after its receipt (`assert_payee_stop_pending`), then the final stop then, `returned`, the unstarted remainder refunded (`assert_payee_stop`) |
 | `test_term_end.py` | the term end, twin of the maximum-term row | none beyond the purchase: the Agreement's end | a `terms` stop at the Agreement's end, `returned` (`assert_term_end`) |
 
 What a topology provides for them, naming no deployment:

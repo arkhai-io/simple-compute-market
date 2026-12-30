@@ -210,7 +210,7 @@ def test_the_bare_metal_lane_pool_override_states_the_runs_coverage(
     driver = object.__new__(BareMetalPurchaseDriver)
     driver.site_id, driver.pool_id = "site", "pool"
     driver.seller_account, driver.dispute_window = SELLER_ACCOUNT, "P7D"
-    driver.pool_overrides = SimpleNamespace(put_pool_override=written.append)
+    driver.storefront_admin_client = SimpleNamespace(put_pool_override_sync=written.append)
     configure(DISPUTE_WINDOW_SECONDS=SHORT)
     driver.seed_supply()
     ((override,),) = [entry["settlements"] for entry in written]

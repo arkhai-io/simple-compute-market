@@ -52,7 +52,7 @@ async def test_a_restart_after_verification_delivers_once(tmp_path) -> None:
         for _ in range(3):
             await restarted.settlement_worker.service_obligation(obligation_ref)
 
-    assert retried.extra["obligation_ref"] == obligation_ref
+    assert retried.obligation_ref == obligation_ref
     aggregate = await restarted.settlement_runtime.get_status("neg-accepted")
     assert [item.obligation_ref for item in aggregate.obligations if item.mechanism_ref] == [
         obligation_ref

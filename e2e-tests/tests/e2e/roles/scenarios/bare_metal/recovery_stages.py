@@ -30,6 +30,7 @@ from tests.e2e.roles.helpers.compute_deal_stages import (
 )
 from tests.e2e.roles.helpers.domain_deal import require_state
 from tests.e2e.roles.helpers.escrow import create_buyer_escrow
+from tests.helpers.storefront import open_negotiation
 
 log = logging.getLogger(__name__)
 
@@ -135,8 +136,8 @@ class BareMetalSettlementFindsNoCapacity:
 
         expiration = injected_time.now() + ESCROW_TTL_SECONDS
         _option, escrow = alkahest_opening(registry_client.get_listing_sync(listing_id).listing)
-        opened = storefront_client.negotiate_new(
-            listing_id=listing_id, initial_amount=BUYER_INITIAL_PRICE,
+        opened = open_negotiation(
+            storefront_client, listing_id=listing_id, initial_amount=BUYER_INITIAL_PRICE,
             escrow_expiration_unix=expiration, provision_terms=deal_driver.provision_terms(),
             token=DEAL_TOKEN["contract_address"], chain_name=escrow["chain_name"],
             escrow_address=escrow["escrow_address"], literal_fields=escrow["literal_fields"],
@@ -144,8 +145,8 @@ class BareMetalSettlementFindsNoCapacity:
         )
         negotiation_id = opened["negotiation_id"]
         agreed = (BUYER_INITIAL_PRICE + BUYER_MAX_PRICE) // 2
-        accepted = storefront_admin_client.force_accept_negotiation(
-            listing_id, negotiation_id, amount=agreed,
+        accepted = storefront_admin_client.force_accept_negotiation_sync(
+            listing_id, negotiation_id, {"amount": str(agreed)},
         )
         assert accepted.action == "accept", accepted
         blocker = deal_driver.reserve_released_capacity(
@@ -161,7 +162,7 @@ class BareMetalSettlementFindsNoCapacity:
                 token_contract_address=DEAL_TOKEN["contract_address"],
                 rpc_url=buyer_config["rpc_url"], expiration_unix=expiration,
             )
-            settled = storefront_client.settle_evm(
+            settled = storefront_client.settle_evm_sync(
                 escrow_uid, negotiation_id=negotiation_id,
                 buyer_evm_address=buyer_config["wallet_address"],
             )

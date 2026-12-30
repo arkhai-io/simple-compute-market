@@ -29,7 +29,6 @@ from market_deal_lifecycle_contracts.models import Rejected
 from market_deal_servicing import Classification, EndSession, FinalRequest
 from market_deal_servicing.evidence import transaction
 from market_identity import TrustedIdentitySet
-from storefront_client import StorefrontClient
 from test_http_settlement import (
     ADMIN_SIGNER,
     BUYER_SIGNER,
@@ -48,6 +47,8 @@ from arkhai_bare_metal_storefront.fulfillment_service import (
     fulfill_bare_metal,
 )
 from arkhai_bare_metal_storefront.models import BareMetalSettleRequest
+from bare_metal_storefront_client import signed_client
+from served_storefront import run_cycle, served
 
 BUYER = BUYER_SIGNER.identity
 
@@ -184,10 +185,12 @@ async def _administrator(runtime):
     """The served storefront's administrator, its timers held for the test."""
     app = _app(runtime)
     async with app.router.lifespan_context(app):
-        async with StorefrontClient(
-            "http://seller", signer=ADMIN_SIGNER, caller_role="admin",
-            expected_publishers=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
-            transport=httpx.ASGITransport(app=app),
+        async with signed_client(
+            "http://seller",
+            signer=ADMIN_SIGNER,
+            role="admin",
+            trusted=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
+            transport=served(app),
         ) as admin:
             await admin.admin_pause_lifecycle_loops()
             yield admin
@@ -214,7 +217,7 @@ async def test_a_deal_waiting_for_its_start_is_claimed_re_checked_and_driven_at_
     object.__setattr__(runtime, "escrow_verifier", counted)
     provisioning.begin_fulfillment = observed_begin
     async with _administrator(runtime) as admin:
-        stepped = await admin.admin_run_lifecycle_cycle("delivery-recovery")
+        stepped = await run_cycle(admin, "delivery-recovery")
 
     assert stepped["redriven"] == 1
     # The escrow was read from the chain again before anything was begun —
@@ -232,7 +235,7 @@ async def test_a_deal_another_drive_holds_is_skipped(tmp_path) -> None:
 
     async with _administrator(runtime) as admin:
         async with runtime.lifecycle.lock(negotiation_id):
-            stepped = await admin.admin_run_lifecycle_cycle("delivery-recovery")
+            stepped = await run_cycle(admin, "delivery-recovery")
 
     assert stepped["redriven"] == 0
     assert runtime.fulfillment_client.begin_calls == []
@@ -248,7 +251,7 @@ async def test_a_deal_whose_escrow_does_not_verify_is_not_driven(tmp_path, caplo
     object.__setattr__(runtime, "escrow_verifier", reclaimed)
     with caplog.at_level(logging.WARNING):
         async with _administrator(runtime) as admin:
-            stepped = await admin.admin_run_lifecycle_cycle("delivery-recovery")
+            stepped = await run_cycle(admin, "delivery-recovery")
 
     assert stepped["redriven"] == 0
     assert [
@@ -270,7 +273,7 @@ async def test_an_end_recorded_while_a_deal_waits_is_never_re_driven(tmp_path) -
     assert _record(runtime, negotiation_id).progress == "end_recorded"
 
     async with _administrator(runtime) as admin:
-        stepped = await admin.admin_run_lifecycle_cycle("delivery-recovery")
+        stepped = await run_cycle(admin, "delivery-recovery")
 
     assert stepped["redriven"] == 0
     assert runtime.fulfillment_client.begin_calls == []

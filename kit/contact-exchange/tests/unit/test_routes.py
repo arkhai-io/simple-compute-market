@@ -11,14 +11,7 @@ from market_introduction_custody_contracts import INTRODUCTION_PAYLOADS_DELETED
 from pydantic import ValidationError
 
 import market_contact_exchange
-from market_contact_exchange import (
-    admin_client,
-    buyer_client,
-    direct_calls,
-    introductions,
-    routes,
-    seller_client,
-)
+from market_contact_exchange import direct_calls, introductions, routes
 from market_contact_exchange.routes import (
     IntroductionDeletedOutcome,
     IntroductionStart,
@@ -65,9 +58,7 @@ def test_the_deleted_outcome_names_custodys_one_code() -> None:
 def test_every_route_constant_and_model_is_the_one_modules() -> None:
     """Each name ``routes`` exports is that object wherever the kit exposes it."""
 
-    users = (
-        market_contact_exchange, admin_client, buyer_client, direct_calls, introductions, seller_client,
-    )
+    users = (market_contact_exchange, direct_calls, introductions)
     for name in routes.__all__:
         contract = getattr(routes, name)
         assert getattr(market_contact_exchange, name) is contract, name

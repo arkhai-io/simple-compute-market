@@ -30,8 +30,7 @@ from market_identity import (
     verify_market_request,
 )
 from registry_client import RegistryClient
-from storefront_client import SyncStorefrontClient
-from storefront_client.client import ADMIN_TIME_OPERATION
+from vm_storefront_client import RefusalError, signed_client
 
 from tests.e2e.roles.buyer_cli import _time_section
 from tests.e2e.roles.helpers.compute_deal_stages import reach_agreement_instant
@@ -121,7 +120,7 @@ def test_a_set_moves_the_harness_then_services_controls_chain_and_buyer_in_order
     parties = [FakeParty("buyer-file", "buyer", calls), FakeParty("chain", "chain", calls),
                FakeParty("payments-double", "control", calls),
                FakeParty("registry-a", "registry", calls),
-               FakeParty("bob-storefront", "storefront", calls),
+               FakeParty("bob-storefront", "vm-storefront", calls),
                FakeParty("credits-service", "credits", calls),
                FakeParty("bob-provisioning", "provisioning", calls)]
     lane = _lane(*parties)
@@ -151,7 +150,7 @@ class _Observed(list):
 
 def test_a_party_left_behind_fails_naming_it_and_its_instant() -> None:
     calls: list[str] = []
-    lane = _lane(FakeParty("bob-storefront", "storefront", calls),
+    lane = _lane(FakeParty("bob-storefront", "vm-storefront", calls),
                  FakeParty("registry-b", "registry", calls, stuck=True))
 
     with pytest.raises(LaneTimeError, match=rf"registry-b \(at {T - 60}\)"):
@@ -159,7 +158,7 @@ def test_a_party_left_behind_fails_naming_it_and_its_instant() -> None:
 
 
 def test_a_status_without_a_time_section_fails_naming_the_party() -> None:
-    lane = _lane(FakeParty("old-storefront", "storefront", [], source=None))
+    lane = _lane(FakeParty("old-storefront", "vm-storefront", [], source=None))
 
     with pytest.raises(LaneTimeError, match=r"old-storefront \(its status has no time section\)"):
         lane.set(T)
@@ -167,7 +166,7 @@ def test_a_status_without_a_time_section_fails_naming_the_party() -> None:
 
 def test_a_backward_set_fails_naming_the_harness_and_both_instants() -> None:
     calls: list[str] = []
-    lane = _lane(FakeParty("bob-storefront", "storefront", calls), start=T)
+    lane = _lane(FakeParty("bob-storefront", "vm-storefront", calls), start=T)
 
     with pytest.raises(LaneTimeError, match=rf"the harness is at {T}, and {T - 1} is earlier"):
         lane.set(T - 1)
@@ -184,7 +183,7 @@ def test_a_party_refusing_the_set_fails_naming_it() -> None:
 
 def test_the_session_start_sets_every_party_to_the_wall_instant() -> None:
     calls: list[str] = []
-    party = FakeParty("bob-storefront", "storefront", calls)
+    party = FakeParty("bob-storefront", "vm-storefront", calls)
     lane = _lane(party)
 
     lane.start(T)
@@ -194,7 +193,7 @@ def test_the_session_start_sets_every_party_to_the_wall_instant() -> None:
 
 def test_a_session_on_a_stack_left_ahead_starts_at_the_latest_instant_a_party_holds() -> None:
     calls: list[str] = []
-    behind = FakeParty("bob-storefront", "storefront", calls, now=T - 60)
+    behind = FakeParty("bob-storefront", "vm-storefront", calls, now=T - 60)
     ahead = FakeParty("registry-a", "registry", calls, now=T + 86_400)
     lane = _lane(behind, ahead, start=T)
 
@@ -207,7 +206,7 @@ def test_a_session_on_a_stack_left_past_the_signing_skew_reads_the_unsigned_part
     calls: list[str] = []
     ahead = T + 86_400
     harness = InjectedTime(start=T)
-    storefront = SignedFakeParty("bob-storefront", "storefront", calls, harness=harness, now=ahead)
+    storefront = SignedFakeParty("bob-storefront", "vm-storefront", calls, harness=harness, now=ahead)
     provisioning = SignedFakeParty("bob-provisioning", "provisioning", calls, harness=harness,
                                    now=ahead)
     credits = SignedFakeParty("credits-service", "credits", calls, harness=harness, now=ahead)
@@ -227,7 +226,7 @@ def test_a_signed_party_restarted_behind_the_skew_is_moved_to_the_stack_s_instan
     ahead = T + 86_400
     harness = InjectedTime(start=T)
     # Restarted alone, its source began again at the wall instant.
-    storefront = SignedFakeParty("bob-storefront", "storefront", calls, harness=harness, now=T)
+    storefront = SignedFakeParty("bob-storefront", "vm-storefront", calls, harness=harness, now=T)
     chain = ChainFakeParty("anvil", "chain", calls, now=ahead)
 
     LaneTime("injected", [storefront, chain], harness=harness).start(T)
@@ -239,7 +238,7 @@ def test_a_signed_party_left_past_the_skew_beyond_every_unsigned_one_fails_namin
     # A run that stopped partway through a set moved a service but not the chain.
     calls: list[str] = []
     harness = InjectedTime(start=T)
-    storefront = SignedFakeParty("bob-storefront", "storefront", calls, harness=harness,
+    storefront = SignedFakeParty("bob-storefront", "vm-storefront", calls, harness=harness,
                                  now=T + 86_400)
     chain = ChainFakeParty("anvil", "chain", calls, now=T + 60)
 
@@ -256,7 +255,7 @@ _PUBLISHER = Ed25519Signer(b"lane-time-suite-store-seed-32byt")
 #: is signed over. Neither acts on a target object, so neither states a resource.
 _STOREFRONT_ROUTES = {
     "/api/v1/system/status": "admin_system_status",
-    "/api/v1/admin/time": ADMIN_TIME_OPERATION,
+    "/api/v1/admin/time": "admin_time",
 }
 
 
@@ -268,7 +267,7 @@ class WireStorefront:
     storefront's own instant refused but for the time setting's; each answer is
     signed at the storefront's instant, which the client holds to the skew
     against its own. It reserves no request id against replay, and its status
-    holds only the time section.
+    says nothing beside the time section.
     """
 
     def __init__(self, now: int) -> None:
@@ -288,19 +287,21 @@ class WireStorefront:
             signed.operation == operation and signed.resource is None and signed.role == "admin"
             and signed.principal == Ed25519Signer(_ADMIN_SEED).identity
             and signed.addressed_to(_PUBLISHER.identity)
-            and (operation == ADMIN_TIME_OPERATION or signed.fresh(now=self.now, max_skew=SKEW))
+            and (operation == "admin_time" or signed.fresh(now=self.now, max_skew=SKEW))
         )
         if not admitted:
             return self._answer(signed, 401, {"code": "refused"})
         body = json.loads(request.content) if request.content else None
-        if operation == ADMIN_TIME_OPERATION:
+        if operation == "admin_time":
             assert body is not None
             if body["now"] < self.now:
                 return self._answer(signed, 409, {"code": "time_moves_forward"})
             self.now = body["now"]
             return self._answer(signed, 200, {"source": "injected", "now": self.now})
-        return self._answer(signed, 200, {"status": "ok",
-                                          "time": {"source": "injected", "now": self.now}})
+        return self._answer(signed, 200, {
+            "status": "ok", "checks": {}, "paused": False, "lifecycle": None, "settlement": None,
+            "identity": {"inactive_configured": []},
+            "time": {"source": "injected", "now": self.now}})
 
     def _answer(self, signed: VerifiedRequest, status: int, body: dict) -> httpx.Response:
         content = json.dumps(body).encode()
@@ -320,17 +321,18 @@ def test_a_session_starts_through_the_storefront_s_typed_client_on_a_stack_left_
         # Built as the profile's storefront party is, over the typed client;
         # the harness's injected source is installed by then, so the client
         # signs at, and checks each answer against, the harness's instant.
-        client = SyncStorefrontClient(
-            "http://storefront.test", Ed25519Signer(_ADMIN_SEED), caller_role="admin",
-            expected_publishers=TrustedIdentitySet(identities=(_PUBLISHER.identity,)),
+        client = signed_client(
+            "http://storefront.test", signer=Ed25519Signer(_ADMIN_SEED), role="admin",
+            trusted=TrustedIdentitySet(identities=(_PUBLISHER.identity,)),
             transport=httpx.MockTransport(storefront))
-        return [ClientParty("bob-storefront", "storefront", client.set_time,
-                            lambda: client.get_system_status().time), chain]
+        return [ClientParty("bob-storefront", "vm-storefront",
+                            lambda now: client.set_time_sync({"now": now}),
+                            lambda: client.get_system_status_sync().time), chain]
 
     lane = lane_time_of({"mode": "injected", "parties": []}, parties=parties, start=lambda: T)
 
     assert lane is not None and lane.now() == ahead
-    assert (ADMIN_TIME_OPERATION, ahead) in storefront.stamps
+    assert ("admin_time", ahead) in storefront.stamps
     # The status reads were signed at the stack's instant, never at the wall
     # instant the session began from, and their answers were verified there.
     assert ("admin_system_status", ahead) in storefront.stamps
@@ -343,7 +345,7 @@ def test_the_session_start_counts_the_chain_s_latest_block_and_no_wall_time_part
             return TimeReading("wall", T + 10_000)
 
     calls: list[str] = []
-    storefront = FakeParty("bob-storefront", "storefront", calls, now=T - 60)
+    storefront = FakeParty("bob-storefront", "vm-storefront", calls, now=T - 60)
     # The chain ran ahead of a held lane instant; its latest block counts.
     chain = ChainFakeParty("anvil", "chain", calls, now=T + 90)
 
@@ -351,7 +353,7 @@ def test_the_session_start_counts_the_chain_s_latest_block_and_no_wall_time_part
 
     assert (storefront.now, chain.now) == (T + 90, T + 90)
 
-    other = FakeParty("bob-storefront", "storefront", [], now=T - 60)
+    other = FakeParty("bob-storefront", "vm-storefront", [], now=T - 60)
     with pytest.raises(LaneTimeError, match=r"registry-a \(on wall time\)"):
         _lane(other, Wall("registry-a", "registry", []), start=T).start(T)
     # The wall-time party's instant was not taken for the start.
@@ -360,7 +362,7 @@ def test_the_session_start_counts_the_chain_s_latest_block_and_no_wall_time_part
 
 def test_a_mix_of_sources_fails_naming_the_wall_time_party() -> None:
     lane = LaneTime("wall", [FakeParty("registry-a", "registry", [], source="wall"),
-                             FakeParty("bob-storefront", "storefront", [])])
+                             FakeParty("bob-storefront", "vm-storefront", [])])
 
     with pytest.raises(LaneTimeError, match=r"bob-storefront \(on injected time\)"):
         lane.start(T)
@@ -368,7 +370,7 @@ def test_a_mix_of_sources_fails_naming_the_wall_time_party() -> None:
 
 def test_an_injected_run_with_a_wall_time_party_fails_naming_it() -> None:
     lane = _lane(FakeParty("registry-a", "registry", [], source="wall"),
-                 FakeParty("bob-storefront", "storefront", []))
+                 FakeParty("bob-storefront", "vm-storefront", []))
 
     with pytest.raises(LaneTimeError, match=r"injected time throughout, .*registry-a "
                                             r"\(on wall time\)"):
@@ -382,14 +384,14 @@ def test_a_status_instant_is_read_by_the_component_s_rule() -> None:
                               lambda: TimeView(source="injected", now=T))
 
     assert model_party.time() == TimeReading("injected", T)
-    assert ClientParty("old", "storefront", lambda now: None, lambda: None).time() == (
+    assert ClientParty("old", "vm-storefront", lambda now: None, lambda: None).time() == (
         TimeReading(None, None))
     with pytest.raises(LaneTimeError, match="credits-service cannot be read"):
         LaneTime("wall", [float_party]).check_one_source()
 
 
 def test_an_agreement_instant_is_set_in_an_injected_run() -> None:
-    party = FakeParty("bob-storefront", "storefront", [])
+    party = FakeParty("bob-storefront", "vm-storefront", [])
     lane = _lane(party, start=T)
     instant = datetime.fromtimestamp(T + 3, timezone.utc)
 
@@ -433,7 +435,7 @@ def test_an_unreachable_party_fails_naming_it() -> None:
 
 
 def test_an_injected_run_reaches_an_instant_by_setting_it_and_never_moves_back() -> None:
-    party = FakeParty("bob-storefront", "storefront", [])
+    party = FakeParty("bob-storefront", "vm-storefront", [])
     lane = _lane(party, start=T)
 
     assert lane.reach(T + 3_600, fixed_by_agreement=False) == T + 3_600
@@ -512,7 +514,7 @@ def test_an_unrecorded_instant_on_wall_time_is_still_a_blocked_skip() -> None:
 
 
 def test_an_injected_run_sets_a_recorded_instant_as_any_other() -> None:
-    party = FakeParty("bob-storefront", "storefront", [])
+    party = FakeParty("bob-storefront", "vm-storefront", [])
     lane = _lane(party, start=T)
 
     assert lane.reach(T + 120, fixed_by_agreement=False, recorded_by_authority=True,
@@ -663,11 +665,11 @@ def test_a_client_built_in_an_injected_run_signs_at_the_harness_s_instant(restor
 
     signer = Ed25519Signer(_ADMIN_SEED)
     publisher = Identity(scheme="ed25519", identifier=signer.identity.identifier)
-    client = SyncStorefrontClient("http://storefront.test", signer, caller_role="admin",
-                                  expected_publishers=TrustedIdentitySet(identities=(publisher,)),
-                                  transport=httpx.MockTransport(answer))
-    with pytest.raises(Exception):
-        client.get_system_status()
+    client = signed_client("http://storefront.test", signer=signer, role="admin",
+                           trusted=TrustedIdentitySet(identities=(publisher,)),
+                           transport=httpx.MockTransport(answer))
+    with pytest.raises(RefusalError):
+        client.get_system_status_sync()
 
     assert stamps == [str(T)]
 

@@ -1,13 +1,12 @@
-"""Mountable signed lifecycle routes with immutable role and Agreement bindings.
+"""The handlers of the signed lifecycle operations, each bound to its deal's Agreement.
 
-The routes admit their requests through the storefront's admission core, in its
-dependency form: the core verifies each version 3 request, reserves it, and signs
-every answer, so a route sees only a request the core admitted. Every route
-re-runs an exact retry (``LIFECYCLE_ROUTES``): a submit and a peer message are
-keyed by their ``operation_key``, and the rest are reads. The administrator routes
-admit the core's trusted administrators; the buyer routes admit any verified
-principal under the buyer role, and each refuses one that is not its Agreement's
-buyer after admission.
+A storefront mounts them from its specification under its admission core, which
+verifies each version 3 request, reserves it, and signs every answer, so a handler
+sees only a request the core admitted. Every operation re-runs an exact retry
+(``LIFECYCLE_ROUTES``): a submit and a peer message are keyed by their
+``operation_key``, and the rest are reads. The administrator's operations admit the
+core's trusted administrators; the buyer's admit any verified principal under the
+buyer role, and each refuses one that is not its Agreement's buyer after admission.
 
 Evidence is kept as records: a write's request record and exact body when it is
 admitted, and the signed answer's record and exact body through
@@ -23,15 +22,15 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, TypeAlias
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import Request
 from fastapi.responses import Response
-from market_authenticated_requests import Admitted, AdmissionCore, RouteAdmission, SignedOutcome, path_resource
+from market_authenticated_requests import Admitted, SignedOutcome
 from market_deal_lifecycle.acknowledgements import verify_end_acknowledgement
 from market_deal_lifecycle_contracts.models import (
     CommitMessage, EndDeliveryMessage, EvidenceItem, HintMessage, LifecycleCommand, ListDealsRequest,
     SignedEndDeliveryReceipt, SubmitResponse, WireModel,
 )
-from market_deal_lifecycle_contracts.routes import LIFECYCLE_ROUTES, has_target, lifecycle_route
+from market_deal_lifecycle_contracts.routes import LIFECYCLE_ROUTES
 from market_identity import Identity, canonical_json
 from market_identity.records import principal_identity
 
@@ -71,9 +70,14 @@ def lifecycle_handlers(services: Callable[[], LifecycleRouteServices]) -> dict[s
     """The handler of each lifecycle operation, by its ``operationId``, for a storefront
     whose routes its specification states.
 
-    ``services`` is called per request, so a storefront may resolve it from its own
-    lifespan, and its callbacks are those :func:`create_lifecycle_router` describes. Every
-    request that reaches a handler was admitted by the storefront's admission core.
+    ``services`` is called per request, so a storefront can resolve it from its own
+    lifespan; it must not come from a domain or a global container. Every request that reaches a
+    handler was admitted by the storefront's admission core, whose trust holds its
+    administrators under the ``admin`` role and admits every verified principal under
+    ``buyer``. The injected commit handler shares the domain's settlement implementation; it
+    verifies the authority before effects. Hint handlers read the authority. Neither callback
+    receives buyer authority commands. Mutating handlers must recover unknown results under
+    the peer message's stable operation key.
     """
 
     async def lifecycle_list(request: Request) -> Response:
@@ -102,55 +106,6 @@ def lifecycle_handlers(services: Callable[[], LifecycleRouteServices]) -> dict[s
             lifecycle_list, lifecycle_submit, lifecycle_seller_read, lifecycle_peer, lifecycle_buyer_read,
         )
     }
-
-
-def create_lifecycle_router(
-    services: Callable[[], LifecycleRouteServices], *, core: AdmissionCore,
-) -> APIRouter:
-    """Resolve lifespan-owned services, never a domain or global container.
-
-    ``core`` is the admission core of the storefront mounting the routes, whose
-    trust holds its administrators under the ``admin`` role and admits every
-    verified principal under ``buyer``. The injected commit handler shares the
-    domain's settlement implementation; it verifies the authority before effects.
-    Hint handlers read the authority. Neither callback receives buyer authority
-    commands. Mutating handlers must recover unknown results under the peer
-    message's stable operation key.
-    """
-    router = APIRouter()
-
-    def admission(operation: str) -> Any:
-        route = lifecycle_route(operation)
-        return Depends(RouteAdmission(
-            core, operation=operation, roles=route["roles"], exact_retry=route["exact_retry"],
-            resource=path_resource(route["path_resource"]) if has_target(operation) else None,
-        ))
-
-    @router.get("/api/v1/admin/lifecycle")
-    async def list_deals(request: Request, admitted: Admitted = admission("lifecycle_list")):
-        return await _answer(services, request, admitted)
-
-    @router.post("/api/v1/admin/lifecycle/{negotiation_id}")
-    async def submit(request: Request, negotiation_id: str, admitted: Admitted = admission("lifecycle_submit")):
-        return await _answer(services, request, admitted, negotiation_id)
-
-    @router.get("/api/v1/admin/lifecycle/{negotiation_id}")
-    async def seller_read(
-        request: Request, negotiation_id: str, admitted: Admitted = admission("lifecycle_seller_read"),
-    ):
-        return await _answer(services, request, admitted, negotiation_id)
-
-    @router.post("/api/v1/negotiations/{negotiation_id}/lifecycle")
-    async def peer(request: Request, negotiation_id: str, admitted: Admitted = admission("lifecycle_peer")):
-        return await _answer(services, request, admitted, negotiation_id)
-
-    @router.get("/api/v1/negotiations/{negotiation_id}/lifecycle")
-    async def buyer_read(
-        request: Request, negotiation_id: str, admitted: Admitted = admission("lifecycle_buyer_read"),
-    ):
-        return await _answer(services, request, admitted, negotiation_id)
-
-    return router
 
 
 async def _answer(

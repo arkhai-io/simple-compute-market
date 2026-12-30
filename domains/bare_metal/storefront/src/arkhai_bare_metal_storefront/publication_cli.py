@@ -28,8 +28,8 @@ def run_publication_cycle(storefront_url: str | None, *, dry_run: bool) -> dict[
     """Run one publication cycle, or with ``dry_run`` preview one, and return its report."""
     with storefront_admin_client(storefront_url) as client:
         if dry_run:
-            return client.admin_dry_run_lifecycle_cycle(PUBLICATION_ROUTE)
-        return client.admin_run_lifecycle_cycle(PUBLICATION_ROUTE)
+            return client.admin_dry_run_lifecycle_cycle_sync(PUBLICATION_ROUTE).to_dict()
+        return client.admin_run_lifecycle_cycle_sync(PUBLICATION_ROUTE).to_dict()
 
 
 def close_all_open_listings(storefront_url: str | None) -> list[str]:
@@ -41,11 +41,11 @@ def close_all_open_listings(storefront_url: str | None) -> list[str]:
     closed: list[str] = []
     with storefront_seller_client(storefront_url, command=ABORT_ALL_COMMAND) as client:
         while True:
-            page = client.list_listings(status="open", limit=200)
+            page = client.list_listings_sync(status="open", limit=200)
             if not page.listings:
                 return closed
             for listing in page.listings:
-                client.close_listing(listing.listing_id)
+                client.close_listing_sync(listing.listing_id)
                 closed.append(listing.listing_id)
 
 

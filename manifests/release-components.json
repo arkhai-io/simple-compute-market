@@ -241,6 +241,11 @@
       "dist": "arkhai-compute-provisioning-client"
     },
     {
+      "key": "bare-metal-storefront-client",
+      "path": "domains/bare_metal/storefront-client",
+      "dist": "arkhai-bare-metal-storefront-client"
+    },
+    {
       "key": "bare-metal-storefront",
       "path": "domains/bare_metal/storefront",
       "dist": "arkhai-bare-metal-storefront"

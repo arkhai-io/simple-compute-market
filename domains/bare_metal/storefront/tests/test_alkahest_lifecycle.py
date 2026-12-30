@@ -33,18 +33,12 @@ from settlement_compositions import (
     alkahest_composition,
 )
 from loopback import serving
-from storefront_client import StorefrontClient, SyncStorefrontClient
 from arkhai_bare_metal import BareMetalLeaseReadyEvidenceDocument, bare_metal_digest
 from arkhai_bare_metal.evidence import canonical_bare_metal_json
-from arkhai_bare_metal.evidence_routes import (
-    BareMetalEvidenceClient,
-    SyncBareMetalEvidenceClient,
-    evidence_path,
-)
+from arkhai_bare_metal.evidence_routes import evidence_resource, signed_lease_ready_evidence
 from arkhai_bare_metal_storefront.deal_controls import settlement_admin_routes
 from arkhai_bare_metal_storefront.models import BareMetalSettleWaitResponse
 from arkhai_bare_metal_storefront.sqlite_client import SQLiteClient
-from storefront_client.client import StorefrontClientError
 from test_http_settlement import (
     ADMIN_SIGNER,
     BUYER,
@@ -64,6 +58,8 @@ from arkhai_bare_metal_storefront.alkahest_lifecycle import (
     REJECTED,
     REJECTION_BOUND,
 )
+from bare_metal_storefront_client import BareMetalStorefrontClient, RefusalError, signed_client
+from served_storefront import run_cycle, served, system_status
 
 ATTESTATION_UID = "0x" + "cd" * 32
 
@@ -127,7 +123,7 @@ async def _settled(tmp_path, *, site: _Site, chain: ChainClient, escrow: EscrowO
             settled = await buyer.settle_evm(
                 ESCROW_UID, negotiation_id=negotiation_id, buyer_evm_address=BUYER
             )
-    return runtime, app, settled.extra["obligation_ref"]
+    return runtime, app, settled.obligation_ref
 
 
 async def _record(runtime, obligation_ref) -> SettlementObligationRecord:
@@ -225,17 +221,11 @@ async def test_an_unknown_outcome_parks_and_is_never_submitted_again(tmp_path) -
     assert record.fulfillment_ref is None
 
     async with app.router.lifespan_context(app):
-        async with StorefrontClient(
-            "http://seller",
-            signer=ADMIN_SIGNER,
-            caller_role="admin",
-            expected_publishers=TrustedIdentitySet(
+        async with signed_client("http://seller", signer=ADMIN_SIGNER, role="admin", trusted=TrustedIdentitySet(
                 identities=(SELLER_SIGNER.identity,)
-            ),
-            transport=httpx.ASGITransport(app=app),
-        ) as admin:
-            status = await admin.get_system_status()
-    assert status.settlement_manual_required == 1
+            ), transport=served(app)) as admin:
+            status = await system_status(admin)
+    assert status["settlement_manual_required"] == 1
 
 
 async def _stopped_after(runtime, obligation_ref, *, reference: str | None) -> None:
@@ -392,7 +382,7 @@ async def test_a_deal_awaiting_its_lease_is_due_on_each_servicing_cycle(
         async with _storefront_client(app, ADMIN_SIGNER, "admin") as admin:
             await admin.admin_pause_lifecycle_loops()
             cycles = [
-                await admin.admin_run_lifecycle_cycle("settlement-servicing")
+                await run_cycle(admin, "settlement-servicing")
                 for _ in range(2)
             ]
 
@@ -484,21 +474,20 @@ async def test_a_settle_wait_whose_every_read_fails_reports_the_last_error(
 # -- evidence resolution ------------------------------------------------------
 
 
-def _storefront_client(app, signer, role: str) -> StorefrontClient:
-    return StorefrontClient(
+def _storefront_client(app, signer, role: str) -> BareMetalStorefrontClient:
+    return signed_client(
         "http://seller",
         signer=signer,
-        caller_role=role,
-        expected_publishers=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
-        transport=httpx.ASGITransport(app=app),
+        role=role,
+        trusted=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
+        transport=served(app),
     )
 
 
 async def _resolve(app, signer, role: str, digest: str):
     async with _storefront_client(app, signer, role) as client:
-        return await BareMetalEvidenceClient(client, role=role).lease_ready_evidence(
-            digest
-        )
+        answer = await client.get_lease_ready_evidence_without_preload_content(evidence_resource(digest))
+    return signed_lease_ready_evidence(answer.json(), digest)
 
 
 async def test_alkahest_evidence_is_served_only_to_the_deals_parties(tmp_path) -> None:
@@ -515,16 +504,16 @@ async def test_alkahest_evidence_is_served_only_to_the_deals_parties(tmp_path) -
         as_claimant = await _resolve(app, SELLER_SIGNER, "seller", digest)
         as_admin = await _resolve(app, ADMIN_SIGNER, "admin", digest)
         for name, signer, role in (("stranger", stranger, "buyer"),):
-            with pytest.raises(StorefrontClientError) as raised:
+            with pytest.raises(RefusalError) as raised:
                 await _resolve(app, signer, role, digest)
-            refused[name] = raised.value.status_code
-        with pytest.raises(StorefrontClientError) as missing:
+            refused[name] = raised.value.status
+        with pytest.raises(RefusalError) as missing:
             await _resolve(app, BUYER_SIGNER, "buyer", "sha256:" + "00" * 32)
         # Malformed authentication stays on raw HTTP: an unsigned request.
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://seller"
         ) as raw:
-            unsigned = await raw.get(evidence_path(digest))
+            unsigned = await raw.get(f"/api/v1/evidence/bare-metal/{evidence_resource(digest)}")
 
     assert as_buyer == as_claimant == as_admin
     assert as_buyer.evidence.condition_anchor == ESCROW_UID
@@ -533,7 +522,7 @@ async def test_alkahest_evidence_is_served_only_to_the_deals_parties(tmp_path) -
         "bare_metal.accepted-alkahest-binding.v1"
     )
     assert refused == {"stranger": 403}
-    assert missing.value.status_code == 404
+    assert missing.value.status == 404
     assert unsigned.status_code == 400
 
 
@@ -685,7 +674,7 @@ async def test_corrupt_stored_evidence_never_reaches_publication(tmp_path, corru
     assert _stored_evidence(restarted) == original
 
 
-async def test_both_clients_resolve_retained_json_and_its_original_signature(tmp_path):
+async def test_each_party_resolves_retained_json_and_its_original_signature(tmp_path):
     runtime, app, _obligation_ref = await _settled(
         tmp_path,
         site=_Site("active"),
@@ -702,20 +691,6 @@ async def test_both_clients_resolve_retained_json_and_its_original_signature(tmp
                 (ADMIN_SIGNER, "admin"),
             )
         ]
-    with serving(app) as base_url:
-        with SyncStorefrontClient(
-            base_url,
-            signer=BUYER_SIGNER,
-            caller_role="buyer",
-            expected_publishers=TrustedIdentitySet(
-                identities=(SELLER_SIGNER.identity,)
-            ),
-        ) as client:
-            responses.append(
-                SyncBareMetalEvidenceClient(client, role="buyer").lease_ready_evidence(
-                    document.evidence_digest
-                )
-            )
     for response in responses:
         assert response.evidence.canonical_bytes == document.canonical_bytes
         assert response.model_dump(mode="json")["evidence"] == document.to_wire()
@@ -753,17 +728,9 @@ async def test_typed_http_refuses_numeric_readiness_with_matching_digests(
         )
     original = _stored_evidence(runtime)
     async with app.router.lifespan_context(app):
-        async with StorefrontClient(
-            "http://seller",
-            signer=BUYER_SIGNER,
-            caller_role="buyer",
-            expected_publishers=TrustedIdentitySet(
+        async with signed_client("http://seller", signer=BUYER_SIGNER, role="buyer", trusted=TrustedIdentitySet(
                 identities=(SELLER_SIGNER.identity,)
-            ),
-            transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
-        ) as client:
-            with pytest.raises(StorefrontClientError):
-                await BareMetalEvidenceClient(
-                    client, role="buyer"
-                ).lease_ready_evidence(digest)
+            ), transport=served(app, raise_app_exceptions=False)) as client:
+            with pytest.raises(RefusalError):
+                await client.get_lease_ready_evidence(evidence_resource(digest))
     assert _stored_evidence(runtime) == original

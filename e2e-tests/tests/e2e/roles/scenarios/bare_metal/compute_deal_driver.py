@@ -96,9 +96,9 @@ class BareMetalDealDriverBase:
 
     def _held_generation(self) -> tuple[Any, Any]:
         """The resource-pool generation the storefront holds for the lane's site."""
-        health = self.storefront_admin_client.get_health()
+        health = self.storefront_admin_client.get_health_sync()
         held = health.site_projections[self.site_id]["resource_pool"]
-        return held.get("revision"), held.get("digest")
+        return held.revision, held.digest
 
     def provision_terms(self) -> dict[str, Any]:
         return {
@@ -338,8 +338,8 @@ class BareMetalComputeDealDriver(BareMetalDealDriverBase):
     ) -> Any:
         # A whole machine is reserved as its listing describes it, so the only
         # attribute stated is one the listing's claim carries.
-        return storefront_admin_client.admin_reserve_capacity(
-            required_attributes={"gpu_model": GPU_MODEL},
-            listing_id=listing_id,
-            escrow_uid=escrow_uid,
-        )
+        return storefront_admin_client.reserve_capacity_sync({
+            "required_attributes": {"gpu_model": GPU_MODEL},
+            "listing_id": listing_id,
+            "escrow_uid": escrow_uid,
+        })

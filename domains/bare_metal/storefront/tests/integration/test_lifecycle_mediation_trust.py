@@ -16,9 +16,7 @@ authority under it alone is the mediation kit's TLS test.
 import logging
 from dataclasses import replace
 
-import httpx
 import pytest
-from market_deal_lifecycle_client import LifecycleClient
 from market_deal_lifecycle_contracts.models import Rejected
 from market_deal_servicing import SellerSession
 from market_deal_servicing.evidence import transaction
@@ -26,6 +24,8 @@ from market_identity import TrustedIdentitySet
 from market_storefront_kit.dispute_configuration import RegistryDisputePolicy
 
 from integration.test_payment_settlement_client import BUYER, SELLER, enabled, harness  # noqa: F401 - fixtures
+from bare_metal_storefront_client import signed_client
+from served_storefront import buyer_read, served
 
 # The seller's credential toward the deal's authority: a public development
 # value no authority reads.
@@ -57,11 +57,14 @@ async def test_a_credential_whose_ca_bundle_cannot_be_loaded_reports_the_deal_fo
     path = str(tmp_path / "absent" / "ca.pem")
     lifecycle, _ = _deal_with_credential(h, ca_bundle_path=path)
 
-    async with LifecycleClient(
-        "http://test", BUYER, TrustedIdentitySet(identities=(SELLER.identity,)),
-        transport=httpx.ASGITransport(app=h.app),
+    async with signed_client(
+        "http://test",
+        signer=BUYER,
+        role="buyer",
+        trusted=TrustedIdentitySet(identities=(SELLER.identity,)),
+        transport=served(h.app),
     ) as buyer:
-        view = await buyer.read(h.negotiation_id)
+        view = await buyer_read(buyer, h.negotiation_id)
 
     assert isinstance(view.authority.outcome, Rejected), view
     assert view.authority.outcome.reason.startswith("repair required"), view

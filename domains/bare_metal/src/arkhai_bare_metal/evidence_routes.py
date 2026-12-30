@@ -1,4 +1,5 @@
-"""The lease-ready evidence route: wire model, contract, route service, client.
+"""The lease-ready evidence a storefront answers: its wire model, the service that serves it,
+and its reader's check.
 
 A storefront serves a deal's lease-ready evidence by its digest, signed with the
 storefront's own proof, to the deal's parties only, each under its own role: the
@@ -6,11 +7,7 @@ buyer as ``buyer``, the claimant as ``seller``, the seller's administrator as
 ``admin``. An Alkahest deal publishes the digest on a public chain
 and the evidence names the deal's parties, which is why the body is not public.
 
-The route contract here is what the storefront's binding authenticates with and
-what the typed client signs, so the two cannot disagree. The route service is
-framework-free; the storefront binds it and supplies its collaborators. See
-docs/guidance/engineering/implementation.md, "Route contracts and their HTTP
-binding".
+The service is framework-free; the storefront's handler supplies its collaborators.
 """
 
 from __future__ import annotations
@@ -18,7 +15,7 @@ from __future__ import annotations
 import base64
 import re
 from collections.abc import Awaitable, Callable, Mapping
-from typing import Any, Literal, Protocol
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
@@ -48,20 +45,13 @@ class BareMetalSignedLeaseReadyEvidence(BaseModel):
     proof: str
 
 
-# -- route contract -----------------------------------------------------------
-
-EVIDENCE_METHOD = "GET"
-EVIDENCE_PATH = "/api/v1/evidence/bare-metal/{evidence_digest}"
-EVIDENCE_OPERATION = "resolve_bare_metal_lease_ready_evidence"
-#: The roles a reader may sign as; which principals each admits depends on the
-#: evidence (``BareMetalEvidenceRouteService.readers``).
-EVIDENCE_READER_ROLES = ("buyer", "seller", "admin")
+# -- the evidence a request names ---------------------------------------------
 
 _HEX_DIGEST = re.compile(r"^[0-9a-f]{64}$")
 
 
 class BareMetalEvidenceContractError(ValueError):
-    """A digest that names no evidence the route could serve."""
+    """A digest that names no evidence, or an answer that holds none."""
 
 
 def evidence_resource(evidence_digest: str) -> str:
@@ -75,10 +65,6 @@ def evidence_resource(evidence_digest: str) -> str:
             "an evidence digest is 64 lower-case hex characters"
         )
     return value
-
-
-def evidence_path(evidence_digest: str) -> str:
-    return EVIDENCE_PATH.format(evidence_digest=evidence_resource(evidence_digest))
 
 
 # -- route service ------------------------------------------------------------
@@ -149,87 +135,36 @@ class BareMetalEvidenceRouteService:
         )
 
 
-# -- typed client -------------------------------------------------------------
+# -- a reader's check ---------------------------------------------------------
 
 
-class _Transport(Protocol):
-    def authenticated_request(self, method: str, path: str, **kwargs: Any) -> Any: ...
+def signed_lease_ready_evidence(
+    answer: Any, evidence_digest: str
+) -> BareMetalSignedLeaseReadyEvidence:
+    """The evidence in ``answer``, a storefront's answer as JSON, held to be the
+    evidence ``evidence_digest`` names.
 
+    Raises ``ValueError`` where ``answer`` holds no evidence, holds one that is
+    malformed, or holds another than the one asked for.
+    """
 
-def _request(evidence_digest: str, role: str) -> tuple[tuple[str, str], dict[str, Any]]:
-    if role not in EVIDENCE_READER_ROLES:
-        raise BareMetalEvidenceContractError(f"no evidence reader signs as {role!r}")
-    return (EVIDENCE_METHOD, evidence_path(evidence_digest)), {
-        "role": role,
-        "operation": EVIDENCE_OPERATION,
-        "resource": evidence_resource(evidence_digest),
-    }
-
-
-def _parsed(payload: Any, evidence_digest: str) -> BareMetalSignedLeaseReadyEvidence:
-    if not isinstance(payload, dict) or "evidence" not in payload:
+    if not isinstance(answer, dict) or "evidence" not in answer:
         raise BareMetalEvidenceContractError("response has no evidence object")
-    canonical_bytes = canonical_bare_metal_json(payload["evidence"]).encode("utf-8")
+    canonical_bytes = canonical_bare_metal_json(answer["evidence"]).encode("utf-8")
     document = BareMetalLeaseReadyEvidenceDocument(
         canonical_bytes, "sha256:" + evidence_resource(evidence_digest)
     )
     return BareMetalSignedLeaseReadyEvidence.model_validate(
-        {**payload, "evidence": document}
+        {**answer, "evidence": document}
     )
 
 
-class BareMetalEvidenceClient:
-    """Lease-ready evidence over an async storefront client's generic transport.
-
-    ``role`` is the role the wrapped client signs as; the storefront admits the
-    deal's parties under the roles ``EVIDENCE_READER_ROLES`` names.
-    """
-
-    def __init__(self, client: _Transport, *, role: str) -> None:
-        self._client = client
-        self._role = role
-
-    async def lease_ready_evidence(
-        self, evidence_digest: str, *, request_id: str | None = None
-    ) -> BareMetalSignedLeaseReadyEvidence:
-        args, kwargs = _request(evidence_digest, self._role)
-        return _parsed(
-            await self._client.authenticated_request(
-                *args, **kwargs, request_id=request_id
-            ),
-            evidence_digest,
-        )
-
-
-class SyncBareMetalEvidenceClient:
-    """The same, over a sync storefront client's generic transport."""
-
-    def __init__(self, client: _Transport, *, role: str) -> None:
-        self._client = client
-        self._role = role
-
-    def lease_ready_evidence(
-        self, evidence_digest: str, *, request_id: str | None = None
-    ) -> BareMetalSignedLeaseReadyEvidence:
-        args, kwargs = _request(evidence_digest, self._role)
-        return _parsed(
-            self._client.authenticated_request(*args, **kwargs, request_id=request_id),
-            evidence_digest,
-        )
-
-
 __all__ = [
-    "BareMetalEvidenceClient",
     "BareMetalEvidenceContractError",
     "BareMetalEvidenceRouteError",
     "BareMetalEvidenceRouteService",
     "BareMetalSignedLeaseReadyEvidence",
-    "EVIDENCE_METHOD",
-    "EVIDENCE_OPERATION",
-    "EVIDENCE_PATH",
-    "EVIDENCE_READER_ROLES",
     "EVIDENCE_SIGNATURE_PROTOCOL",
-    "SyncBareMetalEvidenceClient",
-    "evidence_path",
     "evidence_resource",
+    "signed_lease_ready_evidence",
 ]

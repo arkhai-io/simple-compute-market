@@ -24,7 +24,7 @@ from .retention import seller_retention
 from .terminal_settlement import TerminalClassifier, TerminalSettlement, TerminalSettlementRecord
 from .diagnostics import SellerBudgetDiagnostics, ServicingBudget
 from .routes import (
-    LIFECYCLE_OPERATIONS, LifecycleRouteBinding, LifecycleRouteServices, create_lifecycle_router,
+    LIFECYCLE_OPERATIONS, LifecycleRouteBinding, LifecycleRouteServices,
     lifecycle_handlers, lifecycle_outcome_capture,
 )
 from .ingress import DeliveryIngress, SiteReportVerifier, VerifiedSiteEnd
@@ -35,7 +35,7 @@ __all__ = [
     "AgreementRespondent", "ListingPoolBinding", "PoolBound", "PoolBoundReader", "RespondentPort", "ServicingCycle",
     "UntrustedListing", "registration_funding_bound",
     "SellerBudgetDiagnostics", "ServicingBudget",
-    "LIFECYCLE_OPERATIONS", "LifecycleRouteBinding", "LifecycleRouteServices", "create_lifecycle_router",
+    "LIFECYCLE_OPERATIONS", "LifecycleRouteBinding", "LifecycleRouteServices",
     "lifecycle_handlers", "lifecycle_outcome_capture",
     "Admission", "BillingIntentResult", "Classification", "DealWatch", "DeliveryRecord", "DomainEndPort",
     "EndService", "EndSession", "EvidenceSession", "FilingIntent", "FinalRequest", "PhysicalResult",

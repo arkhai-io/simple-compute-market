@@ -1,4 +1,4 @@
-"""Builds every client of the VM storefront that the harness uses, and sends the calls the
+"""Builds every client of a compute storefront that the harness uses, and sends the calls the
 compute scenarios share."""
 
 from __future__ import annotations
@@ -6,8 +6,10 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+import bare_metal_storefront_client
 import injected_time
 import vm_storefront_client
+from bare_metal_storefront_client import BareMetalStorefrontClient
 from market_deal_lifecycle_contracts.models import DealPage, LifecycleRead
 from market_signed_http import NetworkTransport
 from market_signed_http.fixtures.answer_check import AnswerCheck
@@ -24,6 +26,21 @@ def checked_storefront_client(url: str, **options: Any) -> VmStorefrontClient:
 
     check = AnswerCheck(NetworkTransport(), vm_storefront_client.specification(), url)
     return vm_storefront_client.signed_client(url, transport=check, **options)
+
+
+def checked_bare_metal_storefront_client(url: str, **options: Any) -> BareMetalStorefrontClient:
+    """:func:`checked_storefront_client` for the bare-metal storefront."""
+
+    check = AnswerCheck(NetworkTransport(), bare_metal_storefront_client.specification(), url)
+    return bare_metal_storefront_client.signed_client(url, transport=check, **options)
+
+
+def public_bare_metal_storefront_client(url: str) -> BareMetalStorefrontClient:
+    """A client that signs nothing, for what the bare-metal storefront at ``url`` answers
+    anybody, its answers held to the specification as every other's are."""
+
+    check = AnswerCheck(NetworkTransport(), bare_metal_storefront_client.specification(), url)
+    return bare_metal_storefront_client.unsigned_client(url, transport=check)
 
 
 def open_negotiation(

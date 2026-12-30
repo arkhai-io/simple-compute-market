@@ -14,8 +14,9 @@ def _handlers(*, pause: TradingPause | None = None, loops: StorefrontLoopControl
     def no_repository() -> Any:
         raise AssertionError("the request reads no stage event")
 
+    held = pause or TradingPause()
     return storefront_handlers(
-        trading_pause=pause or TradingPause(), get_loops=lambda: loops, get_repository=no_repository
+        get_trading_pause=lambda: held, get_loops=lambda: loops, get_repository=no_repository
     )
 
 

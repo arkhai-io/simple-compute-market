@@ -18,13 +18,12 @@ from pathlib import Path
 from typing import Any
 
 from arkhai_bare_metal import derive_bare_metal_shape
-from market_pool_overrides import SyncPoolOverrideClient
 from market_resource_pools_contracts import PoolCreate
 from registry_client import RegistryClient
 from registry_client.generated.models import Listing
 
 from tests.e2e.roles.buyer_cli import BuyerCli
-from tests.e2e.roles.helpers.compute_deal import assert_storefront_loops_held
+from tests.e2e.roles.helpers.compute_deal import advance_storefront, assert_storefront_loops_held
 from tests.e2e.roles.helpers.hosts import register_e2e_host
 from tests.e2e.roles.helpers.introduction_stages import (
     BACKED_RATE,
@@ -109,7 +108,7 @@ class BareMetalIntroductionDriver:
         assert_storefront_loops_held(self.storefront_admin)
 
     def retention_disclosure(self) -> dict[str, Any] | None:
-        return self.storefront_public.get_health().disclosures.get("introduction_retention")
+        return self.storefront_public.get_health_sync().disclosures.get("introduction_retention")
 
     def seed_supply(self, run: str) -> SeededSupply:
         pools = {
@@ -153,8 +152,8 @@ class BareMetalIntroductionDriver:
             )
         # The held poller does not see the new pools; one step of it does, and
         # an override is checked against the pools the storefront holds.
-        self.storefront_admin.admin_run_lifecycle_cycle(SITE_PROJECTIONS)
-        SyncPoolOverrideClient(self.storefront_admin).put_pool_override(
+        advance_storefront(self.storefront_admin, SITE_PROJECTIONS)
+        self.storefront_admin.put_pool_override_sync(
             {
                 "site_id": self.site_id,
                 "pool_id": pools["unbacked"][0],
@@ -169,7 +168,7 @@ class BareMetalIntroductionDriver:
             }
         )
 
-        report = self.storefront_admin.admin_run_lifecycle_cycle(PUBLICATION)
+        report = advance_storefront(self.storefront_admin, PUBLICATION)
 
         published = {
             item["source"]["physical_resource_id"]: str(item["listing_id"])

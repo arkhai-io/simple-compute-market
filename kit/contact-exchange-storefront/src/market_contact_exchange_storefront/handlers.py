@@ -27,14 +27,20 @@ _DISABLED = "contact exchange is disabled"
 
 def introduction_handlers(
     get_composition: Callable[[], ContactExchangeComposition | None],
+    *,
+    get_deletion: Callable[[], ContactExchangeComposition | None] | None = None,
 ) -> dict[str, Callable[..., Any]]:
     """The handler of each introduction operation, by its ``operationId``: the start, the
     read, the end, and the administrator's deletion of its contacts.
 
     ``get_composition`` is called per request, so a storefront may resolve it from its own
     container. Every operation is answered 404 where it gives ``None`` or the mechanism is
-    disabled.
+    disabled. ``get_deletion``, by default ``get_composition``, gives it for the deletion
+    alone: a storefront that serves the introductions it accepted after it disables the
+    mechanism refuses the deletion then.
     """
+
+    deletion = get_deletion or get_composition
 
     def service() -> IntroductionRouteService:
         composition = get_composition()
@@ -60,7 +66,7 @@ def introduction_handlers(
     async def delete_introduction_payloads(obligation_ref: ObligationRef) -> Mapping[str, Any]:
         """Delete the contacts now, whatever the retention window says. The deal and its
         obligation remain, and a repeat converges."""
-        composition = get_composition()
+        composition = deletion()
         deleted = await composition.delete_introduction(obligation_ref) if composition is not None else None
         if deleted is None:
             raise HTTPException(status_code=404, detail=_DISABLED)

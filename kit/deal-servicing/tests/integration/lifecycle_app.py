@@ -1,69 +1,93 @@
-"""The lifecycle routes as a storefront mounts them: under its admission core.
+"""A storefront serving the lifecycle operations alone, and each party's calls to it.
 
-The core is the one a storefront composes, reduced to what the lifecycle routes
-need: the storefront's signer, its administrators trusted under ``admin``, every
-verified principal admitted under ``buyer`` (each route checks the Agreement's
-buyer), a replay store on the servicing database, and the routes' signed-outcome
-capture. The replay table is created as a storefront chain's migration creates it.
+The storefront mounts the kit's handlers from a specification that states those operations,
+as every storefront does, under the admission core one composes, reduced to what the
+lifecycle needs: the storefront's signer, its administrators trusted under ``admin``, every
+verified principal admitted under ``buyer`` (each handler checks the Agreement's buyer), a
+replay store on the servicing database, and the handlers' signed-outcome capture. The replay
+table is created as a storefront chain's migration creates it. A party signs and verifies
+beneath an HTTP client as the generated clients do, and never imports one, which belongs to
+the market whose storefront it calls. The kit's examples run over this module too.
 """
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import httpx
-from fastapi import APIRouter, Depends, FastAPI
+from fastapi import FastAPI
 from market_authenticated_requests import (
-    SQLITE_REPLAY_TABLE_MIGRATION, AdmissionCore, RouteAdmission, Unauthenticated, install, path_resource,
+    SQLITE_REPLAY_TABLE_MIGRATION, AdmissionCore, ServiceRoutes, install_service, read_specification,
     sqlite_replay_store,
 )
-from market_deal_lifecycle_client.seller import SellerLifecycleClient
+from market_deal_lifecycle_buyer import SignedExchanges, StorefrontPeer
 from market_deal_lifecycle_contracts.routes import has_target, lifecycle_route
-from market_identity import Identity, RequestBinding, Signer, TrustedIdentitySet, verify_market_response
-from storefront_client import StorefrontClient
-
-from market_deal_servicing import (
-    LifecycleRouteServices, create_lifecycle_router, lifecycle_handlers, lifecycle_outcome_capture,
+from market_identity import (
+    EnvelopeCapture, Identity, RequestBinding, Signer, TrustedIdentitySet, verify_market_response,
 )
+from market_signed_http import SigningTransport, request_identity
+
+from market_deal_servicing import LifecycleRouteServices, lifecycle_handlers, lifecycle_outcome_capture
 from market_deal_servicing.evidence import transaction
 
+BASE_URL = "http://fixture"
 
 _ADMIN = "/api/v1/admin/lifecycle"
 _DEAL = "/api/v1/negotiations/{negotiation_id}/lifecycle"
 _PATHS = {
-    "lifecycle_list": _ADMIN, "lifecycle_submit": _ADMIN + "/{negotiation_id}",
-    "lifecycle_seller_read": _ADMIN + "/{negotiation_id}", "lifecycle_peer": _DEAL, "lifecycle_buyer_read": _DEAL,
+    _ADMIN: ("lifecycle_list",),
+    _ADMIN + "/{negotiation_id}": ("lifecycle_seller_read", "lifecycle_submit"),
+    _DEAL: ("lifecycle_buyer_read", "lifecycle_peer"),
+}
+
+
+def _operation(operation: str) -> dict[str, Any]:
+    route = lifecycle_route(operation)
+    deal = {"name": "negotiation_id", "in": "path", "required": True, "schema": {"type": "string"}}
+    return {
+        "operationId": operation,
+        "parameters": [deal] if has_target(operation) else [],
+        "responses": {"200": {"description": "The operation's answer."}},
+        "x-scm-operation": {
+            "access": "signed",
+            "signed_operation": operation,
+            "roles": sorted(route["roles"]),
+            "resource": {"value": "{$request.path.negotiation_id}"} if has_target(operation) else None,
+            "exact_retry": route["exact_retry"].value,
+        },
+    }
+
+
+#: The specification of a storefront that serves the lifecycle operations alone.
+DOCUMENT: dict[str, Any] = {
+    "openapi": "3.1.0",
+    "info": {"title": "Lifecycle operations", "version": "0.1.0"},
+    "x-scm-service": {
+        "version": "1",
+        "request_profile": "arkhai.market-request-signature.v3",
+        "response_profile": "arkhai.market-response-signature.v3",
+    },
+    "paths": {
+        path: {lifecycle_route(operation)["method"].lower(): _operation(operation) for operation in operations}
+        for path, operations in _PATHS.items()
+    },
 }
 
 
 class AnyVerifiedPrincipal:
-    """The buyer role's trust: every verified principal, the route checking the Agreement."""
+    """The buyer role's trust: every verified principal, the handler checking the Agreement."""
 
     def allows(self, identity: Identity) -> bool:
         return True
 
 
-def handlers_router(services: Callable[[], LifecycleRouteServices], *, core: AdmissionCore) -> APIRouter:
-    """The kit's handlers on the paths a storefront's specification gives their operations."""
-
-    router = APIRouter()
-    for operation, handler in lifecycle_handlers(services).items():
-        route = lifecycle_route(operation)
-        admission = RouteAdmission(
-            core, operation=operation, roles=route["roles"], exact_retry=route["exact_retry"],
-            resource=path_resource(route["path_resource"]) if has_target(operation) else None,
-        )
-        router.add_api_route(_PATHS[operation], handler, methods=[route["method"]], dependencies=[Depends(admission)])
-    return router
-
-
 def lifecycle_app(
     path: Path, services: Callable[[], LifecycleRouteServices], *, seller: Signer, administrators: TrustedIdentitySet,
-    router: Callable[..., APIRouter] = create_lifecycle_router,
-) -> tuple[Any, AdmissionCore]:
+) -> Any:
     with transaction(path) as conn:
         SQLITE_REPLAY_TABLE_MIGRATION.apply(conn)
     core = AdmissionCore(
@@ -72,18 +96,70 @@ def lifecycle_app(
         store=sqlite_replay_store(lambda: sqlite3.connect(path)),
         on_signed_outcome=lifecycle_outcome_capture(services),
     )
-    app = FastAPI()
-    app.include_router(router(services, core=core))
-    return install(app, core, unauthenticated=Unauthenticated.of()), core
+    routes = ServiceRoutes(read_specification(DOCUMENT), lifecycle_handlers(services), conditions={})
+    return install_service(FastAPI(), routes, admission=core)
 
 
-def administrator_client(
-    transport: httpx.AsyncBaseTransport, administrator: Signer, publishers: TrustedIdentitySet,
-) -> tuple[StorefrontClient, SellerLifecycleClient]:
-    storefront = StorefrontClient(
-        "http://fixture", administrator, caller_role="admin", expected_publishers=publishers, transport=transport,
-    )
-    return storefront, SellerLifecycleClient(storefront)
+class LifecycleParty:
+    """One party's calls to the storefront ``app`` serves, signed as ``signer`` in ``role``.
+
+    Each returns its answer's body as the storefront sent it. It raises
+    ``market_signed_http.RefusalError`` where the storefront refuses, and where its answer is
+    not one of ``trusted``'s. A buyer's are its ``LifecycleCalls``. An exact retry repeats the
+    ``request_id`` of its first request, and so its origin, while time stands.
+    """
+
+    def __init__(
+        self, app: Any, signer: Signer, role: str, *, trusted: TrustedIdentitySet, capture: EnvelopeCapture | None = None,
+    ) -> None:
+        self._http = httpx.AsyncClient(base_url=BASE_URL, transport=SigningTransport(
+            httpx.ASGITransport(app=app), document=DOCUMENT, base_url=BASE_URL, signer=signer, role=role,
+            trusted=trusted, capture=capture,
+        ))
+
+    async def __aenter__(self) -> LifecycleParty:
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        await self._http.aclose()
+
+    async def lifecycle_peer(self, negotiation_id: str, message: dict[str, Any], *, request_id: str) -> bytes:
+        return await self._send("POST", _DEAL.format(negotiation_id=negotiation_id), message, request_id)
+
+    async def lifecycle_read(self, negotiation_id: str) -> bytes:
+        return await self._send("GET", _DEAL.format(negotiation_id=negotiation_id))
+
+    async def lifecycle_submit(
+        self, negotiation_id: str, command: dict[str, Any], *, request_id: str | None = None,
+    ) -> bytes:
+        return await self._send("POST", f"{_ADMIN}/{negotiation_id}", command, request_id)
+
+    async def lifecycle_seller_read(self, negotiation_id: str) -> bytes:
+        return await self._send("GET", f"{_ADMIN}/{negotiation_id}")
+
+    async def lifecycle_list(self, **query: Any) -> bytes:
+        return await self._send("GET", _ADMIN, query=query)
+
+    async def _send(
+        self, method: str, path: str, body: dict[str, Any] | None = None, request_id: str | None = None,
+        *, query: dict[str, Any] | None = None,
+    ) -> bytes:
+        answer = await self._http.request(
+            method, path, params=query, headers=request_identity(request_id=request_id),
+            content=None if body is None else json.dumps(body),
+        )
+        return answer.content
+
+
+def buyer_peer(
+    app: Any, buyer: Signer, *, trusted: TrustedIdentitySet, keep: EnvelopeCapture = lambda _: None,
+) -> tuple[LifecycleParty, StorefrontPeer]:
+    """The buyer's calls to ``app``, and the seller as its lifecycle peer over them; ``keep``
+    is given each signed message."""
+
+    exchanges = SignedExchanges(keep)
+    party = LifecycleParty(app, buyer, "buyer", trusted=trusted, capture=exchanges)
+    return party, StorefrontPeer(party, exchanges)
 
 
 def verified_by(

@@ -28,7 +28,7 @@ HANDLERS = handlers_named(
     system_controller,
 )
 SHARED_HANDLERS = storefront_handlers(
-    trading_pause=container.trading_pause,
+    get_trading_pause=lambda: container.trading_pause,
     get_loops=lambda: container.resolved_loop_controller,
     get_repository=lambda: container.resolved_sqlite_client,
 )

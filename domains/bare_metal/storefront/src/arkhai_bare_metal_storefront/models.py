@@ -9,11 +9,6 @@ from arkhai_bare_metal import (
     BareMetalResult,
     BareMetalReceipt,
 )
-from core_storefront.models.system_models import (
-    IdentityReportStatus,
-    LoopStatus,
-    ProjectionFamilyStatus,
-)
 from market_identity import Identity
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
@@ -52,64 +47,6 @@ TeardownState = Literal[
     "torn_down",
     "released",
 ]
-
-
-class BareMetalHealthResponse(BaseModel):
-    """Public-safe readiness and identity projection for this storefront."""
-
-    status: str
-    checks: dict[str, str] = Field(default_factory=dict)
-    paused: bool | None = None
-    principal: Identity
-    sites: list[dict[str, object]] = Field(default_factory=list)
-    # The process's time source: ``{"source": "injected", "now": <Unix seconds>}``
-    # or ``{"source": "wall"}``; system status only.
-    time: dict[str, object] | None = None
-    # Reported per site and outside ``checks``: one site's projection being
-    # unavailable is not a storefront-wide degradation.
-    site_projections: dict[str, dict[str, ProjectionFamilyStatus]] | None = None
-    # Each stored pool override's address and state; administrator status only.
-    pool_overrides: list[dict[str, str]] | None = None
-    # Storefront policies disclosed to anyone before they commit data, keyed by
-    # policy. ``introduction_retention`` is present only while contact exchange
-    # is enabled.
-    disclosures: dict[str, dict[str, object]] = Field(default_factory=dict)
-    # Settlement obligations waiting for an operator, each counted once;
-    # administrator status only.
-    settlement_manual_required: int | None = None
-    # The storefront-to-provisioning contract version this storefront speaks,
-    # from its installed contract wheel; on the status an administrator or a
-    # configured site's authority reads.
-    provisioning_contract_version: str | None = None
-    # Every lifecycle loop by name, its controller state and the outcome of its
-    # last cycle, whether its timer or an operator's step ran it; on status.
-    lifecycle: dict[str, LoopStatus] | None = None
-    # Each configured site's holds, refusals, and reports, each with its reason,
-    # from the latest publication cycle that derived it; on status, and a site
-    # no cycle has derived since start is absent.
-    publication_derivation: dict[str, dict[str, list[dict[str, object]]]] | None = None
-    # Each composed settlement mechanism's readiness as its registration
-    # projects it, each blocker with its kind; on status.
-    settlement: list[dict[str, object]] | None = None
-    # Each open deal the configuration composes no adapter for, with the
-    # configuration that would; on status.
-    unserviceable_deals: list[dict[str, str]] | None = None
-    # Introduction custody's live status while contact exchange is enabled:
-    # ``retention`` (``window_seconds``, ``oldest_overdue_seconds``) and
-    # ``rekey`` (``primary_key_id``, and ``keys``, each key's held contacts);
-    # administrator status only.
-    introduction_custody: dict[str, object] | None = None
-
-
-class BareMetalSystemStatusResponse(BareMetalHealthResponse):
-    """``GET /api/v1/system/status``, the signed status read.
-
-    ``identity`` is required here and absent from the liveness probes, which are
-    unauthenticated: it lists each configured service-peer principal durable
-    state does not hold as active, an empty list when there is none.
-    """
-
-    identity: IdentityReportStatus
 
 
 class BareMetalFulfillmentResponse(BaseModel):
@@ -257,7 +194,7 @@ class BareMetalCapacityEventResponse(BaseModel):
 class BareMetalInterruptDealRequest(BaseModel):
     """An administrator's interruption of a committed payments deal.
 
-    It takes the canonical storefront client's interrupt body. The end is the
+    It takes the interrupt body the storefront's specification states. The end is the
     storefront's receipt time, so a caller-supplied ``interrupted_at_utc`` is
     refused; the operation key, when omitted, is derived from the request.
     """

@@ -63,6 +63,17 @@ mapping = "domains/vms/storefront/src/market_storefront/api-classes.toml"
 [services.python-client]
 folder = "domains/vms/storefront-client/src/vm_storefront_client/generated"
 
+[[services]]
+name = "bare-metal-storefront"
+specification = "domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/openapi.json"
+
+[services.python-classes]
+folder  = "domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/generated"
+mapping = "domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/api-classes.toml"
+
+[services.python-client]
+folder = "domains/bare_metal/storefront-client/src/bare_metal_storefront_client/generated"
+
 # The client of the fixture service the signing kit's own tests call.
 [[test-clients]]
 name = "shelf"

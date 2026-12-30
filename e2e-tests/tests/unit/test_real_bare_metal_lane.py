@@ -10,9 +10,11 @@ from unittest.mock import MagicMock
 
 import pytest
 import yaml
+from bare_metal_storefront_client import BareMetalStorefrontClient
+from bare_metal_storefront_client.generated.models import Listing
 from compute_provisioning_client import ComputeProvisioningClient, RefusalError
 from compute_provisioning_contracts import HostCreate, HostUpdate
-from storefront_client.models import ListingSummary
+from market_identity import Ed25519Signer
 
 from e2e_harness.real_provisioning_target import BareMetalHost, TargetInvalid, load_real_provisioning_target
 from e2e_harness.ssh_host_key import canonical_host_public_key
@@ -27,6 +29,8 @@ from tests.unit.provisioning_fakes import FakePools, fulfillment_answer, lease_a
 
 lane = importlib.import_module("tests.e2e.roles.scenarios.bare_metal.test_real_provisioning_deal")
 EXAMPLE = Path(__file__).resolve().parents[2] / "config/config-real-provisioning-target.yml.example"
+# A public development fixture, never used on any network.
+SELLER = Ed25519Signer(b"\x11" * 32).identity
 TARGET = BareMetalHost.model_validate(yaml.safe_load(EXAMPLE.read_text())["REAL_PROVISIONING_TARGET"]["hosts"][1])
 
 
@@ -71,7 +75,7 @@ class Authority(FakePools):
 
 def driver(target=TARGET):
     authority = Authority()
-    admin = MagicMock()
+    admin = MagicMock(spec=BareMetalStorefrontClient)
     admin.admin_run_lifecycle_cycle_sync.return_value.to_dict.return_value = {"sites": {"site": {"resource_pool": {"state": "loaded"}}}}
     site = MagicMock()
     site.snapshot.return_value = []
@@ -164,29 +168,32 @@ def listing(**changes):
     resource = {"host_id": TARGET.host_id, "physical_host_id": TARGET.physical_host_id,
                 "region": REAL_REGION, "capacity_backing": "backed", **TARGET.capacity.model_dump()}
     resource.update(changes)
-    return ListingSummary(listing_id="listing", status="open", listing_resource=resource)
+    return Listing.model_validate({
+        "listing_id": "listing", "status": "open", "paused": False,
+        "storefront_url": "http://storefront.example.invalid",
+        "seller_principal": SELLER.model_dump(mode="json"), "listing_resource": resource,
+    })
 
 
 def test_rerun_adopts_existing_public_machine_shape_without_a_public_resource_id():
     instance = driver()
     found = listing()
-    instance.storefront_admin_client.list_listings.return_value = SimpleNamespace(listings=[found])
+    instance.storefront_admin_client.list_listings_sync.return_value = SimpleNamespace(listings=[found])
     assert instance.open_listing_for_run() is found
-    instance.storefront_admin_client.pause_listing.assert_not_called()
-    instance.storefront_admin_client.create_listing.assert_not_called()
+    instance.storefront_admin_client.pause_listing_sync.assert_not_called()
 
 
 @pytest.mark.parametrize("rows", [[], [listing(), listing()]])
 def test_rerun_refuses_missing_or_ambiguous_open_listing(rows):
     instance = driver()
-    instance.storefront_admin_client.list_listings.return_value = SimpleNamespace(listings=rows)
+    instance.storefront_admin_client.list_listings_sync.return_value = SimpleNamespace(listings=rows)
     with pytest.raises(AssertionError, match="one open"):
         instance.open_listing_for_run()
 
 
 def test_rerun_refuses_old_machine_shape():
     instance = driver()
-    instance.storefront_admin_client.list_listings.return_value = SimpleNamespace(listings=[listing(ram_gb=999)])
+    instance.storefront_admin_client.list_listings_sync.return_value = SimpleNamespace(listings=[listing(ram_gb=999)])
     with pytest.raises(AssertionError, match="shape differs"):
         instance.open_listing_for_run()
 

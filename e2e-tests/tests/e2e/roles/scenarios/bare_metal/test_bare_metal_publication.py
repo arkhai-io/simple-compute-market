@@ -34,11 +34,10 @@ from typing import Any
 
 import pytest
 from arkhai_bare_metal import derive_bare_metal_shape
-from market_pool_overrides import SyncPoolOverrideClient, pool_override_statuses
 from registry_client import RegistryClient, compile_resource_query
 from market_resource_pools_contracts import PoolCreate, PoolUpdate
 
-from tests.e2e.roles.helpers.compute_deal import assert_storefront_loops_held
+from tests.e2e.roles.helpers.compute_deal import advance_storefront, assert_storefront_loops_held
 from tests.e2e.roles.helpers.domain_deal import require_state
 from tests.e2e.roles.helpers.hosts import register_e2e_host
 from tests.e2e.roles.scenarios.bare_metal.conftest import lane_setting
@@ -189,12 +188,12 @@ def _declare_whole_host(
 
 def _step(storefront_admin) -> dict[str, Any]:
     """One publication cycle, over the projections the storefront holds."""
-    return storefront_admin.admin_run_lifecycle_cycle(PUBLICATION)
+    return advance_storefront(storefront_admin, PUBLICATION)
 
 
 def _step_after_the_site_changed(storefront_admin) -> dict[str, Any]:
     """One cycle of the held site-projection poller, then one publication cycle."""
-    storefront_admin.admin_run_lifecycle_cycle(SITE_PROJECTIONS)
+    advance_storefront(storefront_admin, SITE_PROJECTIONS)
     return _step(storefront_admin)
 
 
@@ -213,9 +212,9 @@ class TestStage00_Preconditions:
         """The storefront reads its one site's resource-pool projection, and the
         module's loops are held, so every publication is a stepped one."""
         assert_storefront_loops_held(bare_metal_storefront_admin)
-        health = bare_metal_storefront_public.get_health()
+        health = bare_metal_storefront_public.get_health_sync()
         site = health.site_projections[lane_setting("site_id")]["resource_pool"]
-        assert site["state"] == "loaded", site
+        assert site.state == "loaded", site
 
 
 class TestStage01_DeclareSupply:
@@ -301,7 +300,7 @@ class TestStage03_Discover:
         assert resource["region"] == REGION
         assert "capabilities" not in resource
 
-        local = bare_metal_storefront_public.get_listing(state.listing_id)
+        local = bare_metal_storefront_public.get_listing_sync(state.listing_id)
         assert local.status == "open"
 
 
@@ -372,7 +371,7 @@ class TestStage05_Reinstate:
             if item["source"]["physical_resource_id"] == state.advertised_resource
         ], "the reopened resource must not publish a second listing"
         assert _status(bare_metal_registry, state.listing_id) == "open"
-        assert bare_metal_storefront_public.get_listing(state.listing_id).status == "open"
+        assert bare_metal_storefront_public.get_listing_sync(state.listing_id).status == "open"
         state.reinstated = True
 
 
@@ -413,7 +412,7 @@ class TestStage05c_OverrideThePrice:
         self, bare_metal_storefront_admin, bare_metal_registry, state: PublicationState
     ):
         require_state(state, "priced")
-        SyncPoolOverrideClient(bare_metal_storefront_admin).put_pool_override(
+        bare_metal_storefront_admin.put_pool_override_sync(
             {
                 "site_id": lane_setting("site_id"),
                 "pool_id": state.advertised_pool,
@@ -429,9 +428,9 @@ class TestStage05c_OverrideThePrice:
         published = _published(bare_metal_registry, state.listing_id)
         assert published["pricing"]["asking_rate"]["amount"] == "9.00"
         assert published["max_duration_seconds"] == 7200
-        statuses = pool_override_statuses(bare_metal_storefront_admin.get_system_status())
+        statuses = bare_metal_storefront_admin.get_system_status_sync().pool_overrides or []
         assert (state.advertised_pool, "applied") in {
-            (item["pool_id"], item["state"]) for item in statuses or []
+            (item.pool_id, item.state) for item in statuses
         }, statuses
         state.overridden = True
 
@@ -441,7 +440,7 @@ class TestStage05d_DeleteTheOverride:
         self, bare_metal_storefront_admin, bare_metal_registry, state: PublicationState
     ):
         require_state(state, "overridden")
-        SyncPoolOverrideClient(bare_metal_storefront_admin).delete_pool_override(
+        bare_metal_storefront_admin.delete_pool_override_sync(
             lane_setting("site_id"), state.advertised_pool, BARE_METAL
         )
 
@@ -550,7 +549,7 @@ class TestStage05g_EnableTheHost:
             if item["source"]["physical_resource_id"] == state.advertised_resource
         ], "the reopened resource must not publish a second listing"
         assert _status(bare_metal_registry, state.listing_id) == "open"
-        assert bare_metal_storefront_public.get_listing(state.listing_id).status == "open"
+        assert bare_metal_storefront_public.get_listing_sync(state.listing_id).status == "open"
 
 
 class TestStage06_RegionlessPool:

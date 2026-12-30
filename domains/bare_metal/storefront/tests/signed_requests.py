@@ -12,6 +12,7 @@ import json
 import uuid
 from typing import Any
 
+import httpx
 import injected_time
 from market_identity import (
     MarketRequest,
@@ -22,6 +23,7 @@ from market_identity import (
     sign_market_request,
     verify_market_response,
 )
+from market_signed_http.fixtures.answer_check import rejection_test
 
 
 def signed_request(
@@ -94,3 +96,28 @@ def verifies(
         now=injected_time.now(),
         max_skew=300,
     ).verified
+
+
+async def send_signed(
+    transport: httpx.AsyncBaseTransport,
+    path: str,
+    *,
+    audience: Signer,
+    refused: tuple[int, str | None] | None = None,
+    base_url: str = "http://seller",
+    **request: Any,
+) -> httpx.Response:
+    """Send the :func:`signed_request` of ``request`` to ``path``; its answer, held to be
+    ``audience``'s. ``refused`` is the status and code a rejection path expects."""
+
+    headers, content, suffix, binding = signed_request(audience=audience, **request)
+    async with httpx.AsyncClient(transport=transport, base_url=base_url) as raw:
+        response = await raw.request(
+            request["method"],
+            path + suffix,
+            content=content or None,
+            headers=headers,
+            extensions=rejection_test(*refused) if refused else {},
+        )
+    assert verifies(response, binding, audience), response.text
+    return response

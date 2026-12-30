@@ -24,6 +24,7 @@ from market_deal_servicing.evidence import transaction
 from integration.test_lifecycle_ends import recorded_end
 from integration.test_rate_delivery import PAYER, approve
 from recurring_world import MECHANISM, PAYMENTS_SERVICE, recurring_world
+from served_storefront import buyer_read, open_negotiation, run_cycle
 
 #: The spot preset's seller notice, which ``recurring_world`` publishes.
 SPOT_NOTICE_SECONDS = 120
@@ -37,7 +38,7 @@ async def _delivered(tmp_path, payments, *, spot: bool) -> tuple[str, PaymentSet
     async with recurring_world(tmp_path, payments=payments) as world:
         report = await world.publish()
         (listing_id,) = [item["listing_id"] for item in report["actions"] if item["action"] == "publish"]
-        options = (await world.admin.get_listing(listing_id)).extra["settlement_options"]
+        options = (await world.admin.get_listing(listing_id)).settlement_options
         option = next(
             option for option in options
             if "period" in option["settlement"]
@@ -45,7 +46,8 @@ async def _delivered(tmp_path, payments, *, spot: bool) -> tuple[str, PaymentSet
         )
         # One period of the preset's hourly rate, in base units.
         rate = 1.5 if spot else 2.5
-        reply = await world.buyer.negotiate_new(
+        reply = await open_negotiation(
+            world.buyer,
             listing_id=listing_id,
             initial_amount=int(rate * 10**6 * PERIOD_SECONDS / 3600),
             provision_terms={"kind": "bare_metal.v2", "version": 1, "payload": {
@@ -55,7 +57,6 @@ async def _delivered(tmp_path, payments, *, spot: bool) -> tuple[str, PaymentSet
                 "option_id": option["option_id"],
                 "settlement": {"schema": MECHANISM, "payer_account": PAYER},
             },
-            selection_only=True,
         )
         assert reply["action"] == "accept", reply
         negotiation_id = reply["agreement"]["negotiation_id"]
@@ -82,9 +83,9 @@ async def test_a_running_rate_deal_stays_served_after_a_restart(tmp_path):
     payments.observed_at = int(time.time())
     async with recurring_world(tmp_path, payments=payments) as world:
         await world.admin.admin_pause_lifecycle_loops()
-        serviced = await world.admin.admin_run_lifecycle_cycle("deal-servicing")
-        redriven = await world.admin.admin_run_lifecycle_cycle("delivery-recovery")
-        read = await world.buyer_lifecycle.read(negotiation_id)
+        serviced = await run_cycle(world.admin, "deal-servicing")
+        redriven = await run_cycle(world.admin, "delivery-recovery")
+        read = await buyer_read(world.buyer, negotiation_id)
         record, end = _record(world.db.db_path, negotiation_id)
 
     assert serviced["processed"] >= 1 and redriven["redriven"] == 0
@@ -106,9 +107,9 @@ async def test_an_ending_deal_ends_when_the_restarted_storefront_reads_its_stop(
 
     async with recurring_world(tmp_path, payments=payments) as world:
         await world.admin.admin_pause_lifecycle_loops()
-        before = (await world.buyer_lifecycle.read(negotiation_id)).delivery.recorded_end
-        await world.admin.admin_run_lifecycle_cycle("deal-servicing")
-        after = (await world.buyer_lifecycle.read(negotiation_id)).delivery.recorded_end
+        before = (await buyer_read(world.buyer, negotiation_id)).delivery.recorded_end
+        await run_cycle(world.admin, "deal-servicing")
+        after = (await buyer_read(world.buyer, negotiation_id)).delivery.recorded_end
         stop, classification = recorded_end(world.db.db_path, negotiation_id)
 
     assert before is None
@@ -132,10 +133,10 @@ async def test_a_pending_seller_stop_takes_effect_at_its_instant_after_a_restart
     now = [requested]
     async with recurring_world(tmp_path, payments=payments, clock=lambda: now[0]) as world:
         await world.admin.admin_pause_lifecycle_loops()
-        await world.admin.admin_run_lifecycle_cycle("deal-servicing")
+        await run_cycle(world.admin, "deal-servicing")
         _, pending = _record(world.db.db_path, negotiation_id)
         now[0] = payments.observed_at = instant + 1
-        await world.admin.admin_run_lifecycle_cycle("deal-servicing")
+        await run_cycle(world.admin, "deal-servicing")
         stop, classification = recorded_end(world.db.db_path, negotiation_id)
 
     assert pending is None

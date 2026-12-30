@@ -50,6 +50,7 @@ jobs:
           - domains-test-vms-domain
           - domains-test-vms-buyer
           - domains-test-vms-storefront-client
+          - domains-test-bare-metal-storefront-client
           - domains-test-apicredits
           - domains-test-provisioning-adapter
           - domains-test-provisioning-iac

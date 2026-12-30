@@ -30,8 +30,8 @@ own controls (`kit/settlement-runtime/src/market_settlement_runtime/admin_routes
 `kit/capacity-publication/src/market_capacity_publication/admin_routes.py`,
 `kit/pool-overrides/src/market_pool_overrides/route_service.py`,
 `kit/contact-exchange-storefront/src/market_contact_exchange_storefront/introduction_routes.py`).
-No kit defines a router for the listing, negotiation, settlement or system routes;
-the deal-servicing kit ships one for the deal lifecycle routes.
+No kit defines a router: a storefront's specification states its routes, and the kits
+define handlers.
 
 **Two storefronts remain.** The VM storefront
 (`domains/vms/storefront/src/market_storefront/`, 22,870 lines) and the API-credit
@@ -147,41 +147,16 @@ operation, the resource a request binds, the roles it admits and how an exact re
 is resolved (`docs/guidance/engineering/implementation.md`, "Route contracts and
 their HTTP binding").
 
-- The typed client states each operation and resource as literals in each method
-  (`core/storefront-client/src/storefront_client/client.py`).
-- The VM storefront declares each route inline, as a dependency on the route
-  (`admission` in `domains/vms/storefront/src/market_storefront/admission.py`).
-- The API-credit storefront declares them in one mapping by operation (`ROUTES` in
-  `domains/apicredits/storefront/src/apicredits_storefront/admission.py`), and each
-  route names its operation.
-- Bare metal's program declares them in a route table with each route's endpoint
-  (`STOREFRONT_ROUTES` in
-  `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/api.py`) and builds
-  its routers from the table.
-- Three contracts are declared once for both sides. The settle, settle status and
-  refund routes are in `core/storefront-client/src/storefront_client/settlement_routes.py`,
-  which the client and all three storefronts bind from. The deal lifecycle routes are
-  a table in a contracts kit
-  (`kit/deal-lifecycle-contracts/src/market_deal_lifecycle_contracts/routes.py`), which
-  its client and the deal-servicing kit's router factory read
-  (`create_lifecycle_router` in `kit/deal-servicing/src/market_deal_servicing/routes.py`).
-  The pool-override routes are in their kit
-  (`kit/pool-overrides/src/market_pool_overrides/contract.py`), the reference instance
-  `docs/guidance/repository/production-code.md` names.
+- Each storefront's OpenAPI specification states its operations
+  (`domains/vms/storefront/src/market_storefront/openapi.json`, and `openapi.json` in
+  each of the other two packages), and its typed client is generated from it.
+- Each storefront's routes module names every operation's handler, its own and the
+  kits', by the operation's `operationId`
+  (`domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/routes.py`, for
+  one). The kits define handlers and no router.
 
-Each of these declarations has a row type of its own: `SettlementRoute`,
-`PoolOverrideRoute`, the lifecycle table's mappings, the API-credit storefront's
-`Declaration` and bare metal's `StorefrontRoute`.
-
-**The admission core admits in two forms, and an application uses one.** In the
-request-dependency form each route carries its declaration (`RouteAdmission`) or a
-contract that binds each request (`ContractAdmission`,
-`kit/authenticated-requests/src/market_authenticated_requests/dependency.py`). In the
-middleware form the application is installed with a `RouteTable` that resolves every
-request (`routes.py` beside it), as the provisioning service and the site kit are.
-`install` refuses an application installed with a table in which a route also admits
-through a dependency. Every storefront is in the request-dependency form, the
-deal-servicing kit's router included.
+**One admission core admits every storefront's requests**, by the operations its
+specification states (`install_service` in `kit/authenticated-requests`).
 
 **What each root assembles around the kit's application.**
 

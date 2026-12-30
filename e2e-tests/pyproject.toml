@@ -36,14 +36,7 @@ dependencies = [
     "jsonschema>=4.21",
     # Workspace dependency: tests use the real discovery/matching logic,
     # not a re-implementation. Keeps test behavior aligned with storefront behavior.
-    # The bare-metal lane calls its storefront through its client. 0.30.0 first sets a
-    # storefront's time and reads its status time section, which lane time does.
-    "arkhai-core-storefront-client>=0.30.0",
-    # The bare-metal scenarios write their storefront's pool overrides through the kit's
-    # typed client.
-    "arkhai-kit-pool-overrides>=0.2.0",
-    # The introduction scenarios reveal, end and delete introductions through
-    # contact exchange's typed clients, and read its deleted outcome's code.
+    # The introduction scenarios read contact exchange's deleted outcome's code.
     "arkhai-kit-contact-exchange>=0.6.0",
     "arkhai-kit-config",
     "arkhai-core-registry-client>=0.17.0",
@@ -52,7 +45,7 @@ dependencies = [
     "arkhai-kit-signed-http[answer-check]>=0.1.0",
     "arkhai-kit-alkahest>=0.11.0",
 	"arkhai-vms-storefront>=0.30.0",
-    "arkhai-bare-metal>=0.13.0",
+    "arkhai-bare-metal>=0.17.0",
     # Its settlement commands under `market bare-metal`, which the bare-metal
     # introduction scenarios run. 0.9.0 first builds its watchdog's probe from
     # the access its caller read, which the in-process watchdog cases program.
@@ -89,9 +82,6 @@ dependencies = [
     "arkhai-kit-deal-lifecycle>=0.3.0",
     "arkhai-kit-deal-lifecycle-buyer>=0.2.0",
     "arkhai-kit-deal-lifecycle-contracts>=0.1.0",
-    # The bare-metal storefront's lifecycle routes, which its payment scenario commits
-    # through as the buyer and the shared rate stages read and give notice through.
-    "arkhai-kit-deal-lifecycle-client>=0.1.0",
     # The signers and pinned identities the scenarios authenticate with.
     "arkhai-kit-identity>=0.6.0",
     # The mediation kit's client and dispute adapter, through which the VM
@@ -114,6 +104,9 @@ dependencies = [
     # The VM storefront's typed client, through which the VM lane makes every storefront
     # call and sets that storefront's time.
     "arkhai-vms-storefront-client>=0.1.0",
+    # The bare-metal storefront's typed client, through which the bare-metal lane reads,
+    # settles and steps its storefront and lane time sets its time.
+    "arkhai-bare-metal-storefront-client>=0.1.0",
 ]
 
 [tool.uv]

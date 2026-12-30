@@ -39,7 +39,7 @@ HANDLERS = handlers_named(
 )
 CAPABILITY_HANDLERS = (
     storefront_handlers(
-        trading_pause=lifecycle.trading_pause(),
+        get_trading_pause=lifecycle.trading_pause,
         get_loops=lifecycle.controller,
         get_repository=_container.repository,
     ),

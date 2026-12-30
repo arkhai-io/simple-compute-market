@@ -18,6 +18,7 @@ from market_identity import Ed25519Signer
 
 from recurring_world import DISPUTE_ENTRY, MECHANISM, recurring_world
 from test_publication_cycle import REGISTRY_URL
+from served_storefront import system_status
 
 pytestmark = pytest.mark.asyncio
 
@@ -46,7 +47,7 @@ def _descriptor() -> RegistryDescriptor:
 
 def _payment_options(listing) -> list[dict]:
     return [
-        option for option in listing.extra["settlement_options"]
+        option for option in listing.settlement_options
         if option["settlement"]["schema"] == MECHANISM
     ]
 
@@ -61,7 +62,7 @@ async def test_a_storefront_that_started_before_its_registry_publishes_once_it_a
         (published,) = [item for item in report["actions"] if item["action"] == "publish"]
         listing_id = str(published["listing_id"])
         unread = await world.admin.get_listing(listing_id)
-        status = await world.admin.get_system_status()
+        status = await system_status(world.admin)
 
         world.registries.descriptors[REGISTRY_URL] = _descriptor()
         await world.publish()
@@ -69,11 +70,11 @@ async def test_a_storefront_that_started_before_its_registry_publishes_once_it_a
 
     # The Alkahest option needs no dispute authority, so the listing publishes
     # while the registry is unread, with no payments option.
-    assert [option["settlement"]["schema"] for option in unread.extra["settlement_options"]] == [
+    assert [option["settlement"]["schema"] for option in unread.settlement_options] == [
         "alkahest.v1"
     ]
     assert _payment_options(unread) == []
-    (payments,) = [item for item in status.settlement if item["mechanism"] == MECHANISM]
+    (payments,) = [item for item in status["settlement"] if item["mechanism"] == MECHANISM]
     assert payments["ready"] is True and payments["blockers"] == []
     assert [entry["registry"] for entry in
             payments["public_details"]["dispute_authorities_unread"]] == [REGISTRY_URL]

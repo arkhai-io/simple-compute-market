@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from importlib import import_module
 from typing import Any
 
@@ -13,14 +13,13 @@ from core_storefront.domain_registry import StorefrontDomainRegistry
 from core_storefront.escrow_identity import backfill_escrow_obligation_records
 from core_storefront.identity_authority import warn_inactive_configured
 from core_storefront.stage_log import set_stage_event_db_path
-from market_authenticated_requests import AdmissionCore, AuthenticatedRequestsSettings
+from market_authenticated_requests import AuthenticatedRequestsSettings
 from market_contact_exchange_storefront import retention_drain
 from market_core import MarketDomainContract
-from market_deal_servicing import create_lifecycle_router
 import injected_time
 from market_storefront_kit import (
     StorefrontComposition,
-    StorefrontRouteHooks,
+    StorefrontOperations,
     StorefrontServiceHooks,
     StorefrontTimeRouteService,
     announce_time_source,
@@ -29,7 +28,6 @@ from market_storefront_kit import (
 )
 
 from .admission import RuntimeSlot, bare_metal_admission_core
-from .api import UNAUTHENTICATED_PATHS, build_storefront_routers, storefront_operations
 from .config import (
     configured_authenticated_requests,
     configured_time_source,
@@ -37,19 +35,13 @@ from .config import (
 )
 from .domain_runtime import get_market_domain_contract
 from .lifecycle_steps import register_bare_metal_loops
+from .routes import SIGNED_OPERATIONS, SPECIFICATION, storefront_routes
 from .runtime import (
     BareMetalStorefrontRuntime,
     build_runtime_from_configuration,
     seed_service_peer_trust,
 )
 from .storefront_registry import build_bare_metal_storefront_registry
-
-DESCRIPTION = (
-    "Seller-side storefront for the Arkhai bare-metal marketplace.\n\n"
-    "Admin and buyer-facing endpoints use the shared scheme-tagged marketplace "
-    "request and response signature version 3 profile."
-)
-
 
 logger = logging.getLogger(__name__)
 
@@ -123,18 +115,16 @@ def build_bare_metal_storefront_app(
     registry: StorefrontDomainRegistry,
     runtime: BareMetalStorefrontRuntime | None = None,
     runtime_factory: Callable[[], BareMetalStorefrontRuntime] | None = None,
-    routers: Callable[[AdmissionCore], Iterable[Any]] = lambda core: (),
     root_path: str = "",
     authenticated_requests: AuthenticatedRequestsSettings | None = None,
 ) -> Any:
     """Build the shared storefront shell around one bare-metal registration.
 
-    The time-setting route is mounted only when the process's installed source
-    is injected time. Every route admits its requests through one admission
-    core, which reads the runtime once the lifespan has built it;
+    The time-setting operation is served only when the process's installed source
+    is injected time. Every signed operation is admitted by one admission core,
+    which reads the runtime once the lifespan has built it;
     ``authenticated_requests`` is its retention and sweep interval, their
-    defaults when absent. ``routers`` builds any further routers over that
-    core, each of their routes admitting through it.
+    defaults when absent.
     """
 
     registration = registry.resolve_mode("bare_metal")
@@ -159,13 +149,9 @@ def build_bare_metal_storefront_app(
         slot.fill(selected_runtime)
         return selected_runtime
 
-    def lifecycle_services() -> Any:
-        return slot.runtime.lifecycle.routes()
-
     core = bare_metal_admission_core(
         slot,
-        operations=storefront_operations(),
-        lifecycle=lifecycle_services,
+        operations=SIGNED_OPERATIONS,
         settings=authenticated_requests or AuthenticatedRequestsSettings(),
     )
 
@@ -180,20 +166,16 @@ def build_bare_metal_storefront_app(
             binding=registration.binding,
             domain=selected_domain,
             app=StorefrontAppConfig(
-                title="Arkhai Bare-Metal Storefront",
-                description=DESCRIPTION,
+                title=SPECIFICATION.document["info"]["title"],
+                description=SPECIFICATION.document["info"]["description"],
+                version=SPECIFICATION.document["info"]["version"],
                 root_path=root_path,
                 swagger_ui_parameters={"persistAuthorization": True},
             ),
             services=service_hooks,
-            routes=StorefrontRouteHooks(
-                routers=(
-                    *build_storefront_routers(core, time_route=StorefrontTimeRouteService().mounted),
-                    create_lifecycle_router(lifecycle_services, core=core),
-                    *tuple(routers(core)),
-                ),
+            routes=StorefrontOperations(
+                routes=storefront_routes(slot, injected_time=StorefrontTimeRouteService().mounted),
                 admission=core,
-                unauthenticated=UNAUTHENTICATED_PATHS,
             ),
         )
     )
@@ -204,7 +186,7 @@ BARE_METAL_STOREFRONT_REGISTRY = build_bare_metal_storefront_registry(
 )
 # The process's time source is installed here, before the application is built
 # and before anything reads the time: `[Time] source` decides whether the
-# time-setting route is mounted, and a value other than "wall" or "injected"
+# time-setting operation is served, and a value other than "wall" or "injected"
 # refuses startup naming it.
 install_time_source(configured_time_source())
 app = build_bare_metal_storefront_app(

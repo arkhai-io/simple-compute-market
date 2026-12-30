@@ -23,7 +23,6 @@ import sqlite3
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
-import httpx
 import pytest
 from arkhai_bare_metal.fixtures.listing import LISTING_HARDWARE
 from buyer_commands import BuyerCommands
@@ -42,7 +41,6 @@ from market_deal_servicing.journal import stable_ref
 from market_identity import Ed25519Signer, TrustedIdentitySet
 from registry_client.fixtures.listings import build_listing
 from source_sites import SourceSite, listing_source_projection, source_projections
-from storefront_client import StorefrontClient, StorefrontClientError
 
 from arkhai_bare_metal_storefront.delivery_ports import (
     BareMetalDeliveryProgress,
@@ -61,6 +59,8 @@ from arkhai_bare_metal_storefront.settlement_composition import (
 )
 from arkhai_bare_metal_storefront.sqlite_client import SQLiteClient
 from arkhai_bare_metal_buyer.evidence import evidence_store
+from bare_metal_storefront_client import BareMetalStorefrontClient, RefusalError, signed_client
+from served_storefront import open_negotiation, served
 
 PAYER = "11111111-1111-4111-8111-111111111111"
 PAYEE = "22222222-2222-4222-8222-222222222222"
@@ -229,13 +229,10 @@ async def _publish(runtime: BareMetalStorefrontRuntime) -> None:
     )
 
 
-async def _open(buyer: StorefrontClient) -> dict:
+async def _open(buyer: BareMetalStorefrontClient) -> dict:
     """Open the deal as a buyer does: an exact payment selection, accepted at round zero."""
     option = _option()
-    return await buyer.negotiate_new(
-        listing_id=LISTING,
-        initial_amount=None,
-        provision_terms={
+    return await open_negotiation(buyer, listing_id=LISTING, initial_amount=None, provision_terms={
             "kind": "bare_metal.v2",
             "version": 1,
             "payload": {
@@ -243,17 +240,14 @@ async def _open(buyer: StorefrontClient) -> dict:
                 "access_method": "ssh",
                 "ssh_public_key": SSH_KEY,
             },
-        },
-        settlement_selection={
+        }, settlement_selection={
             "option_id": option.option_id,
             "settlement": {
                 "schema": option.settlement_schema,
                 **({"payer_account": PAYER} or {}),
             },
             "expiration_unix": 1_900_000_000,
-        },
-        selection_only=True,
-    )
+        })
 
 
 class Harness(SimpleNamespace):
@@ -297,15 +291,11 @@ async def harness(tmp_path, enabled):
     )
     publishers = TrustedIdentitySet(identities=(SELLER.identity,))
     async with app.router.lifespan_context(app):
-        transport = httpx.ASGITransport(app=app)
+        transport = served(app, base_url="http://test")
         async with (
-            StorefrontClient(
-                "http://test", signer=BUYER, caller_role="buyer",
-                expected_publishers=publishers, transport=transport,
-            ) as buyer,
-            StorefrontClient(
-                "http://test", signer=SELLER, caller_role="seller",
-                expected_publishers=publishers, transport=transport,
+            signed_client("http://test", signer=BUYER, role="buyer", trusted=publishers, transport=transport) as buyer,
+            signed_client(
+                "http://test", signer=SELLER, role="seller", trusted=publishers, transport=transport
             ) as seller,
         ):
             opened = await _open(buyer)
@@ -347,20 +337,20 @@ async def test_a_negotiated_payment_deal_records_what_settlement_needs(harness):
 
 
 async def _status_code(call) -> int:
-    with pytest.raises(StorefrontClientError) as exc:
+    with pytest.raises(RefusalError) as exc:
         await call()
-    return exc.value.status_code
+    return exc.value.status
 
 
 @pytest.mark.asyncio
 async def test_a_verified_receipt_starts_fulfillment_once(harness):
     pending = await harness.settle()
-    assert pending.pending and pending.retryable
+    assert pending.status == "pending" and pending.retryable
     assert harness.provisioning.begin_calls == []
 
     harness.serve()
     started = await harness.settle()
-    assert not started.pending
+    assert started.status != "pending"
     assert started.settlement_ref == harness.data.transaction_id
     assert started.escrow_uid == harness.negotiation_id
     await harness.settle()
@@ -404,7 +394,7 @@ async def _fulfillment_status(harness):
 async def test_an_undelivered_deal_reads_as_an_unverified_payment_before_and_after_refund(
     harness,
 ):
-    assert (await harness.settle()).pending
+    assert (await harness.settle()).status == "pending"
     refusals = []
     with pytest.raises(BareMetalFulfillmentError) as pending:
         await _fulfillment_status(harness)
@@ -425,7 +415,7 @@ async def test_an_undelivered_deal_reads_as_an_unverified_payment_before_and_aft
 async def test_a_delivered_deal_stays_readable_after_its_refund(harness):
     harness.serve()
     started = await harness.settle()
-    assert not started.pending
+    assert started.status != "pending"
     await harness.refund()
 
     status = await _fulfillment_status(harness)
@@ -493,22 +483,6 @@ async def test_an_interrupted_refund_completes_on_the_next_call(harness):
     harness.payments.reversed = True
     harness.payments.reverse_error = "hold_not_reversible"
     assert (await harness.refund()).status == "refunded"
-
-
-@pytest.mark.asyncio
-async def test_every_settlement_route_contract_is_mounted(harness):
-    """The settle, status, and refund routes are mounted where the contract declares them."""
-    from storefront_client.settlement_routes import unmounted_settlement_routes
-
-    mounted = [
-        (method, route.path)
-        for route in harness.app.routes
-        if getattr(route, "path", None)
-        for method in (getattr(route, "methods", None) or ())
-    ]
-
-    assert unmounted_settlement_routes(mounted) == []
-
 
 
 def _runtime(tmp_path, payments: FakePaymentsClient) -> tuple[BareMetalStorefrontRuntime, Provisioning]:

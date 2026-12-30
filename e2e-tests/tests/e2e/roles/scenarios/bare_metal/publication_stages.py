@@ -1,8 +1,9 @@
 """Bare-metal publication and evidence stages shared by mock and real execution."""
 from __future__ import annotations
 
+import json
 import logging
-from arkhai_bare_metal.evidence_routes import SyncBareMetalEvidenceClient
+from arkhai_bare_metal.evidence_routes import signed_lease_ready_evidence
 from tests.e2e.roles.helpers.compute_deal import advance_storefront, dry_run_storefront
 from tests.e2e.roles.helpers.compute_deal_stages import ComputeDealState
 from tests.e2e.roles.helpers.domain_deal import require_state
@@ -35,7 +36,7 @@ class BareMetalPublicationClosesListing:
         assert _with_listing(preview, listing_id) == [
             {"action": "close", "listing_id": listing_id, "reason": "unavailable"}
         ], preview
-        assert storefront_admin_client.get_listing(listing_id).status == "open"
+        assert storefront_admin_client.get_listing_sync(listing_id).status == "open"
 
         report = advance_storefront(storefront_admin_client, PUBLICATION)
         assert _with_listing(report, listing_id) == [
@@ -82,15 +83,15 @@ class BareMetalEvidencePublished:
         assert published["item"] == digest, published
         assert not published["revoked"], published
 
-        signed = SyncBareMetalEvidenceClient(
-            storefront_client, role="buyer"
-        ).lease_ready_evidence(digest)
-        evidence = signed.evidence
+        # The evidence is signed over its canonical form, so it is read from the answer's own
+        # body: a generated answer states each member it lacks as null.
+        answer = storefront_client.get_lease_ready_evidence_sync_with_http_info(digest)
+        evidence = signed_lease_ready_evidence(json.loads(answer.raw_data), digest).evidence
         assert evidence.evidence_digest == digest
         assert evidence.agreement_ref == deal_state.negotiation_id
         assert evidence.condition_anchor == deal_state.real_escrow_uid
 
-        system = storefront_admin_client.get_system_status()
+        system = storefront_admin_client.get_system_status_sync()
         assert system.settlement_manual_required == 0, system
         log.info(
             "[09bb] Evidence %s published as %s for %s",

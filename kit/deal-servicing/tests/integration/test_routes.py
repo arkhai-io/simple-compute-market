@@ -1,12 +1,10 @@
 """The lifecycle routes under a storefront's admission core.
 
-Library integration: the routes mounted on FastAPI, from the kit's router and from its
-handlers by operation, wrapped by a real admission
-core over the servicing database's replay table, driven through the typed
-clients -- the buyer's ``LifecycleClient`` and the administrator's
-``SellerLifecycleClient`` over the storefront client. Raw requests are signed
-only for rejection paths the typed clients deliberately cannot encode, and assert
-the status and the storefront's signature, never a body field.
+Library integration: the kit's handlers mounted from a specification of their
+operations, wrapped by a real admission core over the servicing database's replay
+table, and called by each party over the transport the generated clients sign with.
+Raw requests are signed only for rejection paths those calls deliberately cannot
+encode, and assert the status and the storefront's signature, never a body field.
 """
 
 import asyncio
@@ -16,19 +14,20 @@ import httpx
 import injected_time
 import pytest
 from market_deal_lifecycle.acknowledgements import verify_end_acknowledgement
-from market_deal_lifecycle_client import LifecycleClient, LifecycleClientError
 from market_deal_lifecycle_contracts.models import (
-    Accepted, CommitMessage, EvidenceItem, HintMessage, ListDealsRequest, SubmitResponse,
+    Accepted, CommitMessage, DealPage, EvidenceItem, HintMessage, LifecycleRead, SubmitResponse,
 )
 from market_identity import (
     MarketRequest, RequestRecord, ResponseRecord, TrustedIdentitySet, VerificationCode, canonical_json,
     sign_market_request, verify_request_evidence, verify_response_evidence,
 )
+from market_signed_http import RefusalError
+from market_signed_http.refusal import Unverified
 
-from lifecycle_app import administrator_client, handlers_router, lifecycle_app, verified_by
+from lifecycle_app import LifecycleParty, buyer_peer, lifecycle_app, verified_by
 from market_deal_servicing import (
     Classification, DeliveryIngress, EvidenceSession, LifecycleRouteBinding, LifecycleRouteServices, PhysicalResult,
-    VerifiedSiteEnd, create_lifecycle_router,
+    VerifiedSiteEnd,
 )
 from market_deal_servicing.evidence import transaction
 
@@ -45,8 +44,8 @@ def injected_clock():
     injected_time.install(previous)
 
 
-@pytest.fixture(params=[create_lifecycle_router, handlers_router], ids=["router", "handlers"])
-def routes(rig, request):
+@pytest.fixture
+def routes(rig):
     now = injected_time.now()
     rig["clock"][0] = now
     with transaction(rig["path"]) as conn:
@@ -80,9 +79,7 @@ def routes(rig, request):
 
     services = LifecycleRouteServices(seller=api, binding=binding, peer=peer, ingress=ingress, end=rig["end"])
     administrators = TrustedIdentitySet(identities=(rig["authority_signer"].identity,))
-    app, core = lifecycle_app(
-        rig["path"], lambda: services, seller=rig["seller"], administrators=administrators, router=request.param,
-    )
+    app = lifecycle_app(rig["path"], lambda: services, seller=rig["seller"], administrators=administrators)
     transport = httpx.ASGITransport(app=app)
     trust = TrustedIdentitySet(identities=(rig["seller"].identity,))
 
@@ -117,7 +114,8 @@ def routes(rig, request):
 
 async def test_typed_peer_read_authentication_and_signature_binding(routes, rig):
     env = routes
-    async with LifecycleClient("http://fixture", rig["buyer"], env["trust"], transport=env["transport"]) as client:
+    calls, client = buyer_peer(env["app"], rig["buyer"], trusted=env["trust"])
+    async with calls:
         assert (await client.commit(CommitMessage(
             negotiation_id="deal", operation_key="commit", commitment_ref="commitment",
         ))).outcome.status == "accepted"
@@ -132,17 +130,21 @@ async def test_typed_peer_read_authentication_and_signature_binding(routes, rig)
     assert env["peers"] == ["commit", "hint"]
     # A principal other than the Agreement's buyer is admitted by the core's
     # buyer trust and refused by the route, answered signed.
-    async with LifecycleClient("http://fixture", rig["authority_signer"], env["trust"], transport=env["transport"]) as wrong:
-        with pytest.raises(LifecycleClientError, match="403"):
+    calls, wrong = buyer_peer(env["app"], rig["authority_signer"], trusted=env["trust"])
+    async with calls:
+        with pytest.raises(RefusalError) as refused:
             await wrong.read("deal")
-        with pytest.raises(LifecycleClientError, match="403"):
+        assert (refused.value.status, refused.value.unverified) == (403, None)
+        with pytest.raises(RefusalError) as refused:
             await wrong.hint(HintMessage(negotiation_id="deal", operation_key="forged-hint"))
-    async with LifecycleClient(
-        "http://fixture", rig["buyer"], TrustedIdentitySet(identities=(rig["buyer"].identity,)),
-        transport=env["transport"],
-    ) as distrust:
-        with pytest.raises(LifecycleClientError, match="authentication"):
+        assert (refused.value.status, refused.value.unverified) == (403, None)
+    calls, distrust = buyer_peer(
+        env["app"], rig["buyer"], trusted=TrustedIdentitySet(identities=(rig["buyer"].identity,)),
+    )
+    async with calls:
+        with pytest.raises(RefusalError) as unproven:
             await distrust.read("deal")
+    assert unproven.value.unverified is Unverified.PROOF_FAILED
     assert env["peers"] == ["commit", "hint"]
 
 
@@ -199,7 +201,8 @@ async def test_the_buyers_routes_refuse_the_administrator_under_its_own_role(rou
 async def test_outage_receipt_before_fulfillment_retry_and_owner_only_exact_reports(routes, rig):
     env = routes
     rig["payment"].read.side_effect = AssertionError("surrender must not read payments")
-    async with LifecycleClient("http://fixture", rig["buyer"], env["trust"], transport=env["transport"]) as client:
+    calls, client = buyer_peer(env["app"], rig["buyer"], trusted=env["trust"])
+    async with calls:
         first = await client.end_delivery("deal", operation_key="end")
         rig["clock"][0] += 1
         second = await client.end_delivery("deal", operation_key="end")
@@ -211,9 +214,11 @@ async def test_outage_receipt_before_fulfillment_retry_and_owner_only_exact_repo
         read = await client.read("deal")
         assert read.delivery.site_reports[0].body == report
         assert read.delivery.site_reports[0].headers == {"proof": "exact"}
-    async with LifecycleClient("http://fixture", rig["authority_signer"], env["trust"], transport=env["transport"]) as wrong:
-        with pytest.raises(LifecycleClientError, match="403"):
+    calls, wrong = buyer_peer(env["app"], rig["authority_signer"], trusted=env["trust"])
+    async with calls:
+        with pytest.raises(RefusalError) as refused:
             await wrong.read("deal")
+        assert (refused.value.status, refused.value.unverified) == (403, None)
 
 
 async def test_a_reused_request_id_is_refused_by_its_reservation_and_a_replay_re_runs(routes, rig):
@@ -233,11 +238,10 @@ async def test_a_reused_request_id_is_refused_by_its_reservation_and_a_replay_re
 
 async def test_the_administrators_list_states_no_resource_and_its_query_is_signed(routes, rig):
     env = routes
-    storefront, seller = administrator_client(env["transport"], rig["authority_signer"], env["trust"])
-    async with storefront:
-        page = await seller.list(ListDealsRequest(limit=5))
+    async with LifecycleParty(env["app"], rig["authority_signer"], "admin", trusted=env["trust"]) as administrator:
+        page = DealPage.model_validate_json(await administrator.lifecycle_list(limit=5))
         assert [deal.negotiation_id for deal in page.deals] == ["deal"]
-        read = await seller.read("deal")
+        read = LifecycleRead.model_validate_json(await administrator.lifecycle_seller_read("deal"))
         assert read.negotiation_id == "deal"
     # Rejection path: an intermediary changed the signed page selector.
     altered, request_id = await env["raw"](
@@ -261,7 +265,8 @@ async def test_the_administrators_list_states_no_resource_and_its_query_is_signe
 
 async def test_each_evidence_item_verifies_through_the_evidence_verifiers_with_the_agreements_parties(routes, rig):
     env = routes
-    async with LifecycleClient("http://fixture", rig["buyer"], env["trust"], transport=env["transport"]) as client:
+    calls, client = buyer_peer(env["app"], rig["buyer"], trusted=env["trust"])
+    async with calls:
         await client.hint(HintMessage(negotiation_id="deal", operation_key="hint"))
         await client.end_delivery("deal", operation_key="end")
     buyer = TrustedIdentitySet(identities=(rig["buyer"].identity,))
@@ -298,39 +303,35 @@ async def test_a_dispute_submit_retried_after_its_credential_was_removed_is_answ
         ), peer=None,  # type: ignore[arg-type]
     )
     administrators = TrustedIdentitySet(identities=(rig["authority_signer"].identity,))
-    app, _ = lifecycle_app(rig["path"], lambda: services, seller=rig["seller"], administrators=administrators)
+    app = lifecycle_app(rig["path"], lambda: services, seller=rig["seller"], administrators=administrators)
     trust = TrustedIdentitySet(identities=(rig["seller"].identity,))
-    storefront, _ = administrator_client(httpx.ASGITransport(app=app), rig["authority_signer"], trust)
     command = {
         "negotiation_id": "deal", "kind": "append", "operation_key": "append-1",
         "payload": {"case_ref": "case-1", "items": []},
     }
-    async with storefront:
-        first = await storefront.authenticated_request(
-            "POST", "/api/v1/admin/lifecycle/deal", role="admin", operation="lifecycle_submit",
-            resource="deal", body=command, request_id="submit-1",
-        )
-        assert first["outcome"]["status"] == "accepted"
+    async with LifecycleParty(app, rig["authority_signer"], "admin", trusted=trust) as administrator:
+        async def submit(command, request_id):
+            answer = await administrator.lifecycle_submit("deal", command, request_id=request_id)
+            return SubmitResponse.model_validate_json(answer).outcome
+
+        first = await submit(command, "submit-1")
+        assert first.status == "accepted"
         rig["credentials"][0] = False
-        retried = await storefront.authenticated_request(
-            "POST", "/api/v1/admin/lifecycle/deal", role="admin", operation="lifecycle_submit",
-            resource="deal", body=command, request_id="submit-1",
-        )
-        assert retried["outcome"]["status"] == "pending"
-        assert "recorded" in retried["outcome"]["reason"]
+        retried = await submit(command, "submit-1")
+        assert retried.status == "pending"
+        assert "recorded" in retried.reason
         # A new submission is still governed by the credential.
-        fresh = await storefront.authenticated_request(
-            "POST", "/api/v1/admin/lifecycle/deal", role="admin", operation="lifecycle_submit",
-            resource="deal", body={**command, "operation_key": "append-2"},
-        )
-        assert "credential is missing" in fresh["outcome"]["reason"]
+        fresh = await submit({**command, "operation_key": "append-2"}, None)
+        assert "credential is missing" in fresh.reason
     assert rig["dispute"].submit.await_count == 1
 
 
 async def test_an_unknown_negotiation_is_a_signed_404(routes, rig):
-    async with LifecycleClient("http://fixture", rig["buyer"], routes["trust"], transport=routes["transport"]) as client:
-        with pytest.raises(LifecycleClientError, match="404"):
+    calls, client = buyer_peer(routes["app"], rig["buyer"], trusted=routes["trust"])
+    async with calls:
+        with pytest.raises(RefusalError) as refused:
             await client.read("nowhere")
+    assert (refused.value.status, refused.value.unverified) == (404, None)
 
 
 def test_a_request_without_request_identity_is_answered_unsigned(routes):

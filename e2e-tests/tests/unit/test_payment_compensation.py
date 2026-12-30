@@ -10,7 +10,6 @@ import httpx
 import pytest
 from core_buyer.negotiation_client import AuthenticatedHTTPError
 from market_signed_http import RefusalError
-from storefront_client import StorefrontClientError
 
 from tests.e2e.roles.helpers.payment_compensation import (
     Purchase,
@@ -297,13 +296,11 @@ def test_a_host_the_route_cannot_read_is_not_taken_for_no_host(status_code: int,
 @pytest.mark.parametrize(
     ("error", "may_clear"),
     [
-        (StorefrontClientError("not verified", status_code=409), True),
-        (StorefrontClientError("payments unavailable", status_code=503), True),
-        (httpx.ConnectError("unreachable"), True),
-        (StorefrontClientError("forbidden", status_code=403), False),
-        (StorefrontClientError("operator action", status_code=500), False),
         (RefusalError("not verified", operation_id="refund_settlement", status=409), True),
+        (RefusalError("payments unavailable", operation_id="refund_settlement", status=503), True),
+        (httpx.ConnectError("unreachable"), True),
         (RefusalError("forbidden", operation_id="refund_settlement", status=403), False),
+        (RefusalError("operator action", operation_id="refund_settlement", status=500), False),
         (ValueError("broken contract"), False),
     ],
 )

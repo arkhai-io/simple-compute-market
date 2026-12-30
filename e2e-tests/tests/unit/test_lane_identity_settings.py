@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 import yaml
+from bare_metal_storefront_client import BareMetalStorefrontClient
 from eth_account import Account
 from market_identity import Identity, IdentityScheme, TrustedIdentitySet, create_signer
 from compute_provisioning_client import ComputeProvisioningClient
@@ -79,7 +80,7 @@ def _client(fixture):
 
 
 def _signs_and_trusts(
-    client: RegistryClient | ComputeProvisioningClient | VmStorefrontClient,
+    client: RegistryClient | ComputeProvisioningClient | VmStorefrontClient | BareMetalStorefrontClient,
 ) -> tuple[Identity, TrustedIdentitySet]:
     """The principal a client signs as, and those it trusts to answer."""
     transport = client.api_client.rest_client.pool_manager._transport
@@ -132,8 +133,8 @@ def test_bare_metal_mock_and_real_wallets_do_not_reuse_ed25519_seed(configured):
     assert Account.from_key(actual["private_key"]).address.lower() == actual["wallet_address"].lower()
     assert actual["rpc_url"] == configured.BUYER.CHAIN_RPC_URL
     with _client(bm.storefront_client) as client:
-        assert client._signer.identity == buyer
-        assert client._expected_publishers.identities == (create_signer("ed25519", SELLER_SEED).identity,)
+        assert _signs_and_trusts(client) == (buyer, TrustedIdentitySet(
+            identities=(create_signer("ed25519", SELLER_SEED).identity,)))
     with _client(bm.bare_metal_registry) as client:
         assert _signs_and_trusts(client) == (buyer, TrustedIdentitySet(
             identities=(create_signer("ed25519", AUTHORITY_SEED).identity,)))

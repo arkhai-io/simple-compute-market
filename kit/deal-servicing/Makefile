@@ -25,8 +25,8 @@ first-use: reinit
 	uv run --find-links $(DIST_DIR) python examples/watch_first_use.py
 	uv run --find-links $(DIST_DIR) python examples/seller_first_use.py
 	uv run --find-links $(DIST_DIR) python examples/ingress_first_use.py
-	uv run --find-links $(DIST_DIR) python examples/routes_first_use.py
+	PYTHONPATH=tests/integration uv run --find-links $(DIST_DIR) python examples/routes_first_use.py
 	uv run --find-links $(DIST_DIR) python examples/budget_first_use.py
 	uv run --find-links $(DIST_DIR) python examples/respondent_first_use.py
-	uv run --find-links $(DIST_DIR) python examples/receipt_first_use.py
-	uv run --find-links $(DIST_DIR) python examples/preempt_first_use.py
+	PYTHONPATH=tests/integration uv run --find-links $(DIST_DIR) python examples/receipt_first_use.py
+	PYTHONPATH=tests/integration uv run --find-links $(DIST_DIR) python examples/preempt_first_use.py

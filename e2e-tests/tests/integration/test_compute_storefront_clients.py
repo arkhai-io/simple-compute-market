@@ -18,9 +18,13 @@ import pytest
 from market_identity import TrustedIdentitySet, create_signer, sign_market_response, verify_market_request
 
 from tests.e2e.roles.helpers.recurring_purchase_stages import seller_deal
-from tests.helpers.bare_metal_storefront import SharedStageStorefrontClient
 from tests.helpers.loopback import serving
-from tests.helpers.storefront import checked_storefront_client, lifecycle_read, open_negotiation
+from tests.helpers.storefront import (
+    checked_bare_metal_storefront_client,
+    checked_storefront_client,
+    lifecycle_read,
+    open_negotiation,
+)
 
 CALLER = create_signer("eip191", "0x" + "11" * 32)
 STOREFRONT = create_signer("eip191", "0x" + "22" * 32)
@@ -37,12 +41,9 @@ def _vm_client(url: str, role: str) -> Iterator[Any]:
 
 @contextmanager
 def _bare_metal_client(url: str, role: str) -> Iterator[Any]:
-    client = SharedStageStorefrontClient(
-        url, CALLER, caller_role=role, expected_publishers=TRUSTED)
-    try:
+    with checked_bare_metal_storefront_client(
+        url, signer=CALLER, role=role, trusted=TRUSTED) as client:
         yield client
-    finally:
-        client.close()
 
 
 LANES = pytest.mark.parametrize(
@@ -150,7 +151,8 @@ def test_a_deal_on_a_later_page_of_the_sellers_list_is_read(client_of) -> None:
     assert deal.filings[0].outcome.status == "unknown"
 
 
-def test_a_vm_deals_lifecycle_is_read_with_an_outcome_that_is_not_accepted() -> None:
+@LANES
+def test_a_deals_lifecycle_is_read_with_an_outcome_that_is_not_accepted(client_of) -> None:
     storefront = Storefront(lambda _request: {
         "negotiation_id": "negotiation-1", "commitment_ref": None,
         "authority": {"outcome": {"status": "pending", "reason": "payment unconfirmed"},
@@ -158,7 +160,7 @@ def test_a_vm_deals_lifecycle_is_read_with_an_outcome_that_is_not_accepted() -> 
         "delivery": {"recorded_end": None, "progress": "unstarted", "site_reports": []},
         "filings": []})
 
-    with serving(storefront) as url, _vm_client(url, "buyer") as buyer:
+    with serving(storefront) as url, client_of(url, "buyer") as buyer:
         read = lifecycle_read(buyer, "negotiation-1")
 
     assert (read.authority.outcome.status, read.delivery.progress) == ("pending", "unstarted")

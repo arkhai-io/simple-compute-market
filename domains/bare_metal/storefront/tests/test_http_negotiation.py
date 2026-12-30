@@ -24,10 +24,8 @@ from arkhai_bare_metal_storefront.settlement import (
     build_bare_metal_settlement_plan,
 )
 from arkhai_bare_metal_storefront.site_clients import BareMetalSiteBinding
-import httpx
 import pytest
 from fastapi.testclient import TestClient
-from storefront_client import StorefrontClient, StorefrontClientError
 from arkhai_bare_metal_storefront.sqlite_client import SQLiteClient
 from market_alkahest.alkahest import encode_recipient_demand, get_recipient_arbiter
 from market_alkahest.dev_chain import anvil_address_book_path
@@ -71,6 +69,8 @@ from source_sites import (
     listing_source_projection,
     source_projections,
 )
+from bare_metal_storefront_client import BareMetalStorefrontClient, RefusalError, signed_client
+from served_storefront import answer_round, open_negotiation, run_cycle, served, system_status
 
 def _app(runtime: BareMetalStorefrontRuntime):
     return build_bare_metal_storefront_app(
@@ -108,7 +108,7 @@ def _sourced(site: SourceSite) -> dict:
 async def _poll_sites(app) -> None:
     """Step the held site-projection poller, as a scenario does after a site changes."""
     async with _typed(app, ADMIN_SIGNER, "admin") as admin:
-        await admin.admin_run_lifecycle_cycle("site-projections")
+        await run_cycle(admin, "site-projections")
 
 
 def _runtime(path: str) -> BareMetalStorefrontRuntime:
@@ -226,24 +226,25 @@ def _opening(*, payload: dict | None = None) -> dict:
     }
 
 
-def _typed(app, signer, role: str) -> StorefrontClient:
+def _typed(app, signer, role: str) -> BareMetalStorefrontClient:
     """The canonical storefront client over the in-process app.
 
     Responses are verified against the storefront's own marketplace signer.
     """
-    return StorefrontClient(
+    return signed_client(
         "http://seller",
         signer=signer,
-        caller_role=role,
-        expected_publishers=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
-        transport=httpx.ASGITransport(app=app),
+        role=role,
+        trusted=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
+        transport=served(app),
     )
 
 
-async def _negotiate(client: StorefrontClient, *, payload: dict | None = None) -> dict:
+async def _negotiate(client: BareMetalStorefrontClient, *, payload: dict | None = None) -> dict:
     """Open on the seeded Alkahest listing through the typed client."""
     opening = _opening(payload=payload)
-    return await client.negotiate_new(
+    return await open_negotiation(
+        client,
         listing_id=opening["listing_id"],
         initial_amount=100,
         provision_terms=opening["provision_terms"],
@@ -253,8 +254,6 @@ async def _negotiate(client: StorefrontClient, *, payload: dict | None = None) -
         proposal_fields={"token": TOKEN},
         demands=AUTHORIZED,
     )
-
-
 
 
 async def test_signed_opening_accepts_and_persists_domain_artifacts(tmp_path) -> None:
@@ -351,7 +350,7 @@ async def test_auth_and_domain_failures_write_no_thread(tmp_path) -> None:
 
     async with app.router.lifespan_context(app):
         async with _typed(app, BUYER_SIGNER, "buyer") as buyer:
-            with pytest.raises(StorefrontClientError) as rejected:
+            with pytest.raises(RefusalError) as rejected:
                 await _negotiate(
                     buyer,
                     payload={
@@ -364,7 +363,7 @@ async def test_auth_and_domain_failures_write_no_thread(tmp_path) -> None:
         async with _typed(app, ADMIN_SIGNER, "admin") as admin:
             threads = await admin.list_negotiations("listing-1")
 
-    assert rejected.value.status_code == 400
+    assert rejected.value.status == 400
     assert threads.count == 0
 
 
@@ -376,10 +375,10 @@ async def test_a_trading_pause_blocks_new_negotiation(tmp_path) -> None:
 
     async with app.router.lifespan_context(app):
         async with _typed(app, BUYER_SIGNER, "buyer") as buyer:
-            with pytest.raises(StorefrontClientError) as refused:
+            with pytest.raises(RefusalError) as refused:
                 await _negotiate(buyer)
 
-    assert refused.value.status_code == 503
+    assert refused.value.status == 503
 
 
 async def test_a_refused_caller_can_verify_the_refusal(tmp_path) -> None:
@@ -431,7 +430,7 @@ async def _open_against(tmp_path, site: SourceSite):
     async with app.router.lifespan_context(app):
         loaded = site.calls
         async with _typed(app, BUYER_SIGNER, "buyer") as buyer:
-            with pytest.raises(StorefrontClientError) as refused:
+            with pytest.raises(RefusalError) as refused:
                 await _negotiate(buyer)
         opening_calls = site.calls - loaded
         async with _typed(app, ADMIN_SIGNER, "admin") as admin:
@@ -456,8 +455,8 @@ async def test_an_opening_on_a_listing_its_source_no_longer_supports_is_refused(
 ) -> None:
     refused, threads, opening_calls = await _open_against(tmp_path, SourceSite(projection))
 
-    assert refused.status_code == 409
-    assert "no_matching_declaration" in str(refused)
+    assert refused.status == 409
+    assert "no_matching_declaration" in refused.reason
     assert threads == 0
     # The recheck reads the held projection and calls no site.
     assert opening_calls == 0
@@ -470,9 +469,9 @@ async def test_an_opening_whose_site_cannot_answer_is_refused_as_retryable(tmp_p
         tmp_path, SourceSite(error=ConnectionError("site unreachable"))
     )
 
-    assert refused.status_code == 503
+    assert refused.status == 503
     # The refusal names no source detail; the seller's log carries it.
-    assert "listing_source_unverifiable" in str(refused)
+    assert "listing_source_unverifiable" in refused.reason
     assert threads == 0
     assert opening_calls == 0
 
@@ -486,10 +485,10 @@ async def test_an_opening_with_no_site_authority_is_refused_as_retryable(tmp_pat
 
     async with app.router.lifespan_context(app):
         async with _typed(app, BUYER_SIGNER, "buyer") as buyer:
-            with pytest.raises(StorefrontClientError) as refused:
+            with pytest.raises(RefusalError) as refused:
                 await _negotiate(buyer)
 
-    assert refused.value.status_code == 503
+    assert refused.value.status == 503
 
 
 
@@ -527,8 +526,8 @@ async def test_an_opening_on_a_refused_generation_is_refused_as_retryable(
         tmp_path, SourceSite(projection)
     )
 
-    assert refused.status_code == 503
-    assert "listing_source_unverifiable" in str(refused)
+    assert refused.status == 503
+    assert "listing_source_unverifiable" in refused.reason
     assert threads == 0
     assert opening_calls == 0
 
@@ -554,25 +553,25 @@ async def test_an_expired_confirmation_refuses_until_a_poll_confirms_the_site(
 
     async with app.router.lifespan_context(app):
         async with _typed(app, ADMIN_SIGNER, "admin") as admin:
-            loaded = _confirmed_at(await admin.get_system_status())
+            loaded = _confirmed_at(await system_status(admin))
             now.append(loaded + timedelta(seconds=61))
             calls = site.calls
             async with _typed(app, BUYER_SIGNER, "buyer") as buyer:
-                with pytest.raises(StorefrontClientError) as expired:
+                with pytest.raises(RefusalError) as expired:
                     await _open_countered(buyer)
             refused_calls = site.calls - calls
 
             # The step's poll is stamped a second after the startup one.
             injected_source.set(int(loaded.timestamp()) + 1)
-            await admin.admin_run_lifecycle_cycle("site-projections")
-            polled = _confirmed_at(await admin.get_system_status())
+            await run_cycle(admin, "site-projections")
+            polled = _confirmed_at(await system_status(admin))
             now[0] = polled + timedelta(seconds=1)
             async with _typed(app, BUYER_SIGNER, "buyer") as buyer:
                 opened = await _open_countered(buyer)
             held = runtime.loops.is_pause_requested()
 
-    assert expired.value.status_code == 503
-    assert "listing_source_unverifiable" in str(expired.value)
+    assert expired.value.status == 503
+    assert "listing_source_unverifiable" in expired.value.reason
     assert refused_calls == 0
     assert polled > loaded
     assert opened["action"] == "counter"
@@ -582,7 +581,7 @@ async def test_an_expired_confirmation_refuses_until_a_poll_confirms_the_site(
 def _confirmed_at(status) -> datetime:
     """When the seeded listing's site was last confirmed, as status reports it."""
     return datetime.fromisoformat(
-        status.site_projections["site-a"]["resource_pool"]["fetched_at"]
+        status["site_projections"]["site-a"]["resource_pool"]["fetched_at"]
     )
 
 
@@ -613,9 +612,10 @@ def _escrow_proposal(amount: int) -> dict:
     }
 
 
-async def _open_countered(buyer: StorefrontClient) -> dict:
+async def _open_countered(buyer: BareMetalStorefrontClient) -> dict:
     """Open below the listed rate (100 for the hour), which the seller counters."""
-    opened = await buyer.negotiate_new(
+    opened = await open_negotiation(
+        buyer,
         listing_id="listing-1",
         initial_amount=80,
         provision_terms=_opening()["provision_terms"],
@@ -646,12 +646,10 @@ async def test_a_countering_seller_negotiates_over_rounds_to_acceptance(tmp_path
         async with _typed(app, BUYER_SIGNER, "buyer") as buyer:
             opened = await _open_countered(buyer)
             countered = int(opened["proposal"]["fields"]["amount"])
-            accepted = await buyer.negotiate_continue(
-                opened["negotiation_id"], action="accept"
-            )
+            accepted = await answer_round(buyer, opened["negotiation_id"], action="accept")
         negotiation_calls = site.calls - loaded
 
-    assert accepted["action"] == "accept"
+    assert accepted.action == "accept"
     thread, terms = await _accepted_records(runtime, opened["negotiation_id"])
     assert thread["terminal_state"] == "success"
     assert int(thread["negotiated_scalar"]) == countered
@@ -698,14 +696,12 @@ async def test_acceptance_builds_its_plan_from_the_record_the_opening_authorized
                 runtime, demands=[_recipient_condition(BUYER_RECIPIENT)]
             )
             if acceptance == "buyer":
-                accepted = await buyer.negotiate_continue(
-                    opened["negotiation_id"], action="accept"
-                )
-                action = accepted["action"]
+                accepted = await answer_round(buyer, opened["negotiation_id"], action="accept")
+                action = accepted.action
             else:
                 async with _typed(app, ADMIN_SIGNER, "admin") as admin:
                     forced = await admin.force_accept_negotiation(
-                        "listing-1", opened["negotiation_id"], amount=95
+                        "listing-1", opened["negotiation_id"], {"amount": str(95)}
                     )
                 action = forced.action
 
@@ -728,11 +724,9 @@ async def test_force_accept_records_terms_and_plan_and_reserves_nothing(tmp_path
         async with _typed(app, BUYER_SIGNER, "buyer") as buyer:
             opened = await _open_countered(buyer)
         async with _typed(app, ADMIN_SIGNER, "admin") as admin:
-            forced = await admin.force_accept_negotiation(
-                "listing-1", opened["negotiation_id"], amount=95
-            )
+            forced = await admin.force_accept_negotiation("listing-1", opened["negotiation_id"], {"amount": str(95)})
 
-    assert (forced.action, forced.amount) == ("accept", 95)
+    assert (forced.action, forced.amount) == ("accept", "95")
     thread, terms = await _accepted_records(runtime, opened["negotiation_id"])
     assert thread["terminal_state"] == "success"
     assert terms is not None
@@ -751,11 +745,13 @@ async def test_evaluate_negotiate_reports_what_negotiate_new_refuses(tmp_path) -
 
     async with app.router.lifespan_context(app):
         async with _typed(app, ADMIN_SIGNER, "admin") as admin:
-            preview = await admin.evaluate_negotiate(
+            preview = await admin.evaluate_negotiation(
                 "listing-1",
-                proposal=_escrow_proposal(80),
-                buyer_principal=BUYER_SIGNER.identity,
-                provision_terms=_opening()["provision_terms"],
+                {
+                    "proposal": _escrow_proposal(80),
+                    "buyer_principal": BUYER_SIGNER.identity.model_dump(mode="json"),
+                    "provision_terms": _opening()["provision_terms"],
+                },
             )
             threads = await admin.list_negotiations("listing-1")
 
@@ -772,8 +768,9 @@ def _unpinned_proposal(amount: int) -> dict:
     return {**_escrow_proposal(amount), "escrow_address": _UNPINNED}
 
 
-async def _open_unpinned(buyer: StorefrontClient, amount: int) -> dict:
-    return await buyer.negotiate_new(
+async def _open_unpinned(buyer: BareMetalStorefrontClient, amount: int) -> dict:
+    return await open_negotiation(
+        buyer,
         listing_id="listing-1",
         initial_amount=amount,
         provision_terms=_opening()["provision_terms"],
@@ -800,21 +797,23 @@ async def test_an_opening_naming_no_escrow_contract_is_refused(tmp_path, policie
 
     async with app.router.lifespan_context(app):
         async with _typed(app, ADMIN_SIGNER, "admin") as admin:
-            preview = await admin.evaluate_negotiate(
+            preview = await admin.evaluate_negotiation(
                 "listing-1",
-                proposal=_unpinned_proposal(amount),
-                buyer_principal=BUYER_SIGNER.identity,
-                provision_terms=_opening()["provision_terms"],
+                {
+                    "proposal": _unpinned_proposal(amount),
+                    "buyer_principal": BUYER_SIGNER.identity.model_dump(mode="json"),
+                    "provision_terms": _opening()["provision_terms"],
+                },
             )
             async with _typed(app, BUYER_SIGNER, "buyer") as buyer:
-                with pytest.raises(StorefrontClientError) as refused:
+                with pytest.raises(RefusalError) as refused:
                     await _open_unpinned(buyer, amount)
             threads = await admin.list_negotiations("listing-1")
 
     assert preview.refused is True
     assert "escrow_contract_unpinned" in (preview.decision_reason or "")
-    assert refused.value.status_code == 409
-    assert "escrow_contract_unpinned" in str(refused.value)
+    assert refused.value.status == 409
+    assert "escrow_contract_unpinned" in refused.value.reason
     assert threads.count == 0
     _nothing_accepted(runtime)
 
@@ -827,15 +826,18 @@ async def test_a_pinned_escrow_the_listing_does_not_accept_is_refused(tmp_path) 
 
     async with app.router.lifespan_context(app):
         async with _typed(app, ADMIN_SIGNER, "admin") as admin:
-            preview = await admin.evaluate_negotiate(
+            preview = await admin.evaluate_negotiation(
                 "listing-1",
-                proposal={**_escrow_proposal(80), "escrow_address": unlisted},
-                buyer_principal=BUYER_SIGNER.identity,
-                provision_terms=_opening()["provision_terms"],
+                {
+                    "proposal": {**_escrow_proposal(80), "escrow_address": unlisted},
+                    "buyer_principal": BUYER_SIGNER.identity.model_dump(mode="json"),
+                    "provision_terms": _opening()["provision_terms"],
+                },
             )
         async with _typed(app, BUYER_SIGNER, "buyer") as buyer:
-            with pytest.raises(StorefrontClientError) as refused:
-                await buyer.negotiate_new(
+            with pytest.raises(RefusalError) as refused:
+                await open_negotiation(
+                    buyer,
                     listing_id="listing-1",
                     initial_amount=80,
                     provision_terms=_opening()["provision_terms"],
@@ -849,8 +851,8 @@ async def test_a_pinned_escrow_the_listing_does_not_accept_is_refused(tmp_path) 
     # the preview and the opening.
     assert preview.refused is True
     assert "escrow_not_in_accepted_set" in (preview.decision_reason or "")
-    assert refused.value.status_code == 409
-    assert "escrow_not_in_accepted_set" in str(refused.value)
+    assert refused.value.status == 409
+    assert "escrow_not_in_accepted_set" in refused.value.reason
 
 
 _SOURCE_CHANGES = [
@@ -895,20 +897,14 @@ async def test_a_counter_rechecks_the_source(tmp_path, change, status, reason) -
             _change_source(site, change)
             await _poll_sites(app)
             if status == 503:
-                with pytest.raises(StorefrontClientError) as refused:
-                    await buyer.negotiate_continue(
-                        opened["negotiation_id"],
-                        action="counter",
-                        proposal=_escrow_proposal(85),
-                    )
-                assert refused.value.status_code == 503
-                assert reason in str(refused.value)
+                with pytest.raises(RefusalError) as refused:
+                    await answer_round(buyer, opened["negotiation_id"], action="counter", proposal=_escrow_proposal(85))
+                assert refused.value.status == 503
+                assert reason in refused.value.reason
                 result = None
             else:
-                result = await buyer.negotiate_continue(
-                    opened["negotiation_id"],
-                    action="counter",
-                    proposal=_escrow_proposal(85),
+                result = await answer_round(
+                    buyer, opened["negotiation_id"], action="counter", proposal=_escrow_proposal(85)
                 )
 
     thread = await runtime.db.load_negotiation_thread_row(
@@ -919,7 +915,7 @@ async def test_a_counter_rechecks_the_source(tmp_path, change, status, reason) -
         assert thread["terminal_state"] is None
     else:
         # The seller rejects the round, as its inventory guard would.
-        assert (result["action"], result["reason"]) == ("reject", reason)
+        assert (result.action, result.reason) == ("reject", reason)
         assert thread["terminal_state"] == "failure"
 
 
@@ -935,11 +931,11 @@ async def test_a_buyer_accept_rechecks_the_source(tmp_path, change, status, reas
             opened = await _open_countered(buyer)
             _change_source(site, change)
             await _poll_sites(app)
-            with pytest.raises(StorefrontClientError) as refused:
-                await buyer.negotiate_continue(opened["negotiation_id"], action="accept")
+            with pytest.raises(RefusalError) as refused:
+                await answer_round(buyer, opened["negotiation_id"], action="accept")
 
-    assert refused.value.status_code == status
-    assert reason in str(refused.value)
+    assert refused.value.status == status
+    assert reason in refused.value.reason
     thread = await runtime.db.load_negotiation_thread_row(
         negotiation_id=opened["negotiation_id"]
     )
@@ -959,13 +955,11 @@ async def test_a_force_accept_rechecks_the_source(tmp_path, change, status, reas
         _change_source(site, change)
         await _poll_sites(app)
         async with _typed(app, ADMIN_SIGNER, "admin") as admin:
-            with pytest.raises(StorefrontClientError) as refused:
-                await admin.force_accept_negotiation(
-                    "listing-1", opened["negotiation_id"], amount=95
-                )
+            with pytest.raises(RefusalError) as refused:
+                await admin.force_accept_negotiation("listing-1", opened["negotiation_id"], {"amount": str(95)})
 
-    assert refused.value.status_code == status
-    assert reason in str(refused.value)
+    assert refused.value.status == status
+    assert reason in refused.value.reason
     thread = await runtime.db.load_negotiation_thread_row(
         negotiation_id=opened["negotiation_id"]
     )
@@ -983,9 +977,9 @@ async def test_a_buyer_exits_whatever_the_source(tmp_path) -> None:
             opened = await _open_countered(buyer)
             site.error = ConnectionError("site unreachable")
             calls = site.calls
-            exited = await buyer.negotiate_continue(opened["negotiation_id"], action="exit")
+            exited = await answer_round(buyer, opened["negotiation_id"], action="exit")
 
-    assert exited["action"] == "exit"
+    assert exited.action == "exit"
     assert site.calls == calls
 
 
@@ -1007,13 +1001,11 @@ async def test_force_accept_answers_a_domain_refusal_with_its_status(tmp_path) -
             # A counter builds no plan, so the opening succeeds.
             opened = await _open_countered(buyer)
         async with _typed(app, ADMIN_SIGNER, "admin") as admin:
-            with pytest.raises(StorefrontClientError) as refused:
-                await admin.force_accept_negotiation(
-                    "listing-1", opened["negotiation_id"], amount=95
-                )
+            with pytest.raises(RefusalError) as refused:
+                await admin.force_accept_negotiation("listing-1", opened["negotiation_id"], {"amount": str(95)})
 
-    assert refused.value.status_code == 409
-    assert "could not be materialized" in str(refused.value)
+    assert refused.value.status == 409
+    assert "could not be materialized" in refused.value.reason
     thread = await runtime.db.load_negotiation_thread_row(
         negotiation_id=opened["negotiation_id"]
     )
@@ -1039,11 +1031,11 @@ async def test_a_thread_without_its_opening_message_is_not_resumed(tmp_path) -> 
                 conn.commit()
             finally:
                 conn.close()
-            with pytest.raises(StorefrontClientError) as refused:
-                await buyer.negotiate_continue(opened["negotiation_id"], action="accept")
+            with pytest.raises(RefusalError) as refused:
+                await answer_round(buyer, opened["negotiation_id"], action="accept")
 
-    assert refused.value.status_code == 409
-    assert "opening message" in str(refused.value)
+    assert refused.value.status == 409
+    assert "opening message" in refused.value.reason
 
 
 # ---------------------------------------------------------------------------
@@ -1066,7 +1058,8 @@ async def _open_at_the_listed_rate(
     app, *, escrow_address: str = ESCROW, demands: list[dict] | None = None
 ) -> dict:
     async with _typed(app, BUYER_SIGNER, "buyer") as buyer:
-        return await buyer.negotiate_new(
+        return await open_negotiation(
+            buyer,
             listing_id="listing-1",
             initial_amount=100,
             provision_terms=_opening()["provision_terms"],
@@ -1097,13 +1090,13 @@ async def test_a_substituted_recipient_is_refused_whatever_chain_is_configured(
     app = _app(runtime)
 
     async with app.router.lifespan_context(app):
-        with pytest.raises(StorefrontClientError) as refused:
+        with pytest.raises(RefusalError) as refused:
             await _open_at_the_listed_rate(
                 app, demands=[_recipient_condition(BUYER_RECIPIENT)]
             )
 
-    assert refused.value.status_code == 409
-    assert "selected_demand_not_allowed" in str(refused.value)
+    assert refused.value.status == 409
+    assert "selected_demand_not_allowed" in refused.value.reason
     _nothing_accepted(runtime)
 
 
@@ -1122,8 +1115,9 @@ async def test_an_escrow_in_another_token_is_refused_whatever_chain_is_configure
 
     async with app.router.lifespan_context(app):
         async with _typed(app, BUYER_SIGNER, "buyer") as buyer:
-            with pytest.raises(StorefrontClientError) as refused:
-                await buyer.negotiate_new(
+            with pytest.raises(RefusalError) as refused:
+                await open_negotiation(
+                    buyer,
                     listing_id="listing-1",
                     initial_amount=100,
                     provision_terms=_opening()["provision_terms"],
@@ -1134,8 +1128,8 @@ async def test_an_escrow_in_another_token_is_refused_whatever_chain_is_configure
                     demands=[_recipient_condition(SELLER_WALLET)],
                 )
 
-    assert refused.value.status_code == 409
-    assert "escrow_field_mismatch" in str(refused.value)
+    assert refused.value.status == 409
+    assert "escrow_field_mismatch" in refused.value.reason
     _nothing_accepted(runtime)
 
 
@@ -1145,13 +1139,13 @@ async def test_a_listing_authorizing_no_condition_accepts_none(tmp_path) -> None
     app = _app(runtime)
 
     async with app.router.lifespan_context(app):
-        with pytest.raises(StorefrontClientError) as refused:
+        with pytest.raises(RefusalError) as refused:
             await _open_at_the_listed_rate(
                 app, demands=[_recipient_condition(BUYER_RECIPIENT)]
             )
 
-    assert refused.value.status_code == 409
-    assert "release_condition" in str(refused.value)
+    assert refused.value.status == 409
+    assert "release_condition" in refused.value.reason
     _nothing_accepted(runtime)
 
 
@@ -1189,11 +1183,11 @@ async def test_a_condition_no_escrow_can_be_settled_under_refuses_the_round(
     app = _app(runtime)
 
     async with app.router.lifespan_context(app):
-        with pytest.raises(StorefrontClientError) as refused:
+        with pytest.raises(RefusalError) as refused:
             await _open_at_the_listed_rate(app, demands=[_recipient_condition("")])
 
-    assert refused.value.status_code == 409
-    assert "release_condition_unreadable" in str(refused.value)
+    assert refused.value.status == 409
+    assert "release_condition_unreadable" in refused.value.reason
     _nothing_accepted(runtime)
 
 
@@ -1240,8 +1234,9 @@ async def test_an_exact_alkahest_selection_is_refused_with_nothing_accepted(
 
     async with app.router.lifespan_context(app):
         async with _typed(app, BUYER_SIGNER, "buyer") as buyer:
-            with pytest.raises(StorefrontClientError) as refused:
-                await buyer.negotiate_new(
+            with pytest.raises(RefusalError) as refused:
+                await open_negotiation(
+                    buyer,
                     listing_id="listing-1",
                     initial_amount=None,
                     provision_terms=_opening()["provision_terms"],
@@ -1250,13 +1245,12 @@ async def test_an_exact_alkahest_selection_is_refused_with_nothing_accepted(
                         "settlement": {"schema": option["settlement"]["schema"]},
                         "expiration_unix": int(time.time()) + 3600,
                     },
-                    selection_only=True,
                 )
         async with _typed(app, ADMIN_SIGNER, "admin") as admin:
             threads = await admin.list_negotiations("listing-1")
 
-    assert refused.value.status_code == 409
-    assert "settlement_selection_requires_plan" in str(refused.value)
+    assert refused.value.status == 409
+    assert "settlement_selection_requires_plan" in refused.value.reason
     assert threads.count == 0
     _nothing_accepted(runtime)
 
@@ -1350,8 +1344,9 @@ async def test_a_cached_rate_option_whose_treatment_is_withdrawn_is_refused_thro
 
     async with app.router.lifespan_context(app):
         async with _typed(app, BUYER_SIGNER, "buyer") as buyer:
-            with pytest.raises(StorefrontClientError) as refused:
-                await buyer.negotiate_new(
+            with pytest.raises(RefusalError) as refused:
+                await open_negotiation(
+                    buyer,
                     listing_id="listing-1",
                     initial_amount=625_000,
                     provision_terms=_opening()["provision_terms"],
@@ -1360,14 +1355,13 @@ async def test_a_cached_rate_option_whose_treatment_is_withdrawn_is_refused_thro
                         "settlement": {"schema": _PAYMENTS, "payer_account": _PAYEE},
                         "expiration_unix": int(time.time()) + 3600,
                     },
-                    selection_only=True,
                 )
         async with _typed(app, ADMIN_SIGNER, "admin") as admin:
             threads = await admin.list_negotiations("listing-1")
 
-    assert refused.value.status_code == 409
-    assert "settlement_option_withdrawn_refetch" in str(refused.value)
-    assert "does not declare returned" in str(refused.value)
+    assert refused.value.status == 409
+    assert "settlement_option_withdrawn_refetch" in refused.value.reason
+    assert "does not declare returned" in refused.value.reason
     assert threads.count == 0
     _nothing_accepted(runtime)
 
@@ -1394,7 +1388,7 @@ async def test_a_cached_recurring_selection_whose_treatment_is_withdrawn_is_refu
         (listing_id,) = [
             item["listing_id"] for item in report["actions"] if item["action"] == "publish"
         ]
-        options = (await world.admin.get_listing(listing_id)).extra["settlement_options"]
+        options = (await world.admin.get_listing(listing_id)).settlement_options
         on_demand = next(
             option for option in options
             if "period" in option["settlement"]
@@ -1403,25 +1397,29 @@ async def test_a_cached_recurring_selection_whose_treatment_is_withdrawn_is_refu
         world.declare(frozenset({"charged"}))
         before = _negotiation_rows(world.db)
 
-        with pytest.raises(StorefrontClientError) as refused:
-            await world.buyer.negotiate_new(
+        with pytest.raises(RefusalError) as refused:
+            await open_negotiation(
+                world.buyer,
                 listing_id=listing_id,
                 initial_amount=1,
-                provision_terms={"kind": "bare_metal.v2", "version": 1, "payload": {
-                    "duration_seconds": 3600,
-                    "ssh_public_key": "ssh-ed25519 fixture",
-                    "access_method": "ssh",
-                }},
+                provision_terms={
+                    "kind": "bare_metal.v2",
+                    "version": 1,
+                    "payload": {
+                        "duration_seconds": 3600,
+                        "ssh_public_key": "ssh-ed25519 fixture",
+                        "access_method": "ssh",
+                    },
+                },
                 settlement_selection={
                     "option_id": on_demand["option_id"],
                     "settlement": {"schema": RECURRING_MECHANISM, "payer_account": RECURRING_PAYEE},
                 },
-                selection_only=True,
             )
 
-        assert refused.value.status_code == 409
-        assert "settlement_option_withdrawn_refetch" in str(refused.value)
-        assert "does not declare returned" in str(refused.value)
+        assert refused.value.status == 409
+        assert "settlement_option_withdrawn_refetch" in refused.value.reason
+        assert "does not declare returned" in refused.value.reason
         assert _negotiation_rows(world.db) == before
 
 
@@ -1442,7 +1440,7 @@ async def test_a_horizon_leaving_no_runway_is_refused_naming_the_minimum_that_pa
         (listing_id,) = [
             item["listing_id"] for item in report["actions"] if item["action"] == "publish"
         ]
-        options = (await world.admin.get_listing(listing_id)).extra["settlement_options"]
+        options = (await world.admin.get_listing(listing_id)).settlement_options
         on_demand = next(
             option for option in options
             if "period" in option["settlement"]
@@ -1450,27 +1448,30 @@ async def test_a_horizon_leaving_no_runway_is_refused_naming_the_minimum_that_pa
         )
         before = _negotiation_rows(world.db)
 
-        with pytest.raises(StorefrontClientError) as refused:
-            await world.buyer.negotiate_new(
+        with pytest.raises(RefusalError) as refused:
+            await open_negotiation(
+                world.buyer,
                 listing_id=listing_id,
-                # One period at the clause's 2.5 an hour, in base units.
                 initial_amount=625_000,
-                provision_terms={"kind": "bare_metal.v2", "version": 1, "payload": {
-                    "duration_seconds": _MINIMUM_HORIZON - 1,
-                    "ssh_public_key": "ssh-ed25519 fixture",
-                    "access_method": "ssh",
-                }},
+                provision_terms={
+                    "kind": "bare_metal.v2",
+                    "version": 1,
+                    "payload": {
+                        "duration_seconds": _MINIMUM_HORIZON - 1,
+                        "ssh_public_key": "ssh-ed25519 fixture",
+                        "access_method": "ssh",
+                    },
+                },
                 settlement_selection={
                     "option_id": on_demand["option_id"],
                     "expiration_unix": 2_147_483_647,
                     "settlement": {"schema": RECURRING_MECHANISM, "payer_account": RECURRING_PAYEE},
                 },
-                selection_only=True,
             )
 
         assert (
             f"The horizon leaves no runway: minimum duration_seconds is {_MINIMUM_HORIZON}"
-            in str(refused.value)
+            in refused.value.reason
         )
         assert _negotiation_rows(world.db) == before
 
@@ -1553,15 +1554,15 @@ async def test_a_bargaining_round_on_an_unbacked_listing_is_refused_for_access(
     async with app.router.lifespan_context(app):
         loaded = site.calls
         async with _typed(app, BUYER_SIGNER, "buyer") as buyer:
-            with pytest.raises(StorefrontClientError) as refused:
+            with pytest.raises(RefusalError) as refused:
                 await _negotiate(buyer)
         opening_calls = site.calls - loaded
         async with _typed(app, ADMIN_SIGNER, "admin") as admin:
             threads = await admin.list_negotiations("listing-1")
 
-    assert refused.value.status_code == 409
-    assert "bare_metal_access_method_not_listed" in str(refused.value)
-    assert "no_matching_inventory" not in str(refused.value)
+    assert refused.value.status == 409
+    assert "bare_metal_access_method_not_listed" in refused.value.reason
+    assert "no_matching_inventory" not in refused.value.reason
     assert threads.count == 0
     assert opening_calls == 0
 
@@ -1615,29 +1616,21 @@ def _contact_runtime(path: str, site: SourceSite) -> BareMetalStorefrontRuntime:
     )
 
 
-async def _open_contact(app, option: dict) -> dict | StorefrontClientError:
+async def _open_contact(app, option: dict) -> dict | RefusalError:
     """An exact selection of the seeded listing's introduction option, as a
     buyer requesting an introduction opens: the accept reply, or the refusal."""
     async with _typed(app, BUYER_SIGNER, "buyer") as buyer:
         try:
-            return await buyer.negotiate_new(
-                listing_id="listing-1",
-                initial_amount=None,
-                provision_terms={
+            return await open_negotiation(buyer, listing_id="listing-1", initial_amount=None, provision_terms={
                     "kind": "bare_metal.v2",
                     "version": 1,
                     "payload": {"duration_seconds": 3600, "access_method": "none"},
-                },
-                proposal_fields={},
-                settlement_selection={
+                }, proposal_fields={}, settlement_selection={
                     "option_id": option["option_id"],
                     "settlement": {"schema": CONTACT_MECHANISM},
                     "expiration_unix": int(time.time()) + 3600,
-                },
-                selection_only=True,
-                buyer_agent_url="https://buyer.example",
-            )
-        except StorefrontClientError as exc:
+                }, buyer_agent_url="https://buyer.example")
+        except RefusalError as exc:
             return exc
 
 
@@ -1715,9 +1708,9 @@ async def test_an_unbacked_listing_is_refused_only_by_its_declaration(
     opening is the inventory guard's unit tests' to show."""
     outcome, threads, opening_calls, _ = await _select_contact(site, tmp_path)
 
-    assert isinstance(outcome, StorefrontClientError), outcome
-    assert outcome.status_code == status
-    assert reason in str(outcome)
+    assert isinstance(outcome, RefusalError), outcome
+    assert outcome.status == status
+    assert reason in outcome.reason
     assert threads == 0
     assert opening_calls == 0
 
@@ -1742,7 +1735,7 @@ async def test_an_unbacked_listing_whose_site_is_unconfirmed_is_refused_as_retry
 
     async with app.router.lifespan_context(app):
         async with _typed(app, ADMIN_SIGNER, "admin") as admin:
-            loaded = _confirmed_at(await admin.get_system_status())
+            loaded = _confirmed_at(await system_status(admin))
             now.append(loaded + timedelta(seconds=61))
             calls = site.calls
             expired = await _open_contact(app, option)
@@ -1750,7 +1743,7 @@ async def test_an_unbacked_listing_whose_site_is_unconfirmed_is_refused_as_retry
 
             # The site's next poll fails: the held generation is now stale.
             site.error = ConnectionError("site unreachable")
-            await admin.admin_run_lifecycle_cycle("site-projections")
+            await run_cycle(admin, "site-projections")
             now[0] = loaded + timedelta(seconds=1)
             calls = site.calls
             stale = await _open_contact(app, option)
@@ -1758,9 +1751,9 @@ async def test_an_unbacked_listing_whose_site_is_unconfirmed_is_refused_as_retry
             threads = await admin.list_negotiations("listing-1")
 
     for refused in (expired, stale):
-        assert isinstance(refused, StorefrontClientError), refused
-        assert refused.status_code == 503
-        assert "listing_source_unverifiable" in str(refused)
+        assert isinstance(refused, RefusalError), refused
+        assert refused.status == 503
+        assert "listing_source_unverifiable" in refused.reason
     assert expired_calls == stale_calls == 0
     assert threads.count == 0
 

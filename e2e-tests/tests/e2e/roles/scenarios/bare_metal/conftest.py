@@ -26,7 +26,6 @@ from typing import Any, Optional
 import pytest
 from arkhai_bare_metal_buyer.fulfillment import BareMetalFulfillmentTransport
 from market_identity import Identity, TrustedIdentitySet, create_signer
-from storefront_client import SyncStorefrontClient
 from compute_provisioning_client import ComputeProvisioningClient
 
 from e2e_harness.provisioning_test_client import ProvisioningTestClient
@@ -38,9 +37,12 @@ from tests.e2e.roles.helpers.lane_time import lane_time_settings, registry_admin
 from tests.e2e.roles.scenarios.bare_metal.compute_deal_driver import (
     BareMetalComputeDealDriver,
 )
-from tests.helpers.bare_metal_storefront import SharedStageStorefrontClient
 from tests.helpers.provisioning import checked_provisioning_client
 from tests.helpers.registry import checked_registry_client
+from tests.helpers.storefront import (
+    checked_bare_metal_storefront_client,
+    public_bare_metal_storefront_client,
+)
 
 
 def lane_setting(name: str) -> str:
@@ -69,22 +71,18 @@ def _pinned(role: str) -> TrustedIdentitySet:
 @pytest.fixture(scope="module")
 def bare_metal_storefront_admin():
     """The storefront's administrator: publication steps and system reads."""
-    client = SharedStageStorefrontClient(
-        lane_setting("storefront_url"),
-        _signer("storefront_admin"),
-        caller_role="admin",
-        expected_publishers=_pinned("storefront"),
-    )
-    yield client
-    client.close()
+    with checked_bare_metal_storefront_client(
+        lane_setting("storefront_url"), signer=_signer("storefront_admin"), role="admin",
+        trusted=_pinned("storefront"),
+    ) as client:
+        yield client
 
 
 @pytest.fixture(scope="module")
 def bare_metal_storefront_public():
     """Unauthenticated reads a buyer makes of the storefront."""
-    client = SyncStorefrontClient(lane_setting("storefront_url"))
-    yield client
-    client.close()
+    with public_bare_metal_storefront_client(lane_setting("storefront_url")) as client:
+        yield client
 
 
 @pytest.fixture(scope="module")
@@ -168,14 +166,11 @@ def storefront_admin_client(bare_metal_storefront_admin):
 @pytest.fixture(scope="module")
 def storefront_client():
     """Buyer-role storefront client: the buyer settling its own deal."""
-    client = SharedStageStorefrontClient(
-        lane_setting("storefront_url"),
-        _signer("buyer"),
-        caller_role="buyer",
-        expected_publishers=_pinned("storefront"),
-    )
-    yield client
-    client.close()
+    with checked_bare_metal_storefront_client(
+        lane_setting("storefront_url"), signer=_signer("buyer"), role="buyer",
+        trusted=_pinned("storefront"),
+    ) as client:
+        yield client
 
 
 @pytest.fixture(scope="module")

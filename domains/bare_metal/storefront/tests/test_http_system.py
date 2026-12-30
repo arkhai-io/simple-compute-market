@@ -8,20 +8,13 @@ import sqlite3
 from datetime import datetime, timezone
 
 import httpx
-import injected_time
 import pytest
 from compute_provisioning_contracts import COMPUTE_PROVISIONING_CONTRACT_VERSION
-from fastapi import APIRouter, Depends
-from market_authenticated_requests import AdmissionCore, RouteAdmission
 from market_alkahest import AlkahestChainProbe, ProbedChain
 from core_storefront.multi_registry_client import RegistryAuthorityTrust
 from fastapi.testclient import TestClient
-from market_identity import Eip191Signer, ExactRetry, Identity, TrustedIdentitySet
+from market_identity import Eip191Signer, Identity, TrustedIdentitySet
 
-from market_storefront_kit import StorefrontTimeRouteService
-from storefront_client import StorefrontClient
-from storefront_client.client import StorefrontClientError
-from storefront_client.models import HealthResponse
 
 from arkhai_bare_metal_storefront.domain_runtime import get_market_domain_contract
 from arkhai_bare_metal_storefront.lifecycle_steps import (
@@ -62,6 +55,9 @@ from test_publication_cycle import (
     projections_over,
     unresolvable,
 )
+from bare_metal_storefront_client import BareMetalStorefrontClient, RefusalError, signed_client, unsigned_client
+from bare_metal_storefront_client.generated import Health
+from served_storefront import preview_cycle, run_cycle, served, system_status
 
 
 def _app(runtime: BareMetalStorefrontRuntime):
@@ -126,12 +122,10 @@ async def test_listing_routes_return_exact_validated_domain_payload(tmp_path) ->
     app = _app(runtime)
 
     async with app.router.lifespan_context(app):
-        async with StorefrontClient(
-            "http://seller", transport=httpx.ASGITransport(app=app)
-        ) as public:
+        async with unsigned_client("http://seller", transport=served(app)) as public:
             listing = await public.get_listing("listing-1")
             listing_list = await public.list_listings()
-            with pytest.raises(StorefrontClientError) as missing:
+            with pytest.raises(RefusalError) as missing:
                 await public.get_listing("missing")
 
     assert listing.listing_resource == {
@@ -146,20 +140,20 @@ async def test_listing_routes_return_exact_validated_domain_payload(tmp_path) ->
     assert listing.max_duration_seconds == 7200
     assert listing_list.count == 1
     assert listing_list.listings[0].listing_id == "listing-1"
-    assert missing.value.status_code == 404
+    assert missing.value.status == 404
 
 
-def _admin_client(app) -> StorefrontClient:
+def _admin_client(app) -> BareMetalStorefrontClient:
     """The canonical storefront client as the configured administrator.
 
     Responses are verified against the storefront's own marketplace signer.
     """
-    return StorefrontClient(
+    return signed_client(
         "http://seller",
         signer=ADMIN_SIGNER,
-        caller_role="admin",
-        expected_publishers=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
-        transport=httpx.ASGITransport(app=app),
+        role="admin",
+        trusted=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
+        transport=served(app),
     )
 
 
@@ -173,56 +167,32 @@ async def test_pause_is_admin_authenticated_and_process_local(tmp_path) -> None:
     async with first_app.router.lifespan_context(first_app):
         async with _admin_client(first_app) as admin:
             paused = await admin.admin_pause()
-            paused_status = await admin.get_system_status()
+            paused_status = await system_status(admin)
             resumed = await admin.admin_resume()
-            resumed_status = await admin.get_system_status()
+            resumed_status = await system_status(admin)
             await admin.admin_pause()
-    assert paused.paused is True and paused_status.paused is True
-    assert resumed.paused is False and resumed_status.paused is False
+    assert paused.paused is True and paused_status["paused"] is True
+    assert resumed.paused is False and resumed_status["paused"] is False
 
     # The trading pause belongs to the process: a rebuilt application trades.
     second_app = _app(_runtime(path))
     async with second_app.router.lifespan_context(second_app):
         async with _admin_client(second_app) as admin:
-            status = await admin.get_system_status()
-    assert status.paused is False
+            status = await system_status(admin)
+    assert status["paused"] is False
 
 
 async def _skewed_admin_requests(
     tmp_path, *, at: int
-) -> tuple[httpx.Response, httpx.Response, list[int], BareMetalStorefrontRuntime]:
+) -> tuple[httpx.Response, httpx.Response, BareMetalStorefrontRuntime]:
     """A time setting and a pause, each signed by the administrator at ``at``.
 
     Raw requests, as a rejection-path test's are: the canonical client signs at
     the process's instant, the storefront's own, and cannot send a request
-    signed at another. Under injected time the storefront's own time route
-    answers; under wall time it mounts none, so a stand-in admitting through the
-    storefront's core under the same declaration takes its path, counting its
-    calls.
+    signed at another.
     """
     runtime = _runtime(str(tmp_path / "storefront.db"))
-    calls: list[int] = []
-
-    def stand_in(core: AdmissionCore) -> tuple[APIRouter, ...]:
-        if StorefrontTimeRouteService().mounted:
-            return ()
-        router = APIRouter()
-        admission = RouteAdmission(
-            core, operation="admin_time", roles={"admin"}, exact_retry=ExactRetry.RERUN
-        )
-
-        @router.post("/api/v1/admin/time", dependencies=[Depends(admission)])
-        async def set_time() -> dict[str, int]:
-            calls.append(1)
-            return {"set": len(calls)}
-
-        return (router,)
-
-    app = build_bare_metal_storefront_app(
-        registry=build_bare_metal_storefront_registry(domain=runtime.domain),
-        runtime=runtime,
-        routers=stand_in,
-    )
+    app = _app(runtime)
     setting = signed_request(
         ADMIN_SIGNER, role="admin", method="POST", operation="admin_time",
         body={"now": at}, audience=SELLER_SIGNER, origin=at, created=at,
@@ -233,7 +203,7 @@ async def _skewed_admin_requests(
     )
     async with app.router.lifespan_context(app):
         async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), base_url="http://seller"
+            transport=served(app), base_url="http://seller"
         ) as raw:
             # The pause first: once the setting moves the time, an instant
             # skewed from the old one may be fresh.
@@ -241,7 +211,7 @@ async def _skewed_admin_requests(
             set_response = await raw.post(
                 "/api/v1/admin/time", content=setting[1], headers=setting[0]
             )
-    return set_response, pause_response, calls, runtime
+    return set_response, pause_response, runtime
 
 
 @pytest.mark.parametrize(("skew", "status"), ((900, 200), (-900, 409)))
@@ -251,7 +221,7 @@ async def test_under_injected_time_the_time_setting_operation_alone_is_admitted_
     """Admitted either way: 900 s ahead sets the time, and 900 s behind is
     refused only as an earlier instant, never for skew."""
     start = injected_source.now()
-    setting, pause, _, runtime = await _skewed_admin_requests(tmp_path, at=start + skew)
+    setting, pause, runtime = await _skewed_admin_requests(tmp_path, at=start + skew)
 
     assert setting.status_code == status, setting.text
     assert setting.headers["Signature"]
@@ -260,18 +230,7 @@ async def test_under_injected_time_the_time_setting_operation_alone_is_admitted_
     assert runtime.trading_pause.paused is False
 
 
-async def test_under_wall_time_the_time_setting_operation_keeps_its_freshness(
-    tmp_path,
-) -> None:
-    setting, _, calls, _ = await _skewed_admin_requests(
-        tmp_path, at=injected_time.now() + 900
-    )
-
-    assert setting.status_code == 401
-    assert calls == []
-
-
-async def _health(runtime: BareMetalStorefrontRuntime) -> HealthResponse:
+async def _health(runtime: BareMetalStorefrontRuntime) -> Health:
     """Read ``/health`` through the canonical storefront client.
 
     The app runs its own lifespan, which composes the runtime into the request
@@ -279,9 +238,7 @@ async def _health(runtime: BareMetalStorefrontRuntime) -> HealthResponse:
     """
     app = _app(runtime)
     async with app.router.lifespan_context(app):
-        async with StorefrontClient(
-            "http://seller", transport=httpx.ASGITransport(app=app)
-        ) as client:
+        async with unsigned_client("http://seller", transport=served(app)) as client:
             return await client.get_health()
 
 
@@ -296,7 +253,7 @@ async def test_health_is_truthful_about_uncomposed_authorities(tmp_path) -> None
         "fulfillment": "unavailable",
     }
     assert health.paused is False
-    assert "resource_count" not in health.extra
+    assert "resource_count" not in health.to_dict()
     assert health.site_projections == {}
 
 
@@ -347,23 +304,21 @@ async def test_every_site_held_is_reported_loaded_and_health_calls_no_site(tmp_p
     app = _app(runtime)
     async with app.router.lifespan_context(app):
         loaded = {site_id: site.calls for site_id, site in sites.items()}
-        async with StorefrontClient(
-            "http://seller", transport=httpx.ASGITransport(app=app)
-        ) as client:
+        async with unsigned_client("http://seller", transport=served(app)) as client:
             health = await client.get_health()
         called = {site_id: site.calls for site_id, site in sites.items()}
 
     projections = health.site_projections
     assert set(projections) == {"site-a", "site-b"}
     site_a = projections["site-a"]["resource_pool"]
-    assert (site_a["state"], site_a["revision"], site_a["digest"]) == (
+    assert (site_a.state, site_a.revision, site_a.digest) == (
         "loaded",
         3,
         "digest-3",
     )
-    assert site_a["fetched_at"] is not None
-    assert projections["site-a"]["capacity_bucket"]["state"] == "loaded"
-    assert projections["site-b"]["resource_pool"]["revision"] == 5
+    assert site_a.fetched_at is not None
+    assert projections["site-a"]["capacity_bucket"].state == "loaded"
+    assert projections["site-b"]["resource_pool"].revision == 5
     assert called == loaded
     assert "site_projection" not in health.checks
     assert health.checks["fulfillment"] == "ok"
@@ -385,9 +340,9 @@ async def test_one_site_unavailable_is_reported_outside_the_health_gate(
     )
 
     site_b = one_down.site_projections["site-b"]["resource_pool"]
-    assert site_b["state"] == "unavailable"
-    assert "site unreachable" in site_b["last_error"]
-    assert one_down.site_projections["site-a"]["resource_pool"]["state"] == "loaded"
+    assert site_b.state == "unavailable"
+    assert "site unreachable" in site_b.last_error
+    assert one_down.site_projections["site-a"]["resource_pool"].state == "loaded"
     assert one_down.checks == healthy.checks
     assert one_down.status == healthy.status
     assert "site_projections" not in one_down.checks
@@ -429,7 +384,7 @@ async def test_the_publication_step_runs_one_pass_and_returns_its_report(tmp_pat
 
     async with app.router.lifespan_context(app):
         async with _admin_client(app) as admin:
-            report = await admin.admin_run_lifecycle_cycle("publication")
+            report = await run_cycle(admin, "publication")
 
     assert report == {
         "dry_run": False,
@@ -457,10 +412,10 @@ async def test_a_loop_the_storefront_does_not_run_is_not_found(tmp_path) -> None
 
     async with app.router.lifespan_context(app):
         async with _admin_client(app) as admin:
-            with pytest.raises(StorefrontClientError) as refused:
-                await admin.admin_run_lifecycle_cycle("capacity-events")
+            with pytest.raises(RefusalError) as refused:
+                await run_cycle(admin, "capacity-events")
 
-    assert refused.value.status_code == 404
+    assert refused.value.status == 404
     assert log == []
 
 
@@ -504,9 +459,9 @@ async def test_concurrent_publication_steps_run_one_after_the_other(tmp_path) ->
 
     async with app.router.lifespan_context(app):
         async with _admin_client(app) as admin:
-            first = asyncio.create_task(admin.admin_run_lifecycle_cycle("publication"))
+            first = asyncio.create_task(run_cycle(admin, "publication"))
             await lock.attempts_reach(1)
-            second = asyncio.create_task(admin.admin_run_lifecycle_cycle("publication"))
+            second = asyncio.create_task(run_cycle(admin, "publication"))
             # The second request is now waiting on the lock the first holds.
             await lock.attempts_reach(2)
             assert log == ["start first"]
@@ -661,12 +616,12 @@ async def test_the_projection_step_while_held_polls_and_publication_waits_for_re
             paused = await admin.admin_pause_lifecycle_loops()
             site.serve(pool("pool-1", member("r1", "pool-1")))
             calls = site.calls
-            stepped = await admin.admin_run_lifecycle_cycle("site-projections")
+            stepped = await run_cycle(admin, "site-projections")
             held = runtime.loops.snapshot()[PUBLICATION]
             await admin.admin_resume_lifecycle_loops()
             resumed = await cycles.next_cycle()
 
-    assert paused["loops"]["publication"] == "paused"
+    assert paused.loops["publication"] == "paused"
     assert site.calls > calls
     assert stepped["sites"]["site-a"]["resource_pool"]["revision"] == 2
     assert held.state == "paused"
@@ -704,9 +659,9 @@ async def test_a_failed_publication_cycle_is_reported_in_status_with_its_stage(
         app = _app(runtime)
         async with app.router.lifespan_context(app):
             async with _admin_client(app) as admin:
-                with pytest.raises(StorefrontClientError):
-                    await admin.admin_run_lifecycle_cycle("publication")
-                reported.append((await admin.get_system_status()).lifecycle[PUBLICATION])
+                with pytest.raises(RefusalError):
+                    await run_cycle(admin, "publication")
+                reported.append((await system_status(admin))["lifecycle"][PUBLICATION])
 
     refused, failed = reported
     assert refused["state"] == "paused"
@@ -772,9 +727,9 @@ async def test_status_reports_a_running_loop_whose_timer_cycles_fail(
         finally:
             holder.close()
         async with _admin_client(app) as admin:
-            status = await admin.get_system_status()
+            status = await system_status(admin)
 
-    publication = status.lifecycle[PUBLICATION]
+    publication = status["lifecycle"][PUBLICATION]
     assert publication["state"] == "running"
     outcome = publication["last_outcome"]
     assert (outcome["trigger"], outcome["completed"], outcome["stage"]) == (
@@ -784,7 +739,7 @@ async def test_status_reports_a_running_loop_whose_timer_cycles_fail(
     )
     assert outcome["error"] == {"type": "OperationalError", "message": None}
     # The failed cycles derived nothing, so the first cycle's clean derivation stands.
-    assert status.publication_derivation == {
+    assert status["publication_derivation"] == {
         "site-a": {"holds": [], "refusals": [], "reports": []}
     }
 
@@ -830,11 +785,11 @@ async def test_status_reports_a_refused_generation_as_loaded_with_the_sites_hold
 
     async with app.router.lifespan_context(app):
         async with _admin_client(app) as admin:
-            await admin.admin_run_lifecycle_cycle("publication")
-            status = await admin.get_system_status()
+            await run_cycle(admin, "publication")
+            status = await system_status(admin)
 
-    assert status.site_projections["site-a"]["resource_pool"]["state"] == "loaded"
-    derivation = status.publication_derivation
+    assert status["site_projections"]["site-a"]["resource_pool"]["state"] == "loaded"
+    derivation = status["publication_derivation"]
     (hold,) = derivation["site-a"]["holds"]
     assert hold["reason"] == "site_projection_refused"
     assert hold["error"]
@@ -853,17 +808,17 @@ async def test_status_reports_a_held_pools_reason_from_the_latest_cycle_only(
 
     async with app.router.lifespan_context(app):
         async with _admin_client(app) as admin:
-            before = (await admin.get_system_status()).publication_derivation
-            await admin.admin_dry_run_lifecycle_cycle("publication")
-            previewed = (await admin.get_system_status()).publication_derivation
-            await admin.admin_run_lifecycle_cycle("publication")
-            status = await admin.get_system_status()
+            before = (await system_status(admin))["publication_derivation"]
+            await preview_cycle(admin, "publication")
+            previewed = (await system_status(admin))["publication_derivation"]
+            await run_cycle(admin, "publication")
+            status = await system_status(admin)
 
     assert before == {} and previewed == {}
-    (hold,) = status.publication_derivation["site-a"]["holds"]
+    (hold,) = status["publication_derivation"]["site-a"]["holds"]
     assert (hold["pool_id"], hold["reason"]) == ("pool-1", "pool_unresolvable")
     assert hold["problems"]
-    assert {name: loop["state"] for name, loop in status.lifecycle.items()} == {
+    assert {name: loop["state"] for name, loop in status["lifecycle"].items()} == {
         "deal_servicing": "paused",
         "delivery_recovery": "paused",
         "negotiation_watchdog": "paused",
@@ -880,10 +835,10 @@ async def _publication_cycle(runtime: BareMetalStorefrontRuntime):
     app = _app(runtime)
     async with app.router.lifespan_context(app):
         async with _admin_client(app) as admin:
-            report = await admin.admin_run_lifecycle_cycle("publication")
+            report = await run_cycle(admin, "publication")
             listings = await admin.list_listings(status="closed")
             open_listings = await admin.list_listings(status="open")
-            status = await admin.get_system_status()
+            status = await system_status(admin)
     return report, {
         "open": [listing.listing_id for listing in open_listings.listings],
         "closed": [listing.listing_id for listing in listings.listings],
@@ -918,11 +873,11 @@ async def test_a_listing_whose_pool_resolves_no_clause_closes_and_reopens_with_o
         if item["action"] == "close"
     } == {(listing_id, "no_settlement_option")}
     assert after_close == {"open": [], "closed": [listing_id]}
-    (refusal,) = status.publication_derivation["site-a"]["refusals"]
+    (refusal,) = status["publication_derivation"]["site-a"]["refusals"]
     assert refusal["reason"] == "no_settlement_option"
     assert (refusal["pool_id"], refusal["physical_resource_id"]) == ("pool-1", "r1")
     assert refusal["mechanisms"] == []
-    assert status.publication_derivation["site-a"]["holds"] == []
+    assert status["publication_derivation"]["site-a"]["holds"] == []
     assert [
         item["listing_id"] for item in reconfigured["actions"] if item["action"] == "reopen"
     ] == [listing_id]
@@ -952,15 +907,15 @@ async def test_a_cycle_failing_in_compose_leaves_the_last_derivation_in_status(
 
     async with app.router.lifespan_context(app):
         async with _admin_client(app) as admin:
-            await admin.admin_run_lifecycle_cycle("publication")
-            derived = (await admin.get_system_status()).publication_derivation
-            with pytest.raises(StorefrontClientError):
-                await admin.admin_run_lifecycle_cycle("publication")
-            status = await admin.get_system_status()
+            await run_cycle(admin, "publication")
+            derived = (await system_status(admin))["publication_derivation"]
+            with pytest.raises(RefusalError):
+                await run_cycle(admin, "publication")
+            status = await system_status(admin)
 
     assert derived["site-a"]["holds"] != []
-    assert status.publication_derivation == derived
-    outcome = status.lifecycle[PUBLICATION]["last_outcome"]
+    assert status["publication_derivation"] == derived
+    outcome = status["lifecycle"][PUBLICATION]["last_outcome"]
     assert (outcome["completed"], outcome["stage"]) == (False, "compose")
 
 
@@ -988,14 +943,14 @@ async def test_a_regionless_pool_is_logged_once_and_reported_until_it_clears(
         async with _admin_client(app) as admin:
             held = []
             for _ in range(3):
-                await admin.admin_run_lifecycle_cycle("publication")
-                held.append((await admin.get_system_status()).publication_derivation)
+                await run_cycle(admin, "publication")
+                held.append((await system_status(admin))["publication_derivation"])
             appeared = logged()
             caplog.clear()
             regionless.serve(pool("pool-1", member("r1", "pool-1")))
-            await admin.admin_run_lifecycle_cycle("site-projections")
-            await admin.admin_run_lifecycle_cycle("publication")
-            cleared = (await admin.get_system_status()).publication_derivation
+            await run_cycle(admin, "site-projections")
+            await run_cycle(admin, "publication")
+            cleared = (await system_status(admin))["publication_derivation"]
             cleared_log = logged()
 
     hold = {"pool_id": "pool-1", "reason": "pool_region_missing"}
@@ -1044,8 +999,8 @@ async def test_the_pause_holds_every_loop_and_each_step_runs_while_held(tmp_path
     async with app.router.lifespan_context(app):
         async with _admin_client(app) as admin:
             paused = await admin.admin_pause_lifecycle_loops()
-            assert paused["paused"] is True
-            assert paused["loops"] == {
+            assert paused.paused is True
+            assert paused.loops == {
                 "deal_servicing": "paused",
                 "delivery_recovery": "paused",
                 "negotiation_watchdog": "paused",
@@ -1054,8 +1009,8 @@ async def test_the_pause_holds_every_loop_and_each_step_runs_while_held(tmp_path
                 "settlement_servicing": "paused",
             }
 
-            servicing = await admin.admin_run_lifecycle_cycle("settlement-servicing")
-            watchdog = await admin.admin_run_lifecycle_cycle("negotiation-watchdog")
+            servicing = await run_cycle(admin, "settlement-servicing")
+            watchdog = await run_cycle(admin, "negotiation-watchdog")
             assert servicing == {"loop": "settlement_servicing", "processed": 0}
             assert watchdog == {"loop": "negotiation_watchdog", "abandoned": 0}
             assert repository.sweeps == 1, "a step must run exactly one cycle"
@@ -1064,16 +1019,14 @@ async def test_the_pause_holds_every_loop_and_each_step_runs_while_held(tmp_path
             )
 
             resumed = await admin.admin_resume_lifecycle_loops()
-            assert resumed == {
-                "paused": False,
-                "loops": {
-                    "deal_servicing": "running",
-                    "delivery_recovery": "running",
-                    "negotiation_watchdog": "running",
-                    "payment_reconciliation": "running",
-                    "publication": "running",
-                    "settlement_servicing": "running",
-                },
+            assert resumed.paused is False
+            assert resumed.loops == {
+                "deal_servicing": "running",
+                "delivery_recovery": "running",
+                "negotiation_watchdog": "running",
+                "payment_reconciliation": "running",
+                "publication": "running",
+                "settlement_servicing": "running",
             }
 
 
@@ -1095,7 +1048,7 @@ async def test_the_publication_preview_runs_one_dry_pass(tmp_path) -> None:
 
     async with app.router.lifespan_context(app):
         async with _admin_client(app) as admin:
-            preview = await admin.admin_dry_run_lifecycle_cycle("publication")
+            preview = await preview_cycle(admin, "publication")
 
     assert preview["dry_run"] is True
     assert log == ["start first (dry run)", "end first"]
@@ -1157,7 +1110,7 @@ async def test_a_storefront_without_a_settlement_worker_steps_its_servicing_loop
         ]
         async with _admin_client(app) as admin:
             await admin.admin_pause_lifecycle_loops()
-            stepped = await admin.admin_run_lifecycle_cycle("settlement-servicing")
+            stepped = await run_cycle(admin, "settlement-servicing")
     assert stepped == {"loop": "settlement_servicing", "processed": 0}
 
 
@@ -1180,13 +1133,13 @@ def _status_runtime(path: str, *, authorities=None, **changes) -> BareMetalStore
     )
 
 
-def _status_client(app, signer, role: str) -> StorefrontClient:
-    return StorefrontClient(
+def _status_client(app, signer, role: str) -> BareMetalStorefrontClient:
+    return signed_client(
         "http://seller",
         signer=signer,
-        caller_role=role,
-        expected_publishers=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
-        transport=httpx.ASGITransport(app=app),
+        role=role,
+        trusted=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
+        transport=served(app),
     )
 
 
@@ -1201,19 +1154,17 @@ async def test_status_reports_what_a_deal_depends_on_and_health_does_not(
     app = _app(runtime)
     async with app.router.lifespan_context(app):
         async with _status_client(app, ADMIN_SIGNER, "admin") as admin:
-            status = await admin.get_system_status()
-        async with StorefrontClient(
-            "http://seller", transport=httpx.ASGITransport(app=app)
-        ) as public:
+            status = await system_status(admin)
+        async with unsigned_client("http://seller", transport=served(app)) as public:
             health = await public.get_health()
 
-    assert status.checks["registry"] == "unconfigured"
-    assert status.checks["negotiation_strategy"] == "chain[3] (count=3)"
-    assert status.checks["alkahest"] == "anvil"
-    assert status.provisioning_contract_version == COMPUTE_PROVISIONING_CONTRACT_VERSION
+    assert status["checks"]["registry"] == "unconfigured"
+    assert status["checks"]["negotiation_strategy"] == "chain[3] (count=3)"
+    assert status["checks"]["alkahest"] == "anvil"
+    assert status["provisioning_contract_version"] == COMPUTE_PROVISIONING_CONTRACT_VERSION
     for name in ("registry", "negotiation_strategy", "alkahest"):
         assert name not in health.checks
-    assert health.provisioning_contract_version is None
+    assert "provisioning_contract_version" not in health.to_dict()
 
 
 _REGISTRY_TRUST = RegistryAuthorityTrust(
@@ -1235,10 +1186,10 @@ async def test_an_unreachable_registry_degrades_status(tmp_path) -> None:
     app = _app(runtime)
     async with app.router.lifespan_context(app):
         async with _status_client(app, ADMIN_SIGNER, "admin") as admin:
-            status = await admin.get_system_status()
+            status = await system_status(admin)
 
-    assert status.checks["registry"].startswith("error: ")
-    assert status.status == "degraded"
+    assert status["checks"]["registry"].startswith("error: ")
+    assert status["status"] == "degraded"
 
 
 def test_each_status_check_is_judged_by_its_own_rule() -> None:
@@ -1301,13 +1252,13 @@ async def test_every_configured_sites_peer_reads_status(tmp_path) -> None:
     app = _app(runtime)
     async with app.router.lifespan_context(app):
         async with _status_client(app, SITE_SIGNER, "service") as site_a:
-            read_by_a = await site_a.get_system_status()
+            read_by_a = await system_status(site_a)
         async with _status_client(app, SITE_B_SIGNER, "service") as site_b:
-            read_by_b = await site_b.get_system_status()
+            read_by_b = await system_status(site_b)
 
-    assert read_by_a.checks["database"] == "ok"
-    assert read_by_b.checks["database"] == "ok"
-    assert read_by_b.settlement_manual_required is None
+    assert read_by_a["checks"]["database"] == "ok"
+    assert read_by_b["checks"]["database"] == "ok"
+    assert "settlement_manual_required" not in read_by_b
 
 
 async def test_a_configured_site_reads_status_as_a_service_and_another_cannot(
@@ -1318,20 +1269,19 @@ async def test_a_configured_site_reads_status_as_a_service_and_another_cannot(
     app = _app(runtime)
     async with app.router.lifespan_context(app):
         async with _status_client(app, SITE_SIGNER, "service") as site:
-            status = await site.get_system_status()
+            status = await system_status(site)
         async with _status_client(app, ADMIN_SIGNER, "admin") as admin:
-            administrator = await admin.get_system_status()
+            administrator = await system_status(admin)
         async with _status_client(app, impostor, "service") as other:
-            with pytest.raises(StorefrontClientError) as refused:
-                await other.get_system_status()
+            with pytest.raises(RefusalError) as refused:
+                await system_status(other)
 
-    assert status.checks["database"] == "ok"
-    assert status.provisioning_contract_version == COMPUTE_PROVISIONING_CONTRACT_VERSION
+    assert status["checks"]["database"] == "ok"
+    assert status["provisioning_contract_version"] == COMPUTE_PROVISIONING_CONTRACT_VERSION
     # The site reads readiness alone; operator state is the administrator's.
-    assert status.settlement_manual_required is None
-    assert status.extra.get("pool_overrides") is None
-    assert administrator.settlement_manual_required == 0
-    assert refused.value.status_code in (401, 403)
+    assert not {"settlement_manual_required", "pool_overrides"} & status.keys()
+    assert administrator["settlement_manual_required"] == 0
+    assert refused.value.status in (401, 403)
 
 
 class _Rpc:
@@ -1387,20 +1337,20 @@ async def test_a_storefront_whose_chain_refuses_is_unready_until_a_stepped_probe
     )
     app = _app(runtime)
 
-    def alkahest(status: HealthResponse) -> dict:
-        (item,) = [m for m in status.settlement if m["mechanism"] == "alkahest.v1"]
+    def alkahest(status: dict) -> dict:
+        (item,) = [m for m in status["settlement"] if m["mechanism"] == "alkahest.v1"]
         return item
 
     async with app.router.lifespan_context(app):
         async with _admin_client(app) as admin:
-            unprobed = alkahest(await admin.get_system_status())
-            await admin.admin_run_lifecycle_cycle("alkahest-chain-probe")
-            refused = alkahest(await admin.get_system_status())
+            unprobed = alkahest(await system_status(admin))
+            await run_cycle(admin, "alkahest-chain-probe")
+            refused = alkahest(await system_status(admin))
             # A step probes at once, with no interval to wait out.
             rpc.answering = True
-            await admin.admin_run_lifecycle_cycle("alkahest-chain-probe")
-            ready = alkahest(await admin.get_system_status())
-            loops = (await admin.get_system_status()).lifecycle
+            await run_cycle(admin, "alkahest-chain-probe")
+            ready = alkahest(await system_status(admin))
+            loops = (await system_status(admin))["lifecycle"]
 
     assert [(b["code"], b["kind"]) for b in unprobed["blockers"]] == [
         ("alkahest.chain_unreachable", "reachability")

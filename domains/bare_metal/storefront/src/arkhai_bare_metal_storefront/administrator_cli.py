@@ -10,11 +10,10 @@ report of configured principals it does not hold active reaches them.
 
 from __future__ import annotations
 
-import contextlib
 import json
-from typing import Any
 
 import typer
+from bare_metal_storefront_client import BareMetalStorefrontClient
 from core_storefront.administrator_key import (
     AdministratorKeyError,
     create_administrator_key,
@@ -34,7 +33,7 @@ administrator_app = typer.Typer(
 )
 
 
-def status_client(explicit_url: str | None) -> contextlib.AbstractContextManager[Any]:
+def status_client(explicit_url: str | None) -> BareMetalStorefrontClient:
     """The client ``status`` reads through: the administrator client."""
     return storefront_admin_client(explicit_url)
 
@@ -49,7 +48,7 @@ def status(
 ) -> None:
     """Read the storefront's signed system status as its administrator."""
     with reporting_failures(), status_client(storefront_url) as client:
-        document = status_document(client.get_system_status())
+        document = status_document(client.get_system_status_sync_without_preload_content().json())
     typer.echo(json.dumps(document, indent=2, sort_keys=True))
     if document["identity"] is None:
         typer.secho(NOT_REPORTED, err=True, fg=typer.colors.YELLOW)

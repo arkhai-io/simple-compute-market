@@ -26,7 +26,6 @@ stage asks for, and the purchase's cleanup runs before the holds are released.
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import logging
 import os
@@ -37,10 +36,7 @@ import pytest
 from arkhai_bare_metal_buyer.fulfillment import BareMetalFulfillmentTransport
 from core_buyer.run_log import read_run
 from market_arkhai_payments import ArkhaiPaymentsConfig, agreement_from_bytes
-from market_deal_lifecycle_client import LifecycleClient
-from market_deal_lifecycle_contracts.models import CommitMessage
 from market_identity import Ed25519Signer
-from market_pool_overrides import SyncPoolOverrideClient
 
 from tests.e2e.roles.buyer_cli import BuyerCli
 from tests.e2e.roles.helpers.buyer_purchase_stages import (
@@ -105,6 +101,7 @@ from tests.e2e.roles.scenarios.bare_metal.purchase_driver import (
     purchase_signer,
     seller_refund,
 )
+from tests.helpers.storefront import checked_bare_metal_storefront_client, lifecycle_read
 
 pytestmark = [
     # Listed first, so the holds are taken before, and released after, every
@@ -191,7 +188,6 @@ def deal_driver(
         buyer_config={"ssh_public_key": "ssh-ed25519 " + base64.b64encode(ssh_blob).decode("ascii")},
         site_id=lane_setting("site_id"),
         purchase_registry=purchase_registry,
-        pool_overrides=SyncPoolOverrideClient(storefront_admin_client),
         storefront_pins=_pinned("storefront"),
         config_path=str(purchase_cli.config_path),
         seller_account=str(payment_setting("SELLER_ACCOUNT")),
@@ -208,7 +204,7 @@ def _release(transport, negotiation_id, fulfillment_id, provisioning_client, adm
     provisioning_client.check_leases_sync()
     deliver_site_events(provisioning_client)
     assert [
-        event for event in admin.get_events(stage="fulfillment", negotiation_id=negotiation_id).events
+        event for event in admin.get_events_sync(stage="fulfillment", negotiation_id=negotiation_id).events
         if event.event == "capacity_released"
     ], "the storefront recorded no capacity_released after the release was delivered"
     released = transport.status(negotiation_id)
@@ -402,18 +398,19 @@ class TestStage09d_SettlementReDriven:
         ) == deal_state.agreement
         delivered = purchase_fulfillment.result(deal_state.negotiation_id)
 
-        async def commit():
-            async with LifecycleClient(lane_setting("storefront_url"), signer, _pinned("storefront")) as buyer:
-                again = await buyer.commit(CommitMessage(
-                    negotiation_id=deal_state.negotiation_id,
-                    commitment_ref=deal_state.settlement_id,
-                    operation_key="commit:" + deal_state.settlement_id,
-                ))
-                assert again.outcome.status == "accepted", again
-                read = await buyer.read(deal_state.negotiation_id)
-                assert read.commitment_ref == deal_state.settlement_id, read
+        with checked_bare_metal_storefront_client(
+            lane_setting("storefront_url"), signer=signer, role="buyer",
+            trusted=_pinned("storefront"),
+        ) as buyer:
+            again = buyer.lifecycle_commit_sync(
+                deal_state.negotiation_id,
+                commitment_ref=deal_state.settlement_id,
+                operation_key="commit:" + deal_state.settlement_id,
+            )
+            assert again.outcome.status == "accepted", again
+            read = lifecycle_read(buyer, deal_state.negotiation_id)
+            assert read.commitment_ref == deal_state.settlement_id, read
 
-        asyncio.run(commit())
         status = purchase_fulfillment.status(deal_state.negotiation_id)
         assert status["fulfillment_id"] == deal_state.fulfillment_id, status
         assert purchase_fulfillment.result(deal_state.negotiation_id) == delivered

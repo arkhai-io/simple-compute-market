@@ -155,7 +155,7 @@ class RealBareMetalComputeDealDriver(BareMetalDealDriverBase, RealComputeObserva
         found = []
         offset = 0
         while True:
-            page = self.storefront_admin_client.list_listings(limit=200, offset=offset).listings
+            page = self.storefront_admin_client.list_listings_sync(limit=200, offset=offset).listings
             found += [listing for listing in page
                       if listing.listing_resource.get("host_id") == self.target.host_id
                       and listing.listing_resource.get("physical_host_id") == self.physical_host_id
@@ -198,10 +198,10 @@ class RealBareMetalComputeDealDriver(BareMetalDealDriverBase, RealComputeObserva
         return endpoint
 
     def reserve_released_capacity(self, storefront_admin_client: Any, *, listing_id: str, escrow_uid: str) -> Any:
-        return storefront_admin_client.admin_reserve_capacity(
-            required_attributes={"resource_id": self.reserved_resource_id, "dimensions": {"units": 1}},
-            listing_id=listing_id, escrow_uid=escrow_uid,
-        )
+        return storefront_admin_client.reserve_capacity_sync({
+            "required_attributes": {"resource_id": self.reserved_resource_id, "dimensions": {"units": 1}},
+            "listing_id": listing_id, "escrow_uid": escrow_uid,
+        })
 
     def dispatched_fulfillment(self, state: RealBareMetalDealState) -> str:
         """Bound an uncertain settlement response, never assume no host effect from silence."""

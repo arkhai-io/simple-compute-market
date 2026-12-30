@@ -1,8 +1,8 @@
 """Domain-neutral storefront application and lifecycle composition.
 
 A domain composition root supplies one validated market contract, an immutable
-set of service lifecycle callbacks, and its routes, built from its specification or
-contributed as ordered routers, with the admission core they admit through.  This module owns the shared FastAPI
+set of service lifecycle callbacks, and its routes, built from its specification,
+with the admission core they admit through.  This module owns the shared FastAPI
 shell, wraps the whole application in that core, and carries the exact contract
 into the lifespan-built container; it never resolves a domain from module state.
 """
@@ -15,12 +15,11 @@ from dataclasses import dataclass
 from typing import Any, Generic, Protocol, TypeVar, cast
 
 from core_storefront.app_composition import StorefrontAppConfig, build_storefront_app
-from core_storefront.admission import STOREFRONT_UNAUTHENTICATED_PATHS
 from core_storefront.domain_registry import (
     StorefrontDomainBinding,
     StorefrontDomainRegistry,
 )
-from market_authenticated_requests import AdmissionCore, ServiceRoutes, Unauthenticated, install, install_service
+from market_authenticated_requests import AdmissionCore, ServiceRoutes, install_service
 from market_core import MarketDomainContract
 
 from .lifecycle import LoopStep, StorefrontLoopController
@@ -47,20 +46,6 @@ class StorefrontServiceHooks(Generic[ContainerT]):
 
 
 @dataclass(frozen=True, slots=True)
-class StorefrontRouteHooks:
-    """Ordered routers contributed by a storefront domain, and the admission core
-    every one of their routes admits through.
-
-    ``unauthenticated`` names any path the storefront serves without
-    authentication beyond health and the OpenAPI pages.
-    """
-
-    routers: tuple[Any, ...]
-    admission: AdmissionCore
-    unauthenticated: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True, slots=True)
 class StorefrontOperations:
     """The routes of a storefront that serves its specification, and the admission core
     they admit through."""
@@ -78,7 +63,7 @@ class StorefrontComposition(Generic[ContainerT]):
     domain: MarketDomainContract
     app: StorefrontAppConfig
     services: StorefrontServiceHooks[ContainerT]
-    routes: StorefrontRouteHooks | StorefrontOperations
+    routes: StorefrontOperations
 
     def __post_init__(self) -> None:
         if not isinstance(self.registry, StorefrontDomainRegistry):
@@ -199,18 +184,9 @@ def build_composed_storefront_app(
             services=composition.services,
             admission=admission,
         ),
-        routers=contributed.routers if isinstance(contributed, StorefrontRouteHooks) else (),
     )
     application.state.storefront_binding = composition.binding
-    if isinstance(contributed, StorefrontOperations):
-        return install_service(application, contributed.routes, admission=admission)
-    return install(
-        application,
-        admission,
-        unauthenticated=Unauthenticated.of(
-            *STOREFRONT_UNAUTHENTICATED_PATHS, *contributed.unauthenticated
-        ),
-    )
+    return install_service(application, contributed.routes, admission=admission)
 
 
 def register_deal_watch(

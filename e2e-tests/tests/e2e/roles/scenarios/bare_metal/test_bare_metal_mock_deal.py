@@ -106,6 +106,7 @@ from tests.e2e.roles.scenarios.bare_metal.recovery_stages import (
     BareMetalRecoveryActivatesTheReadyDelivery, BareMetalRecoveryBeforeReadiness,
     BareMetalSettlementFindsNoCapacity,
 )
+from tests.helpers.storefront import open_negotiation
 
 log = logging.getLogger(__name__)
 
@@ -226,7 +227,7 @@ class TestStage03b_PublicationStepPublishes:
             item for item in _with_listing(report, listing_id) if item["action"] == "fail"
         ], report
 
-        listing = storefront_admin_client.get_listing(listing_id)
+        listing = storefront_admin_client.get_listing_sync(listing_id)
         assert listing.status == "open", listing
         deal_state.seller_listing_id = listing_id
         deal_state.listing_published = True
@@ -371,7 +372,7 @@ class TestStage12a_PublicationReopensTheListing:
             "reopen"
         ], report
         assert registry_client.get_listing_sync(listing_id).listing.status == "open"
-        assert storefront_admin_client.get_listing(listing_id).status == "open"
+        assert storefront_admin_client.get_listing_sync(listing_id).status == "open"
         deal_state._listing_reopened = True
 
 
@@ -387,7 +388,8 @@ class TestStage12b_SecondDealAccepted:
         _option, escrow = alkahest_opening(
             registry_client.get_listing_sync(deal_state.seller_listing_id).listing
         )
-        opened = storefront_client.negotiate_new(
+        opened = open_negotiation(
+            storefront_client,
             listing_id=deal_state.seller_listing_id,
             initial_amount=BUYER_INITIAL_PRICE,
             escrow_expiration_unix=deal_state._second_escrow_expiration_unix,
@@ -398,14 +400,14 @@ class TestStage12b_SecondDealAccepted:
             literal_fields=escrow["literal_fields"],
             demands=[escrow["demand"]],
         )
-        negotiation_id = opened.get("negotiation_id") if isinstance(opened, dict) else None
+        negotiation_id = opened.get("negotiation_id")
         assert negotiation_id, opened
         agreed = (BUYER_INITIAL_PRICE + BUYER_MAX_PRICE) // 2
-        accepted = storefront_admin_client.force_accept_negotiation(
-            deal_state.seller_listing_id, negotiation_id, amount=agreed
+        accepted = storefront_admin_client.force_accept_negotiation_sync(
+            deal_state.seller_listing_id, negotiation_id, {"amount": str(agreed)}
         )
         assert accepted.action == "accept", accepted
-        detail = storefront_admin_client.get_negotiation(
+        detail = storefront_admin_client.get_negotiation_sync(
             deal_state.seller_listing_id, negotiation_id
         )
         assert detail.terminal_state == "success", detail
@@ -427,7 +429,7 @@ class TestStage12c_SecondDealActive:
             rpc_url=buyer_config["rpc_url"],
             expiration_unix=deal_state._second_escrow_expiration_unix,
         )
-        settled = storefront_client.settle_evm(
+        settled = storefront_client.settle_evm_sync(
             escrow_uid,
             negotiation_id=deal_state.second_negotiation_id,
             buyer_evm_address=buyer_config["wallet_address"],
@@ -495,7 +497,7 @@ class TestStage12e_CapacityReleasedOnce:
         provisioning_client.check_leases_sync()
         deliver_site_events(provisioning_client)
 
-        events = storefront_admin_client.get_events(
+        events = storefront_admin_client.get_events_sync(
             stage="fulfillment", negotiation_id=negotiation_id
         )
         released = [event for event in events.events if event.event == "capacity_released"]

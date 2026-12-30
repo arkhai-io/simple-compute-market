@@ -24,8 +24,7 @@ from market_arkhai_mediation.client import MediationClient, MediationCredential
 from market_arkhai_mediation.fixtures.authority import MediationContractFake
 from market_deal_lifecycle.adapters import PaymentSelector
 from market_deal_lifecycle.terms import decode_terms
-from market_deal_lifecycle_client import LifecycleClient, LifecycleClientError, SellerLifecycleClient
-from market_deal_lifecycle_contracts.models import CommitMessage, LifecycleCommand
+from market_deal_lifecycle_contracts.models import LifecycleCommand
 from market_deal_servicing import EndSession, PhysicalResult, SellerSession
 from market_deal_servicing.evidence import transaction
 from market_deal_servicing.journal import stable_ref
@@ -33,7 +32,6 @@ from market_core import VersionedEnvelope
 from market_identity import Ed25519Signer, TrustedIdentitySet, canonical_json
 from pydantic import SecretStr
 from site_trust import seeded_sites
-from storefront_client import StorefrontClient, StorefrontClientError
 
 from integration.test_payment_settlement_client import (
     ADMIN,
@@ -45,28 +43,35 @@ from integration.test_payment_settlement_client import (
 from integration.test_payment_settlement_client import enabled as enabled
 from integration.test_payment_settlement_client import harness as harness
 from arkhai_bare_metal_storefront.sqlite_client import SQLiteClient
+from bare_metal_storefront_client import RefusalError, signed_client
+from served_storefront import buyer_read, deal_page, run_cycle, seller_read, served, system_status
 
 # Public deterministic development site; never use on a public network.
 SITE = Ed25519Signer(bytes.fromhex("44" * 32))
 
 
 def peer(h, signer=BUYER):
-    return LifecycleClient(
-        "http://test", signer, TrustedIdentitySet(identities=(SELLER.identity,)),
-        transport=httpx.ASGITransport(app=h.app),
+    return signed_client(
+        "http://test",
+        signer=signer,
+        role="buyer",
+        trusted=TrustedIdentitySet(identities=(SELLER.identity,)),
+        transport=served(h.app),
     )
 
 
 async def step(h, loop):
     """One cycle of the storefront's ``loop``, stepped through the typed admin
     client with every loop held, so no timer races the step."""
-    async with StorefrontClient(
-        "http://test", signer=ADMIN, caller_role="admin",
-        expected_publishers=TrustedIdentitySet(identities=(SELLER.identity,)),
-        transport=httpx.ASGITransport(app=h.app),
+    async with signed_client(
+        "http://test",
+        signer=ADMIN,
+        role="admin",
+        trusted=TrustedIdentitySet(identities=(SELLER.identity,)),
+        transport=served(h.app),
     ) as admin:
         await admin.admin_pause_lifecycle_loops()
-        return await admin.admin_run_lifecycle_cycle(loop)
+        return await run_cycle(admin, loop)
 
 
 class ReadyProvisioning(Provisioning):
@@ -144,15 +149,15 @@ async def test_recovery_adopts_ready_fulfillment_without_buyer_status_poll(harne
     object.__setattr__(h.runtime, "fulfillment_client", provisioning)
     h.serve()
     async with peer(h) as buyer:
-        committed = await buyer.commit(CommitMessage(
+        committed = await buyer.lifecycle_commit(
             negotiation_id=h.negotiation_id, commitment_ref=h.data.transaction_id,
             operation_key="commit",
-        ))
+        )
         assert committed.outcome.status == "accepted"
-        assert (await buyer.read(h.negotiation_id)).delivery.progress == "unstarted"
+        assert (await buyer_read(buyer, h.negotiation_id)).delivery.progress == "unstarted"
         provisioning.state = "active"
         await step(h, "delivery-recovery")
-        assert (await buyer.read(h.negotiation_id)).delivery.progress == "active"
+        assert (await buyer_read(buyer, h.negotiation_id)).delivery.progress == "active"
         with transaction(h.runtime.db.db_path) as conn:
             available_at = EndSession(conn).read(h.negotiation_id).available_at
         assert available_at is not None
@@ -172,10 +177,10 @@ async def test_recovery_finishes_receipt_after_availability_was_recorded(harness
     object.__setattr__(h.runtime, "fulfillment_client", provisioning)
     h.serve()
     async with peer(h) as buyer:
-        await buyer.commit(CommitMessage(
+        await buyer.lifecycle_commit(
             negotiation_id=h.negotiation_id, commitment_ref=h.data.transaction_id,
             operation_key="commit",
-        ))
+        )
         provisioning.state = "active"
         await step(h, "delivery-recovery")
         assert db.interrupted
@@ -200,15 +205,15 @@ async def test_recovery_never_adopts_readiness_after_buyer_end(harness):
     object.__setattr__(h.runtime, "fulfillment_client", provisioning)
     h.serve()
     async with peer(h) as buyer:
-        await buyer.commit(CommitMessage(
+        await buyer.lifecycle_commit(
             negotiation_id=h.negotiation_id, commitment_ref=h.data.transaction_id,
             operation_key="commit",
-        ))
-        await buyer.end_delivery(h.negotiation_id, operation_key="end")
+        )
+        await buyer.lifecycle_end_delivery(h.negotiation_id, operation_key="end")
         provisioning.state = "active"
         assert (await step(h, "delivery-recovery"))["redriven"] == 0
         await step(h, "deal-servicing")
-        assert (await buyer.read(h.negotiation_id)).delivery.progress == "tearing_down"
+        assert (await buyer_read(buyer, h.negotiation_id)).delivery.progress == "tearing_down"
         with transaction(h.runtime.db.db_path) as conn:
             assert EndSession(conn).read(h.negotiation_id).available_at is None
     assert len(provisioning.begin_calls) == len(provisioning.terminated) == 1
@@ -225,26 +230,28 @@ async def test_the_four_servicing_loops_are_reported_and_deal_servicing_re_drive
     object.__setattr__(h.runtime, "fulfillment_client", provisioning)
     h.serve()
     async with peer(h) as buyer:
-        await buyer.commit(CommitMessage(
+        await buyer.lifecycle_commit(
             negotiation_id=h.negotiation_id, commitment_ref=h.data.transaction_id,
             operation_key="commit",
-        ))
+        )
         provisioning.state = "active"
         reads = h.payments.count("get_transaction")
 
         serviced = await step(h, "deal-servicing")
-        undelivered = (await buyer.read(h.negotiation_id)).delivery.progress
-        async with StorefrontClient(
-            "http://test", signer=ADMIN, caller_role="admin",
-            expected_publishers=TrustedIdentitySet(identities=(SELLER.identity,)),
-            transport=httpx.ASGITransport(app=h.app),
+        undelivered = (await buyer_read(buyer, h.negotiation_id)).delivery.progress
+        async with signed_client(
+            "http://test",
+            signer=ADMIN,
+            role="admin",
+            trusted=TrustedIdentitySet(identities=(SELLER.identity,)),
+            transport=served(h.app),
         ) as admin:
-            status = await admin.get_system_status()
+            status = await system_status(admin)
         redriven = await step(h, "delivery-recovery")
-        delivered = (await buyer.read(h.negotiation_id)).delivery.progress
+        delivered = (await buyer_read(buyer, h.negotiation_id)).delivery.progress
 
     assert {
-        name: loop["state"] for name, loop in status.lifecycle.items()
+        name: loop["state"] for name, loop in status["lifecycle"].items()
         if name in ("deal_servicing", "delivery_recovery", "payment_reconciliation", "settlement_servicing")
     } == {"deal_servicing": "paused", "delivery_recovery": "paused", "payment_reconciliation": "paused",
           "settlement_servicing": "paused"}
@@ -264,17 +271,17 @@ async def test_failed_readiness_observation_retries_without_starving_site_recove
     object.__setattr__(h.runtime, "fulfillment_client", provisioning)
     h.serve()
     async with peer(h) as buyer:
-        await buyer.commit(CommitMessage(
+        await buyer.lifecycle_commit(
             negotiation_id=h.negotiation_id, commitment_ref=h.data.transaction_id,
             operation_key="commit",
-        ))
+        )
         provisioning.state = "active"
         await step(h, "delivery-recovery")
-        assert (await buyer.read(h.negotiation_id)).delivery.progress == "unstarted"
+        assert (await buyer_read(buyer, h.negotiation_id)).delivery.progress == "unstarted"
         await step(h, "deal-servicing")
         assert provisioning.lease_reads == 1
         await step(h, "delivery-recovery")
-        assert (await buyer.read(h.negotiation_id)).delivery.progress == "active"
+        assert (await buyer_read(buyer, h.negotiation_id)).delivery.progress == "active"
     assert len(provisioning.begin_calls) == 1
 
 
@@ -284,19 +291,19 @@ async def test_end_during_create_adopts_and_terminates_once_without_waiting(harn
     h.serve()
     h.provisioning.started, h.provisioning.release = asyncio.Event(), asyncio.Event()
     async with peer(h) as buyer:
-        pending = asyncio.create_task(buyer.commit(CommitMessage(
+        pending = asyncio.create_task(buyer.lifecycle_commit(
             negotiation_id=h.negotiation_id, commitment_ref=h.data.transaction_id,
             operation_key="commit",
-        )))
+        ))
         try:
             await asyncio.wait_for(h.provisioning.started.wait(), 5)
-            ack = await buyer.end_delivery(h.negotiation_id, operation_key="end")
+            ack = await buyer.lifecycle_end_delivery(h.negotiation_id, operation_key="end")
             assert ack.delivery.progress == "end_recorded"
             assert h.provisioning.terminated == []
         finally:
             h.provisioning.release.set()
         assert (await asyncio.wait_for(pending, 5)).outcome.status == "accepted"
-        retry = await buyer.end_delivery(h.negotiation_id, operation_key="end")
+        retry = await buyer.lifecycle_end_delivery(h.negotiation_id, operation_key="end")
         assert retry.receipt_at == ack.receipt_at
         assert retry.delivery.progress == "tearing_down"
     assert len(h.provisioning.begin_calls) == len(h.provisioning.terminated) == 1
@@ -394,13 +401,15 @@ async def test_a_recorded_end_is_torn_down_before_any_authority_read(harness):
     reads = sum(name == "get_transaction" for name, _ in h.payments.calls)
     h.payments.unavailable = True
 
-    async with StorefrontClient(
-        "http://test", signer=ADMIN, caller_role="admin",
-        expected_publishers=TrustedIdentitySet(identities=(SELLER.identity,)),
-        transport=httpx.ASGITransport(app=h.app),
+    async with signed_client(
+        "http://test",
+        signer=ADMIN,
+        role="admin",
+        trusted=TrustedIdentitySet(identities=(SELLER.identity,)),
+        transport=served(h.app),
     ) as admin:
         await step(h, "deal-servicing")
-        read = await SellerLifecycleClient(admin).read(h.negotiation_id)
+        read = await seller_read(admin, h.negotiation_id)
 
     assert site.witnessed[0] == (reads, 0)
     assert read.delivery.progress == "tearing_down"
@@ -421,13 +430,15 @@ async def test_a_deal_whose_filing_is_unanswered_is_listed_ending(harness):
     mediation = _mediation(h, UnansweringMediation())
     await _operator_failure(h)
     h.runtime.lifecycle.end.physical = UnreachableSite(failures=0)
-    async with StorefrontClient(
-        "http://test", signer=ADMIN, caller_role="admin",
-        expected_publishers=TrustedIdentitySet(identities=(SELLER.identity,)),
-        transport=httpx.ASGITransport(app=h.app),
+    async with signed_client(
+        "http://test",
+        signer=ADMIN,
+        role="admin",
+        trusted=TrustedIdentitySet(identities=(SELLER.identity,)),
+        transport=served(h.app),
     ) as admin:
         await step(h, "deal-servicing")
-        [summary] = (await SellerLifecycleClient(admin).list()).deals
+        [summary] = (await deal_page(admin)).deals
 
     assert mediation.requests
     assert (summary.state, summary.ending) == ("ending", ["case_unobserved", "filing_unanswered"])
@@ -472,20 +483,21 @@ async def test_a_released_deal_whose_authority_holds_no_record_is_listed_ended(h
     mediation = _mediation(h)
     h.runtime.lifecycle.end.physical = UnreachableSite(failures=0)
     async with peer(h) as buyer:
-        await buyer.end_delivery(h.negotiation_id, operation_key="end")
-    async with StorefrontClient(
-        "http://test", signer=ADMIN, caller_role="admin",
-        expected_publishers=TrustedIdentitySet(identities=(SELLER.identity,)),
-        transport=httpx.ASGITransport(app=h.app),
+        await buyer.lifecycle_end_delivery(h.negotiation_id, operation_key="end")
+    async with signed_client(
+        "http://test",
+        signer=ADMIN,
+        role="admin",
+        trusted=TrustedIdentitySet(identities=(SELLER.identity,)),
+        transport=served(h.app),
     ) as admin:
-        seller = SellerLifecycleClient(admin)
-        [before] = (await seller.list()).deals
+        [before] = (await deal_page(admin)).deals
         assert (before.state, "case_unobserved" in before.ending) == ("ending", True)
 
         await step(h, "deal-servicing")
 
-        [summary] = (await seller.list()).deals
-        read = await seller.read(h.negotiation_id)
+        [summary] = (await deal_page(admin)).deals
+        read = await seller_read(admin, h.negotiation_id)
     # The cycle read the Agreement's record at its pinned authority, which holds
     # none: nobody filed.
     digest = hashlib.sha256(canonical_json(
@@ -509,7 +521,7 @@ async def test_an_uncommitted_surrender_gets_its_physical_end_from_the_cycle(har
     site = UnreachableSite(failures=1)
     h.runtime.lifecycle.end.physical = site
     async with peer(h) as buyer:
-        ack = await buyer.end_delivery(h.negotiation_id, operation_key="end")
+        ack = await buyer.lifecycle_end_delivery(h.negotiation_id, operation_key="end")
     assert ack.delivery.progress == "end_recorded"
     assert site.calls == 1
 
@@ -562,9 +574,9 @@ async def test_owner_refusal_repeated_teardown_exact_report_and_callback_only_re
     h.serve()
     await h.settle()
     async with peer(h, ADMIN) as stranger:
-        with pytest.raises(LifecycleClientError) as refused:
-            await stranger.end_delivery(h.negotiation_id, operation_key="wrong-buyer")
-        assert refused.value.status_code == 403
+        with pytest.raises(RefusalError) as refused:
+            await stranger.lifecycle_end_delivery(h.negotiation_id, operation_key="wrong-buyer")
+        assert refused.value.status == 403
     assert h.provisioning.terminated == []
     with transaction(h.runtime.db.db_path) as conn:
         assert EndSession(conn).requests(h.negotiation_id) == []
@@ -572,10 +584,10 @@ async def test_owner_refusal_repeated_teardown_exact_report_and_callback_only_re
     object.__setattr__(h.runtime, "site_bindings", bindings)
     object.__setattr__(h.runtime, "service_peer_trust", peers)
     async with peer(h) as buyer:
-        ack = await buyer.end_delivery(h.negotiation_id, operation_key="end")
-        retry = await buyer.end_delivery(h.negotiation_id, operation_key="end")
+        ack = await buyer.lifecycle_end_delivery(h.negotiation_id, operation_key="end")
+        retry = await buyer.lifecycle_end_delivery(h.negotiation_id, operation_key="end")
         assert ack.receipt_at == retry.receipt_at
-        assert ack.selected_end.actor == BUYER.identity
+        assert ack.selected_end.actor == BUYER.identity.model_dump(mode="json")
         assert retry.delivery.progress == "tearing_down"
         assert len(h.provisioning.terminated) == 1
         report = sign_lease_end(LeaseEndedEvent(
@@ -584,29 +596,31 @@ async def test_owner_refusal_repeated_teardown_exact_report_and_callback_only_re
             reason=stable_ref(h.negotiation_id, "terminate", "terminate"), caller=SELLER.identity,
         ), SITE)
         trust = TrustedIdentitySet(identities=(SELLER.identity,))
-        transport = httpx.ASGITransport(app=h.app)
+        transport = served(h.app, base_url="http://test")
         async def send(signer):
-            async with StorefrontClient("http://test", signer=signer, caller_role="service",
-                                        expected_publishers=trust, transport=transport) as site:
+            async with signed_client(
+                "http://test", signer=signer, role="service", trusted=trust, transport=transport
+            ) as site:
                 return await site.report_lease_ended("reservation-pay", report.model_dump(mode="json"))
-        with pytest.raises(StorefrontClientError) as refused:
+        with pytest.raises(RefusalError) as refused:
             await send(ADMIN)
-        assert refused.value.status_code == 403
+        assert refused.value.status == 403
         await send(SITE)
         await send(SITE)
-        before = await buyer.read(h.negotiation_id)
+        before = await buyer_read(buyer, h.negotiation_id)
         assert before.delivery.progress == "tearing_down"
         assert len(before.delivery.site_reports) == 1
-        assert before.delivery.site_reports[0].body == canonical_json(report)
+        assert json.loads(before.delivery.site_reports[0].body) == report.model_dump(mode="json")
         async def lease(_):
             return SimpleNamespace(end_reports=[report], status="releasing")
         h.provisioning.get_lease = lease
         await h.runtime.lifecycle.recover_site(h.negotiation_id)
-        assert (await buyer.read(h.negotiation_id)).delivery.site_reports == before.delivery.site_reports
-        async with StorefrontClient("http://test", signer=SITE, caller_role="service",
-                                    expected_publishers=trust, transport=transport) as site:
-            await site.notify_capacity_released("reservation-pay", site_id="site-a")
-        after = await buyer.read(h.negotiation_id)
+        assert (await buyer_read(buyer, h.negotiation_id)).delivery.site_reports == before.delivery.site_reports
+        async with signed_client(
+            "http://test", signer=SITE, role="service", trusted=trust, transport=transport
+        ) as site:
+            await site.report_capacity_released({"capacity_reservation_id": "reservation-pay", "site_id": "site-a"})
+        after = await buyer_read(buyer, h.negotiation_id)
         assert after.delivery.progress == "released"
         assert after.delivery.site_reports == before.delivery.site_reports
     assert h.payments.count("reverse") == 0

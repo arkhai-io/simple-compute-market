@@ -255,10 +255,11 @@ wheels = [
 
 [[package]]
 name = "arkhai-bare-metal-storefront"
-version = "0.34.2"
+version = "0.35.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-bare-metal" },
+    { name = "arkhai-bare-metal-storefront-client" },
     { name = "arkhai-compute" },
     { name = "arkhai-compute-delivery" },
     { name = "arkhai-compute-provisioning-client" },
@@ -266,7 +267,6 @@ dependencies = [
     { name = "arkhai-core" },
     { name = "arkhai-core-registry-client" },
     { name = "arkhai-core-storefront" },
-    { name = "arkhai-core-storefront-client" },
     { name = "arkhai-injected-time" },
     { name = "arkhai-kit-alkahest" },
     { name = "arkhai-kit-arkhai-mediation" },
@@ -277,7 +277,6 @@ dependencies = [
     { name = "arkhai-kit-contact-exchange" },
     { name = "arkhai-kit-contact-exchange-storefront" },
     { name = "arkhai-kit-deal-lifecycle" },
-    { name = "arkhai-kit-deal-lifecycle-client" },
     { name = "arkhai-kit-deal-lifecycle-contracts" },
     { name = "arkhai-kit-deal-servicing" },
     { name = "arkhai-kit-delivery" },
@@ -298,7 +297,23 @@ dependencies = [
     { name = "uvicorn" },
 ]
 wheels = [
-    { path = "arkhai_bare_metal_storefront-0.34.2-py3-none-any.whl" },
+    { path = "arkhai_bare_metal_storefront-0.35.0-py3-none-any.whl" },
+]
+
+[[package]]
+name = "arkhai-bare-metal-storefront-client"
+version = "0.1.0"
+source = { registry = "../.dist" }
+dependencies = [
+    { name = "arkhai-kit-identity" },
+    { name = "arkhai-kit-signed-http" },
+    { name = "httpx" },
+    { name = "pydantic" },
+    { name = "python-dateutil" },
+    { name = "typing-extensions" },
+]
+wheels = [
+    { path = "arkhai_bare_metal_storefront_client-0.1.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -462,12 +477,12 @@ dependencies = [
     { name = "arkhai-apicredits-storefront-client" },
     { name = "arkhai-bare-metal" },
     { name = "arkhai-bare-metal-buyer" },
+    { name = "arkhai-bare-metal-storefront-client" },
     { name = "arkhai-compute-provisioning-client" },
     { name = "arkhai-compute-provisioning-contracts" },
     { name = "arkhai-core" },
     { name = "arkhai-core-buyer" },
     { name = "arkhai-core-registry-client" },
-    { name = "arkhai-core-storefront-client" },
     { name = "arkhai-injected-time" },
     { name = "arkhai-kit-alkahest" },
     { name = "arkhai-kit-arkhai-mediation" },
@@ -476,11 +491,9 @@ dependencies = [
     { name = "arkhai-kit-contact-exchange" },
     { name = "arkhai-kit-deal-lifecycle" },
     { name = "arkhai-kit-deal-lifecycle-buyer" },
-    { name = "arkhai-kit-deal-lifecycle-client" },
     { name = "arkhai-kit-deal-lifecycle-contracts" },
     { name = "arkhai-kit-identity" },
     { name = "arkhai-kit-policy" },
-    { name = "arkhai-kit-pool-overrides" },
     { name = "arkhai-kit-resource-pools-contracts" },
     { name = "arkhai-kit-signed-http", extra = ["answer-check"] },
     { name = "arkhai-vms-buyer" },
@@ -520,14 +533,14 @@ requires-dist = [
     { name = "arkhai-apicredits-buyer", specifier = ">=0.7.0" },
     { name = "arkhai-apicredits-service-client", specifier = ">=0.1.0" },
     { name = "arkhai-apicredits-storefront-client", specifier = ">=0.1.0" },
-    { name = "arkhai-bare-metal", specifier = ">=0.13.0" },
+    { name = "arkhai-bare-metal", specifier = ">=0.17.0" },
     { name = "arkhai-bare-metal-buyer", specifier = ">=0.9.0" },
+    { name = "arkhai-bare-metal-storefront-client", specifier = ">=0.1.0" },
     { name = "arkhai-compute-provisioning-client", specifier = ">=0.15.0" },
     { name = "arkhai-compute-provisioning-contracts", specifier = ">=0.18.0" },
     { name = "arkhai-core", specifier = ">=0.5.0" },
     { name = "arkhai-core-buyer", specifier = ">=0.10.1" },
     { name = "arkhai-core-registry-client", specifier = ">=0.17.0" },
-    { name = "arkhai-core-storefront-client", specifier = ">=0.30.0" },
     { name = "arkhai-injected-time", specifier = ">=0.1.0" },
     { name = "arkhai-kit-alkahest", specifier = ">=0.11.0" },
     { name = "arkhai-kit-arkhai-mediation", specifier = ">=0.3.0" },
@@ -536,11 +549,9 @@ requires-dist = [
     { name = "arkhai-kit-contact-exchange", specifier = ">=0.6.0" },
     { name = "arkhai-kit-deal-lifecycle", specifier = ">=0.3.0" },
     { name = "arkhai-kit-deal-lifecycle-buyer", specifier = ">=0.2.0" },
-    { name = "arkhai-kit-deal-lifecycle-client", specifier = ">=0.1.0" },
     { name = "arkhai-kit-deal-lifecycle-contracts", specifier = ">=0.1.0" },
     { name = "arkhai-kit-identity", specifier = ">=0.6.0" },
     { name = "arkhai-kit-policy", specifier = ">=0.4.0" },
-    { name = "arkhai-kit-pool-overrides", specifier = ">=0.2.0" },
     { name = "arkhai-kit-resource-pools-contracts", specifier = ">=0.6.0" },
     { name = "arkhai-kit-signed-http", extras = ["answer-check"], specifier = ">=0.1.0" },
     { name = "arkhai-vms-buyer", specifier = ">=0.13.0" },
@@ -961,7 +972,6 @@ version = "0.5.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
-    { name = "arkhai-kit-identity" },
     { name = "arkhai-kit-schema-migrations" },
     { name = "arkhai-kit-signed-http" },
     { name = "fastapi" },

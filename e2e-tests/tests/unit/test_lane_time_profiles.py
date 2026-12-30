@@ -35,7 +35,7 @@ PARTIES = {
             ("registry-a", "registry"), ("registry-b", "registry"),
             ("payments-double", "control"), ("mediation-double", "control"),
             ("account-double", "control"), ("anvil", "chain"), ("buyer-file", "buyer")],
-    "bare-metal": [("bare-metal-storefront", "storefront"),
+    "bare-metal": [("bare-metal-storefront", "bare-metal-storefront"),
                    ("bare-metal-provisioning", "provisioning"),
                    ("bare-metal-registry", "registry"),
                    ("payments-double", "control"), ("mediation-double", "control"),

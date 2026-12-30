@@ -756,7 +756,7 @@ class Preemption07_SellerNoticeHeld:
         """The seller preempts the spot deal with notice, which the double holds.
 
         The storefront's administrator submits the seller's notice through the
-        typed seller lifecycle client, the call ``deals preempt`` makes, with no
+        storefront's client, the call ``deals preempt`` makes, with no
         instant asked: the payments authority enforces the Agreement's seller
         notice. The double accepts it as a pending ``payee`` stop effective that
         notice after the lane instant, and a servicing step before then records
