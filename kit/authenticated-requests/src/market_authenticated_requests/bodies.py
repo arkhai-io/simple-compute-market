@@ -1,4 +1,4 @@
-"""How a handler takes a body whose own class checks more than its schema can state."""
+"""How a handler takes a body its service reads through a class of its own."""
 
 from __future__ import annotations
 
@@ -11,10 +11,11 @@ T = TypeVar("T", bound=BaseModel)
 
 
 def body_as(contract: type[T], body: BaseModel) -> T:
-    """``body``, which its schema admitted, as the hand-written ``contract`` class.
+    """``body``, which its schema admitted, as the hand-written ``contract`` class, which
+    may check more than a schema can state.
 
-    A member the caller left out stays unset. What the class refuses is answered as a
-    body its schema refuses is, naming the member.
+    A member the caller left out takes the class's own default. What the class refuses is
+    answered as a body its schema refuses is, naming the member.
     """
 
     try:

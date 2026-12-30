@@ -22,13 +22,14 @@ from datetime import datetime, timezone
 import pytest
 from market_alkahest import AlkahestChainProbe, ProbedChain
 from market_capacity_publication import CapacityConfigurationError
-from storefront_client import StorefrontClientError
 
 from market_deal_servicing import EndSession
 from market_deal_servicing.evidence import transaction
+from vm_storefront_client import RefusalError
 
 import market_storefront.container as container
 from market_storefront import lifecycle, lifecycle_steps, startup
+from tests.admission import run_cycle, system_status
 from tests._settings_overrides import settings_overrides
 from tests.integration.test_rate_delivery import accepted_recurring_deal, approve
 from tests.publication_app import SITE, publication_app
@@ -80,8 +81,8 @@ def _failing(monkeypatch, error: Exception) -> _FailingCapacity:
 
 
 async def _publication_status(world) -> dict:
-    status = await world.client.get_system_status()
-    return status.lifecycle[lifecycle.PUBLICATION]
+    status = await system_status(world.client)
+    return status["lifecycle"][lifecycle.PUBLICATION]
 
 
 async def test_publication_failing_every_timer_cycle_is_reported_running_and_failed(
@@ -122,10 +123,10 @@ async def test_a_stepped_cycle_failing_on_an_unexpected_error_is_reported_by_typ
     before = await _publication_status(world)
     assert before["state"] is None and before["last_outcome"] is None
 
-    with pytest.raises(StorefrontClientError) as failed:
-        await world.client.admin_run_lifecycle_cycle("publication")
-    assert failed.value.status_code == 500
-    assert _SITE_URL not in str(failed.value)
+    with pytest.raises(RefusalError) as failed:
+        await run_cycle(world.client, "publication")
+    assert failed.value.status == 500
+    assert _SITE_URL not in str(failed.value.body)
 
     publication = await _publication_status(world)
     outcome = publication["last_outcome"]
@@ -133,7 +134,7 @@ async def test_a_stepped_cycle_failing_on_an_unexpected_error_is_reported_by_typ
     assert outcome["completed"] is False
     assert outcome["stage"] == "compose"
     assert outcome["error"] == {"type": "ConnectionError", "message": None}
-    assert _SITE_URL not in str(await world.client.get_system_status())
+    assert _SITE_URL not in str(await system_status(world.client))
 
 
 async def test_every_loop_is_reported_with_its_state(world):
@@ -144,7 +145,7 @@ async def test_every_loop_is_reported_with_its_state(world):
     lifecycle.start_loops()
     await world.client.admin_pause_lifecycle_loops()
 
-    loops = (await world.client.get_system_status()).lifecycle
+    loops = (await system_status(world.client))["lifecycle"]
 
     for name in (
         lifecycle.NEGOTIATION_WATCHDOG,
@@ -204,7 +205,7 @@ async def test_stepping_deal_servicing_runs_one_cycle_and_re_drives_no_delivery(
         await world.app.client.admin_pause_lifecycle_loops()
         reads = settled.payments.count("get_transaction")
 
-        stepped = await world.app.client.admin_run_lifecycle_cycle("deal-servicing")
+        stepped = await run_cycle(world.app.client, "deal-servicing")
 
         with transaction(world.app.db.db_path) as conn:
             record = EndSession(conn).read(negotiation_id)
@@ -247,7 +248,7 @@ async def test_a_sites_failing_capacity_event_feed_is_reported_under_its_loop(wo
     finally:
         lifecycle_logger.removeHandler(seen)
 
-    loops = (await world.client.get_system_status()).lifecycle
+    loops = (await system_status(world.client))["lifecycle"]
 
     assert loops[name]["state"] == "running"
     outcome = loops[name]["last_outcome"]
@@ -280,7 +281,7 @@ class _Clock:
 
 
 def _alkahest(status) -> dict:
-    (alkahest,) = [item for item in status.settlement if item["mechanism"] == "alkahest.v1"]
+    (alkahest,) = [item for item in status["settlement"] if item["mechanism"] == "alkahest.v1"]
     return alkahest
 
 
@@ -300,15 +301,15 @@ async def test_a_storefront_whose_chain_refuses_is_unready_until_a_stepped_probe
     monkeypatch.setattr(container, "resolved_alkahest_chain_probe", probe)
     monkeypatch.setattr(container, "resolved_settlement_composition", world.composition)
 
-    unprobed = _alkahest(await world.client.get_system_status())
+    unprobed = _alkahest(await system_status(world.client))
     assert unprobed["ready"] is False
     assert [(b["code"], b["kind"]) for b in unprobed["blockers"]] == [
         ("alkahest.chain_unreachable", "reachability")
     ]
     assert unprobed["public_details"]["chain_probe"] == {"anvil": None}
 
-    await world.client.admin_run_lifecycle_cycle("alkahest-chain-probe")
-    refused = _alkahest(await world.client.get_system_status())
+    await run_cycle(world.client, "alkahest-chain-probe")
+    refused = _alkahest(await system_status(world.client))
     assert [(b["code"], b["kind"]) for b in refused["blockers"]] == [
         ("alkahest.chain_unreachable", "reachability")
     ]
@@ -318,10 +319,10 @@ async def test_a_storefront_whose_chain_refuses_is_unready_until_a_stepped_probe
 
     # A step probes at once, with no interval to wait out.
     rpc.answering = True
-    stepped = await world.client.admin_run_lifecycle_cycle("alkahest-chain-probe")
+    stepped = await run_cycle(world.client, "alkahest-chain-probe")
     assert stepped["probed"] == ["anvil"]
 
-    ready = _alkahest(await world.client.get_system_status())
+    ready = _alkahest(await system_status(world.client))
     assert ready["ready"] is True
     assert ready["blockers"] == []
     assert ready["public_details"]["chain_probe"]["anvil"]["result"] == "reachable"

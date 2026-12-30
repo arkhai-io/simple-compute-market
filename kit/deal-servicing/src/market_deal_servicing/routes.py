@@ -67,6 +67,43 @@ class LifecycleRouteServices:
     end: EndService | None = None
 
 
+def lifecycle_handlers(services: Callable[[], LifecycleRouteServices]) -> dict[str, Callable[..., Any]]:
+    """The handler of each lifecycle operation, by its ``operationId``, for a storefront
+    whose routes its specification states.
+
+    ``services`` is called per request, so a storefront may resolve it from its own
+    lifespan, and its callbacks are those :func:`create_lifecycle_router` describes. Every
+    request that reaches a handler was admitted by the storefront's admission core.
+    """
+
+    async def lifecycle_list(request: Request) -> Response:
+        """One page of the storefront's deals, chosen from the signed query."""
+        return await _answer(services, request, request.state.authenticated_request)
+
+    async def lifecycle_submit(request: Request, negotiation_id: str) -> Response:
+        """Submit an administrator's command to the deal's lifecycle."""
+        return await _answer(services, request, request.state.authenticated_request, negotiation_id)
+
+    async def lifecycle_seller_read(request: Request, negotiation_id: str) -> Response:
+        """One deal as its seller reads it."""
+        return await _answer(services, request, request.state.authenticated_request, negotiation_id)
+
+    async def lifecycle_peer(request: Request, negotiation_id: str) -> Response:
+        """Take the buyer's commit, hint or end of delivery."""
+        return await _answer(services, request, request.state.authenticated_request, negotiation_id)
+
+    async def lifecycle_buyer_read(request: Request, negotiation_id: str) -> Response:
+        """One deal as its buyer reads it."""
+        return await _answer(services, request, request.state.authenticated_request, negotiation_id)
+
+    return {
+        handler.__name__: handler
+        for handler in (
+            lifecycle_list, lifecycle_submit, lifecycle_seller_read, lifecycle_peer, lifecycle_buyer_read,
+        )
+    }
+
+
 def create_lifecycle_router(
     services: Callable[[], LifecycleRouteServices], *, core: AdmissionCore,
 ) -> APIRouter:
@@ -89,127 +126,132 @@ def create_lifecycle_router(
             resource=path_resource(route["path_resource"]) if has_target(operation) else None,
         ))
 
-    async def dispatch(request: Request, admitted: Admitted, negotiation_id: str = "") -> Response:
-        operation = admitted.binding.operation
-        svc = await asyncio.to_thread(services)
-        role = admitted.request.role
-        raw = admitted.body
-        body: Any = None
-        status = 200
-        try:
-            if raw:
-                body = json.loads(raw)
-            elif request.method == "POST":
-                raise ValueError("a lifecycle write requires a JSON body")
-            if request.method == "POST" and not isinstance(body, dict):
-                raise ValueError("a lifecycle write requires a JSON object")
-            if request.method == "GET" and raw:
-                raise ValueError("a lifecycle read has no body")
-            binding = await asyncio.to_thread(svc.binding, negotiation_id) if negotiation_id else None
-            if role == "buyer" and binding is not None and admitted.request.principal != binding.buyer:
-                raise RouteRefusal(403, "the request is not signed by the Agreement's buyer")
-            if negotiation_id and raw:
-                record = admitted.record
-                await in_transaction(svc.seller.path, lambda conn: EvidenceSession(conn).put(
-                    negotiation_id, EvidenceItem(
-                        evidence_id="lifecycle-request:" + hashlib.sha256(canonical_json(record)).hexdigest(),
-                        kind="lifecycle_peer" if role == "buyer" else "lifecycle_submit",
-                        classification="buyer_observation" if role == "buyer" else "seller_assertion",
-                        recorded_at=svc.seller.clock(), body=base64.b64encode(raw),
-                        context={"request": record.model_dump(mode="json")},
-                    ),
-                ))
-            result: WireModel
-            if operation == "lifecycle_list":
-                # The page selector is the query, which the request's signature covers.
-                query = dict(request.query_params)
-                if len(query) != len(request.query_params.multi_items()):
-                    raise ValueError("duplicate lifecycle page selector")
-                page = ListDealsRequest.model_validate({
-                    **query, **({"limit": int(query["limit"])} if "limit" in query else {}),
-                })
-                result = await svc.seller.list(page)
-            elif operation == "lifecycle_submit":
-                value = dict(body)
-                reason = value.pop("reason", None)
-                command = LifecycleCommand.model_validate(value)
-                if command.negotiation_id != negotiation_id:
-                    raise ValueError("command names another negotiation")
-                result = SubmitResponse(outcome=await svc.seller.submit(
-                    command, actor=admitted.request.principal, reason=reason,
-                ))
-            elif operation == "lifecycle_buyer_read":
-                result = await asyncio.to_thread(svc.seller.delivery_read, negotiation_id)
-            elif operation == "lifecycle_seller_read":
-                result = await svc.seller.read(negotiation_id)
-            elif body.get("kind") == "end_delivery":
-                message_end = EndDeliveryMessage.model_validate(body)
-                if message_end.negotiation_id != negotiation_id:
-                    raise ValueError("peer message names another negotiation")
-                if binding is None or not binding.settlement:
-                    raise RouteRefusal(409, "end_delivery requires a settlement-stage Agreement")
-                if svc.ingress is None or svc.end is None:
-                    raise RouteRefusal(503, "delivery servicing is unavailable")
-                if svc.ingress.path.resolve() != svc.seller.path.resolve() or svc.end.path.resolve() != svc.seller.path.resolve():
-                    raise RuntimeError("lifecycle delivery services must share persistence")
-                acknowledgement = await asyncio.to_thread(svc.ingress.end_delivery, admitted.record, body=raw)
-                try:
-                    await svc.end.drive_physical(negotiation_id)
-                except Exception:
-                    # Receipt is durable even if physical I/O fails. The pending
-                    # effect keeps its key for the controller to retry.
-                    logging.getLogger(__name__).exception("Delivery end awaits physical recovery")
-                delivery = await in_transaction(svc.seller.path, lambda conn: EndSession(conn).view(negotiation_id))
-                result = acknowledgement.model_copy(update={
-                    "delivery": delivery, "selected_end": delivery.recorded_end,
-                })
-            else:
-                message: Peer = (CommitMessage.model_validate(body) if body.get("kind") == "commit"
-                                 else HintMessage.model_validate(body))
-                if message.negotiation_id != negotiation_id:
-                    raise ValueError("peer message names another negotiation")
-                def retain_peer(conn):
-                    if not EndSession(conn).check_and_record(
-                        negotiation_id, "lifecycle-peer:" + message.kind + ":" + message.operation_key,
-                        hashlib.sha256(canonical_json(message)).hexdigest(),
-                    ):
-                        raise RouteRefusal(409, "peer operation key changes content")
-                await in_transaction(svc.seller.path, retain_peer)
-                result = await svc.peer(message)
-            payload = result.model_dump(mode="json")
-        except RouteRefusal as exc:
-            status, payload = exc.status, {"detail": str(exc)}
-        except KeyError:
-            status, payload = 404, {"detail": "accepted negotiation not found"}
-        except (ValueError, TypeError) as exc:
-            status, payload = 422, {"detail": str(exc)}
-        return Response(canonical_json(payload), status_code=status, media_type="application/json")
-
     @router.get("/api/v1/admin/lifecycle")
     async def list_deals(request: Request, admitted: Admitted = admission("lifecycle_list")):
-        return await dispatch(request, admitted)
+        return await _answer(services, request, admitted)
 
     @router.post("/api/v1/admin/lifecycle/{negotiation_id}")
     async def submit(request: Request, negotiation_id: str, admitted: Admitted = admission("lifecycle_submit")):
-        return await dispatch(request, admitted, negotiation_id)
+        return await _answer(services, request, admitted, negotiation_id)
 
     @router.get("/api/v1/admin/lifecycle/{negotiation_id}")
     async def seller_read(
         request: Request, negotiation_id: str, admitted: Admitted = admission("lifecycle_seller_read"),
     ):
-        return await dispatch(request, admitted, negotiation_id)
+        return await _answer(services, request, admitted, negotiation_id)
 
     @router.post("/api/v1/negotiations/{negotiation_id}/lifecycle")
     async def peer(request: Request, negotiation_id: str, admitted: Admitted = admission("lifecycle_peer")):
-        return await dispatch(request, admitted, negotiation_id)
+        return await _answer(services, request, admitted, negotiation_id)
 
     @router.get("/api/v1/negotiations/{negotiation_id}/lifecycle")
     async def buyer_read(
         request: Request, negotiation_id: str, admitted: Admitted = admission("lifecycle_buyer_read"),
     ):
-        return await dispatch(request, admitted, negotiation_id)
+        return await _answer(services, request, admitted, negotiation_id)
 
     return router
+
+
+async def _answer(
+    services: Callable[[], LifecycleRouteServices], request: Request, admitted: Admitted, negotiation_id: str = "",
+) -> Response:
+    """The answer to one admitted lifecycle request, told apart by its signed operation."""
+
+    operation = admitted.binding.operation
+    svc = await asyncio.to_thread(services)
+    role = admitted.request.role
+    raw = admitted.body
+    body: Any = None
+    status = 200
+    try:
+        if raw:
+            body = json.loads(raw)
+        elif request.method == "POST":
+            raise ValueError("a lifecycle write requires a JSON body")
+        if request.method == "POST" and not isinstance(body, dict):
+            raise ValueError("a lifecycle write requires a JSON object")
+        if request.method == "GET" and raw:
+            raise ValueError("a lifecycle read has no body")
+        binding = await asyncio.to_thread(svc.binding, negotiation_id) if negotiation_id else None
+        if role == "buyer" and binding is not None and admitted.request.principal != binding.buyer:
+            raise RouteRefusal(403, "the request is not signed by the Agreement's buyer")
+        if negotiation_id and raw:
+            record = admitted.record
+            await in_transaction(svc.seller.path, lambda conn: EvidenceSession(conn).put(
+                negotiation_id, EvidenceItem(
+                    evidence_id="lifecycle-request:" + hashlib.sha256(canonical_json(record)).hexdigest(),
+                    kind="lifecycle_peer" if role == "buyer" else "lifecycle_submit",
+                    classification="buyer_observation" if role == "buyer" else "seller_assertion",
+                    recorded_at=svc.seller.clock(), body=base64.b64encode(raw),
+                    context={"request": record.model_dump(mode="json")},
+                ),
+            ))
+        result: WireModel
+        if operation == "lifecycle_list":
+            # The page selector is the query, which the request's signature covers.
+            query = dict(request.query_params)
+            if len(query) != len(request.query_params.multi_items()):
+                raise ValueError("duplicate lifecycle page selector")
+            page = ListDealsRequest.model_validate({
+                **query, **({"limit": int(query["limit"])} if "limit" in query else {}),
+            })
+            result = await svc.seller.list(page)
+        elif operation == "lifecycle_submit":
+            value = dict(body)
+            reason = value.pop("reason", None)
+            command = LifecycleCommand.model_validate(value)
+            if command.negotiation_id != negotiation_id:
+                raise ValueError("command names another negotiation")
+            result = SubmitResponse(outcome=await svc.seller.submit(
+                command, actor=admitted.request.principal, reason=reason,
+            ))
+        elif operation == "lifecycle_buyer_read":
+            result = await asyncio.to_thread(svc.seller.delivery_read, negotiation_id)
+        elif operation == "lifecycle_seller_read":
+            result = await svc.seller.read(negotiation_id)
+        elif body.get("kind") == "end_delivery":
+            message_end = EndDeliveryMessage.model_validate(body)
+            if message_end.negotiation_id != negotiation_id:
+                raise ValueError("peer message names another negotiation")
+            if binding is None or not binding.settlement:
+                raise RouteRefusal(409, "end_delivery requires a settlement-stage Agreement")
+            if svc.ingress is None or svc.end is None:
+                raise RouteRefusal(503, "delivery servicing is unavailable")
+            if svc.ingress.path.resolve() != svc.seller.path.resolve() or svc.end.path.resolve() != svc.seller.path.resolve():
+                raise RuntimeError("lifecycle delivery services must share persistence")
+            acknowledgement = await asyncio.to_thread(svc.ingress.end_delivery, admitted.record, body=raw)
+            try:
+                await svc.end.drive_physical(negotiation_id)
+            except Exception:
+                # Receipt is durable even if physical I/O fails. The pending
+                # effect keeps its key for the controller to retry.
+                logging.getLogger(__name__).exception("Delivery end awaits physical recovery")
+            delivery = await in_transaction(svc.seller.path, lambda conn: EndSession(conn).view(negotiation_id))
+            result = acknowledgement.model_copy(update={
+                "delivery": delivery, "selected_end": delivery.recorded_end,
+            })
+        else:
+            message: Peer = (CommitMessage.model_validate(body) if body.get("kind") == "commit"
+                             else HintMessage.model_validate(body))
+            if message.negotiation_id != negotiation_id:
+                raise ValueError("peer message names another negotiation")
+            def retain_peer(conn):
+                if not EndSession(conn).check_and_record(
+                    negotiation_id, "lifecycle-peer:" + message.kind + ":" + message.operation_key,
+                    hashlib.sha256(canonical_json(message)).hexdigest(),
+                ):
+                    raise RouteRefusal(409, "peer operation key changes content")
+            await in_transaction(svc.seller.path, retain_peer)
+            result = await svc.peer(message)
+        payload = result.model_dump(mode="json")
+    except RouteRefusal as exc:
+        status, payload = exc.status, {"detail": str(exc)}
+    except KeyError:
+        status, payload = 404, {"detail": "accepted negotiation not found"}
+    except (ValueError, TypeError) as exc:
+        status, payload = 422, {"detail": str(exc)}
+    return Response(canonical_json(payload), status_code=status, media_type="application/json")
 
 
 def lifecycle_outcome_capture(

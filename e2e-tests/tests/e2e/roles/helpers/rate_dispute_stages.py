@@ -385,9 +385,9 @@ def end_delivery_as_a_failure(storefront_admin_client: Any,
     """The storefront's administrator ends the deal's delivery as a failure,
     through the storefront client's interruption; the storefront's answer,
     which ``filed_as_payee`` holds to its filing."""
-    ended: dict[str, Any] = storefront_admin_client.admin_interrupt_deal(
-        deal_state.negotiation_id, reason=SELLER_FAILURE_REASON, interruption_kind="failure",
-    )
+    ended: dict[str, Any] = storefront_admin_client.interrupt_deal_sync(
+        deal_state.negotiation_id, {"reason": SELLER_FAILURE_REASON, "interruption_kind": "failure"},
+    ).to_dict()
     return ended
 
 

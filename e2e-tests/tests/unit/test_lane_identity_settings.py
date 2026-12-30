@@ -14,6 +14,7 @@ from eth_account import Account
 from market_identity import Identity, IdentityScheme, TrustedIdentitySet, create_signer
 from compute_provisioning_client import ComputeProvisioningClient
 from registry_client import RegistryClient
+from vm_storefront_client import VmStorefrontClient
 
 from e2e_harness import settings as settings_module
 
@@ -77,7 +78,9 @@ def _client(fixture):
         generator.close()
 
 
-def _signs_and_trusts(client: RegistryClient | ComputeProvisioningClient) -> tuple[Identity, TrustedIdentitySet]:
+def _signs_and_trusts(
+    client: RegistryClient | ComputeProvisioningClient | VmStorefrontClient,
+) -> tuple[Identity, TrustedIdentitySet]:
     """The principal a client signs as, and those it trusts to answer."""
     transport = client.api_client.rest_client.pool_manager._transport
     signing = transport._signing if isinstance(client, RegistryClient) else transport
@@ -95,8 +98,7 @@ def test_vm_typed_clients_share_profile_signers_and_exact_publisher_pins(configu
             (vm.storefront_service_client, create_signer("eip191", configured.PROVISIONING.SERVICE_CREDENTIAL).identity),
         ):
             client = stack.enter_context(_client(fixture))
-            assert client._signer.identity == principal
-            assert client._expected_publishers.identities == (seller,)
+            assert _signs_and_trusts(client) == (principal, TrustedIdentitySet(identities=(seller,)))
         for fixture, principal in ((vm.registry_client, buyer), (vm.registry_seller_client, seller)):
             client = stack.enter_context(_client(fixture))
             assert _signs_and_trusts(client) == (principal, vm._registry_trust())

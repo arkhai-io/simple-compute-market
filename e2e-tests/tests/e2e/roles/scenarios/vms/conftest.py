@@ -12,7 +12,7 @@ VM's ``deal_driver``.
 
 Clients
 -------
-* ``storefront_client``        — canonical ``SyncStorefrontClient``, buyer key
+* ``storefront_client``        — the VM storefront's client, buyer key
 * ``storefront_admin_client``  — same, seller key + admin key
 * ``storefront_service_client`` — same, signed as the provisioning peer
 * ``registry_client``          — the registry's ``RegistryClient``, buyer key
@@ -38,7 +38,6 @@ import pytest
 from market_identity import Identity, TrustedIdentitySet, create_signer
 from compute_provisioning_client import RefusalError
 from compute_provisioning_contracts import ConnectionSubmission, HostCreate
-from storefront_client import SyncStorefrontClient
 from e2e_harness.settings import settings
 from e2e_harness.provisioning_test_client import ProvisioningTestClient
 from tests.e2e.roles.helpers import compute_deal
@@ -50,6 +49,7 @@ from tests.e2e.roles.scenarios.vms.compute_deal_driver import VmComputeDealDrive
 from tests.e2e.roles.scenarios.vms.host_registry import resource_gpus
 from tests.helpers.provisioning import checked_provisioning_client, stated
 from tests.helpers.registry import checked_registry_client
+from tests.helpers.storefront import checked_storefront_client
 
 log = logging.getLogger(__name__)
 
@@ -359,17 +359,11 @@ def deal_state() -> DealState:
 @pytest.fixture(scope="module")
 def storefront_client():
     """Buyer-role storefront client: the buyer settling its own deal."""
-    from storefront_client import SyncStorefrontClient
-
     url = _require_setting(settings.SELLER.API_URL, "SELLER.API_URL")
-    client = SyncStorefrontClient(
-        url,
-        _buyer_signer(),
-        caller_role="buyer",
-        expected_publishers=_publisher_trust(),
-    )
-    yield client
-    client.close()
+    with checked_storefront_client(
+        url, signer=_buyer_signer(), role="buyer", trusted=_publisher_trust(),
+    ) as client:
+        yield client
 
 
 @pytest.fixture(scope="module")
@@ -379,17 +373,11 @@ def storefront_seller_client():
     Separate from the administrator below. The seller signer must itself be a
     pinned publisher, which the client enforces at construction.
     """
-    from storefront_client import SyncStorefrontClient
-
     url = _require_setting(settings.SELLER.API_URL, "SELLER.API_URL")
-    client = SyncStorefrontClient(
-        url,
-        _seller_signer(),
-        caller_role="seller",
-        expected_publishers=_publisher_trust(),
-    )
-    yield client
-    client.close()
+    with checked_storefront_client(
+        url, signer=_seller_signer(), role="seller", trusted=_publisher_trust(),
+    ) as client:
+        yield client
 
 
 @pytest.fixture(scope="module")
@@ -400,21 +388,18 @@ def storefront_admin_client():
     ``Identity.administrators.operator`` in the storefront config. Signing
     these calls as the seller would authenticate as the wrong caller.
     """
-    from storefront_client import SyncStorefrontClient
-
     url = _require_setting(settings.SELLER.API_URL, "SELLER.API_URL")
-    client = SyncStorefrontClient(
+    with checked_storefront_client(
         url,
-        _signer(
+        signer=_signer(
             settings.SELLER.get("admin_scheme", "eip191"),
             settings.SELLER.get("admin_credential", ""),
             "SELLER.ADMIN_CREDENTIAL",
         ),
-        caller_role="admin",
-        expected_publishers=_publisher_trust(),
-    )
-    yield client
-    client.close()
+        role="admin",
+        trusted=_publisher_trust(),
+    ) as client:
+        yield client
 
 
 @pytest.fixture(scope="module")
@@ -432,21 +417,18 @@ def storefront_service_client():
     construction the client exists to own, so the call keeps working while the
     real path is broken.
     """
-    from storefront_client import SyncStorefrontClient
-
     url = _require_setting(settings.SELLER.API_URL, "SELLER.API_URL")
-    client = SyncStorefrontClient(
+    with checked_storefront_client(
         url,
-        _signer(
+        signer=_signer(
             settings.PROVISIONING.get("service_scheme", "eip191"),
             settings.PROVISIONING.get("service_credential", ""),
             "PROVISIONING.SERVICE_CREDENTIAL",
         ),
-        caller_role="service",
-        expected_publishers=_publisher_trust(),
-    )
-    yield client
-    client.close()
+        role="service",
+        trusted=_publisher_trust(),
+    ) as client:
+        yield client
 
 
 @pytest.fixture(scope="module")
@@ -650,9 +632,9 @@ def ensure_storefront_resumed(storefront_admin_client):
     """
     yield
     try:
-        status = storefront_admin_client.get_system_status()
+        status = storefront_admin_client.get_system_status_sync()
         if status.paused:
-            storefront_admin_client.admin_resume()
+            storefront_admin_client.admin_resume_sync()
             log.info("[teardown] Cleared residual global pause on storefront")
     except Exception as exc:
         log.warning("[teardown] Could not verify/clear global pause: %s", exc)
@@ -690,19 +672,18 @@ def alice_admin_client():
     ``storefront.alice.toml``.
     """
 
-    client = SyncStorefrontClient(
+    with checked_storefront_client(
         _alice_url(),
-        create_signer(
+        signer=create_signer(
             str(settings.ALICE.get("admin_scheme", "eip191") or "eip191"),
             _require_setting(
                 settings.ALICE.get("admin_credential", ""), "ALICE.ADMIN_CREDENTIAL"
             ),
         ),
-        caller_role="admin",
-        expected_publishers=_alice_publisher_trust(),
-    )
-    yield client
-    client.close()
+        role="admin",
+        trusted=_alice_publisher_trust(),
+    ) as client:
+        yield client
 
 
 # ---------------------------------------------------------------------------
@@ -853,7 +834,7 @@ def release_reserved_resources(storefront_admin_client, provisioning_client):
     """
     yield
     try:
-        result = storefront_admin_client.admin_release_reservations()
+        result = storefront_admin_client.release_reservations_sync()
         if result.released_count:
             log.info(
                 "[teardown] Released %d reserved resource(s): %s",

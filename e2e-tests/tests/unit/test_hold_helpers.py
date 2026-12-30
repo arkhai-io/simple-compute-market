@@ -23,18 +23,18 @@ class _Storefront:
         self.resumes = 0
         self.lifecycle: dict = {}
 
-    def admin_pause_lifecycle_loops(self):
+    def admin_pause_lifecycle_loops_sync(self):
         self.pauses += 1
         answer = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
         if isinstance(answer, Exception):
             raise answer
-        return answer
+        return SimpleNamespace(to_dict=lambda: answer)
 
-    def admin_resume_lifecycle_loops(self):
+    def admin_resume_lifecycle_loops_sync(self):
         self.resumes += 1
 
-    def get_system_status(self):
-        return SimpleNamespace(lifecycle=self.lifecycle)
+    def get_system_status_sync(self):
+        return SimpleNamespace(to_dict=lambda: {"lifecycle": self.lifecycle})
 
 
 class _Provisioning:

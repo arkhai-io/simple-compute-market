@@ -72,7 +72,7 @@ class Authority(FakePools):
 def driver(target=TARGET):
     authority = Authority()
     admin = MagicMock()
-    admin.admin_run_lifecycle_cycle.return_value = {"sites": {"site": {"resource_pool": {"state": "loaded"}}}}
+    admin.admin_run_lifecycle_cycle_sync.return_value.to_dict.return_value = {"sites": {"site": {"resource_pool": {"state": "loaded"}}}}
     site = MagicMock()
     site.snapshot.return_value = []
     return RealBareMetalComputeDealDriver(

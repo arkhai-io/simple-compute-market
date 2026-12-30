@@ -272,7 +272,7 @@ def _bare_metal_listings(storefront_admin_client: Any, target: BareMetalHost) ->
     """Every bare-metal listing on the target's machine, whatever its status."""
     found, offset = [], 0
     while True:
-        page = storefront_admin_client.list_listings(limit=200, offset=offset).listings
+        page = storefront_admin_client.list_listings_sync(limit=200, offset=offset).listings
         found += [listing for listing in page
                   if listing.listing_resource.get("host_id") == target.host_id
                   and listing.listing_resource.get("physical_host_id") == target.physical_host_id]

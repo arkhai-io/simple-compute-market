@@ -112,7 +112,7 @@ def test_commit_replay_and_servicing_keep_the_same_hosted_deal(
     # Its absent record is not a verified empty case history.
     assert view.authority.state == "running", view
     assert view.delivery.progress == "active", view
-    assert storefront_client.get_settle_status(negotiation_id).fulfillment_id == hosted["fulfillment_id"]
+    assert storefront_client.get_settle_status_sync(negotiation_id).fulfillment_id == hosted["fulfillment_id"]
 
 
 def test_operator_end_files_one_case_without_a_local_payment_remedy(
@@ -121,9 +121,9 @@ def test_operator_end_files_one_case_without_a_local_payment_remedy(
     assert hosted.get("transaction"), "hosted commit did not complete"
     deal_driver.arm_teardown_gate()
     negotiation_id = hosted["negotiation_id"]
-    first = storefront_admin_client.admin_interrupt_deal(
-        negotiation_id, reason="development hosted VM reclaim",
-    )
+    first = storefront_admin_client.interrupt_deal_sync(
+        negotiation_id, {"reason": "development hosted VM reclaim"},
+    ).to_dict()
     assert first["settlement_action"] == "delivery_end_filing", first
     assert first["lifecycle_outcome"]["status"] == "accepted", first
     # With no rule installed the authority accepts the filing and holds every
@@ -132,9 +132,9 @@ def test_operator_end_files_one_case_without_a_local_payment_remedy(
     assert filing and filing["parts"], first
     assert all(part["status"] == "held" and part["extension_ref"] for part in filing["parts"]), filing
     assert first["delivery"]["progress"] == "tearing_down", first
-    again = storefront_admin_client.admin_interrupt_deal(
-        negotiation_id, reason="development hosted VM reclaim",
-    )
+    again = storefront_admin_client.interrupt_deal_sync(
+        negotiation_id, {"reason": "development hosted VM reclaim"},
+    ).to_dict()
     assert again["delivery"]["recorded_end"] == first["delivery"]["recorded_end"]
     advance_storefront(storefront_admin_client, "deal-servicing")
     view = lifecycle_read(negotiation_id)
@@ -163,7 +163,7 @@ def test_seller_refund_is_financial_and_release_waits_for_the_callback(
     provisioning_test_client, storefront_admin_client, vm_lifecycle_buyer, deal_state,
 ):
     assert hosted.get("case_ref"), "operator end did not produce its authority case"
-    refunded = storefront_seller_client.refund_settlement(hosted["negotiation_id"])
+    refunded = storefront_seller_client.refund_settlement_sync(hosted["negotiation_id"])
     assert refunded.status == "refunded", refunded
     assert refunded.settlement_ref == hosted["transaction"]
     snapshot = payment_snapshot(payments_config, hosted["transaction"])

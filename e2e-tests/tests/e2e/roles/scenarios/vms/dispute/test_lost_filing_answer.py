@@ -121,8 +121,8 @@ class TestStage03_OperatorEndLosesItsAnswer:
         """The operator end records the end and begins teardown; the double
         commits the filing but its answer is lost, so the outcome is unknown."""
         assert lane_double_rules.view("mediation", RULE_ID).matched == 0, "the rule is not installed"
-        first = storefront_admin_client.admin_interrupt_deal(dispute.deal.negotiation_id,
-                                                             reason=REASON)
+        first = storefront_admin_client.interrupt_deal_sync(dispute.deal.negotiation_id,
+                                                             {"reason": REASON}).to_dict()
         assert first["settlement_action"] == "delivery_end_filing", first
         assert first["lifecycle_outcome"]["status"] == "unknown", first
         assert first["delivery"]["recorded_end"], first

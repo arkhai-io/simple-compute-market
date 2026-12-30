@@ -224,7 +224,7 @@ def test_a_vm_purchase_the_storefront_dispatched_nothing_for_has_no_guest():
 def test_a_vm_purchase_refunded_before_any_delivery_has_no_guest(status):
     driver = object.__new__(RealVmPurchaseDriver)
     driver.storefront_client = SimpleNamespace(
-        get_settle_status=lambda negotiation_id: SimpleNamespace(status=status, fulfillment_id=None))
+        get_settle_status_sync=lambda negotiation_id: SimpleNamespace(status=status, fulfillment_id=None))
     assert driver.purchase_status("negotiation-1") is None
 
 
@@ -375,6 +375,11 @@ def test_the_services_zoneless_lease_times_are_read_as_utc():
 # Observation 6's VM capacity-event drain
 # ---------------------------------------------------------------------------
 
+def _report(site: dict) -> SimpleNamespace:
+    """A loop's report over one site, as the storefront's client answers it."""
+    return SimpleNamespace(to_dict=lambda: {"sites": [site]})
+
+
 class _FakeStorefrontAdmin:
     """A held storefront's lifecycle routes, answering from a plan: one dry run
     of the capacity-event loop, then each capacity-event cycle in turn."""
@@ -384,17 +389,17 @@ class _FakeStorefrontAdmin:
         self._cycles = list(cycles)
         self.ran: list[str] = []
 
-    def admin_dry_run_lifecycle_cycle(self, loop: str) -> dict:
+    def admin_dry_run_lifecycle_cycle_sync(self, loop: str) -> SimpleNamespace:
         assert loop == "capacity-events", loop
-        return {"sites": [{"site": "site-1", "error": None, "would_position": False,
-                           "pending_count": self._pending, "cursor": "c", "feed_head": "h"}]}
+        return _report({"site": "site-1", "error": None, "would_position": False,
+                        "pending_count": self._pending, "cursor": "c", "feed_head": "h"})
 
-    def admin_run_lifecycle_cycle(self, loop: str) -> dict:
+    def admin_run_lifecycle_cycle_sync(self, loop: str) -> SimpleNamespace:
         self.ran.append(loop)
         if loop == "site-projections":
-            return {"sites": [{"site": "site-1"}]}
+            return _report({"site": "site-1"})
         assert loop == "capacity-events", loop
-        return {"sites": [self._cycles.pop(0)]}
+        return _report(self._cycles.pop(0))
 
 
 def _cycle(applied: int, *, truncated: bool = False, error: str | None = None) -> dict:

@@ -26,12 +26,11 @@ from typing import Any, Optional
 
 import injected_time
 import pytest
-from compute_provisioning_client import RefusalError
 from compute_provisioning_contracts import ConnectionSubmission
-from storefront_client import StorefrontClientError
+from market_signed_http import RefusalError
 
 from e2e_harness.real_provisioning_target import VmHost
-from tests.e2e.roles.helpers.compute_deal import advance_fulfillment_to
+from tests.e2e.roles.helpers.compute_deal import advance_fulfillment_to, find_stage_event
 from tests.e2e.roles.helpers.compute_deal_stages import (
     DURATION_HOURS,
     E2E_LEASE_EXPIRY_BACKDATE,
@@ -161,7 +160,7 @@ def assert_registered_as_target(registered: Any, target: VmHost) -> None:
 
 def delivered_endpoint(settle_status: Any) -> SshEndpoint:
     """Where the buyer connects, from the connection details settle status delivers."""
-    details = settle_status.extra.get("connection_details")
+    details = settle_status.connection_details
     if isinstance(details, str):
         details = json.loads(details)
     assert isinstance(details, Mapping) and all(
@@ -312,7 +311,7 @@ class RealVmComputeDealDriver(VmDealDriverBase, RealComputeObservations):
         """Where the buyer connects, required to be the target's address for its
         access mode."""
         endpoint = delivered_endpoint(
-            self.storefront_client.get_settle_status(deal_state.real_escrow_uid)
+            self.storefront_client.get_settle_status_sync(deal_state.real_escrow_uid)
         )
         expected = self._buyer_address()
         assert endpoint.host == expected, (
@@ -326,7 +325,7 @@ class RealVmComputeDealDriver(VmDealDriverBase, RealComputeObservations):
         """The tenant password the deal delivered with its access, as the buyer
         reads it from settle status. A failure names the credential's fields,
         never its values."""
-        status = self.storefront_client.get_settle_status(deal_state.real_escrow_uid)
+        status = self.storefront_client.get_settle_status_sync(deal_state.real_escrow_uid)
         credentials = status.tenant_credentials or {}
         password = credentials.get("password")
         assert isinstance(password, str) and password, (
@@ -349,14 +348,14 @@ class RealVmComputeDealDriver(VmDealDriverBase, RealComputeObservations):
         # `dimensions`: the site matches every other key exactly against the
         # resource's attributes, which state none of them, and reads
         # quantities only from `dimensions`.
-        return storefront_admin_client.admin_reserve_capacity(
-            required_attributes={
+        return storefront_admin_client.reserve_capacity_sync({
+            "required_attributes": {
                 "resource_id": self.reserved_resource_id,
                 "dimensions": dict(self.capacity),
             },
-            listing_id=listing_id,
-            escrow_uid=escrow_uid,
-        )
+            "listing_id": listing_id,
+            "escrow_uid": escrow_uid,
+        })
 
     # -- the deal's real jobs ---------------------------------------------
 
@@ -415,15 +414,11 @@ class RealVmComputeDealDriver(VmDealDriverBase, RealComputeObservations):
             status.fulfillment_id or status.status in UNDISPATCHED_SETTLE_STATUSES
         ):
             return status.fulfillment_id
-        try:
-            self.storefront_admin_client.wait_for_stage_event(
-                "provision", "job_submitted",
-                negotiation_id=deal_state.negotiation_id,
-                timeout=self.dispatch_bound,
-            )
-            dispatched = True
-        except TimeoutError:
-            dispatched = False
+        dispatched = find_stage_event(
+            self.storefront_admin_client, "provision", "job_submitted",
+            negotiation_id=deal_state.negotiation_id, timeout=self.dispatch_bound,
+        ) is not None
+        if not dispatched:
             log.info("[recovery] No job_submitted for the deal within %ss", self.dispatch_bound)
         status = self._settle_status(deal_state)
         if status is None and not dispatched:
@@ -440,9 +435,9 @@ class RealVmComputeDealDriver(VmDealDriverBase, RealComputeObservations):
         """The deal's settle status, or None where the storefront records no
         settlement for its escrow."""
         try:
-            return self.storefront_client.get_settle_status(deal_state.real_escrow_uid)
-        except StorefrontClientError as error:
-            if error.status_code == 404:
+            return self.storefront_client.get_settle_status_sync(deal_state.real_escrow_uid)
+        except RefusalError as error:
+            if error.status == 404:
                 return None
             raise
 

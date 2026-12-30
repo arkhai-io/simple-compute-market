@@ -388,7 +388,7 @@ def test_the_local_release_s_lane_time_names_its_services_on_wall_time() -> None
 
     assert "lane_time" not in profile
     assert lane_time["mode"] == "wall" and lane_time["target"]
-    assert sorted(parties) == ["provisioning", "registry", "storefront"]
+    assert sorted(parties) == ["provisioning", "registry", "vm-storefront"]
     for party in lane_time["parties"].values():
         assert not any(key.endswith(("url", "_identifier", "_id", "_credential", "_key"))
                        for key in party), party
@@ -402,12 +402,12 @@ def test_the_local_release_s_lane_time_names_its_services_on_wall_time() -> None
     resolved = {kind: {key.removesuffix("_setting"): _dotted(profile, path)
                        for key, path in party.items() if key.endswith("_setting")}
                 for kind, party in parties.items()}
-    assert resolved["storefront"]["url"] == _service_url(manifest, f"{RELEASE_ONE}-storefront-bob")
+    assert resolved["vm-storefront"]["url"] == _service_url(manifest, f"{RELEASE_ONE}-storefront-bob")
     assert resolved["provisioning"]["url"] == _service_url(manifest, f"{RELEASE_ONE}-provisioning")
     assert resolved["registry"]["url"] == _service_url(manifest, f"{RELEASE_ONE}-registry")
     bob = json.loads(_block(_source(manifest, "storefront/templates/configmap.yaml"), "storefront.json"))
-    assert resolved["storefront"]["publisher_scheme"] == bob["Identity"]["principal"]["scheme"]
-    assert resolved["storefront"]["publisher_identifier"] == bob["Identity"]["principal"]["identifier"]
+    assert resolved["vm-storefront"]["publisher_scheme"] == bob["Identity"]["principal"]["scheme"]
+    assert resolved["vm-storefront"]["publisher_identifier"] == bob["Identity"]["principal"]["identifier"]
     # The registry's administrator key, which its status route takes, arrives
     # in the secret profile topology-secrets writes.
     registry = _source(manifest, "charts/registry/templates/deployment.yaml")

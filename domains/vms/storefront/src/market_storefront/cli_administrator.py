@@ -23,9 +23,9 @@ from core_storefront.administrator_output import (
     NOT_REPORTED,
     PIN_THE_PRINCIPAL,
     created_key_document,
-    status_document,
 )
-from storefront_client import SyncStorefrontClient
+from vm_storefront_client import VmStorefrontClient
+from vm_storefront_client.generated import IdentityReport
 
 from .cli_common import (
     STOREFRONT_FAILURES,
@@ -39,9 +39,26 @@ administrator_app = typer.Typer(
 )
 
 
-def status_client(base_url: str) -> SyncStorefrontClient:
+def status_client(base_url: str) -> VmStorefrontClient:
     """The client ``status`` reads through: the administrator client."""
     return admin_client(base_url)
+
+
+def _sent_status(client: VmStorefrontClient) -> dict[str, Any]:
+    """The status as the storefront sent it, once its client has verified it.
+
+    ``identity`` is ``None`` only where the storefront left it out. The client's own
+    class requires the field, so it could not tell a storefront that does not report
+    from one whose report is malformed.
+    """
+    document = client.get_system_status_sync_without_preload_content().json()
+    if "identity" not in document:
+        return {**document, "identity": None}
+    try:
+        IdentityReport.model_validate(document["identity"])
+    except ValueError as exc:
+        raise ValueError(f"the status's identity field is malformed: {exc}") from exc
+    return document
 
 
 def status(
@@ -56,7 +73,7 @@ def status(
     base_url = resolve_storefront_url(storefront_url, default_port=8001)
     try:
         with status_client(base_url) as client:
-            document = status_document(client.get_system_status())
+            document = _sent_status(client)
     except STOREFRONT_FAILURES as exc:
         typer.secho(storefront_failure_message(exc), err=True, fg=typer.colors.RED)
         raise typer.Exit(code=1) from exc

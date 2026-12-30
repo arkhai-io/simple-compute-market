@@ -298,7 +298,7 @@ def purchase_cleanup(
                       lambda state=state: state.purchase_run and state.purchase_run.terminate()))
         compensation = PurchaseCompensation(
             run_dir=cli.run_dir, status=driver.purchase_status,
-            refund=storefront_seller_client.refund_settlement,
+            refund=storefront_seller_client.refund_settlement_sync,
             release=lambda negotiation_id, status, driver=driver, state=state: (
                 driver.end_purchase(negotiation_id, status, state)),
             retryable=refund_may_clear,
@@ -438,7 +438,7 @@ class TestStage03b_ListingPublished:
         self, storefront_admin_client, registry_client, deal_state: VmQualificationState,
     ):
         require_state(deal_state, "seller_listing_id")
-        result = storefront_admin_client.resume_listing(deal_state.seller_listing_id)
+        result = storefront_admin_client.resume_listing_sync(deal_state.seller_listing_id)
         assert result.paused is False and result.registry_status == "published", result
         published = registry_client.get_listing_sync(deal_state.seller_listing_id).listing
         assert published.listing_id == deal_state.seller_listing_id, published
@@ -734,7 +734,7 @@ class TestStage09o_SecondGuestReleased:
                       "deal_lease", "settlement_ref")
         lease = second_state.deal_lease
         sync_stage, sync_event = lease.released_stage_event
-        existing = storefront_admin_client.get_events(limit=500, stage=sync_stage)
+        existing = storefront_admin_client.get_events_sync(limit=500, stage=sync_stage)
         since = max((event.id for event in existing.events), default=0)
         advance_fulfillment_to(provisioning_client, second_state.teardown_fulfillment_id, "torn_down")
         summary = provisioning_client.check_leases_sync()

@@ -9,6 +9,7 @@ import market_resource_pools_contracts as contracts
 from compute_provisioning.relays import ManagementRouteRefused, RelayRebindingRefused
 from compute_provisioning.route_errors import ProvisioningRouteError, require_composed
 from fastapi import Response
+from market_authenticated_requests import body_as
 from market_resource_pools import (
     PoolAlreadyExistsError,
     PoolNotFoundError,
@@ -24,7 +25,6 @@ from market_resource_pools_contracts import (
 )
 
 from compute_provisioning_service import container as _container_module
-from compute_provisioning_service.controllers.bodies import body_as
 from compute_provisioning_service.generated.models import PoolCreate, PoolReplace, PoolUpdate
 
 

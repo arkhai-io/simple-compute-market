@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import json
 from dataclasses import dataclass
@@ -10,7 +9,6 @@ from dataclasses import dataclass
 import injected_time
 from compute_provisioning_contracts import MockRuleCreate
 from compute_provisioning_contracts.lease_ends import SignedLeaseEndedReport, verify_lease_end
-from market_deal_lifecycle_client import LifecycleClient
 
 from e2e_harness.settings import settings
 from tests.e2e.roles.helpers.compute_deal import (
@@ -30,6 +28,7 @@ from tests.e2e.roles.scenarios.vms.conftest import (
 )
 from tests.e2e.roles.scenarios.vms.compute_deal_driver import PROV_RULE_ID, REMOVE_RULE_ID
 from tests.helpers.provisioning import lease_view
+from tests.helpers.storefront import open_negotiation, wait_for_settlement
 
 
 @dataclass
@@ -55,7 +54,8 @@ class TypedLifecycleBuyer:
     def purchase(self, listing_id, provisioning, test_client):
         expiration = injected_time.now() + ESCROW_TTL_SECONDS
         option, escrow = alkahest_opening(self.registry.get_listing_sync(listing_id).listing)
-        opened = self.client.negotiate_new(
+        opened = open_negotiation(
+            self.client,
             listing_id=listing_id, initial_amount=BUYER_INITIAL_PRICE,
             escrow_expiration_unix=expiration, provision_terms=self.driver.provision_terms(),
             token=DEAL_TOKEN["contract_address"], chain_name=escrow["chain_name"],
@@ -65,43 +65,35 @@ class TypedLifecycleBuyer:
         )
         negotiation_id = opened["negotiation_id"]
         agreed = (BUYER_INITIAL_PRICE + BUYER_MAX_PRICE) // 2
-        assert self.admin.force_accept_negotiation(listing_id, negotiation_id, amount=agreed).action == "accept"
+        accepted = self.admin.force_accept_negotiation_sync(
+            listing_id, negotiation_id, {"amount": str(agreed)})
+        assert accepted.action == "accept", accepted
         uid = create_buyer_escrow(
             buyer_private_key=self.buyer["private_key"], seller_wallet_address=self.seller_wallet,
             agreed_amount=agreed, duration_seconds=DURATION_HOURS * 3600,
             token_contract_address=DEAL_TOKEN["contract_address"], rpc_url=self.buyer["rpc_url"],
             expiration_unix=expiration,
         )
-        self.client.settle_evm(uid, negotiation_id=negotiation_id,
+        self.client.settle_evm_sync(uid, negotiation_id=negotiation_id,
                            buyer_evm_address=self.buyer["wallet_address"])
         wait_for_stage_event(self.admin, "provision", "job_submitted",
                              negotiation_id=negotiation_id, timeout=30)
-        status = self.client.get_settle_status(uid)
+        status = self.client.get_settle_status_sync(uid)
         assert status.fulfillment_id, status
         test_client.drain(timeout=30)
         advance_fulfillment_to(provisioning, status.fulfillment_id, "active")
-        ready = self.admin.wait_for_settlement(uid, timeout=30)
+        ready = wait_for_settlement(self.admin, uid, timeout=30)
         assert ready.ready and ready.status == "ready", ready
         return LifecyclePurchase(negotiation_id, status.fulfillment_id,
                                  DealLease(provisioning, self.site_capacity, negotiation_id=negotiation_id).lease_id)
 
     def end(self, purchase):
-        async def send():
-            async with self._peer() as peer:
-                return (await peer.end_delivery(purchase.negotiation_id)).model_dump(mode="json")
-        return asyncio.run(send())
+        return self.client.lifecycle_end_delivery_sync(
+            purchase.negotiation_id, operation_key="end:" + purchase.negotiation_id,
+        ).to_dict()
 
     def read(self, purchase):
-        async def read():
-            async with self._peer() as peer:
-                return (await peer.read(purchase.negotiation_id)).delivery.model_dump(mode="json")
-        return asyncio.run(read())
-
-    @staticmethod
-    def _peer():
-        return LifecycleClient(str(settings.SELLER.API_URL),
-            _signer("eip191", settings.BUYER.MARKETPLACE_CREDENTIAL, "BUYER.MARKETPLACE_CREDENTIAL"),
-            _publisher_trust())
+        return self.client.lifecycle_buyer_read_sync(purchase.negotiation_id).delivery.to_dict()
 
 
 class CliLifecycleBuyer:
@@ -126,7 +118,7 @@ class CliLifecycleBuyer:
             settle.wait_for_event("settle_submitted", timeout=30)
             wait_for_stage_event(self.admin, "provision", "job_submitted",
                                  negotiation_id=negotiation_id, timeout=30)
-            status = self.client.get_settle_status(uid)
+            status = self.client.get_settle_status_sync(uid)
             assert status.fulfillment_id, status
             test_client.drain(timeout=30)
             advance_fulfillment_to(provisioning, status.fulfillment_id, "active")
@@ -234,7 +226,7 @@ class Stage12c_CapacityReleasedOnce:
         assert site.status == "released" and len(site.end_reports) == 1, site
         assert site.release_job_id == purchase.fulfillment_id, site
         # VM release events are reservation-scoped, not negotiation-scoped.
-        released = [e for e in storefront_admin_client.get_events(
+        released = [e for e in storefront_admin_client.get_events_sync(
             stage="fulfillment", limit=500).events if e.event == "capacity_released"
             and e.data.get("capacity_reservation_id") == purchase.reservation_id]
         assert len(released) == 1, released

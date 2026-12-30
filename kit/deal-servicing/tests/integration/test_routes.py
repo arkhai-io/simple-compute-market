@@ -1,6 +1,7 @@
 """The lifecycle routes under a storefront's admission core.
 
-Library integration: the router mounted on FastAPI, wrapped by a real admission
+Library integration: the routes mounted on FastAPI, from the kit's router and from its
+handlers by operation, wrapped by a real admission
 core over the servicing database's replay table, driven through the typed
 clients -- the buyer's ``LifecycleClient`` and the administrator's
 ``SellerLifecycleClient`` over the storefront client. Raw requests are signed
@@ -24,10 +25,10 @@ from market_identity import (
     sign_market_request, verify_request_evidence, verify_response_evidence,
 )
 
-from lifecycle_app import administrator_client, lifecycle_app, verified_by
+from lifecycle_app import administrator_client, handlers_router, lifecycle_app, verified_by
 from market_deal_servicing import (
     Classification, DeliveryIngress, EvidenceSession, LifecycleRouteBinding, LifecycleRouteServices, PhysicalResult,
-    VerifiedSiteEnd,
+    VerifiedSiteEnd, create_lifecycle_router,
 )
 from market_deal_servicing.evidence import transaction
 
@@ -44,8 +45,8 @@ def injected_clock():
     injected_time.install(previous)
 
 
-@pytest.fixture
-def routes(rig):
+@pytest.fixture(params=[create_lifecycle_router, handlers_router], ids=["router", "handlers"])
+def routes(rig, request):
     now = injected_time.now()
     rig["clock"][0] = now
     with transaction(rig["path"]) as conn:
@@ -79,7 +80,9 @@ def routes(rig):
 
     services = LifecycleRouteServices(seller=api, binding=binding, peer=peer, ingress=ingress, end=rig["end"])
     administrators = TrustedIdentitySet(identities=(rig["authority_signer"].identity,))
-    app, core = lifecycle_app(rig["path"], lambda: services, seller=rig["seller"], administrators=administrators)
+    app, core = lifecycle_app(
+        rig["path"], lambda: services, seller=rig["seller"], administrators=administrators, router=request.param,
+    )
     transport = httpx.ASGITransport(app=app)
     trust = TrustedIdentitySet(identities=(rig["seller"].identity,))
 

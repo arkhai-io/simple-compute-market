@@ -144,8 +144,6 @@ import pytest
 from lane_double_controls import Rule, Ruling
 from market_deal_lifecycle.terms import decode_terms
 from market_deal_lifecycle_buyer import FUNDING_STOP
-from market_deal_lifecycle_client import SyncSellerLifecycleClient
-from market_deal_lifecycle_contracts.models import Rejected
 
 from tests.e2e.roles.helpers.compute_deal import advance_storefront, assert_lease_watchdog_held
 from tests.e2e.roles.helpers.compute_deal_stages import reach_agreement_instant, utc_instant
@@ -306,13 +304,13 @@ def submit_the_sellers_notice(storefront_admin_client: Any,
                               deal_state: RateServicingState) -> None:
     """The seller's notice on the deal, which the payments authority accepted.
 
-    The storefront's administrator sends it through the typed seller lifecycle
-    client, the call ``deals preempt`` makes, with no instant asked: the
+    The storefront's administrator sends it by the storefront's lifecycle
+    operation, the call ``deals preempt`` makes, with no instant asked: the
     payments authority enforces the Agreement's seller notice. The input a spot
     preemption gives the payments authority, which the lane's preemption row
     and a live preemption share.
     """
-    answer = SyncSellerLifecycleClient(storefront_admin_client).notice(
+    answer = storefront_admin_client.lifecycle_notice_sync(
         deal_state.negotiation_id, operation_key=f"preempt-{deal_state.negotiation_id}",
     )
     assert answer.outcome.status == "accepted", answer
@@ -1014,8 +1012,8 @@ class NoticeRefused07_OnDemandNoticeRefused:
     ):
         """The seller's notice on an on-demand deal is refused, naming ``delivery_end``.
 
-        The storefront's administrator submits it through the typed seller
-        lifecycle client, the call ``deals preempt`` makes. The accepted option
+        The storefront's administrator submits it by the storefront's
+        lifecycle operation, the call ``deals preempt`` makes. The accepted option
         entitles no seller stop, so the storefront refuses it, saying that a
         seller's actual non-delivery is a ``delivery_end``: the payments double
         holds no event from the seller's account but the billing start, the
@@ -1024,10 +1022,10 @@ class NoticeRefused07_OnDemandNoticeRefused:
         """
         require_state(deal_state, "_accepted_money_shown", "payer_account", "settlement_id",
                       "negotiation_id")
-        answer = SyncSellerLifecycleClient(storefront_admin_client).notice(
+        answer = storefront_admin_client.lifecycle_notice_sync(
             deal_state.negotiation_id, operation_key=f"preempt-{deal_state.negotiation_id}",
         )
-        assert isinstance(answer.outcome, Rejected), answer
+        assert answer.outcome.status == "rejected", answer
         assert "delivery_end" in answer.outcome.reason, answer
         snapshot = _the_snapshot(payments_config, deal_state)
         part = snapshot["parts"][0]

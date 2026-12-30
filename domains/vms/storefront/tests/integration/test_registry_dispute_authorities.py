@@ -32,6 +32,7 @@ from market_storefront.settlement_composition import (
     build_storefront_settlement_registry,
 )
 from market_storefront.utils import config as storefront_config
+from tests.admission import run_cycle, system_status
 from tests._settings_overrides import replaced_setting
 from tests.publication_app import (
     REGISTRY_SIGNER,
@@ -151,8 +152,8 @@ async def _storefront(
 
 
 async def _publish(world: PublicationApp) -> dict:
-    await world.client.admin_run_lifecycle_cycle("site-projections")
-    return await world.client.admin_run_lifecycle_cycle("publication")
+    await run_cycle(world.client, "site-projections")
+    return await run_cycle(world.client, "publication")
 
 
 async def _payment_options(world: PublicationApp) -> list[dict]:
@@ -160,14 +161,14 @@ async def _payment_options(world: PublicationApp) -> list[dict]:
     return [
         option
         for listing in page.listings
-        for option in (listing.extra.get("settlement_options") or [])
+        for option in (listing.to_dict().get("settlement_options") or [])
         if option["settlement"]["schema"] == MECHANISM
     ]
 
 
 async def _payments_status(world: PublicationApp) -> dict:
-    status = await world.client.get_system_status()
-    (payments,) = [item for item in status.settlement if item["mechanism"] == MECHANISM]
+    status = await system_status(world.client)
+    (payments,) = [item for item in status["settlement"] if item["mechanism"] == MECHANISM]
     return payments
 
 

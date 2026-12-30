@@ -165,7 +165,7 @@ class TestStageB0_Readiness:
         The buy will create a real on-chain escrow and drive mock
         provisioning, so all three must hold before we seed anything.
         """
-        health = storefront_admin_client.get_health()
+        health = storefront_admin_client.get_health_sync()
         assert health.status == "ok", f"Storefront unhealthy: {health}"
         deal_state._storefront_healthy = True
 
@@ -176,7 +176,7 @@ class TestStageB0_Readiness:
         )
         deal_state._provisioning_mock_mode = True
 
-        status = storefront_admin_client.get_system_status()
+        status = storefront_admin_client.get_system_status_sync()
         alkahest_check = (status.checks or {}).get("alkahest", "absent")
         assert "anvil" in alkahest_check, (
             f"Storefront alkahest client not configured for anvil: {alkahest_check!r}"
@@ -253,18 +253,18 @@ class TestStageB2_PublishListing:
         """
         require_state(deal_state, "_executor_host_registered")
 
-        resp = storefront_seller_client.create_listing(
-            listing_resource=OFFER_RESOURCE,
-            capacity_source=capacity_source_for(OFFER_RESOURCE),
-            accepted_escrows=ACCEPTED_ESCROWS,
-            max_duration_seconds=DURATION_HOURS * 3600,
-            paused=True,
-        )
+        resp = storefront_seller_client.create_listing_sync({
+            "listing_resource": OFFER_RESOURCE,
+            "capacity_source": capacity_source_for(OFFER_RESOURCE),
+            "accepted_escrows": ACCEPTED_ESCROWS,
+            "max_duration_seconds": DURATION_HOURS * 3600,
+            "paused": True,
+        })
         listing_id = resp.listing_id
         assert listing_id, f"No listing_id returned: {resp}"
         deal_state.seller_listing_id = listing_id
 
-        result = storefront_admin_client.resume_listing(listing_id)
+        result = storefront_admin_client.resume_listing_sync(listing_id)
         assert result.registry_status == "published", (
             f"Resume did not publish to registry: {result}"
         )
@@ -434,7 +434,7 @@ class TestStageB4c_CapacityEventCycle:
         # events between them.
         assert_lease_watchdog_held(provisioning_client)
 
-        before = storefront_admin_client.get_listing(deal_state.seller_listing_id)
+        before = storefront_admin_client.get_listing_sync(deal_state.seller_listing_id)
         assert before.status == "open", (
             f"listing is {before.status!r} before the capacity cycle was "
             "advanced; something other than this stage reconciled it, and the "
@@ -466,7 +466,7 @@ class TestStageB4c_CapacityEventCycle:
             "two consecutive dry runs disagree, so the first one had an "
             f"effect: {pending!r} then {repeated!r}"
         )
-        unchanged = storefront_admin_client.get_listing(deal_state.seller_listing_id)
+        unchanged = storefront_admin_client.get_listing_sync(deal_state.seller_listing_id)
         assert unchanged.status == "open", (
             f"the listing became {unchanged.status!r} across two dry runs, "
             "which are supposed to emit nothing and reconcile nothing"
@@ -518,7 +518,7 @@ class TestStageB4c_CapacityEventCycle:
             f"cursor did not advance: {drained!r}"
         )
 
-        closed = storefront_admin_client.get_listing(deal_state.seller_listing_id)
+        closed = storefront_admin_client.get_listing_sync(deal_state.seller_listing_id)
         assert closed.status == "closed", (
             f"listing is {closed.status!r} after {applied_total} capacity "
             "event(s) were applied. The deal holds the only sellable unit, so "
@@ -563,12 +563,12 @@ class TestStageB5_SellerAndLease:
             "_capacity_events_advanced",
         )
 
-        listing = storefront_admin_client.get_listing(deal_state.seller_listing_id)
+        listing = storefront_admin_client.get_listing_sync(deal_state.seller_listing_id)
         assert listing.status == "closed", (
             f"Expected listing to close while capacity is held, got {listing.status!r}"
         )
 
-        detail = storefront_admin_client.get_negotiation(
+        detail = storefront_admin_client.get_negotiation_sync(
             deal_state.seller_listing_id,
             deal_state.negotiation_id,
         )

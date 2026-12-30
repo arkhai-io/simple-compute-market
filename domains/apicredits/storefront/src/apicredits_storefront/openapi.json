@@ -3198,6 +3198,58 @@
         "type": "object",
         "description": "A proposal, as an opening's, which may state the terms again.",
         "properties": {
+          "fields": {
+            "type": "object",
+            "description": "What is proposed. `amount` is the total offered, in the asset's base units, in decimal digits."
+          },
+          "chain_name": {
+            "type": "string",
+            "description": "With an Alkahest escrow, its chain."
+          },
+          "escrow_address": {
+            "type": "string",
+            "description": "With an Alkahest escrow, its contract."
+          },
+          "literal_fields": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "rates": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/RateValue"
+            }
+          },
+          "demand": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EscrowDemand"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The arbiter demand selected."
+          },
+          "demands": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/EscrowDemand"
+            }
+          },
+          "expiration_unix": {
+            "type": "integer",
+            "description": "When the escrow expires, in Unix seconds.",
+            "exclusiveMinimum": 0
+          },
           "provision_terms": {
             "$ref": "#/components/schemas/ProvisionTerms"
           }
@@ -3692,11 +3744,11 @@
           },
           "negotiated_scalar": {
             "type": [
+              "integer",
               "string",
               "null"
             ],
-            "description": "The policy's accepted scalar, which is no amount of money: the accepted Agreement carries that.",
-            "pattern": "^[0-9]+$"
+            "description": "The policy's accepted scalar, which is no amount of money: the accepted Agreement carries that. It is an integer up to 2^53 - 1, and decimal digits in text above that."
           },
           "created_at": {
             "type": [

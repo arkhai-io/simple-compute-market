@@ -25,7 +25,7 @@ from .terminal_settlement import TerminalClassifier, TerminalSettlement, Termina
 from .diagnostics import SellerBudgetDiagnostics, ServicingBudget
 from .routes import (
     LIFECYCLE_OPERATIONS, LifecycleRouteBinding, LifecycleRouteServices, create_lifecycle_router,
-    lifecycle_outcome_capture,
+    lifecycle_handlers, lifecycle_outcome_capture,
 )
 from .ingress import DeliveryIngress, SiteReportVerifier, VerifiedSiteEnd
 
@@ -36,7 +36,7 @@ __all__ = [
     "UntrustedListing", "registration_funding_bound",
     "SellerBudgetDiagnostics", "ServicingBudget",
     "LIFECYCLE_OPERATIONS", "LifecycleRouteBinding", "LifecycleRouteServices", "create_lifecycle_router",
-    "lifecycle_outcome_capture",
+    "lifecycle_handlers", "lifecycle_outcome_capture",
     "Admission", "BillingIntentResult", "Classification", "DealWatch", "DeliveryRecord", "DomainEndPort",
     "EndService", "EndSession", "EvidenceSession", "FilingIntent", "FinalRequest", "PhysicalResult",
     "RetentionObservation", "SERVICING_SCHEMA", "SQLiteEvidenceStore", "SQLiteOperationStore", "WatchSession",

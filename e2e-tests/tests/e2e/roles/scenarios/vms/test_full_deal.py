@@ -315,13 +315,13 @@ class TestStage02b_CreateListingPaused:
             deal_state, "_registry_reachable", "_supply_seeded",
         )
 
-        resp = storefront_seller_client.create_listing(
-            listing_resource=OFFER_RESOURCE,
-            capacity_source=capacity_source_for(OFFER_RESOURCE),
-            accepted_escrows=ACCEPTED_ESCROWS,
-            max_duration_seconds=DURATION_HOURS * 3600,
-            paused=True,
-        )
+        resp = storefront_seller_client.create_listing_sync({
+            "listing_resource": OFFER_RESOURCE,
+            "capacity_source": capacity_source_for(OFFER_RESOURCE),
+            "accepted_escrows": ACCEPTED_ESCROWS,
+            "max_duration_seconds": DURATION_HOURS * 3600,
+            "paused": True,
+        })
         listing_id = resp.listing_id
         assert listing_id, (
             f"No listing_id in response — listing-create returned no id.\n"
@@ -330,7 +330,7 @@ class TestStage02b_CreateListingPaused:
         )
 
         # Confirm locally visible with paused=True
-        listing = storefront_admin_client.get_listing(listing_id)
+        listing = storefront_admin_client.get_listing_sync(listing_id)
         assert listing.status == "open", (
             f"Expected status=open, got {listing.status!r}"
         )
@@ -400,7 +400,7 @@ class TestStage03b_ResumePublishesToRegistry:
         """
         require_state(deal_state, "seller_listing_id", "_registry_validate_passed")
 
-        result = storefront_admin_client.resume_listing(deal_state.seller_listing_id)
+        result = storefront_admin_client.resume_listing_sync(deal_state.seller_listing_id)
         assert result.paused is False, (
             f"Expected paused=False after resume, got: {result}"
         )
@@ -412,7 +412,7 @@ class TestStage03b_ResumePublishesToRegistry:
         )
 
         # Confirm local paused flag cleared
-        listing = storefront_admin_client.get_listing(deal_state.seller_listing_id)
+        listing = storefront_admin_client.get_listing_sync(deal_state.seller_listing_id)
         assert listing.paused is False, (
             f"Local listing still shows paused=True after resume: {listing}"
         )
@@ -540,7 +540,7 @@ class TestStage09bb_ClaimSubmittedForTheFulfilledEscrow:
         # services what is due. The assertion that matters either way is that a
         # fulfilled escrow has a registered seller claim — an empty log here means
         # a settled deal nobody will ever get paid for.
-        events = storefront_admin_client.get_events(
+        events = storefront_admin_client.get_events_sync(
             since_id=0, limit=500, stage="claims",
         )
         # 500 is the server's page cap; asking for more is rejected outright.

@@ -15,7 +15,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from market_pool_overrides import SyncPoolOverrideClient
 from market_resource_pools_contracts import PoolCreate, PoolUpdate
 from registry_client import RegistryClient, compile_resource_query
 from registry_client.generated.models import Listing
@@ -67,7 +66,7 @@ def _pool_listing(storefront_admin_client, pool_id: str, cycle: dict[str, Any]) 
     the listing is found by the pool its resource records; the cycle is reported
     when it is not there, so a failure says what publication did instead.
     """
-    page = storefront_admin_client.list_listings(status="open", limit=200)
+    page = storefront_admin_client.list_listings_sync(status="open", limit=200)
     found = []
     for listing in page.listings:
         resource = listing.listing_resource
@@ -96,7 +95,7 @@ class VmIntroductionDriver:
         assert_storefront_loops_held(self.storefront_admin_client)
 
     def retention_disclosure(self) -> dict[str, Any] | None:
-        return self.storefront_admin_client.get_health().disclosures.get(
+        return self.storefront_admin_client.get_health_sync().disclosures.get(
             "introduction_retention"
         )
 
@@ -150,7 +149,7 @@ class VmIntroductionDriver:
         refresh_storefront_projections(self.storefront_admin_client)
         # Only the unbacked pool offers introduction; the lane's configured
         # clauses still govern every other listing.
-        SyncPoolOverrideClient(self.storefront_admin_client).put_pool_override(
+        self.storefront_admin_client.put_pool_override_sync(
             {
                 "site_id": capacity_site_id(),
                 "pool_id": unbacked_pool,

@@ -121,6 +121,7 @@ from tests.e2e.roles.scenarios.vms.real_compute_deal_driver import (
     vm_executor_is_real,
 )
 from tests.helpers.provisioning import service_status
+from tests.helpers.storefront import open_negotiation, wait_for_settlement
 
 log = logging.getLogger(__name__)
 
@@ -360,7 +361,7 @@ class TestStage03b_ListingPublished:
         Resume publishes before it answers, so the registry read needs no wait.
         """
         require_state(deal_state, "seller_listing_id")
-        result = storefront_admin_client.resume_listing(deal_state.seller_listing_id)
+        result = storefront_admin_client.resume_listing_sync(deal_state.seller_listing_id)
         assert result.paused is False and result.registry_status == "published", result
         listed = registry_client.list_listings_sync(status="open", limit=200)
         assert deal_state.seller_listing_id in {o.listing_id for o in listed.items}, (
@@ -555,13 +556,14 @@ class TestStage09g_SecondDealAccepted:
     ):
         require_state(deal_state, "heartbeat", "seller_listing_id", "listing_published")
         deal_state.heartbeat.assert_alive()
-        listing = storefront_admin_client.get_listing(deal_state.seller_listing_id)
+        listing = storefront_admin_client.get_listing_sync(deal_state.seller_listing_id)
         assert listing.status == "open", "the first guest left no sellable second shape"
         option, escrow = alkahest_opening(
             registry_client.get_listing_sync(deal_state.seller_listing_id).listing
         )
         deal_state._second_escrow_expiration_unix = injected_time.now() + ESCROW_TTL_SECONDS
-        opened = storefront_client.negotiate_new(
+        opened = open_negotiation(
+            storefront_client,
             listing_id=deal_state.seller_listing_id,
             initial_amount=BUYER_INITIAL_PRICE,
             escrow_expiration_unix=deal_state._second_escrow_expiration_unix,
@@ -573,12 +575,12 @@ class TestStage09g_SecondDealAccepted:
         )
         negotiation = opened.get("negotiation_id") if isinstance(opened, dict) else None
         assert negotiation, opened
-        accepted = storefront_admin_client.force_accept_negotiation(
+        accepted = storefront_admin_client.force_accept_negotiation_sync(
             deal_state.seller_listing_id, negotiation,
-            amount=(BUYER_INITIAL_PRICE + BUYER_MAX_PRICE) // 2,
+            {"amount": str((BUYER_INITIAL_PRICE + BUYER_MAX_PRICE) // 2)},
         )
         assert accepted.action == "accept", accepted
-        detail = storefront_admin_client.get_negotiation(deal_state.seller_listing_id, negotiation)
+        detail = storefront_admin_client.get_negotiation_sync(deal_state.seller_listing_id, negotiation)
         assert detail.terminal_state == "success", detail
         deal_state.second_negotiation_id = negotiation
 
@@ -603,11 +605,11 @@ class TestStage09i_SecondSettlementSubmitted:
         deal_driver: RealVmComputeDealDriver, deal_state: RealVmDealState,
     ):
         require_state(deal_state, "second_negotiation_id", "second_escrow_uid", "seller_listing_id")
-        preview = storefront_admin_client.evaluate_settle(
-            deal_state.second_escrow_uid, listing_id=deal_state.seller_listing_id,
-            negotiation_id=deal_state.second_negotiation_id,
-            **deal_driver.evaluate_settle_arguments(),
-        )
+        preview = storefront_admin_client.evaluate_settlement_sync(
+            deal_state.second_escrow_uid, {"listing_id": deal_state.seller_listing_id,
+            "negotiation_id": deal_state.second_negotiation_id,
+            **deal_driver.evaluate_settle_arguments()},
+        ).to_dict()
         assert preview.get("would_submit") is True, preview
         assert deal_driver.check_evaluate_settle(preview) == deal_driver.target.host_id, preview
         deal_driver.assert_management_connected()
@@ -615,7 +617,7 @@ class TestStage09i_SecondSettlementSubmitted:
         # Record submission intent before crossing the network: recovery must
         # find accepted work even if the client never receives the response.
         deal_state._second_settlement_submitted = True
-        settled = storefront_client.settle_evm(
+        settled = storefront_client.settle_evm_sync(
             deal_state.second_escrow_uid, negotiation_id=deal_state.second_negotiation_id,
             buyer_evm_address=buyer_config["wallet_address"],
         )
@@ -633,7 +635,7 @@ class TestStage09j_SecondGuestAccessible:
         deal_state.second_create_job_id = created.job_id
         deal_state.second_vm_name = created_guest_name(created)
         advance_fulfillment_to(provisioning_client, deal_state.second_fulfillment_id, "active")
-        ready = storefront_admin_client.wait_for_settlement(deal_state.second_escrow_uid, timeout=60)
+        ready = wait_for_settlement(storefront_admin_client, deal_state.second_escrow_uid, timeout=60)
         assert ready.ready and ready.status == "ready", ready
         second = deal_driver.second_deal_state(deal_state)
         deal_driver.assert_delivery(second)
@@ -676,7 +678,7 @@ class TestStage09m_SecondGuestReleased:
                       "second_vm_name", "second_access", "second_fulfillment_id", "seller_listing_id", "second_escrow_uid")
         deal_driver.teardown_job(deal_state.second_teardown_fulfillment_id, create_job_id=deal_state.second_create_job_id)
         sync_stage, sync_event = deal_driver.lease_view(deal_driver.second_deal_state(deal_state)).released_stage_event
-        existing = storefront_admin_client.get_events(limit=500, stage=sync_stage)
+        existing = storefront_admin_client.get_events_sync(limit=500, stage=sync_stage)
         since = max((event.id for event in existing.events), default=0)
         advance_fulfillment_to(provisioning_client, deal_state.second_teardown_fulfillment_id, "torn_down")
         provisioning_client.check_leases_sync()
@@ -688,12 +690,12 @@ class TestStage09m_SecondGuestReleased:
         deal_driver.assert_relay_released(deal_state.second_fulfillment_id, deal_state.second_access)
         # Reserve only the returned guest shape: the first guest still owns its
         # slice, so asking for the whole host would incorrectly report failure.
-        capacity = storefront_admin_client.admin_reserve_capacity(
-            required_attributes={"resource_id": deal_driver.reserved_resource_id,
+        capacity = storefront_admin_client.reserve_capacity_sync({
+            "required_attributes": {"resource_id": deal_driver.reserved_resource_id,
                                  "dimensions": deal_driver.target.listing_shape.model_dump()},
-            listing_id=deal_state.seller_listing_id,
-            escrow_uid=f"{deal_state.second_escrow_uid}-reuse",
-        )
+            "listing_id": deal_state.seller_listing_id,
+            "escrow_uid": f"{deal_state.second_escrow_uid}-reuse",
+        })
         assert capacity.capacity_reservation_id, capacity
         deal_driver.release_reserved(capacity)
         deal_state._second_guest_absent = True

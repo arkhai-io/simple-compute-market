@@ -5,9 +5,8 @@ seller's own counterparty routes, a site's callbacks -- a request signed under
 the ``admin`` role by an active administrator principal, over the operation and
 resource that party's client signs and a body the route reads up to its
 authentication, is refused. The administrator's advance is
-recorded as the administrator's round, not the buyer's. The lifecycle routes
-the storefront mounts from the deal-servicing kit are held by that kit's own
-tests.
+recorded as the administrator's round, not the buyer's. The lifecycle operations,
+which the deal-servicing kit handles, are held by that kit's own tests.
 
 Every principal here is a deterministic development fixture; never use one on
 a public network.
@@ -19,18 +18,18 @@ import sqlite3
 from dataclasses import dataclass, field
 from typing import Any
 
-import httpx
 import pytest
 from compute_provisioning_contracts import LeaseEndedEvent, sign_lease_end
 from core_storefront.service_peers import ServicePeerTrust
-from fastapi import FastAPI
+from market_authenticated_requests import Access
 from market_core.schemas import ProvisionTerms
 from market_identity import EMPTY_BODY, Ed25519Signer, TrustedIdentitySet
-from storefront_client import StorefrontClient, StorefrontClientError
+from vm_storefront_client import RefusalError
 
 import market_storefront.container as _container
 import market_storefront.admission as _admission
-import market_storefront.server as server
+from market_storefront.routes import SPECIFICATION
+from tests.admission import application, client_of, identity_of, send_signed, served
 from tests.integration.test_negotiations_api import (  # noqa: F401 - fixtures
     _seed_order,
     _seed_thread,
@@ -44,20 +43,17 @@ from tests.integration.test_settle_controller import ADMIN_SIGNER, ADMINISTRATOR
 from tests.integration.test_vm_delivery_path import payment_rig  # noqa: F401 - fixture
 from tests.fake_site import TEST_MARKETPLACE_SIGNER
 from tests.introduction_deals import (
-    BUYER_CONTACT,
     CONTACT_PUBLISHABLE,
     accept_introduction,
-    buyer_introductions,
     offer_introduction,
     publish,
+    reveal,
 )
-from tests.loopback import serving
 from tests.publication_app import SITE as SITE_A
 from tests.publication_app import SITE_CONTACTS, pool, publication_app
 
 ADMIN = ADMIN_SIGNER.identity
 _ADMIN_AS_PARTY = ADMIN.model_dump(mode="json")
-_PUBLISHERS = TrustedIdentitySet(identities=(SELLER.identity,))
 SITE = Ed25519Signer(b"\x52" * 32)
 _SITE_ID = "site-test"
 _RESERVATION = "fixture-admin-reach-reservation"
@@ -72,17 +68,22 @@ async def test_an_administrators_advance_is_recorded_as_the_administrators(clien
     await _seed_thread(db, "neg-admin-advance", "ord-admin-advance")
 
     advanced = await admin.advance_negotiation(
-        "ord-admin-advance", "neg-admin-advance", action="exit", reason="operator_decision"
+        "ord-admin-advance",
+        "neg-admin-advance",
+        {
+            "action": "exit",
+            "reason": "operator_decision",
+        },
     )
     detail = await admin.get_negotiation("ord-admin-advance", "neg-admin-advance")
 
     assert advanced.action == "exit"
     last = detail.messages[-1]
-    assert (last.sender_role, last.sender_principal) == (
+    assert (last.sender_role, identity_of(last.sender_principal)) == (
         "admin",
         _NEGOTIATIONS_ADMIN.identity,
     )
-    assert detail.buyer_principal != _NEGOTIATIONS_ADMIN.identity
+    assert identity_of(detail.buyer_principal) != _NEGOTIATIONS_ADMIN.identity
 
 
 # -- the party routes ----------------------------------------------------------
@@ -188,7 +189,7 @@ INTRODUCTION_ROUTES = frozenset(
     }
 )
 
-#: The buyer's lifecycle routes, mounted from the deal-servicing kit and held
+#: The buyer's lifecycle routes, handled by the deal-servicing kit and held
 #: there: `kit/deal-servicing/tests/integration/test_routes.py`.
 KIT_PARTY_ROUTES = frozenset(
     {
@@ -197,93 +198,24 @@ KIT_PARTY_ROUTES = frozenset(
     }
 )
 
-#: The administrator's own routes. System status also admits a configured
-#: site's service read.
-ADMINISTRATOR_ROUTES = frozenset(
-    {
-        ("GET", "/api/v1/system/status"),
-        ("GET", "/api/v1/system/events"),
-        ("POST", "/api/v1/admin/identity/rotations"),
-        ("GET", "/api/v1/admin/identity/status"),
-        ("POST", "/api/v1/admin/identity/retirements"),
-        ("POST", "/api/v1/admin/pause"),
-        ("POST", "/api/v1/admin/resume"),
-        ("POST", "/api/v1/admin/portfolio/reservations"),
-        ("POST", "/api/v1/admin/portfolio/release-reservations"),
-        ("POST", "/api/v1/admin/deals/{escrow_uid}/interrupt"),
-        ("DELETE", "/api/v1/admin/introductions/{obligation_ref}/payloads"),
-        ("POST", "/api/v1/admin/lifecycle/pause"),
-        ("POST", "/api/v1/admin/lifecycle/resume"),
-        ("POST", "/api/v1/admin/lifecycle/{loop}/run-cycle"),
-        ("POST", "/api/v1/admin/lifecycle/{loop}/dry-run"),
-        ("POST", "/api/v1/admin/capacity/projections/refresh"),
-        ("PUT", "/api/v1/admin/pool-overrides"),
-        ("GET", "/api/v1/admin/pool-overrides"),
-        ("DELETE", "/api/v1/admin/pool-overrides"),
-        ("POST", "/api/v1/listings/{listing_id}/pause"),
-        ("POST", "/api/v1/listings/{listing_id}/resume"),
-        ("POST", "/api/v1/admin/listings/{listing_id}/evaluate-negotiate"),
-        ("GET", "/api/v1/listings/{listing_id}/negotiations"),
-        ("GET", "/api/v1/listings/{listing_id}/negotiations/{neg_id}"),
-        ("POST", "/api/v1/listings/{listing_id}/negotiations/{neg_id}/advance"),
-        ("POST", "/api/v1/listings/{listing_id}/negotiations/{neg_id}/force-accept"),
-        ("POST", "/api/v1/admin/settle/{escrow_uid}/verify"),
-        ("POST", "/api/v1/admin/settle/{escrow_uid}/evaluate"),
-        ("GET", "/api/v1/admin/settle/{escrow_uid}/wait"),
-        ("GET", "/api/v1/admin/lifecycle"),
-        ("POST", "/api/v1/admin/lifecycle/{negotiation_id}"),
-        ("GET", "/api/v1/admin/lifecycle/{negotiation_id}"),
-        # Mounted only while the process's time source is injected.
-        ("POST", "/api/v1/admin/time"),
-    }
-)
 
-#: Routes no one signs: health, the public listing reads, and the framework's
-#: own documentation.
-PUBLIC_ROUTES = frozenset(
-    {
-        ("GET", "/health"),
-        ("GET", "/api/v1/system/health"),
-        ("GET", "/api/v1/listings"),
-        ("GET", "/api/v1/listings/{listing_id}"),
-        ("GET", "/openapi.json"),
-        ("GET", "/docs"),
-        ("GET", "/docs/oauth2-redirect"),
-        ("GET", "/redoc"),
-    }
-)
-
-
-def _mounted(app) -> set[tuple[str, str]]:
-    return {
-        (method, route.path)
-        for route in app.routes
-        if getattr(route, "path", None)
-        for method in (getattr(route, "methods", None) or ())
-        if method != "HEAD"
+def test_every_operation_closed_to_the_administrator_is_swept():
+    """An operation that does not admit the administrator is swept here or by the kit
+    that handles it, so a new one is placed before it ships."""
+    closed = {
+        (operation.method, operation.path)
+        for operation in SPECIFICATION.operations
+        if operation.access is Access.SIGNED and "admin" not in operation.roles
     }
 
-
-def test_every_mounted_route_is_classified_once():
-    """Each route the storefront serves is a party, administrator or public
-    route, so a new route is placed here, and a party route swept, before it
-    ships."""
-    party = {(route.method, route.path) for route in PARTY_ROUTES}
-    classes = (
-        party, INTRODUCTION_ROUTES, KIT_PARTY_ROUTES, ADMINISTRATOR_ROUTES, PUBLIC_ROUTES
-    )
-    mounted = _mounted(server.app)
-
-    assert mounted - set().union(*classes) == set()
-    assert party | INTRODUCTION_ROUTES | KIT_PARTY_ROUTES <= mounted
-    assert sum(len(group) for group in classes) == len(set().union(*classes))
+    swept = {(route.method, route.path) for route in PARTY_ROUTES}
+    assert swept | INTRODUCTION_ROUTES | KIT_PARTY_ROUTES == closed
 
 
 @pytest.fixture
 async def storefront(payment_rig, monkeypatch):  # noqa: F811 - the imported fixture
-    """The storefront's party routers behind its admission core, over a settled
-    payments deal; ``ADMIN`` is its one
-    active administrator, and the site's service peer is trusted."""
+    """The storefront's operations behind its admission core, over a settled
+    payments deal; ``ADMIN`` is its one active administrator, and the site's service peer is trusted."""
     rig = await payment_rig()
     await rig.settle()
     await rig.delivered()
@@ -298,18 +230,7 @@ async def storefront(payment_rig, monkeypatch):  # noqa: F811 - the imported fix
     })
     trust.seed()
     monkeypatch.setattr(_container, "resolved_service_peer_trust", trust)
-    app = FastAPI()
-    for router in (
-        server.admin_router,
-        server.listings_router,
-        server.negotiate_router,
-        server.settle_router,
-        server.settlements_router,
-        server.deals_router,
-        server.lease_reports_router,
-    ):
-        app.include_router(router)
-    app = _admission.install_admission(app)
+    app = application()
     yield app, rig
 
 
@@ -319,9 +240,7 @@ async def test_a_party_route_refuses_the_administrator(storefront, route):
     administrator as the party where the body names one: refused, no
     negotiation opened and the deal's thread unchanged.
 
-    A rejection-path test: the typed client signs a party's request only under
-    that party's role, so the request is sent through its generic signed
-    request, and only its status is asserted."""
+    Several of these bodies are ones no typed client builds, so each is signed by hand."""
     app, rig = storefront
     path = (
         route.path.replace("{listing_id}", LISTING)
@@ -333,17 +252,13 @@ async def test_a_party_route_refuses_the_administrator(storefront, route):
     before = await rig.db.load_negotiation_thread_row(negotiation_id=NEGOTIATION)
     threads = _thread_count(rig.db.db_path)
 
-    async with StorefrontClient(
-        "http://test", signer=ADMIN_SIGNER, caller_role="admin",
-        expected_publishers=_PUBLISHERS, transport=httpx.ASGITransport(app=app),
-    ) as admin:
-        with pytest.raises(StorefrontClientError) as refused:
-            await admin.authenticated_request(
-                route.method, path, role="admin", operation=route.operation,
-                resource=route.resource, body=route.body,
-            )
+    refused = await send_signed(
+        served(app), route.method, path, signer=ADMIN_SIGNER, role="admin",
+        operation=route.operation, resource=route.resource, audience=SELLER.identity,
+        body=route.body, refused=(403, None),
+    )
 
-    assert refused.value.status_code in {401, 403}, refused.value
+    assert refused.status_code == 403, refused.text
     assert await rig.db.load_negotiation_thread_row(negotiation_id=NEGOTIATION) == before
     assert _thread_count(rig.db.db_path) == threads
 
@@ -357,9 +272,7 @@ async def test_the_introduction_routes_refuse_the_administrator(tmp_path, monkey
     """An accepted introduction's start, and its read and end once the buyer
     has started it, each signed under ``admin`` by the storefront's active
     administrator over the party's own operation and resource: refused, and the
-    administrator's start reveals nothing. Rejection-path requests, sent
-    through the typed client's generic signed request; only their status is
-    asserted."""
+    administrator's start reveals nothing."""
     monkeypatch.setattr(
         _admission,
         "administrator_configs",
@@ -375,42 +288,19 @@ async def test_the_introduction_routes_refuse_the_administrator(tmp_path, monkey
         await offer_introduction(world, SITE_A, "broker-a")
         listing = (await publish(world))["broker-a"]
         negotiation_id, obligation_ref = await accept_introduction(world, listing)
-        start = {
-            "negotiation_id": negotiation_id,
-            "obligation_ref": obligation_ref,
-            "contact_payload": {"email": "administrator@example.com"},
-        }
-        with serving(world.app) as base_url:
-            async with StorefrontClient(
-                base_url, signer=ADMIN_SIGNER, caller_role="admin",
-                expected_publishers=TrustedIdentitySet(
-                    identities=(TEST_MARKETPLACE_SIGNER.identity,)
-                ),
-            ) as admin:
-                with pytest.raises(StorefrontClientError) as started:
-                    await admin.authenticated_request(
-                        "POST", "/api/v1/introductions", role="admin",
-                        operation="introduction_start", resource=obligation_ref,
-                        body=start,
-                    )
-                # A reveal is read only once its buyer has started it.
-                revealed = buyer_introductions(base_url).start_introduction(
-                    obligation_ref, negotiation_id=negotiation_id, contact_payload=BUYER_CONTACT
+        publisher = TEST_MARKETPLACE_SIGNER.identity
+        async with client_of(world.app, ADMIN_SIGNER, "admin", publisher=publisher) as admin:
+            with pytest.raises(RefusalError) as started:
+                await reveal(
+                    admin, negotiation_id, obligation_ref, contact={"email": "administrator@example.com"}
                 )
-                with pytest.raises(StorefrontClientError) as read:
-                    await admin.authenticated_request(
-                        "GET", f"/api/v1/introductions/{obligation_ref}", role="admin",
-                        operation="introduction_read", resource=obligation_ref,
-                    )
-                with pytest.raises(StorefrontClientError) as ended:
-                    await admin.authenticated_request(
-                        "POST", f"/api/v1/introductions/{obligation_ref}/end", role="admin",
-                        operation="introduction_end", resource=obligation_ref,
-                        body={"negotiation_id": negotiation_id},
-                    )
+            # A reveal is read only once its buyer has started it.
+            revealed = await reveal(world.buyer, negotiation_id, obligation_ref)
+            with pytest.raises(RefusalError) as read:
+                await admin.read_introduction(obligation_ref)
+            with pytest.raises(RefusalError) as ended:
+                await admin.end_introduction(obligation_ref, {"negotiation_id": negotiation_id})
 
-    assert (
-        started.value.status_code, read.value.status_code, ended.value.status_code
-    ) == (403, 403, 403)
+    assert (started.value.status, read.value.status, ended.value.status) == (403, 403, 403)
     # The buyer's start was the first: the administrator's revealed nothing.
     assert revealed.counterparty_contact == SITE_CONTACTS[SITE_A]

@@ -52,11 +52,11 @@ def _require_buyer(request: Request, buyer_principal: Identity) -> Identity:
 
 
 def round_proposal(proposal: RoundProposal | None) -> dict[str, Any] | None:
-    """A round's proposal as the runtime reads it: open fields, and the market's terms."""
+    """A round's proposal as the runtime reads it: the members it states, and the market's terms."""
 
     if proposal is None:
         return None
-    fields = proposal.model_dump(mode="json")
+    fields = proposal.model_dump(mode="json", exclude_unset=True)
     if stated(proposal.provision_terms) is not None:
         fields["provision_terms"] = market_terms(proposal.provision_terms)
     return fields

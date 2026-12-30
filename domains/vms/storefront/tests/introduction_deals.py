@@ -2,26 +2,22 @@
 
 The publication loop publishes a pool an operator offers by introduction, the
 buyer's storefront client negotiates the listing's introduction option to
-acceptance, and the contact-exchange kit's buyer client, over the sync
-storefront client the buyer's introduction commands sign with, reaches the
-introduction routes over loopback.
+acceptance, reveals its contact for the seller's, and reads it again.
 """
 
 from __future__ import annotations
 
 import json
-from dataclasses import asdict
+from collections.abc import Mapping
 from typing import Any
 
-from market_contact_exchange import SyncIntroductionBuyerClient
-from market_identity import Signer, TrustedIdentitySet
-from market_pool_overrides import PoolOverrideClient
 from market_settlement_runtime import derive_obligation_ref
-from storefront_client import SyncStorefrontClient
+from vm_storefront_client import RefusalError, VmStorefrontClient
+from vm_storefront_client.generated import Introduction, Listing
 
-from tests.fake_site import TEST_MARKETPLACE_SIGNER
+from tests.admission import open_negotiation, run_cycle
 from tests.fixtures.publication_cycle import validate_cycle_report
-from tests.publication_app import BUYER_SIGNER, contact_clause
+from tests.publication_app import contact_clause
 
 CONTACT_MECHANISM = "contact-exchange.v1"
 BUYER_CONTACT = {"email": "buyer@example.invalid"}
@@ -38,9 +34,8 @@ def vm_provision(duration_seconds: int = 3600) -> dict:
     }
 
 
-def listing_row(listing: Any) -> dict:
-    row = dict(listing) if isinstance(listing, dict) else {**listing.extra, **asdict(listing)}
-    row.pop("extra", None)
+def listing_row(listing: Listing) -> dict[str, Any]:
+    row = listing.to_dict()
     resource = row.get("listing_resource")
     if isinstance(resource, str):
         row["listing_resource"] = json.loads(resource)
@@ -49,7 +44,7 @@ def listing_row(listing: Any) -> dict:
 
 async def offer_introduction(world, site: str, pool_id: str) -> None:
     """Offer the pool by introduction alone, as an operator's override does."""
-    await PoolOverrideClient(world.client).put_pool_override(
+    await world.client.put_pool_override(
         {
             "site_id": site,
             "pool_id": pool_id,
@@ -62,8 +57,8 @@ async def offer_introduction(world, site: str, pool_id: str) -> None:
 async def publish(world) -> dict[str, dict]:
     """Poll the sites, then one publication cycle; the open listings keyed by
     the pool they come from."""
-    await world.client.admin_run_lifecycle_cycle("site-projections")
-    report = await world.client.admin_run_lifecycle_cycle("publication")
+    await run_cycle(world.client, "site-projections")
+    report = await run_cycle(world.client, "publication")
     validate_cycle_report(report)
     page = await world.client.list_listings(status="open", limit=200)
     by_pool = {}
@@ -72,24 +67,34 @@ async def publish(world) -> dict[str, dict]:
     return by_pool
 
 
-def buyer_introductions(
-    base_url: str, signer: Signer = BUYER_SIGNER
-) -> SyncIntroductionBuyerClient:
-    """The buyer's introduction client, signing as ``signer``, pointed at ``base_url``.
-
-    One instance is one storefront client, so a ``request_id`` repeated on it
-    with the same content is an exact retry.
-    """
-    return SyncIntroductionBuyerClient(
-        SyncStorefrontClient(
-            base_url,
-            signer=signer,
-            caller_role="buyer",
-            expected_publishers=TrustedIdentitySet(
-                identities=(TEST_MARKETPLACE_SIGNER.identity,)
-            ),
-        )
+async def reveal(
+    buyer: VmStorefrontClient,
+    negotiation_id: str,
+    obligation_ref: str,
+    *,
+    contact: Mapping[str, str] = BUYER_CONTACT,
+    headers: dict[str, str] | None = None,
+) -> Introduction:
+    """Give the seller ``contact`` for its own, as ``buyer``."""
+    return await buyer.start_introduction(
+        {
+            "negotiation_id": negotiation_id,
+            "obligation_ref": obligation_ref,
+            "contact_payload": dict(contact),
+        },
+        _headers=headers,
     )
+
+
+def deleted_at(refused: RefusalError) -> str:
+    """When the contacts a refusal says are deleted were deleted."""
+    assert refused.status == 410, refused
+    detail = refused.body["detail"]
+    assert detail == {
+        "code": "introduction_payloads_deleted",
+        "payloads_deleted_at": detail["payloads_deleted_at"],
+    }
+    return detail["payloads_deleted_at"]
 
 
 async def accept_introduction(world, listing: dict) -> tuple[str, str]:
@@ -98,18 +103,15 @@ async def accept_introduction(world, listing: dict) -> tuple[str, str]:
     assert option["settlement"]["schema"] == CONTACT_MECHANISM
     # Under the storefront's default policy chain; an unpriced option needs no
     # policy override to be accepted.
-    payload = await world.buyer.negotiate_new(
+    payload = await open_negotiation(
+        world.buyer,
         listing_id=listing["listing_id"],
-        initial_amount=None,
         provision_terms=vm_provision(),
-        proposal_fields={},
         settlement_selection={
             "option_id": option["option_id"],
             "settlement": {"schema": CONTACT_MECHANISM},
             "expiration_unix": 1_900_000_000,
         },
-        selection_only=True,
-        buyer_agent_url="https://buyer.invalid",
     )
     assert payload["action"] == "accept", payload
     negotiation_id = payload["negotiation_id"]

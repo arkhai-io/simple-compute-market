@@ -23,7 +23,7 @@ from market_arkhai_payments import ARKHAI_PAYMENTS_MECHANISM
 from market_core.schemas import SettlementOption
 from registry_client import RegistryClient
 from registry_client.generated.models import Listing
-from storefront_client import StorefrontClientError
+from vm_storefront_client import RefusalError
 
 from tests.e2e.roles.helpers.ssh_access import SshEndpoint
 from tests.e2e.roles.scenarios.vms.host_registry import refresh_storefront_projections
@@ -108,7 +108,7 @@ class RealVmPurchaseDriver(VmPurchaseParts, RealVmComputeDealDriver):
     def assert_delivery(self, deal_state: Any) -> None:
         """Delivery by the purchase's negotiation, naming the fulfillment its
         commit began, at an SSH endpoint the target's access reaches."""
-        status = self.storefront_client.get_settle_status(deal_state.negotiation_id)
+        status = self.storefront_client.get_settle_status_sync(deal_state.negotiation_id)
         assert status.status == "ready", status
         assert status.tenant_credentials, f"tenant_credentials missing from settlement status: {status}"
         assert status.fulfillment_id == deal_state.fulfillment_id, status
@@ -116,7 +116,7 @@ class RealVmPurchaseDriver(VmPurchaseParts, RealVmComputeDealDriver):
 
     def delivered_access(self, deal_state: Any) -> SshEndpoint:
         endpoint = delivered_endpoint(
-            self.storefront_client.get_settle_status(deal_state.negotiation_id)
+            self.storefront_client.get_settle_status_sync(deal_state.negotiation_id)
         )
         expected = self._buyer_address()
         assert endpoint.host == expected, (
@@ -128,9 +128,9 @@ class RealVmPurchaseDriver(VmPurchaseParts, RealVmComputeDealDriver):
 
     def _settle_status(self, deal_state: RealVmDealState) -> Optional[Any]:
         try:
-            return self.storefront_client.get_settle_status(deal_state.negotiation_id)
-        except StorefrontClientError as error:
-            if error.status_code == 404:
+            return self.storefront_client.get_settle_status_sync(deal_state.negotiation_id)
+        except RefusalError as error:
+            if error.status == 404:
                 return None
             raise
 
@@ -138,12 +138,12 @@ class RealVmPurchaseDriver(VmPurchaseParts, RealVmComputeDealDriver):
                             escrow_uid: str) -> Any:
         """Reserve one guest's shape of the resource: what a released guest
         returns while another still holds its own slice."""
-        return storefront_admin_client.admin_reserve_capacity(
-            required_attributes={"resource_id": self.reserved_resource_id,
+        return storefront_admin_client.reserve_capacity_sync({
+            "required_attributes": {"resource_id": self.reserved_resource_id,
                                  "dimensions": self.target.listing_shape.model_dump()},
-            listing_id=listing_id,
-            escrow_uid=escrow_uid,
-        )
+            "listing_id": listing_id,
+            "escrow_uid": escrow_uid,
+        })
 
     # -- compensation ----------------------------------------------------
 

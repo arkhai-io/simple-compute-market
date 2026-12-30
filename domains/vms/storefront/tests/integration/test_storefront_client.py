@@ -1,30 +1,23 @@
 """Integration tests for listing endpoints.
 
-Covers the endpoints extracted from agent.py into the new controllers:
-  - OrdersController  (/listings/create, /listings/close)
-
-Uses a StorefrontService stub behind the storefront's admission core, driven
-through the canonical ``StorefrontClient`` signing as the storefront's own
-seller principal. The malformed-body cases are rejection-path tests: the
-typed client builds no such body, so they are sent through its generic signed
-request, asserting only the status.
+Uses a listing service stub behind the storefront's admission core, driven
+through the storefront's client signing as its own seller principal. The
+malformed-body cases are rejection-path tests: the typed client builds no such
+body, so they are signed by hand.
 """
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from unittest.mock import AsyncMock, MagicMock
 
-import httpx
 import pytest
 import pytest_asyncio
-from fastapi import FastAPI
-from market_identity import Ed25519Signer, TrustedIdentitySet
-from storefront_client import StorefrontClient, StorefrontClientError
+from market_identity import Ed25519Signer
+from vm_storefront_client import VmStorefrontClient
 
 import market_storefront.container as _container
-from market_storefront.admission import install_admission
-from market_storefront.controllers.listings_controller import router as listings_router
 from market_storefront.utils.migrations import migrate_storefront_database
+from tests.admission import application, client_of, send_signed, served
 
 _COMPUTE_LISTING_RESOURCE = {
     "gpu_model": "RTX 4090",
@@ -62,7 +55,7 @@ async def mock_svc():
 
 
 @pytest_asyncio.fixture
-async def orders_client(mock_svc, tmp_path) -> AsyncIterator[StorefrontClient]:
+async def orders_client(mock_svc, tmp_path) -> AsyncIterator[VmStorefrontClient]:
     from market_storefront.domain_runtime import (
         build_vm_storefront_domain,
         build_vm_storefront_registry,
@@ -74,15 +67,7 @@ async def orders_client(mock_svc, tmp_path) -> AsyncIterator[StorefrontClient]:
     _container.resolved_listing_service = mock_svc
     _container.resolved_marketplace_signer = _SELLER
 
-    app = FastAPI()
-    app.include_router(listings_router)
-    async with StorefrontClient(
-        "http://test",
-        signer=_SELLER,
-        caller_role="seller",
-        expected_publishers=TrustedIdentitySet(identities=(_SELLER.identity,)),
-        transport=httpx.ASGITransport(app=install_admission(app)),
-    ) as client:
+    async with client_of(application(), _SELLER, "seller", publisher=_SELLER.identity) as client:
         yield client
 
     _container.resolved_sqlite_client = None
@@ -90,12 +75,12 @@ async def orders_client(mock_svc, tmp_path) -> AsyncIterator[StorefrontClient]:
     _container.resolved_marketplace_signer = None
 
 
-async def _create_status(client: StorefrontClient, body: dict) -> int:
-    with pytest.raises(StorefrontClientError) as refused:
-        await client.authenticated_request(
-            "POST", "/api/v1/listings/create", role="seller", operation="create_listing", body=body
-        )
-    return refused.value.status_code
+async def _create_refused(body: dict) -> None:
+    await send_signed(
+        served(application()), "POST", "/api/v1/listings/create", signer=_SELLER, role="seller",
+        operation="create_listing", resource=None, audience=_SELLER.identity, body=body,
+        refused=(422, None),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -105,27 +90,29 @@ async def _create_status(client: StorefrontClient, body: dict) -> int:
 class TestCreateOrderEndpoint:
     async def test_valid_create_returns_200(self, orders_client):
         created = await orders_client.create_listing(
-            listing_resource=_COMPUTE_LISTING_RESOURCE,
-            capacity_source={
-                "site_id": "site-test",
-                "resource_id": "resource-1",
-                "listing_shape": {"gpu": {"count": 1, "model": "RTX 4090"}},
+            {
+                "listing_resource": _COMPUTE_LISTING_RESOURCE,
+                "capacity_source": {
+                    "site_id": "site-test",
+                    "resource_id": "resource-1",
+                    "listing_shape": {"gpu": {"count": 1, "model": "RTX 4090"}},
+                },
+                "accepted_escrows": _ACCEPTED_ESCROWS,
             },
-            accepted_escrows=_ACCEPTED_ESCROWS,
         )
         assert created.status in ("created", "no_action")
 
     async def test_missing_offer_returns_422(self, orders_client):
-        """CreateListingRequest Pydantic model requires listing_resource; FastAPI returns 422."""
-        assert await _create_status(orders_client, {"accepted_escrows": _ACCEPTED_ESCROWS}) == 422
+        """A publication names the resource it lists."""
+        await _create_refused({"accepted_escrows": _ACCEPTED_ESCROWS})
 
     async def test_missing_capacity_source_returns_422(self, orders_client):
         body = {"listing_resource": _COMPUTE_LISTING_RESOURCE, "accepted_escrows": _ACCEPTED_ESCROWS}
-        assert await _create_status(orders_client, body) == 422
+        await _create_refused(body)
 
     async def test_missing_accepted_escrows_returns_422(self, orders_client):
-        """CreateListingRequest Pydantic model requires accepted_escrows; FastAPI returns 422."""
-        assert await _create_status(orders_client, {"listing_resource": _COMPUTE_LISTING_RESOURCE}) == 422
+        """A publication names its capacity source."""
+        await _create_refused({"listing_resource": _COMPUTE_LISTING_RESOURCE})
 
 
 # ---------------------------------------------------------------------------

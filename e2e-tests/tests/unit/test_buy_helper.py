@@ -86,26 +86,24 @@ class FakeBuyerCli:
 
 
 class FakeStorefrontAdmin:
-    """The storefront's stage-event wait, which times out, as the typed
-    client's does, when ``logged`` is false."""
+    """The storefront's event log, which holds the deal's ``job_submitted``
+    unless ``logged`` is false."""
 
     def __init__(self, calls: list, *, logged: bool = True) -> None:
         self.calls = calls
         self.logged = logged
 
-    def wait_for_stage_event(self, stage, event, *, listing_id=None, negotiation_id=None,
-                             since_id=0, timeout=30.0):
-        self.calls.append(("stage_event", stage, event, negotiation_id))
-        if not self.logged:
-            raise TimeoutError(f"{stage}/{event} not seen within {timeout}s")
-        return SimpleNamespace(stage=stage, event=event, negotiation_id=negotiation_id)
+    def get_events_sync(self, *, stage, negotiation_id, since_id, listing_id, limit):
+        self.calls.append(("events", stage, negotiation_id))
+        logged = SimpleNamespace(id=1, stage=stage, event="job_submitted")
+        return SimpleNamespace(events=[logged] if self.logged else [])
 
 
 class FakeBuyerStorefront:
     def __init__(self, calls: list) -> None:
         self.calls = calls
 
-    def get_settle_status(self, escrow_uid):
+    def get_settle_status_sync(self, escrow_uid):
         self.calls.append(("settle_status", escrow_uid))
         return SimpleNamespace(status="provisioning", fulfillment_id=FULFILLMENT)
 
@@ -165,7 +163,7 @@ def test_a_buy_is_stepped_in_order_and_returns_its_terminal_event():
         ("start", ("buy", *BUY_ARGS), True),
         ("wait_for_event", "escrow_created"),
         ("wait_for_event", "settlement_submitted"),
-        ("stage_event", "provision", "job_submitted", NEGOTIATION),
+        ("events", "provision", NEGOTIATION),
         ("settle_status", ESCROW),
         ("drain",),
         ("advance",),
@@ -183,7 +181,7 @@ def test_a_missing_settlement_submitted_event_names_its_step_and_terminates_once
         _buy(run)
 
     assert "negotiation_id='negotiation-agreed'" in str(raised.value)
-    assert ("stage_event", "provision", "job_submitted", NEGOTIATION) not in calls
+    assert ("events", "provision", NEGOTIATION) not in calls
     assert run.terminations == 1
 
 

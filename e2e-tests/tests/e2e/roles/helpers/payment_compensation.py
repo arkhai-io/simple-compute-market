@@ -29,6 +29,7 @@ from typing import Any
 
 import httpx
 from core_buyer.negotiation_client import AuthenticatedHTTPError
+from market_signed_http import RefusalError
 from storefront_client import StorefrontClientError
 
 from tests.e2e.roles.helpers.cleanup import CleanupStep
@@ -109,6 +110,8 @@ def refund_may_clear(error: Exception) -> bool:
 
     if isinstance(error, StorefrontClientError):
         return error.status_code in (409, 503)
+    if isinstance(error, RefusalError):
+        return error.status in (409, 503)
     return isinstance(error, httpx.TransportError)
 
 

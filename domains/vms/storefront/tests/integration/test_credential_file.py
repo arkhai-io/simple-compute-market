@@ -38,6 +38,7 @@ from market_storefront.startup_refusal import StorefrontStartupError
 from market_storefront.utils import config as storefront_config
 from market_storefront.utils import sqlite_client as sqlite_module
 from market_storefront.utils.migrations import migrate_storefront_database
+from tests.admission import system_status
 from tests._settings_overrides import replaced_setting
 from tests.credential_files import credential_file
 from tests.integration.test_degraded_startup import (
@@ -105,9 +106,9 @@ async def test_a_storefront_given_its_file_starts_and_signs_as_its_principal(
         async with app.router.lifespan_context(app):
             async with _admin(app) as admin:
                 await admin.admin_pause_lifecycle_loops()
-                status = await admin.get_system_status()
+                status = await system_status(admin)
 
-    assert status.status in {"ok", "degraded"}
+    assert status["status"] in {"ok", "degraded"}
     assert configuration["identity.credential_file"] in settings_read
     assert _CREDENTIAL not in settings_read
     assert _CREDENTIAL not in caplog.text

@@ -70,9 +70,9 @@ from typer.testing import CliRunner
 
 from tests.fake_site import TEST_MARKETPLACE_SIGNER
 from tests.loopback import served
-from tests.publication_app import REGISTRY_SIGNER
+from tests.publication_app import BUYER_SIGNER, REGISTRY_SIGNER
 from tests.recurring_world import (
-    BUYER_SIGNER, DISPUTE_ENTRY, MECHANISM, PAYMENTS_SERVICE, recurring_world, settlement,
+    DISPUTE_ENTRY, MECHANISM, PAYMENTS_SERVICE, recurring_world, settlement,
 )
 
 #: The buyer's payer account.

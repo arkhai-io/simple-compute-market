@@ -533,7 +533,7 @@ def refresh_storefront_projections(storefront_client: Any) -> dict[str, Any]:
     treating it as one is how an inventory failure becomes a negotiation failure
     three layers away.
     """
-    result = storefront_client.admin_refresh_site_projections()
+    result = storefront_client.refresh_site_projections_sync().to_dict()
     sites = result.get("sites") or {}
     assert sites, "storefront reported no capacity sites after a projection refresh"
 

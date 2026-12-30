@@ -101,3 +101,24 @@ async def test_an_address_with_nul_is_refused_with_400():
     routes = PoolOverrideRouteService(_Service())
     refused = await _refused(routes.read(site_id="s\x00", pool_id="p", offering_mode="vm"))
     assert refused.status_code == 400
+
+
+async def test_the_entry_and_the_list_are_read_apart():
+    routes = PoolOverrideRouteService(_Service(stored=_STORED))
+    address = {"site_id": "s", "pool_id": "p", "offering_mode": "vm"}
+    assert (await routes.entry(**address)).override.pool_id == "p"
+    assert [entry.pool_id for entry in (await routes.listing(site_id="s", pool_id="p")).overrides] == ["p"]
+    assert await routes.read(**address) == await routes.entry(**address)
+    assert await routes.read(site_id="s") == await routes.listing(site_id="s")
+
+
+async def test_an_address_with_no_override_is_not_found():
+    refused = await _refused(
+        PoolOverrideRouteService(_Service()).entry(site_id="s", pool_id="p", offering_mode="vm")
+    )
+    assert refused.status_code == 404
+
+
+async def test_a_pool_named_without_its_site_is_refused_with_400():
+    refused = await _refused(PoolOverrideRouteService(_Service(stored=_STORED)).listing(pool_id="p"))
+    assert refused.status_code == 400

@@ -13,6 +13,8 @@ dependencies = [
     "arkhai-kit-identity==0.10.0",
     "arkhai-kit-schema-migrations>=0.1.0",
     "arkhai-kit-signed-http>=0.1.0",
+    # The parameters of `market_pool_overrides.handlers`.
+    "fastapi>=0.115",
     "httpx>=0.27",
     "pydantic>=2.7",
 ]

@@ -65,7 +65,6 @@ from dataclasses import dataclass
 
 import pytest
 from compute_provisioning_contracts import MockRuleCreate
-from market_pool_overrides import SyncPoolOverrideClient, pool_override_statuses
 from market_resource_pools_contracts import PoolUpdate
 
 from tests.e2e.roles.helpers.buy import buy_to_ready
@@ -281,7 +280,7 @@ class TestStage01_Publication:
         cycle = advance_storefront(storefront_admin_client, "publication")
         this_pool = _pool_actions(cycle, E2E_LISTING_SHAPES_POOL_ID)
 
-        page = storefront_admin_client.list_listings(status="open", limit=200)
+        page = storefront_admin_client.list_listings_sync(status="open", limit=200)
         shaped = []
         for listing in page.listings:
             resource = listing.listing_resource
@@ -421,7 +420,7 @@ class TestStage05_Commitment:
 def _pool_listings(
     storefront_admin_client, pool_id: str = E2E_LISTING_SHAPES_POOL_ID
 ) -> dict[str, dict]:
-    page = storefront_admin_client.list_listings(status="open", limit=200)
+    page = storefront_admin_client.list_listings_sync(status="open", limit=200)
     out = {}
     for listing in page.listings:
         resource = listing.listing_resource
@@ -438,7 +437,7 @@ class TestStage06_StorefrontOverride:
     ):
         require_state(shape_state, "listing_id")
         require_state(shape_state, "site_id")
-        written = SyncPoolOverrideClient(storefront_admin_client).put_pool_override(
+        written = storefront_admin_client.put_pool_override_sync(
             {
                 "site_id": shape_state.site_id,
                 "pool_id": E2E_LISTING_SHAPES_POOL_ID,
@@ -457,7 +456,7 @@ class TestStage06_StorefrontOverride:
         listings = _pool_listings(storefront_admin_client)
         assert shape_state.listing_id not in listings, listings
         assert [resource["ram_gb"] for resource in listings.values()] == [16], listings
-        statuses = pool_override_statuses(storefront_admin_client.get_system_status()) or []
+        statuses = storefront_admin_client.get_system_status_sync().pool_overrides or []
         assert {
             (o["site_id"], o["pool_id"], o["offering_mode"]): o["state"] for o in statuses
         }.get((shape_state.site_id, E2E_LISTING_SHAPES_POOL_ID, "vm")) == "applied", statuses
@@ -466,7 +465,7 @@ class TestStage06_StorefrontOverride:
         self, storefront_admin_client, shape_state
     ):
         require_state(shape_state, "overridden")
-        deleted = SyncPoolOverrideClient(storefront_admin_client).delete_pool_override(
+        deleted = storefront_admin_client.delete_pool_override_sync(
             shape_state.site_id, E2E_LISTING_SHAPES_POOL_ID, "vm"
         )
         assert deleted.deleted
@@ -479,7 +478,7 @@ class TestStage06_StorefrontOverride:
 
 
 def _listing_rate(listing) -> str:
-    escrows = listing.extra.get("accepted_escrows") or []
+    escrows = listing.accepted_escrows or []
     return escrows[0]["rates"][0]["value"]
 
 
@@ -489,9 +488,9 @@ class TestStage07_ShapePricing:
     ):
         require_state(shape_state, "site_id")
         (listing_id,) = _pool_listings(storefront_admin_client)
-        assert _listing_rate(storefront_admin_client.get_listing(listing_id)) == FLAT_RATE
+        assert _listing_rate(storefront_admin_client.get_listing_sync(listing_id)) == FLAT_RATE
 
-        SyncPoolOverrideClient(storefront_admin_client).put_pool_override(
+        storefront_admin_client.put_pool_override_sync(
             {
                 "site_id": shape_state.site_id,
                 "pool_id": E2E_LISTING_SHAPES_POOL_ID,
@@ -505,9 +504,9 @@ class TestStage07_ShapePricing:
 
         # A rate is a term of sale: the same listing, refreshed in place.
         assert list(_pool_listings(storefront_admin_client)) == [listing_id]
-        listing = storefront_admin_client.get_listing(listing_id)
+        listing = storefront_admin_client.get_listing_sync(listing_id)
         assert _listing_rate(listing) == SHAPE_PRICED_RATE
-        assert listing.extra.get("rate_structure") == {
+        assert listing.rate_structure == {
             "cpu": FAMILY_RATES["cpu"]["rates"],
             "gpu": FAMILY_RATES["gpu"][GPU_MODEL]["rates"],
             "memory": FAMILY_RATES["memory"]["rates"],
@@ -578,25 +577,26 @@ class TestStage07_ShapePricing:
         self, storefront_admin_client, shape_state
     ):
         require_state(shape_state, "shape_priced")
-        deleted = SyncPoolOverrideClient(storefront_admin_client).delete_pool_override(
+        deleted = storefront_admin_client.delete_pool_override_sync(
             shape_state.site_id, E2E_LISTING_SHAPES_POOL_ID, "vm"
         )
         assert deleted.deleted
         advance_storefront(storefront_admin_client, "publication")
 
         (listing_id,) = _pool_listings(storefront_admin_client)
-        listing = storefront_admin_client.get_listing(listing_id)
+        listing = storefront_admin_client.get_listing_sync(listing_id)
         assert _listing_rate(listing) == FLAT_RATE
-        assert listing.extra.get("rate_structure") is None
+        assert listing.rate_structure is None
 
     def test_07c_no_override_is_left_for_the_pool(self, storefront_admin_client, shape_state):
         """Stages 06 and 07 each delete the override they wrote; stage 08 needs the
         hint to be authoritative whatever became of them, so this stage removes any
         override left behind and confirms none is stored."""
         require_state(shape_state, "site_id")
-        overrides = SyncPoolOverrideClient(storefront_admin_client)
-        overrides.delete_pool_override(shape_state.site_id, E2E_LISTING_SHAPES_POOL_ID, "vm")
-        assert overrides.list_pool_overrides(
+        storefront_admin_client.delete_pool_override_sync(
+            shape_state.site_id, E2E_LISTING_SHAPES_POOL_ID, "vm"
+        )
+        assert storefront_admin_client.list_pool_overrides_sync(
             site_id=shape_state.site_id, pool_id=E2E_LISTING_SHAPES_POOL_ID
         ).overrides == []
         shape_state.override_cleared = True
@@ -686,7 +686,7 @@ class TestStage09_ShapeWithoutGpus:
         refresh_storefront_projections(storefront_admin_client)
         # The pool's own terms are keyed by GPU model, which this shape names
         # none of, so the storefront states the pool's clause itself.
-        written = SyncPoolOverrideClient(storefront_admin_client).put_pool_override(
+        written = storefront_admin_client.put_pool_override_sync(
             {
                 "site_id": shape_state.site_id,
                 "pool_id": E2E_LISTING_SHAPES_CPU_POOL_ID,
@@ -803,7 +803,7 @@ class TestStage09_ShapeWithoutGpus:
         self, storefront_admin_client, shape_state
     ):
         require_state(shape_state, "cpu_declared")
-        deleted = SyncPoolOverrideClient(storefront_admin_client).delete_pool_override(
+        deleted = storefront_admin_client.delete_pool_override_sync(
             shape_state.site_id, E2E_LISTING_SHAPES_CPU_POOL_ID, "vm"
         )
         assert deleted.deleted

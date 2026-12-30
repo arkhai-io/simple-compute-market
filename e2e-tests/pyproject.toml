@@ -36,11 +36,11 @@ dependencies = [
     "jsonschema>=4.21",
     # Workspace dependency: tests use the real discovery/matching logic,
     # not a re-implementation. Keeps test behavior aligned with storefront behavior.
-    # 0.30.0 first sets a storefront's time and reads its status time section,
-    # which lane time does.
+    # The bare-metal lane calls its storefront through its client. 0.30.0 first sets a
+    # storefront's time and reads its status time section, which lane time does.
     "arkhai-core-storefront-client>=0.30.0",
-    # Stages 06, 07, and 09 of the listing-shapes scenario write storefront pool
-    # overrides through the kit's typed client.
+    # The bare-metal scenarios write their storefront's pool overrides through the kit's
+    # typed client.
     "arkhai-kit-pool-overrides>=0.2.0",
     # The introduction scenarios reveal, end and delete introductions through
     # contact exchange's typed clients, and read its deleted outcome's code.
@@ -89,8 +89,8 @@ dependencies = [
     "arkhai-kit-deal-lifecycle>=0.3.0",
     "arkhai-kit-deal-lifecycle-buyer>=0.2.0",
     "arkhai-kit-deal-lifecycle-contracts>=0.1.0",
-    # The storefront's lifecycle routes, which the payment scenarios read and
-    # commit through as the buyer.
+    # The bare-metal storefront's lifecycle routes, which its payment scenario commits
+    # through as the buyer and the shared rate stages read and give notice through.
     "arkhai-kit-deal-lifecycle-client>=0.1.0",
     # The signers and pinned identities the scenarios authenticate with.
     "arkhai-kit-identity>=0.6.0",
@@ -111,6 +111,9 @@ dependencies = [
     # storefront's loops and refund as its seller.
     "arkhai-apicredits-service-client>=0.1.0",
     "arkhai-apicredits-storefront-client>=0.1.0",
+    # The VM storefront's typed client, through which the VM lane makes every storefront
+    # call and sets that storefront's time.
+    "arkhai-vms-storefront-client>=0.1.0",
 ]
 
 [tool.uv]

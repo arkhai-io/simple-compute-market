@@ -76,6 +76,7 @@ from tests.e2e.roles.helpers.domain_deal import DomainDealState, require_state
 from tests.e2e.roles.helpers.escrow import create_buyer_escrow
 from tests.e2e.roles.helpers.lane_time import LaneTime, wait_until
 from tests.helpers.provisioning import operator_events, service_status
+from tests.helpers.storefront import open_negotiation, wait_for_settlement
 
 log = logging.getLogger(__name__)
 
@@ -485,7 +486,7 @@ class Stage00a_StorefrontHealth:
         Validates storefront process is up and SQLite is reachable before
         any state-changing call is made.
         """
-        health = storefront_admin_client.get_health()
+        health = storefront_admin_client.get_health_sync()
         assert health.status == "ok", (
             f"Storefront health degraded before test run: {health}"
         )
@@ -508,7 +509,7 @@ class Stage00b_RegistryReachable:
         publish listings.
         """
         require_state(deal_state, "_storefront_healthy")
-        status = storefront_admin_client.get_system_status()
+        status = storefront_admin_client.get_system_status_sync()
         registry_check = (status.checks or {}).get("registry", "absent")
         assert registry_check == "ok", (
             f"Storefront cannot reach registry. checks.registry={registry_check!r}.\n"
@@ -583,7 +584,7 @@ class Stage00c2_ProvisioningContractPins:
             "_provisioning_healthy",
         )
         provisioning_status = service_status(provisioning_client)
-        seller_status = storefront_admin_client.get_system_status()
+        seller_status = storefront_admin_client.get_system_status_sync()
 
         service_pin = provisioning_status.provisioning_contract_version
         supported = provisioning_status.provisioning_contract_supported_majors
@@ -631,7 +632,7 @@ class Stage00d_NegotiationStrategy:
         and restart the storefront.
         """
         require_state(deal_state, "_storefront_healthy", "_registry_reachable")
-        status = storefront_admin_client.get_system_status()
+        status = storefront_admin_client.get_system_status_sync()
         strat = (status.checks or {}).get("negotiation_strategy", "absent")
         assert strat != "absent", (
             "checks.negotiation_strategy missing from /api/v1/system/status. "
@@ -729,7 +730,7 @@ class Stage00g_AlkahestConfigured:
         (``anvil`` for this e2e) is present in that list.
         """
         require_state(deal_state, "_storefront_healthy")
-        status = storefront_admin_client.get_system_status()
+        status = storefront_admin_client.get_system_status_sync()
         alkahest_check = (status.checks or {}).get("alkahest", "absent")
         assert "anvil" in alkahest_check, (
             f"Storefront alkahest client is not configured for anvil: "
@@ -847,24 +848,26 @@ class Stage05a_EvaluateNegotiate:
         _option, escrow = alkahest_opening(
             registry_client.get_listing_sync(deal_state.seller_listing_id).listing
         )
-        result = storefront_admin_client.evaluate_negotiate(
+        result = storefront_admin_client.evaluate_negotiation_sync(
             deal_state.seller_listing_id,
-            proposal={
-                **escrow,
-                "fields": {
-                    # Decimal-digit string: the request body is
-                    # canonicalized for signing, and a base-unit
-                    # amount has no JSON number form.
-                    "amount": str(BUYER_INITIAL_PRICE),
-                    "token": DEAL_TOKEN["contract_address"],
+            {
+                "proposal": {
+                    **escrow,
+                    "fields": {
+                        # Decimal-digit string: the request body is
+                        # canonicalized for signing, and a base-unit
+                        # amount has no JSON number form.
+                        "amount": str(BUYER_INITIAL_PRICE),
+                        "token": DEAL_TOKEN["contract_address"],
+                    },
+                    "expiration_unix": 2_000_000_000,
                 },
-                "expiration_unix": 2_000_000_000,
+                "provision_terms": deal_driver.provision_terms(),
+                # The evaluation identifies the buyer by marketplace principal, not
+                # by EVM wallet: the strategy is asked what it would do for this
+                # caller, and the caller is the signing identity.
+                "buyer_principal": buyer_principal.model_dump(mode="json"),
             },
-            provision_terms=deal_driver.provision_terms(),
-            # The evaluation identifies the buyer by marketplace principal, not
-            # by EVM wallet: the strategy is asked what it would do for this
-            # caller, and the caller is the signing identity.
-            buyer_principal=buyer_principal,
         )
         assert result.would_negotiate, (
             f"Strategy would exit at round 0 for BUYER_INITIAL_PRICE={BUYER_INITIAL_PRICE}.\n"
@@ -921,7 +924,8 @@ class Stage05b_NegotiationStartsAndVisible:
             registry_client.get_listing_sync(deal_state.seller_listing_id).listing
         )
 
-        resp = storefront_client.negotiate_new(
+        resp = open_negotiation(
+            storefront_client,
             listing_id=deal_state.seller_listing_id,
             initial_amount=BUYER_INITIAL_PRICE,
             escrow_expiration_unix=deal_state._escrow_expiration_unix,
@@ -946,7 +950,7 @@ class Stage05b_NegotiationStartsAndVisible:
         )
 
         # Confirm thread visible on the listing's negotiations list
-        neg_list = storefront_admin_client.list_negotiations(deal_state.seller_listing_id)
+        neg_list = storefront_admin_client.list_negotiations_sync(deal_state.seller_listing_id)
         ids = {n.negotiation_id for n in neg_list.negotiations}
         assert neg_id in ids, (
             f"Negotiation {neg_id} not found in "
@@ -954,7 +958,7 @@ class Stage05b_NegotiationStartsAndVisible:
         )
 
         # Verify round-0 decision via stage events — catches strategy misconfiguration
-        events_result = storefront_admin_client.get_events(
+        events_result = storefront_admin_client.get_events_sync(
             stage="negotiation",
             negotiation_id=neg_id,
         )
@@ -998,7 +1002,7 @@ class Stage06b_ForceAcceptAndTerminal:
         require_state(deal_state, "seller_listing_id", "negotiation_id")
 
         # Guard: confirm negotiation is still open (not already terminal)
-        events_result = storefront_admin_client.get_events(
+        events_result = storefront_admin_client.get_events_sync(
             stage="negotiation",
             negotiation_id=deal_state.negotiation_id,
         )
@@ -1016,22 +1020,22 @@ class Stage06b_ForceAcceptAndTerminal:
         )
 
         agreed = (BUYER_INITIAL_PRICE + BUYER_MAX_PRICE) // 2
-        result = storefront_admin_client.force_accept_negotiation(deal_state.seller_listing_id,
-            deal_state.negotiation_id,
-            amount=agreed,)
+        result = storefront_admin_client.force_accept_negotiation_sync(
+            deal_state.seller_listing_id, deal_state.negotiation_id, {"amount": str(agreed)},
+        )
         assert result.action == "accept", (
             f"Unexpected action from force-accept: {result}"
         )
-        assert result.amount == agreed
+        assert int(result.amount) == agreed
 
         # Confirm terminal state
-        detail = storefront_admin_client.get_negotiation(
+        detail = storefront_admin_client.get_negotiation_sync(
             deal_state.seller_listing_id, deal_state.negotiation_id
         )
         assert detail.terminal_state == "success", (
             f"Expected terminal_state=success, got {detail.terminal_state!r}"
         )
-        assert detail.negotiated_scalar == agreed
+        assert int(detail.negotiated_scalar) == agreed
         # No escrow rows yet — settlement (phase 7+) is what writes them.
         assert detail.escrows == [], (
             f"Expected escrows=[] before phase 7, got {detail.escrows!r}"
@@ -1040,8 +1044,8 @@ class Stage06b_ForceAcceptAndTerminal:
         # the buyer's requested start, or the acceptance instant when it asked
         # for none, and the agreed duration. Delivery commits exactly this
         # window, however late settlement comes (09c).
-        start_text = detail.extra.get("requested_start_utc")
-        duration = detail.extra.get("agreed_duration_seconds")
+        start_text = detail.requested_start_utc
+        duration = detail.agreed_duration_seconds
         assert start_text and duration, (
             "the accepted negotiation records no Agreement start or duration: "
             f"requested_start_utc={start_text!r} agreed_duration_seconds={duration!r}"
@@ -1135,10 +1139,10 @@ class Stage07b_VerifyEscrow:
         """
         require_state(deal_state, "real_escrow_uid", "negotiation_id", "_alkahest_configured")
 
-        result = storefront_admin_client.verify_settle(
+        result = storefront_admin_client.verify_escrow_sync(
             deal_state.real_escrow_uid,
-            negotiation_id=deal_state.negotiation_id,
-        )
+            {"negotiation_id": deal_state.negotiation_id},
+        ).to_dict()
         assert result.get("valid") is True, (
             f"Storefront could not verify on-chain escrow {deal_state.real_escrow_uid}.\n"
             f"reason={result.get('reason')!r}\n"
@@ -1166,14 +1170,16 @@ class Stage08a_EvaluateSettle:
         """
         require_state(deal_state, "real_escrow_uid", "seller_listing_id", "negotiation_id")
 
-        result = storefront_admin_client.evaluate_settle(
+        result = storefront_admin_client.evaluate_settlement_sync(
             deal_state.real_escrow_uid,
-            listing_id=deal_state.seller_listing_id,
-            # Settle names this negotiation and commits its acceptance hold,
-            # so the preview is asked about the same negotiation.
-            negotiation_id=deal_state.negotiation_id,
-            **deal_driver.evaluate_settle_arguments(),
-        )
+            {
+                "listing_id": deal_state.seller_listing_id,
+                # Settle names this negotiation and commits its acceptance hold,
+                # so the preview is asked about the same negotiation.
+                "negotiation_id": deal_state.negotiation_id,
+                **deal_driver.evaluate_settle_arguments(),
+            },
+        ).to_dict()
         assert result.get("would_submit") is True, (
             f"evaluate_settle returned would_submit=False.\n"
             f"reason={result.get('reason')!r}\n"
@@ -1271,7 +1277,7 @@ class Stage08b_SettlementSubmittedAndJobQueued:
         )
         deal_state._settled_at = reach_agreement_instant(
             lane_time, deal_state.agreement_start + LATE_SETTLEMENT)
-        settle_resp = storefront_client.settle_evm(
+        settle_resp = storefront_client.settle_evm_sync(
             deal_state.real_escrow_uid,
             negotiation_id=deal_state.negotiation_id,
             buyer_evm_address=buyer_config["wallet_address"],
@@ -1376,9 +1382,8 @@ class Stage09b_SettlementReadyAndCredentials:
                       "seller_listing_id", "negotiation_id",
                       "_listing_reconciled")
 
-        wait_result = storefront_admin_client.wait_for_settlement(
-            deal_state.settlement_ref,
-            timeout=60.0,
+        wait_result = wait_for_settlement(
+            storefront_admin_client, deal_state.settlement_ref, timeout=60.0,
         )
         assert wait_result.ready, (
             f"Settlement did not reach a terminal state within timeout. "
@@ -1390,7 +1395,7 @@ class Stage09b_SettlementReadyAndCredentials:
 
         deal_driver.assert_delivery(deal_state)
 
-        listing = storefront_admin_client.get_listing(deal_state.seller_listing_id)
+        listing = storefront_admin_client.get_listing_sync(deal_state.seller_listing_id)
         expected = deal_driver.listing_status_after_first_fulfillment
         assert listing.status == expected, (
             f"Expected listing status={expected!r} after the first fulfillment, got {listing.status!r}"
@@ -1668,7 +1673,7 @@ class Stage11b_TeardownCompletion:
         # stage observes comes from its own advances below, after this mark,
         # however long ago the provider job finished.
         sync_stage, sync_event = deal_state.deal_lease.released_stage_event
-        existing = storefront_admin_client.get_events(limit=500, stage=sync_stage)
+        existing = storefront_admin_client.get_events_sync(limit=500, stage=sync_stage)
         since_id = max((ev.id for ev in existing.events), default=0)
 
         # Convergence-driven, not one-shot: a finished provider job is not the
@@ -1687,7 +1692,7 @@ class Stage11b_TeardownCompletion:
         # the step returns.
         deliver_site_events(provisioning_client)
         released = [
-            event for event in storefront_admin_client.get_events(limit=500, stage=sync_stage).events
+            event for event in storefront_admin_client.get_events_sync(limit=500, stage=sync_stage).events
             if event.event == sync_event and event.id > since_id
         ]
         assert released, (

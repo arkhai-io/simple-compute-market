@@ -1,8 +1,7 @@
 """Integration tests for the Negotiations API.
 
-Uses the async ``StorefrontClient`` via ``httpx.ASGITransport`` —
-matching the provisioning-service integration test pattern. Authenticated
-paths use the canonical client; raw transport is reserved for unsigned rejection.
+Authenticated paths use the storefront's client, in this process, each answer held to the
+specification; a raw request is only for a refusal of an unsigned one.
 
 ``_seed_thread`` writes directly to SQLite because negotiation threads
 are created by the negotiation engine, not through a public API.
@@ -23,10 +22,10 @@ from fastapi import FastAPI
 from market_capacity_publication import PublicationBinding, CapacityRuntime, CapacitySite
 from market_resource_pools_contracts.backing import BACKED
 from market_identity import Ed25519Signer, TrustedIdentitySet
+from vm_storefront_client import RefusalError, VmStorefrontClient
 
 import market_storefront.container as _container
 import market_storefront.admission as _admission
-from market_storefront.controllers.negotiations_controller import router as negotiations_router
 from core_storefront.aggregation import fill_first
 from core_storefront.domain_registry import (
     StorefrontListingBinding,
@@ -39,7 +38,7 @@ from market_storefront.domain_runtime import build_vm_storefront_domain, build_v
 from market_storefront.utils.migrations import migrate_storefront_database
 from market_storefront.utils.sqlite_client import SQLiteClient
 from market_storefront.negotiation_runtime import build_vm_negotiation_runtime
-from storefront_client.client import StorefrontClient, StorefrontClientError
+from tests.admission import application, client_of, identity_of, send_signed, served
 from tests.fake_site import FakeProjectionSite, site_projection_state
 
 
@@ -278,9 +277,7 @@ async def api(db, monkeypatch) -> AsyncIterator[tuple[FastAPI, SQLiteClient]]:
     )
     _admission.initialize_administrator_identities(db.db_path)
 
-    app = FastAPI()
-    app.include_router(negotiations_router)
-    app = _admission.install_admission(app)
+    app = application()
     yield app, db
 
     _nt_module._thread_store = None
@@ -291,16 +288,9 @@ async def api(db, monkeypatch) -> AsyncIterator[tuple[FastAPI, SQLiteClient]]:
 
 
 @pytest_asyncio.fixture
-async def client(api) -> AsyncIterator[tuple[StorefrontClient, SQLiteClient]]:
+async def client(api) -> AsyncIterator[tuple[VmStorefrontClient, SQLiteClient]]:
     app, db = api
-    transport = httpx.ASGITransport(app=app)
-    async with StorefrontClient(
-        "http://test",
-        signer=_ADMIN_SIGNER,
-        caller_role="admin",
-        expected_publishers=_SELLER_TRUST,
-        transport=transport,
-    ) as c:
+    async with client_of(app, _ADMIN_SIGNER, "admin", publisher=_SELLER_SIGNER.identity) as c:
         yield c, db
 
 
@@ -324,7 +314,7 @@ class _AlteringIntermediary(httpx.AsyncBaseTransport):
     one query value of every request after the client signed it."""
 
     def __init__(self, app, name: str, value: str) -> None:
-        self._inner = httpx.ASGITransport(app=app)
+        self._inner = served(app)
         self._name, self._value = name, value
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
@@ -338,23 +328,24 @@ class TestListNegotiations:
         signing is refused as an invalid proof, signed, and nothing is read."""
         app, db = api
         await _seed_order(db, "ord-filtered")
-        async with StorefrontClient(
-            "http://test",
-            signer=_ADMIN_SIGNER,
-            caller_role="admin",
-            expected_publishers=_SELLER_TRUST,
+        buyer = _BUYER_SIGNER.identity
+        async with client_of(
+            None, _ADMIN_SIGNER, "admin", publisher=_SELLER_SIGNER.identity,
             transport=_AlteringIntermediary(app, "buyer_identifier", "someone-else"),
         ) as altered:
-            with pytest.raises(StorefrontClientError) as refused:
-                await altered.list_negotiations("ord-filtered", buyer_principal=_BUYER_SIGNER.identity)
+            with pytest.raises(RefusalError) as refused:
+                await altered.list_negotiations(
+                    "ord-filtered", buyer_scheme=buyer.scheme,
+                    buyer_identifier=buyer.identifier,
+                )
 
-        assert refused.value.status_code == 401
+        assert refused.value.status == 401
 
     async def test_404_unknown_order(self, client):
         c, _ = client
-        with pytest.raises(StorefrontClientError) as exc_info:
+        with pytest.raises(RefusalError) as exc_info:
             await c.list_negotiations("ghost")
-        assert "404" in str(exc_info.value)
+        assert exc_info.value.status == 404
 
     async def test_empty_list(self, client):
         c, db = client
@@ -372,8 +363,8 @@ class TestListNegotiations:
         ids = {n.negotiation_id for n in result.negotiations}
         assert {"neg-1", "neg-2"} == ids
         assert all(
-            negotiation.buyer_principal == _BUYER_SIGNER.identity
-            and negotiation.seller_principal == _SELLER_SIGNER.identity
+            identity_of(negotiation.buyer_principal) == _BUYER_SIGNER.identity
+            and identity_of(negotiation.seller_principal) == _SELLER_SIGNER.identity
             for negotiation in result.negotiations
         )
 
@@ -409,8 +400,8 @@ class TestGetNegotiation:
         detail = await c.get_negotiation("ord-detail", "neg-detail")
         assert detail.negotiation_id == "neg-detail"
         assert detail.our_listing_id == "ord-detail"
-        assert detail.buyer_principal == _BUYER_SIGNER.identity
-        assert detail.seller_principal == _SELLER_SIGNER.identity
+        assert identity_of(detail.buyer_principal) == _BUYER_SIGNER.identity
+        assert identity_of(detail.seller_principal) == _SELLER_SIGNER.identity
         assert len(detail.messages) == 2
         assert detail.round_count == 2
 
@@ -420,7 +411,7 @@ class TestGetNegotiation:
         await _seed_thread(db, "neg-msg", "ord-msg")
         detail = await c.get_negotiation("ord-msg", "neg-msg")
         assert [msg.sender_role for msg in detail.messages] == ["buyer", "seller"]
-        assert [msg.sender_principal for msg in detail.messages] == [
+        assert [identity_of(msg.sender_principal) for msg in detail.messages] == [
             _BUYER_SIGNER.identity,
             _SELLER_SIGNER.identity,
         ]
@@ -428,18 +419,18 @@ class TestGetNegotiation:
 
     async def test_404_unknown_neg(self, client):
         c, _ = client
-        with pytest.raises(StorefrontClientError) as exc_info:
+        with pytest.raises(RefusalError) as exc_info:
             await c.get_negotiation("some-order", "does-not-exist")
-        assert "404" in str(exc_info.value)
+        assert exc_info.value.status == 404
 
     async def test_404_neg_wrong_order(self, client):
         c, db = client
         await _seed_order(db, "ord-x")
         await _seed_order(db, "ord-y")
         await _seed_thread(db, "neg-x", "ord-x")
-        with pytest.raises(StorefrontClientError) as exc_info:
+        with pytest.raises(RefusalError) as exc_info:
             await c.get_negotiation("ord-y", "neg-x")
-        assert "404" in str(exc_info.value)
+        assert exc_info.value.status == 404
 
     async def test_surfaces_escrows(self, client):
         c, db = client
@@ -499,34 +490,38 @@ class TestForceAccept:
         # it as an unsupported protocol, unsigned.
         assert response.status_code == 400
 
-    async def test_force_accept_missing_price_raises(self, client):
-        c, db = client
+    async def test_force_accept_missing_price_raises(self, api):
+        app, db = api
         await _seed_order(db, "ord-fa3")
         await _seed_thread(db, "neg-fa3", "ord-fa3")
-        with pytest.raises(StorefrontClientError) as exc_info:
-            await c._authenticated_post(
-                "/api/v1/listings/ord-fa3/negotiations/neg-fa3/force-accept",
-                {},
-                role="admin",
-                operation="admin_force_accept_negotiation",
-                resource="ord-fa3/neg-fa3",
-            )
-        assert exc_info.value.status_code == 422
+        # The typed client refuses to send an acceptance naming no amount.
+        await send_signed(
+            served(app),
+            "POST",
+            "/api/v1/listings/ord-fa3/negotiations/neg-fa3/force-accept",
+            signer=_ADMIN_SIGNER,
+            role="admin",
+            operation="admin_force_accept_negotiation",
+            resource="ord-fa3/neg-fa3",
+            audience=_SELLER_SIGNER.identity,
+            body={},
+            refused=(422, None),
+        )
 
     async def test_force_accept_already_terminal_raises(self, client):
         c, db = client
         await _seed_order(db, "ord-fa4")
         await _seed_thread(db, "neg-fa4", "ord-fa4",
                            terminal_state="success", negotiated_scalar=9000)
-        with pytest.raises(StorefrontClientError) as exc_info:
-            await c.force_accept_negotiation("ord-fa4", "neg-fa4", amount=8000)
-        assert "409" in str(exc_info.value)
+        with pytest.raises(RefusalError) as exc_info:
+            await c.force_accept_negotiation("ord-fa4", "neg-fa4", {"amount": "8000"})
+        assert exc_info.value.status == 409
 
     async def test_force_accept_404_unknown_neg_raises(self, client):
         c, _ = client
-        with pytest.raises(StorefrontClientError) as exc_info:
-            await c.force_accept_negotiation("ord-fa5", "ghost", amount=8000)
-        assert "404" in str(exc_info.value)
+        with pytest.raises(RefusalError) as exc_info:
+            await c.force_accept_negotiation("ord-fa5", "ghost", {"amount": "8000"})
+        assert exc_info.value.status == 404
 
 
 # ---------------------------------------------------------------------------
@@ -543,28 +538,43 @@ class TestAdvanceNegotiation:
         # it as an unsupported protocol, unsigned.
         assert response.status_code == 400
 
-    async def test_invalid_action_raises(self, client):
-        c, db = client
+    async def test_invalid_action_raises(self, api):
+        app, db = api
         await _seed_order(db, "ord-adv2")
         await _seed_thread(db, "neg-adv2", "ord-adv2")
-        with pytest.raises(StorefrontClientError) as exc_info:
-            await c.advance_negotiation("ord-adv2", "neg-adv2", action="invalid")
-        assert exc_info.value.status_code == 422
+        # The typed client refuses to send an action the storefront does not name.
+        await send_signed(
+            served(app),
+            "POST",
+            "/api/v1/listings/ord-adv2/negotiations/neg-adv2/advance",
+            signer=_ADMIN_SIGNER,
+            role="admin",
+            operation="admin_advance_negotiation",
+            resource="ord-adv2/neg-adv2",
+            audience=_SELLER_SIGNER.identity,
+            body={"action": "invalid"},
+            refused=(422, None),
+        )
 
     async def test_counter_missing_price_raises(self, client):
         c, db = client
         await _seed_order(db, "ord-adv3")
         await _seed_thread(db, "neg-adv3", "ord-adv3")
-        with pytest.raises(StorefrontClientError) as exc_info:
-            await c.advance_negotiation("ord-adv3", "neg-adv3", action="counter")
-        assert exc_info.value.status_code == 400
+        with pytest.raises(RefusalError) as exc_info:
+            await c.advance_negotiation("ord-adv3", "neg-adv3", {"action": "counter"})
+        assert exc_info.value.status == 400
 
     async def test_exit_marks_thread_terminal(self, client):
         c, db = client
         await _seed_order(db, "ord-adv4")
         await _seed_thread(db, "neg-adv4", "ord-adv4")
         result = await c.advance_negotiation(
-            "ord-adv4", "neg-adv4", action="exit", reason="operator_decision"
+            "ord-adv4",
+            "neg-adv4",
+            {
+                "action": "exit",
+                "reason": "operator_decision",
+            },
         )
         assert result.action == "exit"
         detail = await c.get_negotiation("ord-adv4", "neg-adv4")
@@ -572,6 +582,6 @@ class TestAdvanceNegotiation:
 
     async def test_404_unknown_neg_raises(self, client):
         c, _ = client
-        with pytest.raises(StorefrontClientError) as exc_info:
-            await c.advance_negotiation("ord-adv5", "ghost", action="exit")
-        assert "404" in str(exc_info.value)
+        with pytest.raises(RefusalError) as exc_info:
+            await c.advance_negotiation("ord-adv5", "ghost", {"action": "exit"})
+        assert exc_info.value.status == 404

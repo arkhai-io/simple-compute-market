@@ -18,14 +18,12 @@ one settlement is a recurring option, on-demand or spot,
 
 from __future__ import annotations
 
-import asyncio
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from market_core.schemas import SettlementOption, compute_rate_total
-from market_deal_lifecycle_client import LifecycleClient
 from market_deal_lifecycle_contracts.models import LifecycleRead
 from registry_client import RegistryClient
 from registry_client.generated.models import Listing
@@ -60,7 +58,7 @@ from tests.e2e.roles.scenarios.vms.composed_listing import (
     delivery_deadline_seconds,
     payments_settlement,
 )
-from tests.e2e.roles.scenarios.vms.conftest import _buyer_signer, _publisher_trust
+from tests.helpers.storefront import lifecycle_read
 
 #: The listed price of an hour of the purchase's VM, in USD/6 base units:
 #: ``payments_settlement``'s rate of 1.00 USD an hour.
@@ -193,8 +191,10 @@ class VmPurchaseParts:
             self.storefront_admin_client, "provision", "job_submitted",
             negotiation_id=negotiation_id, timeout=15.0,
         )
-        # The typed client's settle status is a dataclass, not a pydantic model.
-        return asdict(self.storefront_client.get_settle_status(negotiation_id))
+        status: dict[str, Any] = self.storefront_client.get_settle_status_sync(
+            negotiation_id
+        ).to_dict()
+        return status
 
     def check_run_ended(self, ended: dict[str, Any], deal_state: Any) -> None:
         """The run ended with its settlement ready, which it polled by the
@@ -269,7 +269,7 @@ class VmPurchaseDriver(VmPurchaseParts, VmComputeDealDriver):
     def assert_delivery(self, deal_state: Any) -> None:
         """VM delivers through the settlement status the buyer reads, by the
         purchase's negotiation, naming the fulfillment its commit began."""
-        status = self.storefront_client.get_settle_status(deal_state.negotiation_id)
+        status = self.storefront_client.get_settle_status_sync(deal_state.negotiation_id)
         assert status.status == "ready", status
         assert status.tenant_credentials, f"tenant_credentials missing from settlement status: {status}"
         assert status.fulfillment_id == deal_state.fulfillment_id, status
@@ -311,12 +311,7 @@ class VmRecurringPurchaseDriver(VmPurchaseDriver):
         return ["delivery", "--from", run_id]
 
     def lifecycle_read(self, negotiation_id: str) -> LifecycleRead:
-        async def read() -> LifecycleRead:
-            async with LifecycleClient(
-                str(settings.SELLER.API_URL), _buyer_signer(), _publisher_trust(),
-            ) as peer:
-                return await peer.read(negotiation_id)
-        return asyncio.run(read())
+        return lifecycle_read(self.storefront_client, negotiation_id)
 
 
 @dataclass(kw_only=True)
@@ -360,10 +355,9 @@ class VmRateWatchdogDriver(VmRecurringPurchaseDriver):
 
     def disclosed_endpoint(self, negotiation_id: str) -> tuple[str, int]:
         # The connection details the settlement status discloses to the
-        # purchase's buyer, which this storefront client signs as; the typed
-        # status keeps them among the fields it does not model.
-        status = self.storefront_client.get_settle_status(negotiation_id)
-        return _ssh_endpoint(status.extra.get("connection_details"))
+        # purchase's buyer, which this storefront client signs as.
+        status = self.storefront_client.get_settle_status_sync(negotiation_id)
+        return _ssh_endpoint(status.connection_details)
 
     def probed_endpoint(self, built_for: Any) -> tuple[str, int]:
         return _ssh_endpoint(built_for)

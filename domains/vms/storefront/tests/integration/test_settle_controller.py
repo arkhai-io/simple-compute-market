@@ -1,4 +1,4 @@
-"""Integration tests for AdminSettleController.
+"""Integration tests for the administrator's settlement dry runs.
 
 Tests for POST /api/v1/admin/settle/{escrow_uid}/verify,
 POST /api/v1/admin/settle/{escrow_uid}/evaluate,
@@ -10,8 +10,8 @@ which these tests replace with one answering as the SDK decodes an ERC-20
 escrow on the development chain. The evaluate endpoint only needs SQLite
 (inventory lookup) and is testable fully in-process.
 
-Test structure mirrors test_listings_api.py — FastAPI in-process transport,
-real SQLiteClient (tmp_path), real AdminSettleController wired via container.
+The storefront's application runs in this process over a real store, called through its
+client.
 """
 from __future__ import annotations
 
@@ -20,10 +20,8 @@ from datetime import datetime
 from types import SimpleNamespace
 from typing import AsyncIterator
 
-import httpx
 import pytest
 import pytest_asyncio
-from fastapi import FastAPI
 from market_alkahest.alkahest import (
     encode_recipient_demand,
     get_erc20_escrow_obligation_default,
@@ -39,17 +37,16 @@ from market_core.schemas import (
 )
 from market_identity import Ed25519Signer, Identity, TrustedIdentitySet
 from market_settlement_runtime import TERMINAL_SETTLEMENT_STATUSES
+from vm_storefront_client import RefusalError, VmStorefrontClient
 
 import market_storefront.container as _container
-from market_storefront.admission import install_admission
-from market_storefront.controllers.settle_controller import admin_settle_router
 from market_storefront.admission import initialize_administrator_identities
 from market_storefront.domain_runtime import build_vm_storefront_domain, build_vm_storefront_registry
 from market_storefront.utils.migrations import migrate_storefront_database
 from market_storefront.utils.sqlite_client import SQLiteClient
-from storefront_client.client import StorefrontClient, StorefrontClientError
 from market_storefront.publication_binding import prepare_vm_listing_binding
 from market_storefront.utils import config as storefront_config
+from tests.admission import application, client_of
 from tests._settings_overrides import settings_overrides
 from tests.fake_site import FakeSite, site_capacity
 from tests.fulfillment_fixtures import seed_delivery_admission, vm_delivery_evidence
@@ -135,7 +132,7 @@ async def admin_client(
     db,
     capacity_site,
     monkeypatch,
-) -> AsyncIterator[tuple[StorefrontClient, SQLiteClient]]:
+) -> AsyncIterator[tuple[VmStorefrontClient, SQLiteClient]]:
     """Admin settle controller wired with real v2 identity authentication."""
     monkeypatch.setattr(
         "market_storefront.admission.administrator_configs",
@@ -146,23 +143,14 @@ async def admin_client(
     _container.resolved_sqlite_client = db
     _container.resolved_marketplace_signer = STOREFRONT_SIGNER
 
-    app = FastAPI()
-    app.include_router(admin_settle_router)
-    app = install_admission(app)
+    app = application()
 
-    transport = httpx.ASGITransport(app=app)
     async with site_capacity(
         capacity_site,
         site_name="site-test",
         sqlite_client_factory=lambda: db,
     ):
-        async with StorefrontClient(
-            "http://test",
-            signer=ADMIN_SIGNER,
-            caller_role="admin",
-            expected_publishers=STOREFRONT_AUTHORITIES,
-            transport=transport,
-        ) as c:
+        async with client_of(app, ADMIN_SIGNER, "admin", publisher=STOREFRONT_SIGNER.identity) as c:
             yield c, db
 
     _container.resolved_sqlite_client = None
@@ -303,9 +291,9 @@ class TestVerifySettle:
     async def test_unknown_negotiation_returns_404(self, admin_client):
         """No accepted negotiation → 404 before any chain read."""
         c, _ = admin_client
-        with pytest.raises(StorefrontClientError) as exc_info:
-            await c.verify_settle("some-escrow-uid", negotiation_id="does-not-exist")
-        assert "404" in str(exc_info.value)
+        with pytest.raises(RefusalError) as exc_info:
+            await c.verify_escrow("some-escrow-uid", {"negotiation_id": "does-not-exist"})
+        assert exc_info.value.status == 404
 
     async def test_an_escrow_funding_the_committed_plan_is_valid_after_the_listing_changed(
         self, admin_client, anvil_book, monkeypatch
@@ -322,17 +310,17 @@ class TestVerifySettle:
         monkeypatch.setattr(
             _container, "resolved_alkahest_clients", {"anvil": _chain_answering()}
         )
-        valid = await c.verify_settle("0xescrow-1", negotiation_id="neg-verify-1")
+        valid = await c.verify_escrow("0xescrow-1", {"negotiation_id": "neg-verify-1"})
         monkeypatch.setattr(
             _container,
             "resolved_alkahest_clients",
             {"anvil": _chain_answering(amount=_AMOUNT - 1)},
         )
-        underfunded = await c.verify_settle("0xescrow-1", negotiation_id="neg-verify-1")
+        underfunded = await c.verify_escrow("0xescrow-1", {"negotiation_id": "neg-verify-1"})
 
-        assert valid == {"valid": True, "escrow_uid": "0xescrow-1", "reason": None}
-        assert underfunded["valid"] is False
-        assert "amount" in underfunded["reason"]
+        assert (valid.valid, valid.escrow_uid, valid.reason) == (True, "0xescrow-1", None)
+        assert underfunded.valid is False
+        assert "amount" in underfunded.reason
 
     async def test_a_chain_this_storefront_does_not_configure_is_not_valid(
         self, admin_client, anvil_book
@@ -341,11 +329,11 @@ class TestVerifySettle:
         await _seed_listing(db, "settle-verify-uid")
         await _accepted_deal(db, "neg-verify-uid", "settle-verify-uid")
 
-        result = await c.verify_settle("echo-this-uid", negotiation_id="neg-verify-uid")
+        result = await c.verify_escrow("echo-this-uid", {"negotiation_id": "neg-verify-uid"})
 
-        assert result["valid"] is False
-        assert result["escrow_uid"] == "echo-this-uid"
-        assert "not configured" in result["reason"]
+        assert result.valid is False
+        assert result.escrow_uid == "echo-this-uid"
+        assert "not configured" in result.reason
 
     async def test_no_db_writes_on_verify(self, admin_client, anvil_book, monkeypatch):
         """verify_settle must not create any settlement_jobs rows."""
@@ -353,7 +341,7 @@ class TestVerifySettle:
         await _seed_listing(db, "settle-verify-nowrite")
         await _accepted_deal(db, "neg-verify-nowrite", "settle-verify-nowrite")
         monkeypatch.setattr(_container, "resolved_alkahest_clients", {"anvil": _chain_answering()})
-        await c.verify_settle("no-write-uid", negotiation_id="neg-verify-nowrite")
+        await c.verify_escrow("no-write-uid", {"negotiation_id": "neg-verify-nowrite"})
         job = await db.load_escrow(escrow_uid="no-write-uid")
         assert job is None, (
             "verify_settle must not write settlement_jobs rows — it is a dry-run endpoint."
@@ -371,40 +359,40 @@ class TestEvaluateSettle:
     async def test_unknown_listing_returns_404(self, admin_client):
         """Listing not in DB → 404."""
         c, _ = admin_client
-        with pytest.raises(StorefrontClientError) as exc_info:
-            await c.evaluate_settle(
+        with pytest.raises(RefusalError) as exc_info:
+            await c.evaluate_settlement(
                 "some-escrow-uid",
-                listing_id="does-not-exist",
-                ssh_public_key="",
-                duration_seconds=3600,
+                {
+                    "listing_id": "does-not-exist",
+                    "ssh_public_key": "",
+                    "duration_seconds": 3600,
+                },
             )
-        assert "404" in str(exc_info.value)
+        assert exc_info.value.status == 404
 
     async def test_known_listing_no_inventory_returns_would_submit_false(self, admin_client):
         """Known listing but empty inventory → would_submit=False with reason."""
         c, db = admin_client
         await _seed_listing(db, "settle-eval-no-inv")
-        result = await c.evaluate_settle(
+        result = await c.evaluate_settlement(
             "eval-escrow-1",
-            listing_id="settle-eval-no-inv",
-            ssh_public_key="",
-            duration_seconds=3600,
+            {
+                "listing_id": "settle-eval-no-inv",
+                "ssh_public_key": "",
+                "duration_seconds": 3600,
+            },
         )
-        assert isinstance(result, dict)
         # No inventory registered → no host matches
-        assert result.get("would_submit") is False
-        assert result.get("escrow_uid") == "eval-escrow-1"
-        assert result.get("reason")  # explains no matching host
+        assert result.would_submit is False
+        assert result.escrow_uid == "eval-escrow-1"
+        assert result.reason  # explains no matching host
 
     async def test_response_contains_escrow_uid(self, admin_client):
         """escrow_uid is always echoed back."""
         c, db = admin_client
         await _seed_listing(db, "settle-eval-echo")
-        result = await c.evaluate_settle(
-            "echo-escrow-uid",
-            listing_id="settle-eval-echo",
-        )
-        assert result.get("escrow_uid") == "echo-escrow-uid"
+        result = await c.evaluate_settlement("echo-escrow-uid", {"listing_id": "settle-eval-echo"})
+        assert result.escrow_uid == "echo-escrow-uid"
 
     async def test_no_db_writes_on_evaluate(self, admin_client, capacity_site):
         """evaluate_settle must not create settlement_jobs rows or reserve inventory."""
@@ -425,12 +413,14 @@ class TestEvaluateSettle:
             },
         )
 
-        result = await c.evaluate_settle(
+        result = await c.evaluate_settlement(
             "no-write-eval-uid",
-            listing_id="settle-eval-nowrite",
-            duration_seconds=3600,
+            {
+                "listing_id": "settle-eval-nowrite",
+                "duration_seconds": 3600,
+            },
         )
-        assert result.get("would_submit") is True
+        assert result.would_submit is True
 
         # Settlement job must not be created
         job = await db.load_escrow(escrow_uid="no-write-eval-uid")
@@ -460,18 +450,20 @@ class TestEvaluateSettle:
                 "host_id": "host-match",
             },
         )
-        result = await c.evaluate_settle(
+        result = await c.evaluate_settlement(
             "match-escrow-uid",
-            listing_id="settle-eval-match",
-            ssh_public_key="ssh-ed25519 AAAAC3 test@test",
-            duration_seconds=3600,
+            {
+                "listing_id": "settle-eval-match",
+                "ssh_public_key": "ssh-ed25519 AAAAC3 test@test",
+                "duration_seconds": 3600,
+            },
         )
 
-        assert result.get("would_submit") is True, (
+        assert result.would_submit is True, (
             f"Expected would_submit=True with matching inventory. reason={result.get('reason')!r}"
         )
-        assert result.get("host_id") == "host-match"
-        assert "vm_target" not in result  # provisioning names the guest
+        assert result.host_id == "host-match"
+        assert "vm_target" not in result.to_dict()  # provisioning names the guest
 
 
 # ---------------------------------------------------------------------------

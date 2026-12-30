@@ -38,6 +38,7 @@ from tests.e2e.roles.helpers.lane_time import lane_time_settings, registry_admin
 from tests.e2e.roles.scenarios.bare_metal.compute_deal_driver import (
     BareMetalComputeDealDriver,
 )
+from tests.helpers.bare_metal_storefront import SharedStageStorefrontClient
 from tests.helpers.provisioning import checked_provisioning_client
 from tests.helpers.registry import checked_registry_client
 
@@ -68,7 +69,7 @@ def _pinned(role: str) -> TrustedIdentitySet:
 @pytest.fixture(scope="module")
 def bare_metal_storefront_admin():
     """The storefront's administrator: publication steps and system reads."""
-    client = SyncStorefrontClient(
+    client = SharedStageStorefrontClient(
         lane_setting("storefront_url"),
         _signer("storefront_admin"),
         caller_role="admin",
@@ -167,7 +168,7 @@ def storefront_admin_client(bare_metal_storefront_admin):
 @pytest.fixture(scope="module")
 def storefront_client():
     """Buyer-role storefront client: the buyer settling its own deal."""
-    client = SyncStorefrontClient(
+    client = SharedStageStorefrontClient(
         lane_setting("storefront_url"),
         _signer("buyer"),
         caller_role="buyer",

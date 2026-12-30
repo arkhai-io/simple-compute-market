@@ -14,6 +14,7 @@ from compute_provisioning_contracts import (
     FulfillmentStatusResponse,
     FulfillmentValidationResponse,
 )
+from market_authenticated_requests import body_as
 from market_core import VersionedEnvelope
 from market_fulfillment import (
     CapacityReservationExpiredError,
@@ -30,7 +31,6 @@ from market_fulfillment import (
 )
 
 from compute_provisioning_service import container as _container_module
-from compute_provisioning_service.controllers.bodies import body_as
 from compute_provisioning_service.generated.models import FulfillmentRequestBody
 
 

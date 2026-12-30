@@ -6,10 +6,10 @@ import market_identity
 from compute_provisioning.route_errors import ProvisioningRouteError
 from compute_provisioning_contracts import PrincipalRotationResponse
 from fastapi import Request
+from market_authenticated_requests import body_as
 
 from compute_provisioning_service.admission import admitted_principal
 from compute_provisioning_service.container import container
-from compute_provisioning_service.controllers.bodies import body_as
 from compute_provisioning_service.generated.models import Role, RotationRequest
 from compute_provisioning_service.services.principal_authority import PrincipalRotationError
 

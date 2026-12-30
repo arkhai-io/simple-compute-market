@@ -162,6 +162,12 @@ PROJECTS: dict[str, Project] = {
         ("domains/apicredits/service-client/tests",),
         ("dist",),
     ),
+    "domains/vms/storefront-client": Project(
+        "domains/vms/storefront-client",
+        "arkhai-vms-storefront-client",
+        ("domains/vms/storefront-client/tests",),
+        ("dist",),
+    ),
     "domains/vms/storefront": Project(
         "domains/vms/storefront",
         "arkhai-vms-storefront",
@@ -241,6 +247,7 @@ IMPACT_EXPANSION: dict[str, tuple[str, ...]] = {
         "domains/apicredits/service",
         "domains/apicredits/service-client",
         "domains/apicredits/storefront-client",
+        "domains/vms/storefront-client",
         "domains/vms/storefront",
         "domains/apicredits/storefront",
         "domains/bare_metal/storefront",

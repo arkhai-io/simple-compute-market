@@ -15,6 +15,7 @@ from market_alkahest.dev_chain import anvil_address_book_path
 
 from market_storefront.services.vm_job_spec_service import compute_capacity_claim_from_order
 from market_storefront.utils import config as storefront_config
+from tests.admission import open_negotiation
 from tests._settings_overrides import replaced_setting
 from tests.introduction_deals import publish, vm_provision
 from tests.publication_app import pool, publication_app, settlement_clause
@@ -66,14 +67,13 @@ async def test_a_smaller_shape_counter_reaches_the_accepted_terms_and_order(tmp_
                 "settlement": {"schema": "alkahest.v1"},
                 "expiration_unix": 1_900_000_000,
             }
-            opened = await world.buyer.negotiate_new(
+            opened = await open_negotiation(
+                world.buyer,
                 listing_id=listing["listing_id"],
                 # Below the seller's floor, so the seller counters at it.
                 initial_amount=9000,
                 provision_terms=vm_provision(),
                 settlement_selection=selection,
-                selection_only=True,
-                buyer_agent_url="https://buyer.invalid",
             )
             assert opened["action"] == "counter", opened
             revised = {
@@ -82,15 +82,19 @@ async def test_a_smaller_shape_counter_reaches_the_accepted_terms_and_order(tmp_
             }
             accepted = await world.buyer.negotiate_continue(
                 opened["negotiation_id"],
-                action="counter",
-                proposal={
-                    "fields": {"amount": opened["proposal"]["fields"]["amount"]},
+                {
+                    "buyer_principal": world.buyer.principal.model_dump(mode="json"),
+                    "action": "counter",
+                    "proposal": {
+                        "fields": {"amount": opened["proposal"]["fields"]["amount"]},
+                        "provision_terms": {"kind": "compute.v1", "version": 1, "payload": revised},
+                    },
                     "settlement_selection": selection,
-                    "provision_terms": {"kind": "compute.v1", "version": 1, "payload": revised},
                 },
             )
+            accepted = accepted.to_dict()
 
-    assert accepted["action"] == "accept", accepted
+    assert accepted["action"] == "accept", accepted["reason"]
     terms = accepted["agreement"]["provision_terms"]["payload"]["compute_resource"]
     assert terms["vcpu_count"] == 2 and terms["gpu_count"] == 1
     order = accepted["settlement_plan"]["service_terms"]["vm.v1"]["order"]

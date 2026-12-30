@@ -23,7 +23,6 @@ import base64
 import contextlib
 import json
 import sqlite3
-from dataclasses import asdict
 
 import pytest
 
@@ -48,8 +47,9 @@ from market_alkahest.dev_chain import anvil_address_book_path
 from market_core.schemas import Agreement, SettlementOption, SettlementSelection
 from market_identity import MarketRequest, TrustedIdentitySet, sign_market_request
 from market_settlement_runtime.horizon import check_accepted_horizon
-from storefront_client import StorefrontClientError
+from vm_storefront_client import RefusalError
 
+from tests.admission import open_negotiation, served
 from tests._settings_overrides import settings_overrides, replaced_setting
 from market_storefront.utils import config as storefront_config
 from tests.fake_site import TEST_MARKETPLACE_SIGNER
@@ -331,7 +331,7 @@ async def _published(world) -> dict:
     await world.publish()
     (summary,) = (await world.app.client.list_listings(status="open")).listings
     listing = await world.app.client.get_listing(summary.listing_id)
-    return {**listing.extra, **{key: value for key, value in asdict(listing).items() if key != "extra"}}
+    return listing.to_dict()
 
 
 def _on_demand(listing: dict) -> dict:
@@ -359,13 +359,13 @@ async def test_an_omitted_horizon_is_accepted_at_the_default_bound_the_buyer_che
     async with recurring_world(tmp_path) as world:
         listing = await _published(world)
         option = _on_demand(listing)
-        reply = await world.app.buyer.negotiate_new(
+        reply = await open_negotiation(
+            world.app.buyer,
             listing_id=listing["listing_id"],
             # One period at the clause's 2.5 an hour, in base units.
             initial_amount=625_000,
             provision_terms=_NO_HORIZON,
             settlement_selection=_recurring_selection(option),
-            selection_only=True,
         )
 
     assert reply["action"] == "accept"
@@ -391,13 +391,13 @@ async def test_a_buyer_that_named_no_duration_verifies_the_accepted_pricing(tmp_
     async with recurring_world(tmp_path, pricing=SHAPE_PRICING, published=[on_demand]) as world:
         listing = _as_published(world.app, await _published(world))
         (option,) = listing["settlement_options"]
-        reply = await world.app.buyer.negotiate_new(
+        reply = await open_negotiation(
+            world.app.buyer,
             listing_id=listing["listing_id"],
             # The listed rates exactly, as basis points of them.
             initial_amount=10_000,
             provision_terms=_NO_HORIZON,
             settlement_selection=_recurring_selection(option),
-            selection_only=True,
         )
 
     assert listing.get("rate_structure")
@@ -458,22 +458,22 @@ async def test_a_horizon_leaving_no_runway_is_refused_naming_the_minimum_that_pa
         before = _negotiation_rows(world.app.db)
 
         async def propose(duration_seconds: int) -> dict:
-            return await world.app.buyer.negotiate_new(
+            return await open_negotiation(
+                world.app.buyer,
                 listing_id=listing["listing_id"],
                 initial_amount=625_000,
                 provision_terms=_horizon(duration_seconds),
                 settlement_selection=_recurring_selection(option),
-                selection_only=True,
             )
 
-        with pytest.raises(StorefrontClientError) as refused:
+        with pytest.raises(RefusalError) as refused:
             await propose(_MINIMUM_HORIZON - 1)
         refused_rows = _negotiation_rows(world.app.db)
         reply = await propose(_MINIMUM_HORIZON)
 
     assert (
         f"The horizon leaves no runway: minimum duration_seconds is {_MINIMUM_HORIZON}"
-        in str(refused.value)
+        in str(refused.value.body)
     )
     assert refused_rows == before
     assert reply["action"] == "accept"

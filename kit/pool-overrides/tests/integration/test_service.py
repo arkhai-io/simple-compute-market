@@ -114,6 +114,7 @@ async def _refused(world, record) -> PoolOverrideRefused:
 @pytest.mark.parametrize(
     ("record", "world_kwargs"),
     [
+        pytest.param({"listing_shapes": None, "terms": {}}, {}, id="states nothing"),
         pytest.param({"site_id": "site-zz"}, {}, id="unconfigured site"),
         pytest.param({"offering_mode": "kube_pod"}, {}, id="no market serves the mode"),
         pytest.param({}, {"contribution": _Contribution(problems=["fpga: unknown"])},

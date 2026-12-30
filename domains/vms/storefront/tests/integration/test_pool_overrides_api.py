@@ -8,18 +8,18 @@ the live resource-pool projection a write is checked against; the harness cache
 is what publication derives from, so a test can make the two disagree.
 
 Rejection-path cases assert status and stored state; the typed client raises
-``StorefrontClientError`` carrying the status.
+``RefusalError`` carrying the status.
 """
 
 from __future__ import annotations
 
 import json
-from dataclasses import asdict
 
+import injected_time
 import pytest
-from market_pool_overrides import PoolOverrideClient, pool_override_statuses
-from storefront_client import StorefrontClientError
+from vm_storefront_client import RefusalError, request_identity
 
+from tests.admission import run_cycle, system_status
 from tests._settings_overrides import replaced_setting
 from tests.publication_app import (
     SITE,
@@ -54,21 +54,16 @@ def _record(pool_id="gpu", *, site_id=SITE, offering_mode="vm", **fields) -> dic
     return {"site_id": site_id, "pool_id": pool_id, "offering_mode": offering_mode, **fields}
 
 
-def _overrides(world) -> PoolOverrideClient:
-    return PoolOverrideClient(world.client)
-
-
 async def _cycle(world, loop: str = "publication") -> dict:
     """One cycle of ``loop``; a publication cycle follows the projection
     poller's, so it reads what the harness's sites now serve."""
     if loop == "publication":
-        await world.client.admin_run_lifecycle_cycle("site-projections")
-    return await world.client.admin_run_lifecycle_cycle(loop)
+        await run_cycle(world.client, "site-projections")
+    return await run_cycle(world.client, loop)
 
 
 def _row(listing) -> dict:
-    row = {**listing.extra, **asdict(listing)}
-    row.pop("extra", None)
+    row = listing.to_dict()
     if isinstance(row.get("listing_resource"), str):
         row["listing_resource"] = json.loads(row["listing_resource"])
     return row
@@ -83,18 +78,18 @@ async def _open_listings(world) -> dict[str, dict]:
     return {listing_id: row["listing_resource"] for listing_id, row in (await _open_rows(world)).items()}
 
 
-async def _refused(call) -> StorefrontClientError:
-    with pytest.raises(StorefrontClientError) as caught:
+async def _refused(call) -> RefusalError:
+    with pytest.raises(RefusalError) as caught:
         await call
     return caught.value
 
 
 async def _stored(world) -> list:
-    return (await _overrides(world).list_pool_overrides()).overrides
+    return (await world.client.list_pool_overrides()).overrides
 
 
 async def _states(world) -> dict[tuple[str, str, str], str]:
-    statuses = pool_override_statuses(await world.client.get_system_status()) or []
+    statuses = (await system_status(world.client))["pool_overrides"]
     return {(o["site_id"], o["pool_id"], o["offering_mode"]): o["state"] for o in statuses}
 
 
@@ -110,7 +105,7 @@ async def test_an_accepted_write_reports_feasibility_and_the_live_generation(wor
     too_big = {"gpu": {"count": 1, "model": "H100"}, "memory": {"gib": 4096}}
     fetched = world.projection.snapshots["resource_pool"]
 
-    written = await _overrides(world).put_pool_override(
+    written = await world.client.put_pool_override(
         _record(listing_shapes=[OVERRIDE_SHAPE, too_big], terms={"sla": 99.5})
     )
 
@@ -128,7 +123,7 @@ async def test_an_override_replacing_hint_shapes_republishes_and_survives_reconc
         await _cycle(world)
         ((hinted_id, _),) = (await _open_listings(world)).items()
 
-        await _overrides(world).put_pool_override(_record(listing_shapes=[OVERRIDE_SHAPE]))
+        await world.client.put_pool_override(_record(listing_shapes=[OVERRIDE_SHAPE]))
         result = await _cycle(world)
 
         assert result["counts"] == {"close": 1, "publish": 1}
@@ -154,10 +149,10 @@ async def test_a_constrained_override_is_stored_verbatim_and_publishes_its_base_
 
         # The override's own maximum replaces the configured default's for this field.
         widened = {**OVERRIDE_SHAPE, "gpu": {"count": {"offer": 2, "max": 2}, **_H100}}
-        written = await _overrides(world).put_pool_override(_record(listing_shapes=[widened]))
+        written = await world.client.put_pool_override(_record(listing_shapes=[widened]))
 
         assert [entry.feasible for entry in written.feasibility] == [True]
-        assert (await _overrides(world).get_pool_override(SITE, "gpu", "vm")).listing_shapes == [
+        assert (await world.client.get_pool_override(SITE, "gpu", "vm")).override.listing_shapes == [
             widened
         ]
         assert (await _cycle(world))["counts"] == {"close": 1, "publish": 1}
@@ -170,8 +165,8 @@ async def test_a_constrained_override_is_stored_verbatim_and_publishes_its_base_
         # The listing is identified by its base shape: a change to the
         # constraints alone republishes nothing.
         loosened = {**widened, "gpu": {"count": {"offer": 2, "max": 4}, **_H100}}
-        await _overrides(world).put_pool_override(_record(listing_shapes=[loosened]))
-        assert (await _overrides(world).get_pool_override(SITE, "gpu", "vm")).listing_shapes == [
+        await world.client.put_pool_override(_record(listing_shapes=[loosened]))
+        assert (await world.client.get_pool_override(SITE, "gpu", "vm")).override.listing_shapes == [
             loosened
         ]
         counts = (await _cycle(world))["counts"]
@@ -183,7 +178,7 @@ async def test_commercial_terms_reach_the_published_listing(world):
     world.pools.append(_shaped())
     await _cycle(world)
 
-    await _overrides(world).put_pool_override(
+    await world.client.put_pool_override(
         _record(terms={"sla": 97.5}, settlements=[settlement_clause(rate="7")])
     )
     await _cycle(world)
@@ -205,7 +200,7 @@ async def test_a_storefront_with_no_configured_clauses_publishes_a_pool_whose_ov
         await _cycle(world)
         assert await _open_rows(world) == {}
 
-        await _overrides(world).put_pool_override(
+        await world.client.put_pool_override(
             _record(settlements=[settlement_clause(rate="7")])
         )
         await _cycle(world)
@@ -221,7 +216,7 @@ async def test_an_override_rate_reaches_the_published_listing(world):
     world.pools.append(_shaped())
     await _cycle(world)
 
-    written = await _overrides(world).put_pool_override(
+    written = await world.client.put_pool_override(
         _record(
             asking_rates=[{"shape": HINT_SHAPE, "amount": "2.10", "asset": "usd",
                            "period": "hour"}],
@@ -252,7 +247,7 @@ async def test_an_empty_override_rate_list_withholds_the_pools_declared_rate(wor
     ((listing_id, before),) = (await _open_listings(world)).items()
     assert before["asking_rate"]["amount"] == "2.10"
 
-    await _overrides(world).put_pool_override(_record(asking_rates=[]))
+    await world.client.put_pool_override(_record(asking_rates=[]))
     await _cycle(world)
 
     # Refreshed in place: the same listing, now without a rate.
@@ -266,7 +261,7 @@ async def test_an_infeasible_shape_is_accepted_and_publishes_nothing(world):
     await _cycle(world)
     too_big = {"gpu": {"count": 1, "model": "H100"}, "memory": {"gib": 4096}}
 
-    written = await _overrides(world).put_pool_override(_record(listing_shapes=[too_big]))
+    written = await world.client.put_pool_override(_record(listing_shapes=[too_big]))
 
     assert [entry.feasible for entry in written.feasibility] == [False]
     result = await _cycle(world)
@@ -283,7 +278,7 @@ async def test_a_pool_with_unresolvable_declarations_is_accepted_and_held(world)
     del held["pool_metadata"]["policy_tags"]["capacity_backing"]
     world.pools[0] = held
 
-    written = await _overrides(world).put_pool_override(_record(terms={"sla": 90.0}))
+    written = await world.client.put_pool_override(_record(terms={"sla": 90.0}))
 
     assert written.override.terms == {"sla": 90.0}
     result = await _cycle(world)
@@ -297,7 +292,7 @@ async def test_a_refresh_failure_does_not_fail_the_write(world):
     world.projection.failing = True
     fetched = world.projection.snapshots["resource_pool"]
 
-    written = await _overrides(world).put_pool_override(_record(listing_shapes=[OVERRIDE_SHAPE]))
+    written = await world.client.put_pool_override(_record(listing_shapes=[OVERRIDE_SHAPE]))
 
     assert written.override.listing_shapes == [OVERRIDE_SHAPE]
     # The refresh was attempted.
@@ -309,15 +304,12 @@ async def test_a_refresh_failure_does_not_fail_the_write(world):
 
 async def test_an_exact_retry_returns_the_recorded_outcome(world):
     world.pools.append(_shaped())
-    first = await _overrides(world).put_pool_override(
-        _record(terms={"sla": 90.0}), request_id="retry-1"
-    )
+    once = request_identity(request_id="retry-1", origin=injected_time.now())
+    first = await world.client.put_pool_override(_record(terms={"sla": 90.0}), _headers=once)
     # The site is gone, but a retry is answered from the replay record.
     world.site.reachable = False
 
-    second = await _overrides(world).put_pool_override(
-        _record(terms={"sla": 90.0}), request_id="retry-1"
-    )
+    second = await world.client.put_pool_override(_record(terms={"sla": 90.0}), _headers=once)
 
     assert second == first
 
@@ -338,7 +330,7 @@ async def test_an_override_at_a_non_home_site_is_checked_stored_and_published_th
             world.projection_b.snapshots["resource_pool"],
         )
 
-        await _overrides(world).put_pool_override(
+        await world.client.put_pool_override(
             _record(site_id=SITE_B, listing_shapes=[OVERRIDE_SHAPE])
         )
 
@@ -383,7 +375,7 @@ async def test_each_seller_sites_rate_reaches_only_its_own_listing(tmp_path):
         await _cycle(world)
         declared = _rates_by_region(await _open_listings(world))
 
-        await _overrides(world).put_pool_override(
+        await world.client.put_pool_override(
             _record(site_id=SITE_B, asking_rates=_rate("2.95")["vm"])
         )
         await _cycle(world)
@@ -414,7 +406,7 @@ async def test_a_rate_the_market_cannot_read_holds_the_published_listing(world):
 
     assert (await _open_listings(world)) == {listing_id: before}
     assert before["asking_rate"]["amount"] == "2.10"
-    report = (await world.client.get_system_status()).publication_derivation[SITE]
+    report = (await system_status(world.client))["publication_derivation"][SITE]
     (hold,) = report["holds"]
     assert (hold["pool_id"], hold["reason"]) == ("gpu", "asking_rates_unreadable")
     assert "period" in hold["problems"][0]
@@ -427,9 +419,9 @@ async def test_a_pool_the_live_site_lacks_is_refused_though_the_cache_lists_it(w
     world.pools.append(_shaped())
     world.site.pool_projection = []  # the live generation no longer holds it
 
-    refusal = await _refused(_overrides(world).put_pool_override(_record(terms={"sla": 1.0})))
+    refusal = await _refused(world.client.put_pool_override(_record(terms={"sla": 1.0})))
 
-    assert refusal.status_code == 404
+    assert refusal.status == 404
     assert await _stored(world) == []
 
 
@@ -441,10 +433,10 @@ async def test_a_site_that_cannot_answer_is_refused_as_retryable(world, switch, 
     world.pools.append(_shaped())
     setattr(world.site, switch, False)
 
-    refusal = await _refused(_overrides(world).put_pool_override(_record(terms={"sla": 1.0})))
+    refusal = await _refused(world.client.put_pool_override(_record(terms={"sla": 1.0})))
 
-    assert refusal.status_code == 503
-    assert reason in str(refusal) and "does not project" not in str(refusal)
+    assert refusal.status == 503
+    assert reason in str(refusal.body) and "does not project" not in str(refusal.body)
     assert await _stored(world) == []
 
 
@@ -490,9 +482,9 @@ async def test_a_site_that_cannot_answer_is_refused_as_retryable(world, switch, 
 async def test_a_write_refusable_without_the_site_never_calls_it(world, record):
     world.pools.append(_shaped())
 
-    refusal = await _refused(_overrides(world).put_pool_override(record))
+    refusal = await _refused(world.client.put_pool_override(record))
 
-    assert refusal.status_code == 422
+    assert refusal.status == 422
     assert _site_calls(world.site) == []
     assert await _stored(world) == []
 
@@ -529,17 +521,17 @@ async def test_a_write_publication_could_not_resolve_is_refused_before_the_site(
         admissibility_default={"gpu": {"count": {"min": 4}}},
     ) as world:
         world.pools.append(_shaped())
-        await _overrides(world).put_pool_override(_record(terms={"sla": 99.5}))
+        await world.client.put_pool_override(_record(terms={"sla": 99.5}))
         before = await _stored(world)
         calls = len(_site_calls(world.site))
 
         refusal = await _refused(
-            _overrides(world).put_pool_override(
+            world.client.put_pool_override(
                 _record(listing_shapes=shapes, terms={"sla": 99.5})
             )
         )
 
-        assert refusal.status_code == 422
+        assert refusal.status == 422
         assert len(_site_calls(world.site)) == calls
         assert await _stored(world) == before
 
@@ -549,17 +541,16 @@ async def test_a_write_publication_could_not_resolve_is_refused_before_the_site(
 
 async def test_reads_and_an_idempotent_delete(world):
     world.pools.append(_shaped())
-    overrides = _overrides(world)
-    await overrides.put_pool_override(_record(terms={"sla": 99.5}))
+    await world.client.put_pool_override(_record(terms={"sla": 99.5}))
 
-    assert (await overrides.get_pool_override(SITE, "gpu", "vm")).terms == {"sla": 99.5}
-    listed = await overrides.list_pool_overrides(site_id=SITE, pool_id="gpu")
+    assert (await world.client.get_pool_override(SITE, "gpu", "vm")).override.terms == {"sla": 99.5}
+    listed = await world.client.list_pool_overrides(site_id=SITE, pool_id="gpu")
     assert [(o.pool_id, o.offering_mode) for o in listed.overrides] == [("gpu", "vm")]
 
-    assert (await overrides.delete_pool_override(SITE, "gpu", "vm")).deleted is True
-    assert (await overrides.delete_pool_override(SITE, "gpu", "vm")).deleted is False
-    refusal = await _refused(overrides.get_pool_override(SITE, "gpu", "vm"))
-    assert refusal.status_code == 404
+    assert (await world.client.delete_pool_override(SITE, "gpu", "vm")).deleted is True
+    assert (await world.client.delete_pool_override(SITE, "gpu", "vm")).deleted is False
+    refusal = await _refused(world.client.get_pool_override(SITE, "gpu", "vm"))
+    assert refusal.status == 404
 
 
 # -- status and unknown sites --------------------------------------------------
@@ -567,7 +558,7 @@ async def test_reads_and_an_idempotent_delete(world):
 
 async def test_an_override_is_orphaned_while_its_pool_is_absent_and_applies_on_return(world):
     world.pools.append(_shaped())
-    await _overrides(world).put_pool_override(_record(listing_shapes=[OVERRIDE_SHAPE]))
+    await world.client.put_pool_override(_record(listing_shapes=[OVERRIDE_SHAPE]))
     await _cycle(world)
     assert await _states(world) == {(SITE, "gpu", "vm"): "applied"}
 
@@ -590,7 +581,7 @@ async def test_a_site_with_no_projection_holds_its_listings_and_its_override_is_
     ) as world:
         world.pools.append(_shaped())
         world.pools_b.append(_shaped())
-        await _overrides(world).put_pool_override(
+        await world.client.put_pool_override(
             _record(site_id=SITE_B, listing_shapes=[OVERRIDE_SHAPE])
         )
         await _cycle(world)
@@ -657,9 +648,7 @@ async def test_a_reservation_reports_the_listings_its_own_change_closed(tmp_path
     async with publication_app(tmp_path) as world:  # capacity-backed supply
         by_count = await _published_backed_pool(world, 2)
 
-        reserved = await world.client.admin_reserve_capacity(
-            required_attributes={}, listing_id=by_count[1]
-        )
+        reserved = await world.client.reserve_capacity({"required_attributes": {}, "listing_id": by_count[1]})
 
         # The reservation refreshed its site before reconciling: only the
         # two-GPU listing no longer fits, and it is reported by this response.
@@ -671,12 +660,8 @@ async def test_a_later_reservation_reports_only_its_own_closes(tmp_path):
     async with publication_app(tmp_path) as world:
         by_count = await _published_backed_pool(world, 4)
 
-        first = await world.client.admin_reserve_capacity(
-            required_attributes={}, listing_id=by_count[1]
-        )
-        second = await world.client.admin_reserve_capacity(
-            required_attributes={}, listing_id=by_count[1]
-        )
+        first = await world.client.reserve_capacity({"required_attributes": {}, "listing_id": by_count[1]})
+        second = await world.client.reserve_capacity({"required_attributes": {}, "listing_id": by_count[1]})
 
         assert set(first.closed_listing_ids) == {by_count[4]}
         assert set(second.closed_listing_ids) == {by_count[3]}
@@ -685,14 +670,12 @@ async def test_a_later_reservation_reports_only_its_own_closes(tmp_path):
 async def test_a_release_callback_reopens_what_its_release_made_available(tmp_path):
     async with publication_app(tmp_path) as world:
         by_count = await _published_backed_pool(world, 2)
-        reserved = await world.client.admin_reserve_capacity(
-            required_attributes={}, listing_id=by_count[1]
-        )
+        reserved = await world.client.reserve_capacity({"required_attributes": {}, "listing_id": by_count[1]})
         assert set(await _open_listings(world)) == {by_count[1]}
 
-        released = await world.service.notify_capacity_released(
-            reserved.capacity_reservation_id, site_id=SITE
+        released = await world.service.report_capacity_released(
+            {"capacity_reservation_id": reserved.capacity_reservation_id, "site_id": SITE}
         )
 
-        assert set(released["reopened_listing_ids"]) == {by_count[2]}
+        assert set(released.reopened_listing_ids) == {by_count[2]}
         assert set(await _open_listings(world)) == {by_count[1], by_count[2]}

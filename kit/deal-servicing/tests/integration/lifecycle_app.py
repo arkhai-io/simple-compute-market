@@ -15,16 +15,28 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from fastapi import FastAPI
+from fastapi import APIRouter, Depends, FastAPI
 from market_authenticated_requests import (
-    SQLITE_REPLAY_TABLE_MIGRATION, AdmissionCore, Unauthenticated, install, sqlite_replay_store,
+    SQLITE_REPLAY_TABLE_MIGRATION, AdmissionCore, RouteAdmission, Unauthenticated, install, path_resource,
+    sqlite_replay_store,
 )
 from market_deal_lifecycle_client.seller import SellerLifecycleClient
+from market_deal_lifecycle_contracts.routes import has_target, lifecycle_route
 from market_identity import Identity, RequestBinding, Signer, TrustedIdentitySet, verify_market_response
 from storefront_client import StorefrontClient
 
-from market_deal_servicing import LifecycleRouteServices, create_lifecycle_router, lifecycle_outcome_capture
+from market_deal_servicing import (
+    LifecycleRouteServices, create_lifecycle_router, lifecycle_handlers, lifecycle_outcome_capture,
+)
 from market_deal_servicing.evidence import transaction
+
+
+_ADMIN = "/api/v1/admin/lifecycle"
+_DEAL = "/api/v1/negotiations/{negotiation_id}/lifecycle"
+_PATHS = {
+    "lifecycle_list": _ADMIN, "lifecycle_submit": _ADMIN + "/{negotiation_id}",
+    "lifecycle_seller_read": _ADMIN + "/{negotiation_id}", "lifecycle_peer": _DEAL, "lifecycle_buyer_read": _DEAL,
+}
 
 
 class AnyVerifiedPrincipal:
@@ -34,8 +46,23 @@ class AnyVerifiedPrincipal:
         return True
 
 
+def handlers_router(services: Callable[[], LifecycleRouteServices], *, core: AdmissionCore) -> APIRouter:
+    """The kit's handlers on the paths a storefront's specification gives their operations."""
+
+    router = APIRouter()
+    for operation, handler in lifecycle_handlers(services).items():
+        route = lifecycle_route(operation)
+        admission = RouteAdmission(
+            core, operation=operation, roles=route["roles"], exact_retry=route["exact_retry"],
+            resource=path_resource(route["path_resource"]) if has_target(operation) else None,
+        )
+        router.add_api_route(_PATHS[operation], handler, methods=[route["method"]], dependencies=[Depends(admission)])
+    return router
+
+
 def lifecycle_app(
     path: Path, services: Callable[[], LifecycleRouteServices], *, seller: Signer, administrators: TrustedIdentitySet,
+    router: Callable[..., APIRouter] = create_lifecycle_router,
 ) -> tuple[Any, AdmissionCore]:
     with transaction(path) as conn:
         SQLITE_REPLAY_TABLE_MIGRATION.apply(conn)
@@ -46,7 +73,7 @@ def lifecycle_app(
         on_signed_outcome=lifecycle_outcome_capture(services),
     )
     app = FastAPI()
-    app.include_router(create_lifecycle_router(services, core=core))
+    app.include_router(router(services, core=core))
     return install(app, core, unauthenticated=Unauthenticated.of()), core
 
 

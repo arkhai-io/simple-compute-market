@@ -215,7 +215,7 @@ e2e-tests:
       target: "the local Helm release"
       parties:
         bob-storefront:
-          kind: storefront
+          kind: vm-storefront
           url_setting: seller.api_url
           admin_scheme: eip191
           admin_credential_setting: seller.admin_credential

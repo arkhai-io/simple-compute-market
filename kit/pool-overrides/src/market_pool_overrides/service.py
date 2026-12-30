@@ -108,13 +108,17 @@ class PoolOverrideService:
     async def replace(self, record: PoolOverrideRecord) -> dict[str, Any]:
         """Check ``record`` against its site's live projection, then store it.
 
-        Refuses, in order and before anything is stored: an unconfigured site, a
-        mode no market serves, vocabulary its market cannot read, or clauses
-        that do not compile (422, with no site call); a site that cannot be
+        Refuses, in order and before anything is stored: a record stating nothing, an
+        unconfigured site, a mode no market serves, vocabulary its market cannot read,
+        or clauses that do not compile (422, with no site call); a site that cannot be
         reached or whose answer is unusable (503, retryable); a pool the live
         projection does not hold (404); terms incompatible with that projection
         (422). A shape no member is feasible for is reported, not refused.
         """
+        if not record.states_something:
+            raise PoolOverrideRefused(
+                422, "an override must state listing shapes, settlements, asking rates, or terms"
+            )
         if record.site_id not in self._site_ids():
             raise PoolOverrideRefused(
                 422, f"site {record.site_id!r} is not a configured capacity site"

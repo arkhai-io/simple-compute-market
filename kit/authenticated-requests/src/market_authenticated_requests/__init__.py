@@ -18,6 +18,7 @@ Its migration chain composes the replay table's migration, and its lifespan
 
 from market_authenticated_requests.answers import answer
 from market_authenticated_requests.application import AuthenticatedApplication
+from market_authenticated_requests.bodies import body_as
 from market_authenticated_requests.core import (
     ADMISSION_UNAVAILABLE_DETAIL,
     DEFAULT_LEASE_SECONDS,
@@ -106,6 +107,7 @@ __all__ = [
     "Unauthenticated",
     "Verified",
     "answer",
+    "body_as",
     "body_resource",
     "fixed_resource",
     "handlers_named",

@@ -27,7 +27,7 @@ from datetime import datetime, timedelta, timezone
 from functools import partial
 from types import SimpleNamespace
 
-import httpx
+import injected_time
 import pytest
 import pytest_asyncio
 from core_storefront.stage_log import set_stage_event_db_path
@@ -36,28 +36,19 @@ from core_storefront.domain_lifecycle import (
     StorefrontFulfillmentPorts,
     fulfill_domain,
 )
-from fastapi import FastAPI
 from market_arkhai_payments import PaymentSellerStage
 from market_arkhai_payments.fixtures import FakePaymentsClient, build_signed_receipt
 from market_capacity_publication import CapacityEffects
-from market_deal_lifecycle_client import LifecycleClient
-from market_deal_lifecycle_contracts.models import CommitMessage
-from market_deal_servicing import Classification, EndSession, FinalRequest, create_lifecycle_router
+from market_deal_servicing import Classification, EndSession, FinalRequest
 from market_deal_servicing.evidence import transaction
-from market_identity import TrustedIdentitySet
+from vm_storefront_client import RefusalError, request_identity
+
 from market_storefront_kit.dispute_configuration import RegistryDisputePolicy
-from storefront_client import StorefrontClientError
-from storefront_client.client import StorefrontClient
 
 import market_storefront.container as _container
 from market_authenticated_requests import REPLAY_TABLE
 
 import market_storefront.admission as admission
-from market_storefront.controllers.settle_controller import (
-    admin_settle_router,
-    router,
-    settlements_router,
-)
 from market_storefront.deal_lifecycle import VmDealLifecycle
 from market_storefront.delivery_ports import VmDeliveryDomain
 from market_storefront.domain_runtime import build_vm_storefront_domain, build_vm_storefront_registry
@@ -65,6 +56,7 @@ from market_storefront.payment_settlement import VmPaymentsCoordinator
 from market_storefront.services.fulfillment_resume_runtime import resume_incomplete_fulfillments_once
 from market_storefront.utils.migrations import migrate_storefront_database
 from market_storefront.utils.sqlite_client import SQLiteClient
+from tests.admission import application, client_of, served
 from tests.delivery_fakes import DeliveryProvisioning, DeliverySite
 from tests.fulfillment_fixtures import BUYER_PRINCIPAL, make_vm_lifecycle_fixture
 from tests.integration.test_payment_settlement import (
@@ -137,12 +129,8 @@ async def payment_rig(tmp_path):
         _container.resolved_marketplace_signer = SELLER
         _container.resolved_settlement_composition = composition
         set_stage_event_db_path(db.db_path)
-        app = FastAPI()
-        app.include_router(router)
-        app.include_router(settlements_router)
-        app.include_router(create_lifecycle_router(lifecycle.routes, core=admission.core))
-        app = admission.install_admission(app)
-        transport = httpx.ASGITransport(app=app)
+        app = application()
+        transport = served(app)
         payments.serve(build_signed_receipt(signer=SERVICE, mandate=data.mandate))
         rig = PaymentRig(
             db=db, data=data, site=site, provisioning=provisioning, coordinator=coordinator,
@@ -252,14 +240,8 @@ async def _administrator(rig, monkeypatch):
     )
     monkeypatch.setattr(_container, "resolved_alkahest_clients", {})
     admission.initialize_administrator_identities(rig.db.db_path)
-    app = FastAPI()
-    app.include_router(admin_settle_router)
-    app = admission.install_admission(app)
-    async with StorefrontClient(
-        "http://test", signer=ADMIN_SIGNER, caller_role="admin",
-        expected_publishers=TrustedIdentitySet(identities=(SELLER.identity,)),
-        transport=httpx.ASGITransport(app=app),
-    ) as client:
+    app = application()
+    async with client_of(app, ADMIN_SIGNER, "admin", publisher=SELLER.identity) as client:
         yield client
 
 
@@ -289,15 +271,16 @@ async def test_an_exact_settle_status_retry_after_an_end_is_refused(payment_rig)
     rig = await payment_rig()
     await rig.settle()
     await rig.delivered()
-    first = await rig.buyer.get_settle_status(NEGOTIATION, request_id="status-1")
+    once = request_identity(request_id="status-1", origin=injected_time.now())
+    first = await rig.buyer.get_settle_status(NEGOTIATION, _headers=once)
     assert first.tenant_credentials
     _end_now(rig)
 
-    with pytest.raises(StorefrontClientError) as refused:
-        await rig.buyer.get_settle_status(NEGOTIATION, request_id="status-1")
+    with pytest.raises(RefusalError) as refused:
+        await rig.buyer.get_settle_status(NEGOTIATION, _headers=once)
 
-    assert refused.value.status_code == 410
-    assert "tenant-pw" not in str(refused.value)
+    assert refused.value.status == 410
+    assert "tenant-pw" not in str(refused.value.body)
     # The request stays reserved, and no outcome of it was recorded.
     with sqlite3.connect(rig.db.db_path) as conn:
         assert conn.execute(
@@ -313,34 +296,33 @@ async def test_an_exact_settle_retry_resumes_and_rebuilds_only_its_access_part(p
     rig = await payment_rig()
     await rig.settle()
     await rig.delivered()
-    first = await rig.buyer.settle_agreement(NEGOTIATION, request_id="settle-1")
-    retried = await rig.buyer.settle_agreement(NEGOTIATION, request_id="settle-1")
+    once = request_identity(request_id="settle-1", origin=injected_time.now())
+    first = await rig.buyer.settle_agreement(NEGOTIATION, _headers=once)
+    retried = await rig.buyer.settle_agreement(NEGOTIATION, _headers=once)
 
     credentials = {"password": "tenant-pw", "key_type": "generated"}
-    assert first.extra["tenant_credentials"] == retried.extra["tenant_credentials"] == credentials
+    assert first.tenant_credentials == retried.tenant_credentials == credentials
     assert len(rig.provisioning.begins) == 1
     assert all("tenant_credentials" not in body for body in _recorded_bodies(rig.db))
 
     # After an end the retry still resumes the same operation, now with no
     # access part to give.
     _end_now(rig)
-    ended = await rig.buyer.settle_agreement(NEGOTIATION, request_id="settle-1")
-    assert "tenant_credentials" not in ended.extra
+    ended = await rig.buyer.settle_agreement(NEGOTIATION, _headers=once)
+    assert ended.tenant_credentials is None
     assert len(rig.provisioning.begins) == 1
 
 
 @pytest.mark.asyncio
 async def test_a_commit_reaches_available_without_a_settlement_status_poll(payment_rig):
     rig = await payment_rig()
-    async with LifecycleClient(
-        "http://test", BUYER, TrustedIdentitySet(identities=(SELLER.identity,)), transport=rig.transport,
-    ) as buyer:
-        committed = await buyer.commit(CommitMessage(
-            negotiation_id=NEGOTIATION, commitment_ref=rig.data.transaction_id, operation_key="commit",
-        ))
+    async with _client(BUYER, "buyer", rig.transport) as buyer:
+        committed = await buyer.lifecycle_commit(
+            NEGOTIATION, commitment_ref=rig.data.transaction_id, operation_key="commit",
+        )
         assert committed.outcome.status == "accepted"
         await rig.delivered()
-        assert (await buyer.read(NEGOTIATION)).delivery.progress == "active"
+        assert (await buyer.lifecycle_buyer_read(NEGOTIATION)).delivery.progress == "active"
     assert len(rig.provisioning.begins) == 1
 
 

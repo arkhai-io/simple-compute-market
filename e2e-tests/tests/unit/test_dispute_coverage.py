@@ -170,7 +170,7 @@ def test_the_hosted_vm_deal_publishes_the_same_configured_delivery_allowance(con
     class Published(Exception):
         pass
 
-    def publish(**request):
+    def publish(request):
         (settlement,) = request["settlements"]
         clause = ArkhaiPaymentsPublicationInput.model_validate(settlement["mechanism_input"])
         assert clause.delivery_deadline_seconds == 900
@@ -180,7 +180,7 @@ def test_the_hosted_vm_deal_publishes_the_same_configured_delivery_allowance(con
     with pytest.raises(Published):
         hosted_deal.test_hosted_commit_delivers_after_a_verified_receipt(
             payments_config=None, hosted={}, deal_driver=SimpleNamespace(seed_supply=lambda: None),
-            deal_state=None, storefront_seller_client=SimpleNamespace(create_listing=publish),
+            deal_state=None, storefront_seller_client=SimpleNamespace(create_listing_sync=publish),
             storefront_client=None, storefront_admin_client=None, registry_client=None,
             provisioning_client=None, provisioning_test_client=None, site_capacity=None,
         )

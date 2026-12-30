@@ -1,6 +1,6 @@
-"""The harness's clients of the API-credit storefront and of the API-credit service hold what a
-real server answers to each one's API specification, and lane time reaches each party through
-its own.
+"""The harness's clients of the VM storefront, the API-credit storefront and the API-credit
+service hold what a real server answers to each one's API specification, and lane time reaches
+each party through its own.
 
 Integration across a real boundary: a loopback HTTP server answers in each one's place, with
 no stack. Every key is a deterministic offline fixture, never used on a public network.
@@ -21,6 +21,7 @@ from market_signed_http.fixtures.answer_check import AnswerDisagrees
 from tests.e2e.roles.helpers.lane_time import TimeReading, parties_from
 from tests.helpers.apicredits import checked_credits_service_client, checked_credits_storefront_client
 from tests.helpers.loopback import answering, serving
+from tests.helpers.storefront import checked_storefront_client
 
 ADMIN_KEY = "0x" + "11" * 32
 ADMIN = create_signer("eip191", ADMIN_KEY)
@@ -28,8 +29,17 @@ AUTHORITY = create_signer("eip191", "0x" + "22" * 32)
 SET_TO = 1_794_821_400
 
 CLIENTS = pytest.mark.parametrize(
-    "client_of", [checked_credits_storefront_client, checked_credits_service_client],
-    ids=["storefront", "service"])
+    "client_of",
+    [checked_storefront_client, checked_credits_storefront_client, checked_credits_service_client],
+    ids=["vm-storefront", "credits-storefront", "credits-service"])
+
+#: How both storefronts are reached, and what each one's status must say.
+STOREFRONT: dict[str, Any] = {
+    "status_operation": "admin_system_status", "time_path": "/api/v1/admin/time",
+    "time_operation": "admin_time",
+    "status": {"status": "ok", "checks": {}, "paused": False, "lifecycle": None,
+               "settlement": None, "identity": {"inactive_configured": []}},
+}
 
 
 @pytest.fixture(autouse=True)
@@ -96,23 +106,20 @@ class HeldService:
 @pytest.mark.parametrize(
     ("kind", "pin", "service"),
     [
-        ("credits-storefront", "publisher", dict(
-            status_operation="admin_system_status", time_path="/api/v1/admin/time",
-            time_operation="admin_time",
-            status={"status": "ok", "checks": {}, "paused": False, "lifecycle": None,
-                    "settlement": None, "identity": {"inactive_configured": []}})),
+        ("vm-storefront", "publisher", STOREFRONT),
+        ("credits-storefront", "publisher", STOREFRONT),
         ("credits", "authority", dict(
             status_operation="credits_system_status", time_path="/api/v1/system/time",
             time_operation="credits_system_time", status={})),
     ],
-    ids=["storefront", "service"],
+    ids=["vm-storefront", "credits-storefront", "credits-service"],
 )
 def test_a_party_the_profile_names_is_set_and_read_through_its_client(
     kind: str, pin: str, service: dict[str, Any]
 ) -> None:
     with serving(HeldService(**service)) as url:
         (party,) = parties_from({"parties": [{
-            "name": "credits-party", "kind": kind, "url": url,
+            "name": "the-party", "kind": kind, "url": url,
             "admin_scheme": "eip191", "admin_credential": ADMIN_KEY,
             f"{pin}_scheme": "eip191", f"{pin}_identifier": AUTHORITY.identity.identifier,
         }]})

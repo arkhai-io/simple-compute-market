@@ -91,7 +91,6 @@ import pytest
 from core_buyer.orchestrator import query_registry_for_matches_multi
 from core_buyer.registry_config import RegistryAuthority
 from registry_client import RefusalError, RegistryClient
-from storefront_client import SyncStorefrontClient
 
 from market_identity import create_signer
 from e2e_harness.settings import settings
@@ -115,6 +114,7 @@ from tests.e2e.roles.scenarios.vms.conftest import (
 )
 from tests.helpers.provisioning import checked_provisioning_client
 from tests.helpers.registry import checked_registry_client
+from tests.helpers.storefront import checked_storefront_client, open_negotiation
 
 log = logging.getLogger(__name__)
 
@@ -277,17 +277,16 @@ def _require(state: MRState, *fields: str) -> None:
 def alice_seller_client():
     """Seller-role client for Alice's storefront: publishing listings."""
 
-    client = SyncStorefrontClient(
+    with checked_storefront_client(
         _alice_url(),
-        create_signer(
+        signer=create_signer(
             "eip191",
             _require_setting(settings.ALICE.PRIVATE_KEY, "ALICE.PRIVATE_KEY"),
         ),
-        caller_role="seller",
-        expected_publishers=_alice_publisher_trust(),
-    )
-    yield client
-    client.close()
+        role="seller",
+        trusted=_alice_publisher_trust(),
+    ) as client:
+        yield client
 
 
 @pytest.fixture(scope="module")
@@ -298,7 +297,7 @@ def alice_wallet() -> str:
 @pytest.fixture(scope="module")
 def alice_agent_id(alice_admin_client) -> str:
     """Alice's live on-chain agent_id, looked up the same way as Bob's."""
-    status = alice_admin_client.get_system_status()
+    status = alice_admin_client.get_system_status_sync()
     live = getattr(status, "agent_id", None)
     if not live:
         pytest.skip(
@@ -388,7 +387,7 @@ class TestStage00_BothStorefrontsAreHeld:
 
 class TestStage00a_BobHealth:
     def test_00a_bob_healthy(self, storefront_admin_client, mr_state):
-        health = storefront_admin_client.get_health()
+        health = storefront_admin_client.get_health_sync()
         assert health.status == "ok", f"Bob unhealthy: {health}"
         mr_state.bob_healthy = True
         log.info("[00a] bob healthy")
@@ -396,7 +395,7 @@ class TestStage00a_BobHealth:
 
 class TestStage00b_AliceHealth:
     def test_00b_alice_healthy(self, alice_admin_client, mr_state):
-        health = alice_admin_client.get_health()
+        health = alice_admin_client.get_health_sync()
         assert health.status == "ok", f"Alice unhealthy: {health}"
         mr_state.alice_healthy = True
         log.info("[00b] alice healthy")
@@ -410,7 +409,7 @@ class TestStage00c_BobSeesBothRegistries:
         CONFIG.indexer_urls probe succeeded — including the bearer-gated
         registry-b. One assertion covers both URLs."""
         _require(mr_state, "bob_healthy")
-        status = storefront_admin_client.get_system_status()
+        status = storefront_admin_client.get_system_status_sync()
         check = (status.checks or {}).get("registry", "absent")
         assert check == "ok", (
             f"Bob cannot reach all configured registries: checks.registry={check!r}.\n"
@@ -429,7 +428,7 @@ class TestStage00d_AliceSeesRegistryA:
         reachable because Alice doesn't have it in her config — by
         design."""
         _require(mr_state, "alice_healthy")
-        status = alice_admin_client.get_system_status()
+        status = alice_admin_client.get_system_status_sync()
         check = (status.checks or {}).get("registry", "absent")
         assert check == "ok", (
             f"Alice cannot reach registry-A: checks.registry={check!r}.\n"
@@ -451,7 +450,7 @@ class TestStage00e_RegistryBDirectFromHost:
 class TestStage00f_BobStrategy:
     def test_00f_bob_strategy_viable(self, storefront_admin_client, mr_state):
         _require(mr_state, "bob_healthy")
-        status = storefront_admin_client.get_system_status()
+        status = storefront_admin_client.get_system_status_sync()
         strat = (status.checks or {}).get("negotiation_strategy", "absent")
         assert "exit_on_probe" not in strat, f"Bob strategy={strat!r}"
         mr_state.bob_strategy_ok = True
@@ -460,7 +459,7 @@ class TestStage00f_BobStrategy:
 class TestStage00g_AliceStrategy:
     def test_00g_alice_strategy_viable(self, alice_admin_client, mr_state):
         _require(mr_state, "alice_healthy")
-        status = alice_admin_client.get_system_status()
+        status = alice_admin_client.get_system_status_sync()
         strat = (status.checks or {}).get("negotiation_strategy", "absent")
         assert "exit_on_probe" not in strat, f"Alice strategy={strat!r}"
         mr_state.alice_strategy_ok = True
@@ -536,17 +535,17 @@ class TestStage03c_BobPublishes:
             mr_state, "bob_sees_both", "bob_inventory_seeded"
         )
 
-        resp = storefront_seller_client.create_listing(
-            listing_resource=BOB_OFFER,
-            capacity_source=capacity_source_for(BOB_OFFER),
-            accepted_escrows=ACCEPTED_ESCROWS,
-            max_duration_seconds=DURATION_HOURS * 3600,
-            paused=True,
-        )
+        resp = storefront_seller_client.create_listing_sync({
+            "listing_resource": BOB_OFFER,
+            "capacity_source": capacity_source_for(BOB_OFFER),
+            "accepted_escrows": ACCEPTED_ESCROWS,
+            "max_duration_seconds": DURATION_HOURS * 3600,
+            "paused": True,
+        })
         listing_id = resp.listing_id
         assert listing_id, f"no listing_id from bob: {resp}"
 
-        result = storefront_admin_client.resume_listing(listing_id)
+        result = storefront_admin_client.resume_listing_sync(listing_id)
         assert result.registry_status == "published", (
             f"Bob's publish failed: {result.registry_status!r}.\n"
             "MultiRegistryClient requires ≥1 registry to accept — all "
@@ -564,17 +563,17 @@ class TestStage03d_AlicePublishes:
             mr_state, "alice_sees_a", "alice_inventory_seeded",
         )
 
-        resp = alice_seller_client.create_listing(
-            listing_resource=ALICE_OFFER,
-            capacity_source=capacity_source_for(ALICE_OFFER, site_id="default"),
-            accepted_escrows=ACCEPTED_ESCROWS,
-            max_duration_seconds=DURATION_HOURS * 3600,
-            paused=True,
-        )
+        resp = alice_seller_client.create_listing_sync({
+            "listing_resource": ALICE_OFFER,
+            "capacity_source": capacity_source_for(ALICE_OFFER, site_id="default"),
+            "accepted_escrows": ACCEPTED_ESCROWS,
+            "max_duration_seconds": DURATION_HOURS * 3600,
+            "paused": True,
+        })
         listing_id = resp.listing_id
         assert listing_id, f"no listing_id from alice: {resp}"
 
-        result = alice_admin_client.resume_listing(listing_id)
+        result = alice_admin_client.resume_listing_sync(listing_id)
         assert result.registry_status == "published", (
             f"Alice's publish failed: {result.registry_status!r}"
         )
@@ -689,14 +688,11 @@ class TestStage06a_NegotiateWithBob:
         # negotiate_new derives `buyer_principal` from the signer and asserts
         # the buyer role, so this client signs; the storefront records the
         # thread against whichever principal opened it.
-        buyer_to_bob = SyncStorefrontClient(
-            str(settings.SELLER.API_URL),
-            _buyer_signer(),
-            caller_role="buyer",
-            expected_publishers=_publisher_trust(),
-        )
-        try:
-            resp = buyer_to_bob.negotiate_new(
+        with checked_storefront_client(
+            str(settings.SELLER.API_URL), signer=_buyer_signer(), role="buyer", trusted=_publisher_trust(),
+        ) as buyer_to_bob:
+            resp = open_negotiation(
+                buyer_to_bob,
                 listing_id=mr_state.bob_listing_id,
                 initial_amount=BUYER_INITIAL_PRICE,
                 provision_terms={
@@ -714,13 +710,11 @@ class TestStage06a_NegotiateWithBob:
                 token=DEMAND_RESOURCE["token"]["contract_address"],
                 **_escrow_named_by(mr_state.bob_listing_id),
             )
-        finally:
-            buyer_to_bob.close()
         neg_id = resp.get("negotiation_id") if isinstance(resp, dict) else None
         assert neg_id, f"no negotiation_id from bob: {resp}"
 
         # Confirm visible + round-0 counter on Bob's storefront
-        events = storefront_admin_client.get_events(
+        events = storefront_admin_client.get_events_sync(
             stage="negotiation", negotiation_id=neg_id,
         )
         round0 = [e for e in events.events if e.event == "round_decided"]
@@ -744,14 +738,11 @@ class TestStage06b_NegotiateWithAlice:
         """
         _require(mr_state, "alice_listing_id", "fanin_ok")
         # This client signs as the buyer.
-        buyer_to_alice = SyncStorefrontClient(
-            str(settings.ALICE.API_URL),
-            _buyer_signer(),
-            caller_role="buyer",
-            expected_publishers=_alice_publisher_trust(),
-        )
-        try:
-            resp = buyer_to_alice.negotiate_new(
+        with checked_storefront_client(
+            str(settings.ALICE.API_URL), signer=_buyer_signer(), role="buyer", trusted=_alice_publisher_trust(),
+        ) as buyer_to_alice:
+            resp = open_negotiation(
+                buyer_to_alice,
                 listing_id=mr_state.alice_listing_id,
                 initial_amount=BUYER_INITIAL_PRICE,
                 provision_terms={
@@ -769,12 +760,10 @@ class TestStage06b_NegotiateWithAlice:
                 token=DEMAND_RESOURCE["token"]["contract_address"],
                 **_escrow_named_by(mr_state.alice_listing_id),
             )
-        finally:
-            buyer_to_alice.close()
         neg_id = resp.get("negotiation_id") if isinstance(resp, dict) else None
         assert neg_id, f"no negotiation_id from alice: {resp}"
 
-        events = alice_admin_client.get_events(
+        events = alice_admin_client.get_events_sync(
             stage="negotiation", negotiation_id=neg_id,
         )
         round0 = [e for e in events.events if e.event == "round_decided"]
@@ -805,7 +794,7 @@ class TestStage06c_NegotiationsIndependent:
         )
 
         # Bob's storefront knows Bob's negotiation, not Alice's
-        bob_threads = storefront_admin_client.list_negotiations(
+        bob_threads = storefront_admin_client.list_negotiations_sync(
             mr_state.bob_listing_id,
         )
         bob_ids = {n.negotiation_id for n in bob_threads.negotiations}
@@ -815,7 +804,7 @@ class TestStage06c_NegotiationsIndependent:
         )
 
         # Alice's storefront knows Alice's negotiation, not Bob's
-        alice_threads = alice_admin_client.list_negotiations(
+        alice_threads = alice_admin_client.list_negotiations_sync(
             mr_state.alice_listing_id,
         )
         alice_ids = {n.negotiation_id for n in alice_threads.negotiations}

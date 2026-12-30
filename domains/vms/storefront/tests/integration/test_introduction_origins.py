@@ -1,11 +1,9 @@
 """Settlement by introduction on the VM storefront, end to end in one app.
 
 The publication loop publishes a listing from a site, a buyer negotiates it to
-acceptance, and the contact-exchange kit's buyer client, over the sync
-storefront client the buyer's commands sign with, reveals it over loopback
-HTTP. The contact the reveal carries is the one configured for the site the
-listing's durable binding records -- the same site the negotiation inherited --
-and never another site's.
+acceptance, and the buyer's client reveals it. The contact the reveal carries is
+the one configured for the site the listing's durable binding records -- the same
+site the negotiation inherited -- and never another site's.
 """
 
 from __future__ import annotations
@@ -16,28 +14,23 @@ from types import SimpleNamespace
 
 import asyncio
 
-import httpx
 import pytest
 from arkhai_vms import make_vm_provision_terms
 from arkhai_vms_buyer.buyer_client import negotiate_with_seller
-from fastapi import FastAPI
 from market_contact_exchange_storefront import SELLER_CONTACT_UNAVAILABLE
 from market_core.schemas import SettlementOption, SettlementSelection
 from market_identity import TrustedIdentitySet
-from storefront_client import StorefrontClient, StorefrontClientError
+from vm_storefront_client import RefusalError
 
 import market_storefront.container as container
-from market_storefront.admission import install_admission
-from market_storefront.controllers.settle_controller import router as settle_router
 from market_storefront.domain_runtime import build_vm_storefront_domain
 
 from tests.introduction_deals import (
-    BUYER_CONTACT,
     CONTACT_PUBLISHABLE,
     accept_introduction,
-    buyer_introductions,
     offer_introduction,
     publish,
+    reveal,
 )
 from tests.fake_site import TEST_MARKETPLACE_SIGNER
 from tests.loopback import serving
@@ -66,11 +59,8 @@ async def test_one_site_governs_publication_negotiation_and_reveal(tmp_path) -> 
         published = await world.db.load_listing_binding(listing_id=listing["listing_id"])
         negotiation_id, obligation_ref = await accept_introduction(world, listing)
         inherited = await world.db.load_thread_binding(negotiation_id=negotiation_id)
-        with serving(world.app) as base_url:
-            revealed = buyer_introductions(base_url).start_introduction(
-                obligation_ref, negotiation_id=negotiation_id, contact_payload=BUYER_CONTACT
-            )
-            reread = buyer_introductions(base_url).read_introduction(obligation_ref)
+        revealed = await reveal(world.buyer, negotiation_id, obligation_ref)
+        reread = await world.buyer.read_introduction(obligation_ref)
 
         assert published.site_id == inherited.site_id == SITE
         assert revealed.counterparty_contact == SITE_CONTACTS[SITE]
@@ -92,12 +82,9 @@ async def test_each_site_reveals_its_own_sellers_contact(tmp_path) -> None:
         listings = await publish(world)
 
         revealed = {}
-        with serving(world.app) as base_url:
-            for pool_id, site in (("broker-a", SITE), ("broker-b", SITE_B)):
-                negotiation_id, obligation_ref = await accept_introduction(world, listings[pool_id])
-                revealed[site] = buyer_introductions(base_url).start_introduction(
-                    obligation_ref, negotiation_id=negotiation_id, contact_payload=BUYER_CONTACT
-                )
+        for pool_id, site in (("broker-a", SITE), ("broker-b", SITE_B)):
+            negotiation_id, obligation_ref = await accept_introduction(world, listings[pool_id])
+            revealed[site] = await reveal(world.buyer, negotiation_id, obligation_ref)
 
         assert revealed[SITE].counterparty_contact == SITE_CONTACTS[SITE]
         assert revealed[SITE_B].counterparty_contact == SITE_CONTACTS[SITE_B]
@@ -149,11 +136,8 @@ async def test_a_reveal_whose_site_lost_its_contact_is_refused_before_anything(
             },
         )
 
-        with serving(world.app) as base_url:
-            with pytest.raises(StorefrontClientError) as refused:
-                buyer_introductions(base_url).start_introduction(
-                    obligation_ref, negotiation_id=negotiation_id, contact_payload=BUYER_CONTACT
-                )
+        with pytest.raises(RefusalError) as refused:
+            await reveal(world.buyer, negotiation_id, obligation_ref)
 
         assert refused.value.body["detail"]["code"] == SELLER_CONTACT_UNAVAILABLE
         assert await world.contact_exchange.custody.read(obligation_ref, agreement_ref="") is None
@@ -174,14 +158,11 @@ async def test_a_reveal_against_another_obligation_is_refused_with_no_payload(
         await offer_introduction(world, SITE, "broker-a")
         listing = (await publish(world))["broker-a"]
         negotiation_id, obligation_ref = await accept_introduction(world, listing)
-        with serving(world.app) as base_url:
-            with pytest.raises(StorefrontClientError) as refused:
-                buyer_introductions(base_url).start_introduction(
-                    "0" * 64, negotiation_id=negotiation_id, contact_payload=BUYER_CONTACT
-                )
+        with pytest.raises(RefusalError) as refused:
+            await reveal(world.buyer, negotiation_id, "0" * 64)
 
-        assert refused.value.status_code == 404
-        assert SITE_CONTACTS[SITE]["email"] not in str(refused.value)
+        assert refused.value.status == 404
+        assert SITE_CONTACTS[SITE]["email"] not in str(refused.value.body)
         assert SITE_CONTACTS[SITE]["email"] not in json.dumps(refused.value.body)
         assert await world.contact_exchange.custody.read(obligation_ref, agreement_ref="") is None
         assert await world.contact_exchange.custody.read("0" * 64, agreement_ref="") is None
@@ -203,8 +184,7 @@ async def test_a_deal_accepted_by_introduction_is_refused_settlement(
         await offer_introduction(world, SITE, "broker-a")
         listing = (await publish(world))["broker-a"]
         negotiation_id, _ = await accept_introduction(world, listing)
-        # The settle routes over the same storefront's database, resolving the
-        # accepted Agreement's stage from VM's own stage table.
+        # Settling resolves the accepted Agreement's stage from VM's own stage table.
         monkeypatch.setattr(
             container,
             "resolved_settlement_composition",
@@ -213,23 +193,11 @@ async def test_a_deal_accepted_by_introduction_is_refused_settlement(
                 local_principal=TEST_MARKETPLACE_SIGNER.identity,
             ),
         )
-        settle_app = FastAPI()
-        settle_app.include_router(settle_router)
-        settle_app = install_admission(settle_app)
-        async with StorefrontClient(
-            "http://test",
-            transport=httpx.ASGITransport(app=settle_app),
-            signer=BUYER_SIGNER,
-            caller_role="buyer",
-            expected_publishers=TrustedIdentitySet(
-                identities=(TEST_MARKETPLACE_SIGNER.identity,)
-            ),
-        ) as buyer:
-            with pytest.raises(StorefrontClientError) as refused:
-                await buyer.settle_agreement(negotiation_id)
+        with pytest.raises(RefusalError) as refused:
+            await world.buyer.settle_agreement(negotiation_id)
 
-        assert refused.value.status_code == 409
-        assert "completes by introduction, not settlement" in str(refused.value)
+        assert refused.value.status == 409
+        assert "completes by introduction, not settlement" in str(refused.value.body)
         assert await world.db.load_vm_settlement_evidence(negotiation_id=negotiation_id) is None
 
 

@@ -52,6 +52,17 @@ mapping = "provisioning/compute/service/src/compute_provisioning_service/api-cla
 [services.python-client]
 folder = "provisioning/compute/client/src/compute_provisioning_client/generated"
 
+[[services]]
+name = "vm-storefront"
+specification = "domains/vms/storefront/src/market_storefront/openapi.json"
+
+[services.python-classes]
+folder  = "domains/vms/storefront/src/market_storefront/generated"
+mapping = "domains/vms/storefront/src/market_storefront/api-classes.toml"
+
+[services.python-client]
+folder = "domains/vms/storefront-client/src/vm_storefront_client/generated"
+
 # The client of the fixture service the signing kit's own tests call.
 [[test-clients]]
 name = "shelf"

@@ -12,21 +12,17 @@ from __future__ import annotations
 
 import json
 
-import pytest
-from storefront_client import StorefrontClientError
-from storefront_client.fixtures.system_status import (
-    build_identity_report,
-    build_inactive_configured_entry,
-)
-from storefront_client.models import HealthResponse
+import httpx
+from market_identity import Ed25519Signer
 
 from market_storefront import cli_administrator
 
 
 class _Client:
-    def __init__(self, status=None, error=None):
+    """Its status is what the storefront sent, which the command reads as it came."""
+
+    def __init__(self, status):
         self.status = status
-        self.error = error
 
     def __enter__(self):
         return self
@@ -34,10 +30,8 @@ class _Client:
     def __exit__(self, *exc):
         return False
 
-    def get_system_status(self):
-        if self.error is not None:
-            raise self.error
-        return self.status
+    def get_system_status_sync_without_preload_content(self):
+        return httpx.Response(200, json=self.status)
 
 
 def _invoke(runner, app, monkeypatch, client):
@@ -46,10 +40,13 @@ def _invoke(runner, app, monkeypatch, client):
 
 
 def test_a_reported_list_is_printed_with_its_entries(runner, app, monkeypatch):
-    entry = build_inactive_configured_entry()
-    status = HealthResponse.from_dict(
-        {"status": "healthy", "identity": build_identity_report(entry)}
-    )
+    entry = {
+        "authority": "storefront.administrator",
+        "subject": "operator",
+        "principal": Ed25519Signer(b"\x61" * 32).identity.model_dump(mode="json"),
+        "cause": "never_bound",
+    }
+    status = {"status": "ok", "identity": {"inactive_configured": [entry]}}
 
     result = _invoke(runner, app, monkeypatch, _Client(status))
 
@@ -63,9 +60,7 @@ def test_a_storefront_omitting_the_report_is_said_not_to_report_it(
 ):
     """Spec scenario "An operator reads status from a storefront that does not
     report inactive principals"."""
-    status = HealthResponse.from_dict({"status": "healthy"})
-
-    result = _invoke(runner, app, monkeypatch, _Client(status))
+    result = _invoke(runner, app, monkeypatch, _Client({"status": "ok"}))
 
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout)["identity"] is None
@@ -74,14 +69,8 @@ def test_a_storefront_omitting_the_report_is_said_not_to_report_it(
 
 def test_a_malformed_report_exits_naming_the_field(runner, app, monkeypatch):
     """Spec scenario "A storefront sends a malformed `identity`": the command
-    reports the canonical client's contract refusal, which names the field, and
-    not the not-reported message. That the client refuses the status is its own
-    tests'; this one gives the command the refusal as the client raises it."""
-    with pytest.raises(ValueError) as malformed:
-        HealthResponse.from_dict({"status": "healthy", "identity": None})
-    error = StorefrontClientError(f"storefront response broke its contract: {malformed.value}")
-
-    result = _invoke(runner, app, monkeypatch, _Client(error=error))
+    names the field, and does not say that the storefront reports nothing."""
+    result = _invoke(runner, app, monkeypatch, _Client({"status": "ok", "identity": None}))
 
     assert result.exit_code == 1
     assert "the status's identity field is malformed" in result.output

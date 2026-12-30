@@ -2835,16 +2835,37 @@ Files:
   `kit/pool-overrides/`, whose route services gain handlers by operation;
 - `e2e-tests/`.
 
-- [ ] 10h.1 Write the specification, with `GET /api/v1/admin/pool-overrides/entry` in place of
+- [x] 10h.1 Write the specification, with `GET /api/v1/admin/pool-overrides/entry` in place of
   the read told apart by its query, compare it before any route changes, and run the suites
   with the answer check, as 9.1 and 9.2 do (D10, D11, D14). That read is the only difference
   allowed. Verify: `make compare-service-routes SERVICE=vm-storefront` names it and no other.
   Record it.
-- [ ] 10h.2 Give the shared route kits' handlers by operation, their routers kept for the
+  Done, before any route changed. `make check-api-specifications` passed over five
+  specifications, and `make compare-service-routes SERVICE=vm-storefront` answered one line,
+  "operation get_pool_override: the application serves no GET
+  /api/v1/admin/pool-overrides/entry". The suites as found passed with the answer check recording
+  beneath every `httpx` client, those over a loopback server included: 1184 unit, 1 skipped, and
+  774 integration. A run recording every disagreement, the members no schema named and the
+  admitted bodies the specification would refuse corrected the specification in five places. Two
+  disagreements were left: the single override answered by the list's path, and a test's own
+  stand-in for the time operation, which answers without `source`. `get_system_health`,
+  `admin_resume_lifecycle_loops` and `get_pool_override` were answered by no test.
+- [x] 10h.2 Give the shared route kits' handlers by operation, their routers kept for the
   bare-metal storefront until 10j (D9). Verify: `make -C kit test-storefront`, `make -C kit
   test-deal-servicing`, `make -C kit test-contact-exchange` and `make -C kit
   test-pool-overrides` pass.
-- [ ] 10h.3 Switch every route in one commit (D9, D14, D22, D24). Delete the per-route
+  Done. `kit/storefront`'s handlers are there since 10e. `kit/deal-servicing` (0.7.0) gains
+  `lifecycle_handlers`, `kit/pool-overrides` (0.5.0) `pool_override_handlers`, and
+  `kit/contact-exchange-storefront` (0.2.0) `introduction_handlers`: the storefront's half of the
+  mechanism, since `kit/contact-exchange` stays free of a web framework. The last two take `fastapi`
+  as a dependency. The router of `kit/deal-servicing` answers from the same function its handlers
+  do. All four suites pass, and `make -C kit test-contact-exchange-storefront`: 157, 252, 146, 97
+  and 133 tests. Library integration: `test_routes.py`, each lifecycle case but one over the router
+  and over the handlers, and `test_introduction_admission.py`, over the introduction handlers. Unit:
+  `kit/pool-overrides`' `test_handlers.py` and `test_route_service.py`, one override's read and the
+  list's apart. That kit's typed client still reads one override at the list's path, which the
+  bare-metal storefront serves until 10j.
+- [x] 10h.3 Switch every route in one commit (D9, D14, D22, D24). Delete the per-route
   admission and the tests holding routes to declarations. Require pydantic 2.14, and read the
   handlers for members a caller may leave out (D27). Verify, by application integration:
   - a publication, a pause and a pool-override write admitted for the administrator and
@@ -2854,15 +2875,58 @@ Files:
   - a pool named with a `/` and one with a space;
   - a request leaving out each optional member a handler reads;
   - a signed request and `/openapi.json` under the root path `/storefront`.
-- [ ] 10h.4 Generate `domains/vms/storefront-client`, both forms, `settle_evm` and
+  Done. `market_storefront.routes` names every operation's handler and what each resolves about its
+  caller, and the admission core admits what the specification signs. The tests that held routes to
+  declarations are deleted. Application integration, `test_served_operations.py`: each case above.
+  The calls are the generated client's with the answer check beneath, but for the list given an
+  override's three identifiers, signed by hand, and `/openapi.json`, read raw. The publication is
+  admitted for the seller, whose operation it is, and not for the administrator the task names. The
+  members left out are read for a publication, a pool override, a hold, an opening and its trial, a
+  round, and, as the class handed to a stand-in for the listing service, a refund and an
+  arbitration. An interruption's are read in `test_interrupt_retries.py`, a heartbeat's in
+  `test_deals_controller.py`, and a hold naming no escrow in `test_pool_overrides_api.py`. A
+  settlement trial's and a capacity-released report's are shown by no test of their own. Unit:
+  `test_operation_declarations.py`, the roles each signed operation admits, the unsigned reads, and
+  `set_time` served only where time is injected; `test_class_agreement.py`, the four mapped classes:
+  the principal and the three request bodies the kits' handlers take. The other bodies are generated
+  classes, from which `body_as` reads the contract's, but for four, which a handler reads raw and no
+  test holds to a schema: a lease's end, whose signed bytes are kept, the lifecycle's command and
+  message, and the time, each judged by its contract's class. A buyer's message states in its
+  operation's description what its schema leaves out.
+- [x] 10h.4 Generate `domains/vms/storefront-client`, both forms, `settle_evm` and
   `settle_agreement` kept, with the lifecycle's commit, hint, end, read and notice (D12). Move
   this storefront's operator commands and its suites onto it, `deals preempt` keeping its
   operation key and `at`. Delete its client parity tests. Verify: a unit test that an answer
   from another authority, a changed body and another request's ID each fail, and the preempt
   command displaying the authority's status.
-- [ ] 10h.5 Move the VM lane's storefront calls onto it, with the answer check beneath (D16).
+  Done. `VmStorefrontClient`, from `signed_client`, has a method for each operation and a `_sync`
+  form of each, with `settle_evm`, `settle_agreement` and the lifecycle's commit, hint, end and
+  notice written by hand over them; its read is the generated operation. Unit: the client's
+  `test_signed_client.py`, the three answers above each refused, and each method's two forms taking
+  the same values; `test_package.py`, no service, persistence or web-framework package installed;
+  and the storefront's `cli/test_deals.py`, the authority's status displayed for a pending, an
+  unknown and an accepted notice, and a rejected one's reason, over a stand-in for the client
+  itself. Application integration: `test_spot_notice.py`, the preempt command over the real client.
+  The storefront's integration suite calls it through this client; some requests are still sent raw
+  or signed by hand, most of them refused. `examples/payment_smoke.py` uses it too, and was run
+  once. The three parity tests are deleted here. That of `core/storefront-client`'s pair, which
+  ships until 10l, is the bare-metal storefront's `tests/unit/test_storefront_client_parity.py`.
+- [x] 10h.5 Move the VM lane's storefront calls onto it, with the answer check beneath (D16).
   Verify: `make test-e2e-unit` passes.
-- [ ] 10h.6 Verification. Unit, library integration and application integration:
+  Done. `e2e-tests/tests/helpers/storefront.py` builds the client with the answer check beneath, and
+  lane time has a party of its own kind for it, `vm-storefront`. The stages both compute lanes share
+  call operations by the generated client's names, which `helpers/bare_metal_storefront.py` answers
+  over the present client until 10j. `make test-e2e-unit` passes: 1781 unit, 1 skipped, and 30
+  integration. Library integration, against a loopback server and no stack:
+  `test_service_clients.py`, which was `test_apicredits_clients.py`, an answer outside the
+  specification failing the call; and `test_compute_storefront_clients.py`, both lanes' clients
+  opening a negotiation and reading the seller's deals, and the VM's reading a lifecycle. The rest
+  of the bare-metal adapter is exercised by no test. No lane has run. As 10g advised, the scenarios
+  were type-checked once, by hand, in a copy with the client's class named at each fixture, and
+  every literal body was held to its class. That found two misuses the unit fakes hid: a pause's
+  answer used as a mapping, and the lifecycle's outcome rebuilt from the generated class. A value
+  that reached a scenario untyped was not checked.
+- [x] 10h.6 Verification. Unit, library integration and application integration:
   - `make domains-test-storefront`, the new client's target in `domains/Makefile`,
     `make test-kits`, `make domains-test-bare-metal`, `make test-e2e-unit` and
     `make check-packaging` pass;
@@ -2872,6 +2936,118 @@ Files:
   End-to-end: `storefront`, `e2e_deal`, `e2e_listing_shapes`, `e2e_compute_dynamic_listings`,
   `e2e_vm_payment_deal`, `e2e_vm_rate_servicing`, `e2e_vm_activation_lapse` and
   `e2e_vm_introduction`.
+  Done. `change-workflow run pre-commit establish-shared-sdk-contract` passes, with `make
+  check-packaging` and `make test`, each of the listed suites among them, within it; `make
+  check-typescript-clients` passes over five specifications. The VM storefront: 1178 unit, 1
+  skipped, and 785 application and library integration. Unit and integration together: its client
+  17; `kit/deal-servicing` 252, `kit/pool-overrides` 102, `kit/contact-exchange` 146,
+  `kit/contact-exchange-storefront` 133, `kit/storefront` 157 and `kit/authenticated-requests` 516;
+  the bare-metal storefront 811; the credits storefront 358; the VM buyer 359, 1 skipped; compute
+  delivery 150; the provisioning service 281 and 736. The end-to-end harness: 1781 unit, 1 skipped,
+  and 30 integration. Only these notes were edited after that run.
+
+  End-to-end, by reading: the plan's scenarios exercise the deployed storefront through this
+  client. The stages both compute lanes share changed with it, so every other compute deal
+  scenario of the two lanes covers part of this section: the VM lane's buyer-command, purchase,
+  recurring, watchdog, dispute and qualification modules, and the bare-metal lane's deal modules
+  through the adapter. None is owed by a push.
+
+What a caller of the storefront can see change:
+
+- A path with a slash more is answered 404 where it was redirected.
+- One pool override is read at `/api/v1/admin/pool-overrides/entry`; the list given an
+  `offering_mode` is answered as a list.
+- `/openapi.json` answers the specification itself, with its title and version.
+- The health and status answers no longer carry the members that were always null, and a forced
+  acceptance takes its amount as decimal digits in text alone.
+- A negotiation operation reached before its runtime is composed is answered 503, where it was a
+  server error.
+
+What an operator can see change:
+
+- `escrow claim` and `escrow refund` report an unreachable storefront, where they ended in a
+  traceback.
+- A pause or a resume of the timer loops is logged by the kit's loop controller, for every
+  storefront, where the VM's routes logged it.
+- An override stating nothing is refused by the storefront, with 422 as before, where
+  `pool-override set` refused it before sending it.
+
+Outside the plan:
+
+- 10e's `RoundProposal` named no members, so the generated client dropped what a round proposes:
+  a credits buyer's counter reached the storefront without its amount. Both specifications name
+  the members now, the credits handler reads those sent, and `test_buyer_storefront_calls.py`
+  counters with an amount. The credits specification's `NegotiationSummary.negotiated_scalar`
+  admits the integer the storefront answers.
+- `body_as` moved from the provisioning service to `kit/authenticated-requests` (0.3.0), for the
+  two services that use it, with the unit tests it lacked.
+- The unused `VmSystemStatusResponse` is deleted, and `storefront-publication`'s evidence list
+  cites the test that replaced a deleted one.
+- `PoolOverrideRecord` no longer refuses a record stating nothing, which no schema states simply;
+  `PoolOverrideService` refuses the write, before it asks the site, for both compute storefronts.
+- `site-capacity`'s evidence for the status answer names the client this storefront's suite uses.
+- The loop controller of `kit/storefront` logs a pause and a resume.
+- `domains/compute/delivery`'s lock is refreshed for `kit/deal-servicing`'s new version.
+
+Two fresh-context checks of the diff. The first found the three request bodies the kits' handlers
+take neither mapped nor held to their schemas, two of them stricter; two integration suites whose
+answers skipped the answer check; two undeclared test dependencies; no test that the client's
+hand-written methods agree in their two forms; no test resuming the loops; log lines lost; stale
+docstrings; and six claims in these notes that overstated their tests. The second, after those
+fixes, found four bodies read raw that the notes said were generated; a unit test of a model the
+status route no longer answers with; the old client's pair left with no parity test; the two escrow
+commands' reports of a failure untested; one more false citation; stale docstrings; and four more
+claims. All are fixed, and the second's fixes were not checked again. The first pre-commit run then
+found two exact retries that took a new origin time, and so failed when the second changed between
+them; each keeps one identity now. Declined:
+
+- Holding the four bodies read raw to their schemas by the agreement test: their handlers need the
+  bytes, and an encoded or signed member has no instance the helper can make.
+- Grouping the client's tests by level, as 10d and 10e declined for theirs.
+- A real listing service beneath the refund and arbitration cases: both act on the chain, and what
+  the cases show is how the handler reads the member left out.
+- Two programs under `docs/attachments/` that import what this section removed: attachments are
+  records of the revision each names.
+
+`change-workflow run test-before` at 6ad63d90e, with the domains' wheels rebuilt from it:
+`test_buyer_storefront_calls.py` fails there in the new test alone, the counter sent with no
+`fields`. The section's other new tests import what only it adds, and were not run there.
+
+Handoff:
+
+- 10i: the generated client validates a dictionary body into its class, dropping what the class
+  does not name and refusing a required member left out; an unnamed member of a specification is
+  a silent loss, as `RoundProposal`'s was. Hold every literal body to its class once.
+- 10i, 10j: an answer's `to_dict()` states null for each nullable member absent from it, which the
+  lifecycle contracts refuse: an outcome with no `filing`, for one. Parse such an answer from its
+  raw body, as `lifecycle_read` in `e2e-tests/tests/helpers/storefront.py` does.
+- 10i, 10j: the client's methods without `_sync` are coroutines, and one passed where a plain
+  call is expected is no type error. Repeat the type check of the scenarios.
+- 10i: `domains/vms/storefront/tests/loopback.py` serves the buyer's introduction commands over the
+  present client, and its docstring names that client.
+- 10j: these go with the bare-metal storefront's move: the routers in `kit/storefront`,
+  `kit/deal-servicing`, `kit/pool-overrides` and `kit/contact-exchange-storefront`; the
+  pool-override client's read at the list's path; in `e2e-tests`,
+  `tests/helpers/bare_metal_storefront.py`, the lane-time kind `storefront`, and the
+  `StorefrontClientError` half of `refund_may_clear`.
+- 10j: the signing principal wrapped in the status answer is generated as `Any`.
+- 10j: map the three request bodies the kits' handlers take, with their schemas as this
+  specification states them, and an `examples` entry for the agreement check. Delete the parity
+  test of the old client's pair with that client's last use there.
+- 10j: the lifecycle command's `reason` is taken from the body before its class reads it, so its
+  type is checked by nothing.
+- An exact retry built twice from one request ID is another request once the second changes: build
+  `request_identity` once, with its origin, and give it to both.
+- 10j: a new package is unknown to `scripts/tests/test_init_targets.py`, which reads tracked
+  files, until it is staged: `make test-deployment-packaging` fails before that.
+- Closeout: these describe the old clients or this storefront's old routes: `ARCHITECTURE.md`'s
+  "Thin client kits"; `test-placement.md`, whose instance is the old client's fixture;
+  `deterministic-tests.md`, on the `StorefrontClient` methods every storefront shares;
+  `production-code.md`'s route pattern, whose instance is `kit/pool-overrides`;
+  `VALIDATION_RUNBOOK.md`'s storefront client commands; and the architectures of
+  `storefront-publication`, `deal-lifecycle`, `physical-provisioning` and `injected-time`.
+  `repair-storefront-alkahest-configuration`'s tasks name a deleted parity test as deleted, and
+  stay.
 
 ## 10i. The VM buyer
 

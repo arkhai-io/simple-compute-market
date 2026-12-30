@@ -131,6 +131,22 @@ async def test_an_accepted_counter_states_the_selection_the_opening_did(storefro
     assert (outcome.status, outcome.agreed_amount) == ("agreed", 275)
 
 
+async def test_a_counter_reaches_the_storefront_with_its_amount(storefront):  # noqa: F811
+    """Only its amount, the listing's price, makes the buyer's second offer acceptable."""
+
+    outcome, sent = await _answer_a_counter(
+        storefront.app,
+        lambda proposal: NegotiationDecision(
+            action="counter", proposal={**proposal, "fields": {"amount": "300"}}
+        ),
+    )
+
+    [_, (path, countered)] = sent
+    assert path == f"/api/v1/negotiate/{outcome.negotiation_id}"
+    assert countered["proposal"]["fields"] == {"amount": "300"}
+    assert (outcome.status, outcome.agreed_amount) == ("agreed", 300)
+
+
 async def test_a_rejected_counter_ends_the_negotiation(storefront):  # noqa: F811
     outcome, sent = await _answer_a_counter(
         storefront.app, lambda _proposal: NegotiationDecision(action="reject", reason="too_dear")

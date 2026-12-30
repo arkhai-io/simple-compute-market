@@ -11,13 +11,12 @@ lease-expiry stages of ``compute_deal_stages.py`` read, keyed on the deal's
 negotiation as every VM lease is.
 
 The reads beside it are the storefront's lifecycle read as the buyer, through
-``LifecycleClient``, and the transaction's payments snapshot, through the
+the storefront's client, and the transaction's payments snapshot, through the
 payments kit with the buyer's own token.
 """
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import json
 from dataclasses import dataclass
@@ -25,8 +24,9 @@ from typing import Any
 
 import injected_time
 from market_arkhai_payments import PaymentApproval, PaymentSettlementData
-from market_deal_lifecycle_client import LifecycleClient
-from market_deal_lifecycle_contracts.models import CommitMessage, LifecycleRead, SubmitResponse
+from market_deal_lifecycle_contracts.models import LifecycleRead
+from vm_storefront_client import VmStorefrontClient
+from vm_storefront_client.generated.models import LifecycleMessageAnswer
 
 from e2e_harness.settings import settings
 from tests.e2e.roles.helpers.compute_deal import (
@@ -35,10 +35,13 @@ from tests.e2e.roles.helpers.compute_deal import (
 from tests.e2e.roles.helpers.payments import buyer_payments_client, payment_setting
 from tests.e2e.roles.scenarios.vms.composed_listing import payments_settlement
 from tests.e2e.roles.scenarios.vms.conftest import (
-    _publisher_trust, _signer, capacity_source_for,
+    _buyer_signer, _publisher_trust, capacity_source_for,
 )
 from tests.e2e.roles.scenarios.vms.lifecycle_deal import LifecyclePurchase
 from tests.e2e.roles.scenarios.vms.test_full_deal import OFFER_RESOURCE as _DEAL_RESOURCE
+from tests.helpers.storefront import (
+    checked_storefront_client, lifecycle_read as read_deal, open_negotiation, wait_for_settlement,
+)
 
 
 @dataclass(frozen=True)
@@ -55,31 +58,25 @@ class HostedDeal:
     ready: Any
 
 
-def _peer() -> LifecycleClient:
-    return LifecycleClient(
-        str(settings.SELLER.API_URL),
-        _signer("eip191", settings.BUYER.MARKETPLACE_CREDENTIAL, "BUYER.MARKETPLACE_CREDENTIAL"),
-        _publisher_trust(),
+def _buyer() -> VmStorefrontClient:
+    return checked_storefront_client(
+        str(settings.SELLER.API_URL), signer=_buyer_signer(), role="buyer",
+        trusted=_publisher_trust(),
     )
 
 
 def lifecycle_read(negotiation_id: str) -> LifecycleRead:
     """The storefront's lifecycle read of the deal, as the buyer reads it."""
-    async def read():
-        async with _peer() as peer:
-            return await peer.read(negotiation_id)
-    return asyncio.run(read())
+    with _buyer() as buyer:
+        return read_deal(buyer, negotiation_id)
 
 
-def commit(negotiation_id: str, transaction: str) -> SubmitResponse:
+def commit(negotiation_id: str, transaction: str) -> LifecycleMessageAnswer:
     """The buyer's commit of the approved transaction, under its stable key."""
-    async def send():
-        async with _peer() as peer:
-            return await peer.commit(CommitMessage(
-                negotiation_id=negotiation_id, commitment_ref=transaction,
-                operation_key="commit:" + transaction,
-            ))
-    return asyncio.run(send())
+    with _buyer() as buyer:
+        return buyer.lifecycle_commit_sync(
+            negotiation_id, commitment_ref=transaction, operation_key="commit:" + transaction,
+        )
 
 
 def payment_snapshot(config, transaction: str):
@@ -101,21 +98,22 @@ def commit_hosted_deal(
     """
     resource = {**_DEAL_RESOURCE, "resource_id": resource_id}
     deal_driver.seed_supply()
-    listing_id = storefront_seller_client.create_listing(
-        listing_resource=resource, capacity_source=capacity_source_for(resource),
-        max_duration_seconds=3600,
-        settlements=[payments_settlement(
+    listing_id = storefront_seller_client.create_listing_sync({
+        "listing_resource": resource, "capacity_source": capacity_source_for(resource),
+        "max_duration_seconds": 3600,
+        "settlements": [payments_settlement(
             seller_account=str(payment_setting("SELLER_ACCOUNT")),
             dispute_window=str(payment_setting("DISPUTE_WINDOW", "P7D")),
         )],
-    ).listing_id
+    }).listing_id
     listing = registry_client.get_listing_sync(listing_id).listing
     (option,) = listing.additional_properties["settlement_options"]
     assert option["settlement"]["schema"] == "arkhai.payments.v1"
     assert option["lifecycle"]["adjudication"]["dispute"]["interface"] == "arkhai.mediation.v1"
-    opened = storefront_client.negotiate_new(
+    opened = open_negotiation(
+        storefront_client,
         listing_id=listing_id, initial_amount=1000000, provision_terms=deal_driver.provision_terms(),
-        selection_only=True, settlement_selection={
+        settlement_selection={
             "option_id": option["option_id"],
             "settlement": {"schema": "arkhai.payments.v1",
                            "payer_account": str(payment_setting("BUYER_ACCOUNT"))},
@@ -125,7 +123,10 @@ def commit_hosted_deal(
     negotiation_id = opened["negotiation_id"]
     accepted = opened
     if opened["action"] == "counter":
-        accepted = storefront_client.negotiate_continue(negotiation_id, action="accept")
+        accepted = storefront_client.negotiate_continue_sync(negotiation_id, {
+            "buyer_principal": storefront_client.principal.model_dump(mode="json"),
+            "action": "accept",
+        }).to_dict()
     assert accepted["action"] == "accept", accepted
     raw = base64.b64decode(accepted["agreement_bytes"], validate=True)
     data = PaymentSettlementData.parse(accepted["settlement_data"])
@@ -133,21 +134,21 @@ def commit_hosted_deal(
         payments_config, str(payment_setting("BUYER_ACCOUNT")),
         client_for_owner=lambda owner: buyer_payments_client(payments_config, owner),
     )
-    assert storefront_client.settle_agreement(negotiation_id).status == "pending"
+    assert storefront_client.settle_agreement_sync(negotiation_id).status == "pending"
     assert approval.approve(raw, data.to_wire()) == data.transaction_id
     deal_driver.arm_create_gate()
     committed = commit(negotiation_id, data.transaction_id)
     assert committed.outcome.status == "accepted", committed
     wait_for_stage_event(storefront_admin_client, "provision", "job_submitted",
                          negotiation_id=negotiation_id, timeout=30)
-    status = storefront_client.get_settle_status(negotiation_id)
+    status = storefront_client.get_settle_status_sync(negotiation_id)
     assert status.fulfillment_id, status
     deal_driver.release_create_gate()
     provisioning_test_client.drain(timeout=30)
     advance_fulfillment_to(provisioning_client, status.fulfillment_id, "active")
-    ready = storefront_admin_client.wait_for_settlement(negotiation_id, timeout=30)
+    ready = wait_for_settlement(storefront_admin_client, negotiation_id, timeout=30)
     assert ready.ready and ready.status == "ready", ready
-    assert storefront_client.get_settle_status(negotiation_id).tenant_credentials
+    assert storefront_client.get_settle_status_sync(negotiation_id).tenant_credentials
     lease = DealLease(provisioning_client, site_capacity, negotiation_id=negotiation_id)
     assert lease.refresh()["status"] == "active"
     purchase = LifecyclePurchase(negotiation_id, status.fulfillment_id, lease.lease_id)

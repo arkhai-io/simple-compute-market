@@ -9,6 +9,7 @@ from typing import Any
 import httpx
 import pytest
 from core_buyer.negotiation_client import AuthenticatedHTTPError
+from market_signed_http import RefusalError
 from storefront_client import StorefrontClientError
 
 from tests.e2e.roles.helpers.payment_compensation import (
@@ -301,6 +302,8 @@ def test_a_host_the_route_cannot_read_is_not_taken_for_no_host(status_code: int,
         (httpx.ConnectError("unreachable"), True),
         (StorefrontClientError("forbidden", status_code=403), False),
         (StorefrontClientError("operator action", status_code=500), False),
+        (RefusalError("not verified", operation_id="refund_settlement", status=409), True),
+        (RefusalError("forbidden", operation_id="refund_settlement", status=403), False),
         (ValueError("broken contract"), False),
     ],
 )

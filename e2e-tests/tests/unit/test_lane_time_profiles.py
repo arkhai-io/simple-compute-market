@@ -30,7 +30,7 @@ REPO = E2E.parent
 LANES = ("vms", "bare-metal", "apicredits")
 #: Each lane's parties, by name and kind, as the lane runs them.
 PARTIES = {
-    "vms": [("bob-storefront", "storefront"), ("alice-storefront", "storefront"),
+    "vms": [("bob-storefront", "vm-storefront"), ("alice-storefront", "vm-storefront"),
             ("bob-provisioning", "provisioning"), ("alice-provisioning", "provisioning"),
             ("registry-a", "registry"), ("registry-b", "registry"),
             ("payments-double", "control"), ("mediation-double", "control"),

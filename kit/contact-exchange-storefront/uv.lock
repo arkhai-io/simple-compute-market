@@ -120,7 +120,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-contact-exchange-storefront"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "." }
 dependencies = [
     { name = "arkhai-core" },
@@ -131,6 +131,7 @@ dependencies = [
     { name = "arkhai-kit-introduction-custody-contracts" },
     { name = "arkhai-kit-schema-migrations" },
     { name = "arkhai-kit-settlement-runtime" },
+    { name = "fastapi" },
     { name = "pydantic" },
     { name = "sqlalchemy" },
 ]
@@ -138,7 +139,6 @@ dependencies = [
 [package.dev-dependencies]
 dev = [
     { name = "arkhai-kit-authenticated-requests" },
-    { name = "fastapi" },
     { name = "httpx" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -155,6 +155,7 @@ requires-dist = [
     { name = "arkhai-kit-introduction-custody-contracts", specifier = ">=0.1.0" },
     { name = "arkhai-kit-schema-migrations", specifier = ">=0.2.0" },
     { name = "arkhai-kit-settlement-runtime", specifier = ">=0.8.1" },
+    { name = "fastapi", specifier = ">=0.115" },
     { name = "pydantic", specifier = ">=2.7" },
     { name = "sqlalchemy", specifier = ">=2.0" },
 ]
@@ -162,7 +163,6 @@ requires-dist = [
 [package.metadata.requires-dev]
 dev = [
     { name = "arkhai-kit-authenticated-requests", specifier = ">=0.1.0" },
-    { name = "fastapi", specifier = ">=0.115" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "pytest", specifier = ">=8.3.4,<9.0.0" },
     { name = "pytest-asyncio", specifier = ">=0.23" },

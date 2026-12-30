@@ -23,15 +23,12 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-import httpx
 from core_storefront.aggregation import fill_first
 from market_arkhai_mediation.contract import INTERFACE as MEDIATION_INTERFACE
 from market_arkhai_payments.fixtures import FakePaymentsClient, dispute_lifecycle
 from market_capacity_publication import CapacityRuntime, CapacitySite
 from market_deal_lifecycle.configuration import DisputeConfig, DisputeEntry
-from market_deal_lifecycle_client import LifecycleClient
-from market_deal_servicing import create_lifecycle_router
-from market_identity import Ed25519Signer, TrustedIdentitySet
+from market_identity import Ed25519Signer
 from market_settlement_runtime.rate_publication import DEFAULT_PREMATURE_STOP_PENALTY_PERIODS
 from market_settlement_runtime.rate_servicing import (
     RateServicing,
@@ -39,10 +36,7 @@ from market_settlement_runtime.rate_servicing import (
 )
 from market_storefront_kit.dispute_configuration import RegistryDisputePolicy
 
-import market_storefront.admission as admission
 import market_storefront.container as container
-from market_storefront.controllers.settle_controller import router as settle_router
-from market_storefront.controllers.settle_controller import settlements_router
 from market_storefront.deal_lifecycle import VmDealLifecycle, pool_bound_reader
 from market_storefront.domain_runtime import build_vm_storefront_domain
 from market_storefront.payment_settlement import VmPaymentsCoordinator
@@ -51,11 +45,11 @@ from market_storefront.settlement_composition import (
     build_storefront_settlement_registry,
 )
 from market_storefront.utils import config as storefront_config
+from tests.admission import run_cycle
 from tests._settings_overrides import replaced_setting
 from tests.delivery_fakes import DeliveryProvisioning, DeliverySite
 from tests.fake_site import TEST_MARKETPLACE_SIGNER, TEST_SITE_AUTHORITIES
 from tests.publication_app import (
-    BUYER_SIGNER,
     SELLER_WALLET,
     SETTLEMENT,
     SITE,
@@ -186,8 +180,8 @@ class RecurringWorld:
 
     async def publish(self) -> dict[str, Any]:
         """Poll the site, run one publication cycle, and return its report."""
-        await self.app.client.admin_run_lifecycle_cycle("site-projections")
-        return await self.app.client.admin_run_lifecycle_cycle("publication")
+        await run_cycle(self.app.client, "site-projections")
+        return await run_cycle(self.app.client, "publication")
 
 
 @dataclass
@@ -205,8 +199,6 @@ class RecurringSettlement:
     coordinator: VmPaymentsCoordinator
     lifecycle: VmDealLifecycle
     provisioning: DeliveryProvisioning
-    #: The buyer's typed client of the storefront's lifecycle routes.
-    buyer_lifecycle: LifecycleClient
     site: DeliverySite
 
     async def delivered(self, negotiation_id: str) -> None:
@@ -259,17 +251,15 @@ async def settlement(
 
     The composition, its payments client the in-process engine, gains its
     payments coordinator and deal lifecycle over its own stage, as
-    ``build_vm_settlement_composition`` builds them. The
-    settle routes are mounted on the world's app, so a buyer settles through
-    the typed client and delivery runs through the real delivery path and end
+    ``build_vm_settlement_composition`` builds them. A buyer settles through
+    the typed client, and delivery runs through the real delivery path and end
     service: the site places, commits and activates the deal's capacity, and
     provisioning reports its fulfillment active, so a committed deal starts
     billing at the payments engine and becomes available. ``payments`` is the
     payments service, a fresh engine unless a test passes the one an earlier
     storefront used, since the service outlives a storefront restart; ``clock``
     is the deal lifecycle's, wall time unless given. The deal-servicing loop
-    runs the lifecycle's servicing cycle, and the lifecycle routes are
-    mounted for the buyer's lifecycle client.
+    runs the lifecycle's servicing cycle.
     """
     domain = world.app.db.domain_registry.resolve_mode("vm").contract
     payments = payments or FakePaymentsClient(signer=PAYMENTS_SERVICE)
@@ -298,15 +288,8 @@ async def settlement(
     container.resolved_settlement_composition = replace(
         composition, payments_coordinator=coordinator, lifecycle=lifecycle, worker=_NoSettlementJobs(),
     )
-    world.app.app.include_router(settle_router)
-    world.app.app.include_router(settlements_router)
-    world.app.app.include_router(create_lifecycle_router(lifecycle.routes, core=admission.core))
     try:
-        async with LifecycleClient(
-            "http://test", BUYER_SIGNER, TrustedIdentitySet(identities=(TEST_MARKETPLACE_SIGNER.identity,)),
-            transport=httpx.ASGITransport(app=world.app.app),
-        ) as buyer_lifecycle:
-            yield RecurringSettlement(payments, coordinator, lifecycle, provisioning, buyer_lifecycle, site)
+        yield RecurringSettlement(payments, coordinator, lifecycle, provisioning, site)
     finally:
         await coordinator.stop()
         await lifecycle.close()

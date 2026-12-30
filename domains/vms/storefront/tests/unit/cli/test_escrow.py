@@ -1,21 +1,49 @@
 from __future__ import annotations
 
+import contextlib
 from types import SimpleNamespace
 
+import httpx
+import pytest
 import typer
 from market_identity import Ed25519Signer
+from vm_storefront_client import RefusalError
+from vm_storefront_client.generated import EscrowClaimed, ListingRefunded
 
-from storefront_client.fixtures.escrow import build_claim_response, build_refund_response
+import market_storefront.groups.escrow as escrow_group
 from tests._settings_overrides import settings_overrides
 
 from .conftest import fake_chain
 
 _BUYER_PRINCIPAL = Ed25519Signer(b"\x41" * 32).identity
 
+#: What each command's submission returns: the storefront's answer, as JSON.
+_CLAIMED = EscrowClaimed(
+    status="claimed", listing_id="listing-001", escrow_uid="0xESCROW", escrow_kind="ERC20",
+    fulfillment_uid="0xFULF", collect_result="ok",
+).to_dict()
+_REFUNDED = ListingRefunded(
+    status="refunded", listing_id="listing-001", tx_hash="0xTX", from_address="0xSELLER",
+    to_address="0xBUYER", token=None, amount_raw="1000000", block_number=42,
+).to_dict()
+
+
+class _FailingClient(contextlib.nullcontext):
+    """The seller's client, whose every claim and refund fails with ``failure``."""
+
+    principal = Ed25519Signer(b"\x42" * 32).identity
+
+    def __init__(self, failure: Exception) -> None:
+        super().__init__(self)
+        self.failure = failure
+
+    def claim_listing_sync(self, _listing_id, _claim):
+        raise self.failure
+
+    refund_listing_sync = claim_listing_sync
+
 
 def test_escrow_claim_storefront_error(monkeypatch, runner, app):
-    import market_storefront.groups.escrow as escrow_group
-
     monkeypatch.setattr(
         escrow_group,
         "_submit_claim",
@@ -39,8 +67,6 @@ def test_escrow_claim_storefront_error(monkeypatch, runner, app):
 
 
 def test_escrow_claim_bad_status(monkeypatch, runner, app):
-    import market_storefront.groups.escrow as escrow_group
-
     monkeypatch.setattr(escrow_group, "_submit_claim", lambda *_args, **_kwargs: {"status": "error"})
 
     result = runner.invoke(
@@ -60,13 +86,11 @@ def test_escrow_claim_bad_status(monkeypatch, runner, app):
 
 
 def test_escrow_claim_happy_path_propagates_arguments(monkeypatch, runner, app):
-    import market_storefront.groups.escrow as escrow_group
-
     calls: list[tuple] = []
     monkeypatch.setattr(
         escrow_group,
         "_submit_claim",
-        lambda *args: calls.append(args) or build_claim_response(),
+        lambda *args: calls.append(args) or _CLAIMED,
     )
 
     result = runner.invoke(
@@ -92,8 +116,6 @@ def test_escrow_claim_happy_path_propagates_arguments(monkeypatch, runner, app):
 
 
 def test_escrow_refund_storefront_error(monkeypatch, runner, app):
-    import market_storefront.groups.escrow as escrow_group
-
     monkeypatch.setattr(
         escrow_group,
         "_submit_refund",
@@ -119,8 +141,6 @@ def test_escrow_refund_storefront_error(monkeypatch, runner, app):
 
 
 def test_escrow_refund_bad_status(monkeypatch, runner, app):
-    import market_storefront.groups.escrow as escrow_group
-
     monkeypatch.setattr(escrow_group, "_submit_refund", lambda *_args, **_kwargs: {"status": "error"})
 
     result = runner.invoke(
@@ -142,13 +162,11 @@ def test_escrow_refund_bad_status(monkeypatch, runner, app):
 
 
 def test_escrow_refund_happy_path_propagates_arguments(monkeypatch, runner, app):
-    import market_storefront.groups.escrow as escrow_group
-
     calls: list[tuple] = []
     monkeypatch.setattr(
         escrow_group,
         "_submit_refund",
-        lambda *args: calls.append(args) or build_refund_response(),
+        lambda *args: calls.append(args) or _REFUNDED,
     )
     monkeypatch.setattr("market_alkahest.token.render_token", lambda _token, **_kwargs: "MOCK")
 
@@ -185,6 +203,37 @@ def test_escrow_refund_happy_path_propagates_arguments(monkeypatch, runner, app)
             "0xTOKEN",
         )
     ]
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["claim", "listing-001", "--escrow-uid", "0xESCROW", "--fulfillment-uid", "0xFULF"],
+        ["refund", "listing-001", "--buyer", "0xBUYER", "--buyer-scheme", _BUYER_PRINCIPAL.scheme.value,
+         "--buyer-identifier", _BUYER_PRINCIPAL.identifier],
+    ],
+    ids=("claim", "refund"),
+)
+@pytest.mark.parametrize(
+    ("failure", "reported"),
+    [
+        (httpx.ConnectError("refused", request=httpx.Request("POST", "http://127.0.0.1:9/api")),
+         "no storefront answered at http://127.0.0.1:9 (ConnectError)"),
+        (RefusalError("refused", operation_id="any", status=409, body={"detail": "already settled"}),
+         "HTTP 409: already settled"),
+    ],
+    ids=("unreachable", "refused"),
+)
+def test_a_failed_claim_or_refund_is_reported_without_a_traceback(
+    monkeypatch, runner, app, arguments, failure, reported
+):
+    client = _FailingClient(failure)
+    monkeypatch.setattr(escrow_group, "seller_client", lambda _url, *, command: client)
+
+    result = runner.invoke(app, ["escrow", *arguments])
+
+    assert result.exit_code == 1
+    assert reported in result.stderr
 
 
 def test_escrow_show_no_chains(monkeypatch, runner, app):
