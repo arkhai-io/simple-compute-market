@@ -3,7 +3,7 @@
 Openings recheck a listing against the projection the storefront holds for its
 own site, so a test that seeds a listing directly supplies the site that would
 have published it: one pool, one whole-machine Physical Resource, and the
-hardware and region the listing fixtures publish. Built from the site-client and
+hardware and region the listing fixtures publish. Built from the resource-pool and
 bare-metal contract fixtures, so the projection is the shape a real site serves.
 ``source_projections`` is the storefront's held projection state over such
 sites, which the app's startup loads with its first poll; a change a test makes
@@ -22,7 +22,7 @@ from market_resource_pools_contracts.backing import BACKED, CapacityBacking
 
 from arkhai_bare_metal.fixtures.listing import LISTING_HARDWARE
 from arkhai_bare_metal.fixtures.publication_view import build_bare_metal_publication_view
-from market_site_client.fixtures.resource_pools import (
+from market_resource_pools_contracts.fixtures.resource_pools import (
     build_projected_resource,
     build_resource_pool_projection,
     build_resource_pool_row,

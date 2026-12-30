@@ -253,7 +253,7 @@ async def test_a_sites_failing_capacity_event_feed_is_reported_under_its_loop(wo
     outcome = loops[name]["last_outcome"]
     assert outcome["trigger"] == "timer"
     assert outcome["completed"] is False
-    assert outcome["error"] == {"type": "SiteCapacityClientError", "message": None}
+    assert outcome["error"] == {"type": "ConnectError", "message": None}
     # The aggregate loop runs no cycle of its own to record.
     assert loops[lifecycle.CAPACITY_EVENTS_POLLER]["last_outcome"] is None
 

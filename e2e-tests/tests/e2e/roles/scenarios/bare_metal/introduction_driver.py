@@ -12,7 +12,6 @@ read their own ``[bare_metal]`` section from the buyer's configuration.
 
 from __future__ import annotations
 
-import asyncio
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,6 +32,7 @@ from tests.e2e.roles.helpers.introduction_stages import (
     UNBACKED_RATE,
     SeededSupply,
 )
+from tests.helpers.provisioning import stated
 
 BARE_METAL = "bare_metal"
 PUBLICATION = "publication"
@@ -102,7 +102,7 @@ class BareMetalIntroductionDriver:
     site_operator: Any
     site_capacity: Any
     registry: RegistryClient
-    #: The site's family client, which registers the hosts backed machines name.
+    #: The site's client, signed as its administrator, which registers the hosts backed machines name.
     provisioning: Any
 
     def assert_loops_held(self) -> None:
@@ -119,8 +119,8 @@ class BareMetalIntroductionDriver:
         }
         resources = {}
         for name, (pool_id, backed, rate) in pools.items():
-            self.site_operator.create_pool(
-                PoolCreate(
+            self.site_operator.create_pool_sync(
+                stated(PoolCreate(
                     id=pool_id,
                     label=pool_id,
                     # The bare-metal provider takes no provider configuration, as
@@ -129,29 +129,28 @@ class BareMetalIntroductionDriver:
                     provider="bare_metal.ansible",
                     policy_tags=_declarations(backed=backed, rate=rate),
                     provider_config={},
-                )
+                ))
             )
             resources[name] = (f"{pool_id}-machine", pool_id, backed)
 
-        async def declare() -> None:
-            for resource_id, pool_id, backed in resources.values():
-                if backed:
-                    # A backed machine is offered only while the host it names
-                    # is registered and enabled; nothing connects to it under
-                    # the mock profile.
-                    register_e2e_host(
-                        self.provisioning, name=f"host-{resource_id}", pool_id=pool_id
-                    )
-                await self.site_capacity.register_resource(
-                    resource_id,
-                    pool_id=pool_id,
+        for resource_id, pool_id, backed in resources.values():
+            if backed:
+                # A backed machine is offered only while the host it names
+                # is registered and enabled; nothing connects to it under
+                # the mock profile.
+                register_e2e_host(
+                    self.provisioning, name=f"host-{resource_id}", pool_id=pool_id
+                )
+            self.site_capacity.register_resource_sync(
+                resource_id,
+                {
+                    "pool_id": pool_id,
                     # The unbacked machine names no host: nothing connects to it.
                     **({"host_id": f"host-{resource_id}"} if backed else {}),
-                    capacity=dict(WHOLE_HOST_CAPACITY),
-                    attributes=_machine(resource_id, backed=backed),
-                )
-
-        asyncio.run(declare())
+                    "capacity": dict(WHOLE_HOST_CAPACITY),
+                    "attributes": _machine(resource_id, backed=backed),
+                },
+            )
         # The held poller does not see the new pools; one step of it does, and
         # an override is checked against the pools the storefront holds.
         self.storefront_admin.admin_run_lifecycle_cycle(SITE_PROJECTIONS)

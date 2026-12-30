@@ -2644,33 +2644,178 @@ Files:
 - the two compute storefronts' site, capacity and provisioning calls;
 - `domains/vms/provisioning/adapter/`, which reads the VM operator models; and `e2e-tests/`.
 
-- [ ] 10g.1 Generate the client into `provisioning/compute/client`, both forms, offering the
+- [x] 10g.1 Generate the client into `provisioning/compute/client`, both forms, offering the
   family's, the pools', the site's, the VM operator's and the mock rules' operations (D12).
   The VM operator's request models move to the package that owns VM actions. Verify: a test
   that its environment holds no service, persistence or web-framework package, and unit
   tests of what is hand-written.
-- [ ] 10g.2 Move its callers (D12, D19). Both compute storefronts supply
+  Done. `ComputeProvisioningClient`, from `signed_client`, has a method for each operation of the
+  specification and a `_sync` form of each. `ProvisioningSite`, over one, makes the calls the two
+  compute storefronts' shared code states: capacity as mappings, fulfillment and leases as the
+  family's contract classes. `HostDiagnostics` is the typed parse of a diagnostics job's result,
+  which the specification leaves untyped and `physical-provisioning` requires of the operator's
+  client. `make test-compute-provisioning-client` passes, 64 unit tests, those that call an
+  operation over a stand-in that answers in the service's place; `test_package.py` reads what the
+  client's environment has installed, and `test_signed_client.py` that each operation has both
+  forms, taking the same parameters. The VM request models are in
+  `domains/vms/provisioning/adapter` (0.23.0), under `models/`, and the service's class mapping
+  names them there.
+- [x] 10g.2 Move its callers (D12, D19). Both compute storefronts supply
   `kit/capacity-publication`'s calls from it. `kit/pool-overrides` and
   `domains/compute/delivery` take the shared refusal error, and reach a client only through
   the objects they are given. Verify: `make -C kit test-capacity-publication`, `make -C kit
   test-pool-overrides` and `make domains-test-compute-delivery` pass, a refused and an
   unauthenticated answer each told apart; and a unit test in each compute storefront holds
   its client to the Protocol, as 10e.5's does.
-- [ ] 10g.3 Call the service through it in its own suites (D16), and delete the hand-written
+  Done. The three suites pass. A refused answer and one that is not verified are told apart, by
+  library integration over stand-in sites, in compute delivery's `test_drive_commit.py`, an
+  unverified 404 or 409 repeated where a verified one ends the deal, and in pool overrides'
+  `test_service.py`. Unit: the VM storefront's `test_remote_capacity_client.py` and the
+  bare-metal storefront's `test_site_clients.py` hold `ProvisioningSite` to `SiteCapacityCalls`,
+  by name and parameter. `kit/capacity-publication` needed no change.
+- [x] 10g.3 Call the service through it in its own suites (D16), and delete the hand-written
   client, `test_provisioning_client_endpoint_coverage.py`, the client contract test, and the
   route rows in the contracts packages that nothing reads any more. Verify: `make
   test-provisioning` passes.
-- [ ] 10g.4 Move the harness's provisioning calls onto it, with the answer check beneath
-  (D16). Verify: `make test-e2e-unit` passes.
-- [ ] 10g.5 Verification. Unit, library integration and application integration:
+  Done. The integration suite calls the service through the generated client, with the answer
+  check beneath each but `test_credential_file_startup.py`'s. Some refused requests, and a time
+  setting signed outside the skew, are still sent raw. Deleted with the client:
+  `compute_provisioning_contracts.routes`, the host-import client of the Ansible package, and
+  `arkhai_bare_metal`'s `provisioning_routes`, which declared its mock mount's rows for the old
+  client. `MockRouteMount` and `resource_pools_contracts`' rows stay: the packages 10l deletes
+  still read them.
+- [x] 10g.4 Move the harness's provisioning calls onto it, with the answer check beneath (D16).
+  Verify: `make test-e2e-unit` passes.
+  Done. `e2e-tests/tests/helpers/provisioning.py` builds every provisioning client the harness
+  uses, with the answer check beneath. `make test-e2e-unit` passes: 1779 unit, 1 skipped, and
+  20 integration. Library integration, `test_provisioning_client.py`, against a loopback
+  server and no stack: an answer outside the specification fails the call, a degraded status is
+  read, and lane time sets and reads the service. No lane has run. So the scenarios' use of the
+  answers was type-checked once, by hand, in a copy with the client's class named at each
+  fixture, which found two modules comparing a lease's instants, state and signed reports with
+  the answer's plain text; they read the lease in the family's class now. A value that reached
+  a scenario untyped was not checked.
+- [x] 10g.5 Verification. Unit, library integration and application integration:
   - `make test-compute-provisioning-client`, `make test-compute-provisioning-contracts`,
-    `make test-provisioning`, `make test-kits`, `make test-domains`,
-    `make test-e2e-unit` and `make check-packaging` pass;
+    `make test-provisioning`, `make test-kits`, `make test-domains`, `make test-e2e-unit` and
+    `make check-packaging` pass;
   - `change-workflow run pre-commit establish-shared-sdk-contract` passes.
 
   End-to-end: those of 10f, and `e2e_vm_payment_purchase`, `e2e_vm_rate_servicing`,
-  `e2e_bare_metal_publication` and `e2e_bare_metal_rate_servicing`, whose storefronts reserve,
-  deliver and release through this client.
+  `e2e_bare_metal_publication` and `e2e_bare_metal_rate_servicing`, whose storefronts
+  reserve, deliver and release through this client.
+  Done. `change-workflow run pre-commit establish-shared-sdk-contract` passes, with
+  `make check-packaging` and `make test`, each of the listed suites among them, within it. The
+  service: 281 unit, and 736 application and library integration. Unit and library integration
+  together: the generated client 64, its contracts 80, the family 641, its Ansible package 256;
+  the VM adapter 332 and the bare-metal adapter 155; capacity publication 141, pool overrides
+  89, `kit/site` 431 and compute delivery 150. With their application integration: the VM
+  storefront 1184 unit, 1 skipped, and 774 integration; the bare-metal storefront 808. The
+  end-to-end harness: 1779 unit, 1 skipped, and 20 integration. Only these notes were edited
+  after that run.
+
+  End-to-end, by reading: the plan's scenarios exercise the deployed service through this
+  client, and so does every other compute scenario of the harness, whose fixtures it builds.
+  `e2e_vm_activation_lapse` is added to the list: its lease reads changed here. None is owed by
+  a push.
+
+What a caller of the packages can see change:
+
+- `arkhai-compute-provisioning-client` 0.15.0 is another client: a method for each operation,
+  named by it, whose answers are the specification's classes. Timestamps and enumerated values
+  in them are plain text. A refusal, and an answer that is not verified, is `RefusalError`,
+  told apart by its `unverified`.
+- A degraded status is a refusal with 503, whose body states it; the harness's
+  `service_status` reads it there.
+- `arkhai-compute-provisioning-contracts` 0.20.0 has no route table, the Ansible package 0.11.0
+  no host-import client, `arkhai-bare-metal` 0.17.0 no provisioning routes, and
+  `arkhai-kit-site-client` 0.15.0 no fixture: the resource-pool fixture is
+  `market_resource_pools_contracts.fixtures`.
+- `kit/pool-overrides` and `domains/compute/delivery` catch `RefusalError` from the client they
+  are given, where they caught the old clients' errors. `compute_delivery` gives what a failed
+  site call raises as `SITE_ERRORS`, and its reason as `site_reason`; the VM storefront handles
+  its site calls by them.
+
+Outside the plan:
+
+- The VM storefront read `resource_id` from a reservation, which the site states as
+  `settlement_resource_id` once it has assigned one, and `resource_state` where it states
+  `state`. A release after a failed fulfillment and an administrator's fulfillment event read
+  the members the site states now, as does the harness's `DealLease`. The stage events
+  `capacity_hold_placed` and `capacity_reserved_by_admin` no longer carry a `resource_id`, which
+  was always null: a new reservation is assigned none.
+- `RefusalError` has a `reason`, the service's own words where its refusal states any, which
+  compute delivery, pool overrides and the VM storefront's administrator routes report.
+- The exact-retry tests of the service gave a retry the request's ID but a new origin time, which
+  is another request when the second changes between them. They keep one identity for both.
+- Two scenarios of the `physical-provisioning` delta said that a caller receives a contract
+  class; they say the client's typed class.
+- The harness's cleanup-order test covers the checked clients.
+- `storefront-publication`'s citation of the moved fixture is corrected, and
+  `resource-pool-management`'s clause citing a deleted client test is dropped.
+- `domains/Makefile` no longer builds the operator client for the adapters' suites.
+
+Three fresh-context checks of the diff. The first found that a storefront whose trust in a site
+could not be read, as while `ServicePeerTrust` reloads, had its error escape every caller that
+handles a failed site call, where the old clients raised their own: `ProvisioningSite` raises it
+as an unanswered call now, and nothing is sent. It found that compute delivery did not handle a
+verified answer the specification does not describe; that the harness imported the VM adapter;
+two stage events still reading `resource_id`; refusals reported without the site's reason; and
+test comments and doubles that stated what is no longer so. The second, after those fixes, found
+the undescribed answer still unhandled in the VM storefront; no client offering the typed parse
+of host diagnostics; the order of the job list, and the two forms of each operation, shown by no
+test since the deletions; a site failure reported with no text; an assertion that could not
+fail; duplicate fixtures; and documents missing from the list for closeout. The third read the
+second's fixes, and found that an answer that cannot be decoded, as a broken gateway's, escaped
+the same callers; that a new reservation names no resource, which the VM storefront's fake
+hid; that the client's own stand-in verified no request; a refusal sent raw that the client can
+send; and comments no longer accurate. All are fixed, and the third's fixes were not checked
+again. Declined:
+
+- Dropping the harness's checks that a truncation answered a reservation: the site answers null
+  where the reservation is unknown or no longer held.
+- Declaring an exception for the time setting that `test_admission.py` signs by hand and that is
+  accepted: a client in the service's process signs at the service's instant, so none can send it.
+- Handling a verified success whose body is null or is not JSON, which raises neither error the
+  callers name: the service signs each answer it builds from its specification.
+- Moving the parse of host diagnostics out of the family's client: D12 makes it VM's operator
+  client, of which `physical-provisioning` requires the parse.
+- Sending the seller-signed and wrong-role refusals of `test_admission.py` through a client: they
+  are rejection paths, one test over many routes by path.
+- Rendering a refusal's `detail` that is an object other than as its text, as before.
+- A validator beside `build_answer`: `kit/signed-http`'s answer check holds an answer to its
+  specification.
+
+`change-workflow run test-before` at 2953812b8: `test_service.py` of pool overrides fails as it
+is collected, the shared refusal error not being installed there, and the client's `test_site.py`
+as its suite is, against the rebuilt contracts wheel. Neither shows more than that.
+
+Handoff:
+
+- 10l: `kit/site-client`, `kit/resource-pools-client` and `domains/vms/provisioning/client` have
+  no importer in production code. `MockRouteMount` and `resource_pools_contracts`' rows go with
+  them. `kit/site`'s development group and its tests use `market_site_client` still, and these
+  name the package: `domains/apicredits/tests/conftest_wheels.py`, `kit/Makefile`'s
+  `dist-capacity-publication`, `scripts/resolve-review-scope.py` and the docstring of
+  `apicredits_middleware/signing.py`. `physical-provisioning`'s "Provisioning adapters import
+  neither each other nor the deployed service" names `vm_provisioning_operator`, so its deletion
+  needs that requirement in the delta.
+- 10h to 10j: a scenario that compares a lease's instants or state, or an event's signed report,
+  reads it through `lease_view`, `relay_leases` or `operator_events` in
+  `e2e-tests/tests/helpers/provisioning.py`; the generated answer's text equals neither.
+- A generated class given a mapping drops the members it does not name, and
+  `PolicyTags.from_dict` must be given each of its three tags that may not be null.
+- An exact retry repeats the origin time with the ID: `request_identity` once, given to both.
+- Unit fakes of the client do not show a scenario's misuse of an answer. Type-checking the
+  scenarios with the client's class named at each fixture did, and is worth repeating in 10h
+  and 10i.
+- Closeout: these describe the old clients or `compute_provisioning_contracts.routes`:
+  `physical-provisioning/architecture.md`; `site-capacity`'s `architecture.md`, `testing.md` and
+  `spec.md`; the architectures of `resource-pool-management` and `api-credits`;
+  `compute-delivery/architecture.md` and its `delivery-path` diagram; `ARCHITECTURE.md` and its
+  diagrams; and `production-code.md`. `resource-pool-management/testing.md` says malformed hints
+  are refused through the typed client, where they are sent raw. The attachments under
+  `docs/attachments/` that call the old client are records and stay.
 
 ## 10h. The VM storefront and its client
 

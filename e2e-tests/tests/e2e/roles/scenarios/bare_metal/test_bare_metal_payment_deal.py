@@ -205,7 +205,7 @@ def _release(transport, negotiation_id, fulfillment_id, provisioning_client, adm
     assert transport.status(negotiation_id)["fulfillment_id"] == fulfillment_id
     advance_fulfillment_to(provisioning_client, fulfillment_id, "torn_down", max_advances=8)
     assert_event_delivery_held(provisioning_client)
-    provisioning_client.check_leases()
+    provisioning_client.check_leases_sync()
     deliver_site_events(provisioning_client)
     assert [
         event for event in admin.get_events(stage="fulfillment", negotiation_id=negotiation_id).events

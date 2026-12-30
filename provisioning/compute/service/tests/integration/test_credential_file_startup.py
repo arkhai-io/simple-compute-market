@@ -41,7 +41,7 @@ _START_AND_READ = """
 import asyncio, sys
 import httpx
 from market_identity import Ed25519Signer, Identity, TrustedIdentitySet
-from compute_provisioning_client import ComputeProvisioningClient
+from compute_provisioning_client import signed_client
 from compute_provisioning_service.main import app
 
 async def main():
@@ -49,11 +49,11 @@ async def main():
     service = Identity(scheme="ed25519", identifier=sys.argv[2])
     async with app.router.lifespan_context(app):
         print("lifespan-started", flush=True)
-        async with ComputeProvisioningClient(
+        async with signed_client(
             "http://provisioning",
             signer=admin,
-            caller_role="admin",
-            expected_authorities=TrustedIdentitySet(identities=(service,)),
+            role="admin",
+            trusted=TrustedIdentitySet(identities=(service,)),
             transport=httpx.ASGITransport(app=app),
         ) as client:
             health = await client.get_system_health()

@@ -15,15 +15,12 @@ from compute_provisioning_ansible import MockAnsibleRunner
 from compute_provisioning_contracts import JobSubmitResponse, MockRuleCreate
 from starlette.requests import Request
 from vm_provisioning_adapter.handlers import vm_handlers
+from vm_provisioning_adapter.models.host_diagnostics_model import HostDiagnosticsRequest
 from vm_provisioning_adapter.models.system_model import EvaluateJobRequest
+from vm_provisioning_adapter.models.vm_request_model import CreateVmRequest, VmActionRequest
 from vm_provisioning_adapter.services.host_operations_service import HostOperationsService
 from vm_provisioning_adapter.services.mock_output import vm_mock_output
 from vm_provisioning_adapter.services.vm_operations_service import VmOperationsService
-from vm_provisioning_operator.models import (
-    CreateVmRequest,
-    HostDiagnosticsRequest,
-    VmActionRequest,
-)
 
 #: What each handler takes beside the request, by its operation.
 VM_ARGUMENTS = {

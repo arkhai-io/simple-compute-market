@@ -52,6 +52,7 @@ from tests.e2e.roles.scenarios.vms.conftest import capacity_site_id
 from tests.e2e.roles.scenarios.vms.live.stages import LiveRateState, revision_requirement_unmet
 from tests.e2e.roles.scenarios.vms.purchase_driver import VmLiveRatePurchaseDriver, vm_purchase_cli
 from tests.e2e.roles.scenarios.vms.rate_servicing.conftest import RateRow
+from tests.helpers.provisioning import service_status
 
 
 @dataclass
@@ -121,7 +122,7 @@ def mock_provisioning(provisioning_client) -> None:
     scenarios prove the payments authority, not delivery. Real provisioning is
     the topology's unmet requirement, a blocked skip naming it before the
     module's holds; ``Stage00e`` then asserts the same mode as a lane does."""
-    if not provisioning_client.get_system_status().execution.mocked:
+    if not service_status(provisioning_client).execution.mocked:
         pytest.skip("blocked: a live verification scenario runs with provisioning in its mock "
                     "mode, and the provisioning service reports real execution")
 

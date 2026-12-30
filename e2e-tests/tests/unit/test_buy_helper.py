@@ -20,6 +20,7 @@ import pytest
 
 from tests.e2e.roles.buyer_cli import MarketRun
 from tests.e2e.roles.helpers.buy import buy_to_ready
+from tests.unit.provisioning_fakes import fulfillment_answer
 
 ESCROW = "escrow-1"
 NEGOTIATION = "negotiation-agreed"
@@ -113,9 +114,8 @@ class FakeProvisioningTest:
     def __init__(self, calls: list) -> None:
         self.calls = calls
 
-    def drain(self, *, timeout: float) -> dict:
+    def drain(self, *, timeout: float) -> None:
         self.calls.append(("drain",))
-        return {}
 
 
 class FakeProvisioning:
@@ -127,13 +127,10 @@ class FakeProvisioning:
         self.converges = converges
         self.state = "dispatching"
 
-    def get_fulfillment_status(self, fulfillment_id):
-        state = self.state
-        return SimpleNamespace(
-            model_dump=lambda mode: {"fulfillment_id": fulfillment_id, "state": state}
-        )
+    def get_fulfillment_status_sync(self, fulfillment_id):
+        return fulfillment_answer(state=self.state, reservation="reservation")
 
-    def advance_fulfillment_convergence_cycle(self) -> None:
+    def advance_fulfillment_convergence_cycle_sync(self) -> None:
         self.calls.append(("advance",))
         if self.converges:
             self.state = "active"

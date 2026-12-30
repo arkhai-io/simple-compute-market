@@ -70,7 +70,7 @@ class BareMetalRecoveryBeforeReadiness:
 
         assert _reservation_ids(deal_driver, deal_state) == before
         assert deal_driver.recorded_fulfillment(deal_state) == deal_state.fulfillment_id
-        status = provisioning_client.get_fulfillment_status(deal_state.fulfillment_id)
+        status = provisioning_client.get_fulfillment_status_sync(deal_state.fulfillment_id)
         assert status.state == "dispatching", (
             f"the unready fulfillment moved under a re-drive: {status}"
         )
@@ -95,7 +95,7 @@ class BareMetalRecoveryActivatesTheReadyDelivery:
         require_state(deal_state, "fulfillment_id", "provisioning_result_injected")
         reservations = _reservation_ids(deal_driver, deal_state)
         assert len(reservations) == 1, f"the deal should hold one reservation: {reservations}"
-        unactivated = provisioning_client.get_lease(reservations[0])
+        unactivated = provisioning_client.get_lease_sync(reservations[0])
         assert unactivated.activated_at_utc is None, (
             f"the lease was activated before the re-drive: {unactivated}"
         )
@@ -103,7 +103,7 @@ class BareMetalRecoveryActivatesTheReadyDelivery:
         _step_recovery(storefront_admin_client)
 
         assert _reservation_ids(deal_driver, deal_state) == reservations
-        lease = provisioning_client.get_lease(reservations[0])
+        lease = provisioning_client.get_lease_sync(reservations[0])
         assert lease.activated_at_utc is not None, (
             f"a re-drive of a ready delivery left its lease unactivated: {lease}"
         )

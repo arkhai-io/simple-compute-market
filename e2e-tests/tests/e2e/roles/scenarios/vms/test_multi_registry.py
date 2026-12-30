@@ -91,7 +91,6 @@ import pytest
 from core_buyer.orchestrator import query_registry_for_matches_multi
 from core_buyer.registry_config import RegistryAuthority
 from registry_client import RefusalError, RegistryClient
-from market_site_client import SiteCapacityAdminClient
 from storefront_client import SyncStorefrontClient
 
 from market_identity import create_signer
@@ -114,6 +113,7 @@ from tests.e2e.roles.scenarios.vms.conftest import (
     _trust,
     capacity_source_for,
 )
+from tests.helpers.provisioning import checked_provisioning_client
 from tests.helpers.registry import checked_registry_client
 
 log = logging.getLogger(__name__)
@@ -473,11 +473,13 @@ class TestStage00g_AliceStrategy:
 @pytest.fixture(scope="module")
 def alice_site_capacity_admin_client():
     config = settings.ALICE_PROVISIONING
-    return SiteCapacityAdminClient(
+    with checked_provisioning_client(
         _require_setting(config.API_URL, "ALICE_PROVISIONING.API_URL"),
-        _signer("eip191", settings.ALICE.PRIVATE_KEY, "ALICE.PRIVATE_KEY"),
-        _trust(config.AUTHORITY_IDENTIFIER, scheme=config.AUTHORITY_SCHEME),
-    )
+        signer=_signer("eip191", settings.ALICE.PRIVATE_KEY, "ALICE.PRIVATE_KEY"),
+        role="seller",
+        trusted=_trust(config.AUTHORITY_IDENTIFIER, scheme=config.AUTHORITY_SCHEME),
+    ) as client:
+        yield client
 
 
 class TestStage02a_BobInventory:

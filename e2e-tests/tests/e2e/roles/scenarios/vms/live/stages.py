@@ -123,6 +123,7 @@ from tests.e2e.roles.helpers.recurring_purchase_stages import (
     reach_lane_instant,
     transaction_snapshot,
 )
+from tests.helpers.provisioning import service_status
 
 log = logging.getLogger(__name__)
 
@@ -265,7 +266,7 @@ class Live00_LabelledLiveEvidence:
         skip naming the setting at the ``live_provenance`` fixture, which the
         module takes before any stage, so its observation is unproven."""
         provenance = live_provenance
-        mocked = provisioning_client.get_system_status().execution.mocked
+        mocked = service_status(provisioning_client).execution.mocked
         mediation = ("" if provenance.mediation_revision is None
                      else f", mediation authority revision {provenance.mediation_revision}")
         log.info("[l00] Live evidence: source revision %s, target %s, payments authority "

@@ -11,9 +11,9 @@ requires-python = ">=3.13,<3.14"
 dependencies = [
     # 0.18.0 first carries the operator event wire models.
     "arkhai-compute-provisioning-contracts>=0.18.0",
-    # 0.14.0 first holds and steps the capacity-reservation watchdog.
-    "arkhai-compute-provisioning-client>=0.14.0",
-    "arkhai-kit-resource-pools-client>=0.1.0",
+    # The provisioning service's client, through which the scenarios declare supply, step its
+    # loops and program its mock rules.
+    "arkhai-compute-provisioning-client>=0.15.0",
     "arkhai-kit-resource-pools-contracts>=0.6.0",
     "pytest>=8.0",
     "pytest-asyncio>=0.23",
@@ -51,11 +51,7 @@ dependencies = [
     # each answer to its service's API specification.
     "arkhai-kit-signed-http[answer-check]>=0.1.0",
     "arkhai-kit-alkahest>=0.11.0",
-    "arkhai-kit-site-client>=0.14.0",
 	"arkhai-vms-storefront>=0.30.0",
-    # Its service-unit-name check validates the real-provisioning target's
-    # management unit.
-    "arkhai-vms-provisioning-operator-client>=0.13.0",
     "arkhai-bare-metal>=0.13.0",
     # Its settlement commands under `market bare-metal`, which the bare-metal
     # introduction scenarios run. 0.9.0 first builds its watchdog's probe from

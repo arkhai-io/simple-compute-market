@@ -13,9 +13,9 @@ from compute_provisioning.hosts.service import HostNotFoundError
 from compute_provisioning.route_errors import ProvisioningRouteError, require_composed
 from compute_provisioning_contracts import JobSubmitResponse
 from fastapi import Depends, Request
-from vm_provisioning_operator.models import CreateVmRequest, VmActionRequest
 
 from vm_provisioning_adapter.controllers.operation_ids import request_operation_id
+from vm_provisioning_adapter.models.vm_request_model import CreateVmRequest, VmActionRequest
 from vm_provisioning_adapter.services.vm_operations_service import VmOperationsService
 
 #: The action each operation on one VM submits. It is part of the submitted job's

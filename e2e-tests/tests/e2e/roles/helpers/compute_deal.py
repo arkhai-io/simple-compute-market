@@ -9,7 +9,6 @@ conftest supplies the clients, signers, and trust pins its lane configures.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import time
 from collections.abc import Iterator
@@ -17,7 +16,9 @@ from contextlib import contextmanager
 from typing import Any
 
 import pytest
-from market_site_client import SiteCapacityClient
+from compute_provisioning_client import ComputeProvisioningClient
+
+from tests.helpers.provisioning import service_status
 
 log = logging.getLogger(__name__)
 
@@ -169,14 +170,14 @@ def fulfillment_convergence_held(provisioning_client) -> Iterator[Any]:
     """
     try:
         held = _until_held(
-            provisioning_client.pause_fulfillment_convergence,
+            provisioning_client.pause_fulfillment_convergence_sync,
             lambda answer: answer.at_gate,
             "fulfillment convergence",
         )
         log.info("[hold] fulfillment convergence held")
         yield held
     finally:
-        provisioning_client.resume_fulfillment_convergence()
+        provisioning_client.resume_fulfillment_convergence_sync()
         log.info("[hold] fulfillment convergence resumed")
 
 
@@ -194,14 +195,14 @@ def lease_watchdog_held(provisioning_client) -> Iterator[Any]:
     """
     try:
         held = _until_held(
-            provisioning_client.pause_lease_watchdog,
+            provisioning_client.pause_lease_watchdog_sync,
             lambda answer: answer.at_gate,
             "the lease watchdog",
         )
         log.info("[hold] lease watchdog held")
         yield held
     finally:
-        provisioning_client.resume_lease_watchdog()
+        provisioning_client.resume_lease_watchdog_sync()
         log.info("[hold] lease watchdog resumed")
 
 
@@ -212,7 +213,7 @@ def assert_lease_watchdog_held(provisioning_client) -> None:
     that reused such a stage without taking the hold fails here rather than
     racing the watchdog's timer.
     """
-    checks = provisioning_client.get_system_status().checks
+    checks = service_status(provisioning_client).checks
     assert checks.get("lease_watchdog") == "paused", (
         f"the lease watchdog is not held: {checks.get('lease_watchdog')!r}. The "
         "module takes its lane's `lease_watchdog_held` fixture with `usefixtures`."
@@ -233,20 +234,20 @@ def event_delivery_held(provisioning_client) -> Iterator[Any]:
     """
     try:
         held = _until_held(
-            provisioning_client.pause_event_delivery,
+            provisioning_client.pause_event_delivery_sync,
             lambda answer: answer.at_gate,
             "event delivery",
         )
         log.info("[hold] event delivery held")
         yield held
     finally:
-        provisioning_client.resume_event_delivery()
+        provisioning_client.resume_event_delivery_sync()
         log.info("[hold] event delivery resumed")
 
 
 def assert_event_delivery_held(provisioning_client) -> None:
     """The module's event-delivery hold, read back through system status."""
-    checks = provisioning_client.get_system_status().checks
+    checks = service_status(provisioning_client).checks
     assert checks.get("event_delivery") == "paused", (
         f"event delivery is not held: {checks.get('event_delivery')!r}. The module "
         "takes its lane's `event_delivery_held` fixture with `usefixtures`."
@@ -265,7 +266,7 @@ def deliver_site_events(provisioning_client) -> Any:
     if the timer already sent it. A stage that runs only in held modules asserts
     the hold first (`assert_event_delivery_held`).
     """
-    cycle = provisioning_client.run_event_delivery_cycle()
+    cycle = provisioning_client.run_event_delivery_cycle_sync()
     log.info("[step] event delivery: %s", cycle.consumers)
     return cycle
 
@@ -281,14 +282,14 @@ def capacity_reservation_watchdog_held(provisioning_client) -> Iterator[Any]:
     """
     try:
         held = _until_held(
-            provisioning_client.pause_capacity_reservation_watchdog,
+            provisioning_client.pause_capacity_reservation_watchdog_sync,
             lambda answer: answer.at_gate,
             "the capacity-reservation watchdog",
         )
         log.info("[hold] capacity-reservation watchdog held")
         yield held
     finally:
-        provisioning_client.resume_capacity_reservation_watchdog()
+        provisioning_client.resume_capacity_reservation_watchdog_sync()
         log.info("[hold] capacity-reservation watchdog resumed")
 
 
@@ -443,12 +444,12 @@ def advance_fulfillment_to(
     needing several means something is wrong and the failure names the
     state it stalled in.
     """
-    last: dict = provisioning_client.get_fulfillment_status(fulfillment_id).model_dump(mode="json")
+    last: dict = provisioning_client.get_fulfillment_status_sync(fulfillment_id).to_dict()
     for _ in range(max_advances):
         if last.get("state") == expected:
             return last
-        provisioning_client.advance_fulfillment_convergence_cycle()
-        last = provisioning_client.get_fulfillment_status(fulfillment_id).model_dump(mode="json")
+        provisioning_client.advance_fulfillment_convergence_cycle_sync()
+        last = provisioning_client.get_fulfillment_status_sync(fulfillment_id).to_dict()
     if last.get("state") != expected:
         pytest.fail(
             f"fulfillment {fulfillment_id} did not reach {expected!r} within "
@@ -463,29 +464,18 @@ def advance_fulfillment_to(
 # ---------------------------------------------------------------------------
 
 class SiteCapacity:
-    """A site's capacity reads and lease truncation, from a sync scenario.
+    """A site's capacity reads, its release and its lease truncation, over ``client``, the
+    site's client signed as the caller. Its answers are mappings of the site's members."""
 
-    Drives the canonical async ``SiteCapacityClient``, one ``asyncio.run`` per
-    call. The caller supplies the site's URL, the signer it authenticates as,
-    and the site's pinned signing principal; only call shape lives here.
-    """
-
-    def __init__(self, url: str, signer: Any, trust: Any, *, caller_role: str = "admin") -> None:
-        self._url = url
-        self._signer = signer
-        self._trust = trust
-        self._caller_role = caller_role
-
-    def _client(self) -> SiteCapacityClient:
-        return SiteCapacityClient(
-            self._url, self._signer, self._trust, caller_role=self._caller_role
-        )
+    def __init__(self, client: ComputeProvisioningClient) -> None:
+        self._client = client
 
     def snapshot(self) -> list[dict]:
-        return asyncio.run(self._client().snapshot())
+        return self._client.snapshot_sync().to_dict()["resources"]
 
     def list_reservations(self, *, state: str | None = None, escrow_uid: str | None = None) -> list[dict]:
-        return asyncio.run(self._client().list_reservations(state=state, escrow_uid=escrow_uid))
+        page = self._client.list_reservations_sync(state=state, escrow_uid=escrow_uid)
+        return page.to_dict()["reservations"]
 
     def reservations_for_negotiation(self, negotiation_id: str) -> list[dict]:
         """Reservations a deal holds, found by the deal reference its hold names.
@@ -501,27 +491,25 @@ class SiteCapacity:
         ]
 
     def get_reservation(self, capacity_reservation_id: str) -> dict:
-        return asyncio.run(self._client().get_reservation(capacity_reservation_id)) or {}
+        return self._client.get_reservation_sync(capacity_reservation_id).to_dict()["reservation"]
 
     def reserve(self, *, placement_key: str, claim: dict, deal_ref: dict) -> dict | None:
-        return asyncio.run(
-            self._client().reserve(placement_key=placement_key, claim=claim, deal_ref=deal_ref)
+        placed = self._client.reserve_sync(
+            {"placement_key": placement_key, "claim": claim, "deal_ref": deal_ref}
         )
+        return placed.to_dict()["reservation"]
 
     def release(self, capacity_reservation_id: str) -> dict | None:
         """Release one reservation at the site, as its own lifecycle would."""
-        return asyncio.run(
-            self._client().release(capacity_reservation_id=capacity_reservation_id)
-        )
+        released = self._client.release_sync({"capacity_reservation_id": capacity_reservation_id})
+        return released.to_dict()["reservation"]
 
     def truncate_lease(self, capacity_reservation_id: str, lease_end_utc: str) -> dict | None:
-        """End a leased reservation's lease early; ``None`` if the site refuses."""
-        return asyncio.run(
-            self._client().truncate_lease(
-                capacity_reservation_id=capacity_reservation_id,
-                lease_end_utc=lease_end_utc,
-            )
+        """End a leased reservation's lease early; a refusal raises."""
+        truncated = self._client.truncate_lease_sync(
+            capacity_reservation_id, {"lease_end_utc": lease_end_utc}
         )
+        return truncated.to_dict()["reservation"]
 
 
 class DealLease:
@@ -570,15 +558,15 @@ class DealLease:
 
     def refresh(self) -> dict:
         """Current lease fields from the public compute lease contract."""
-        lease = self._leases.get_lease(self.lease_id)
+        lease = self._leases.get_lease_sync(self.lease_id)
         row = self._site.get_reservation(self.lease_id)
-        data = lease.model_dump(mode="json")
+        data = lease.to_dict()
         deal_ref = row.get("deal_ref") or {}
         return {
             "id": data.get("capacity_reservation_id") or self.lease_id,
             "negotiation_id": deal_ref.get("negotiation_id"),
             "escrow_uid": row.get("escrow_uid") or deal_ref.get("escrow_uid"),
-            "resource_id": row.get("resource_id"),
+            "resource_id": row.get("settlement_resource_id"),
             "host_id": row.get("host_id"),
             "executor_target": data.get("executor_target"),
             "status": data.get("status"),

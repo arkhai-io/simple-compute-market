@@ -1,6 +1,5 @@
-"""The family's contract models and its own route contracts."""
+"""The family's contract models."""
 
-import re
 import pytest
 from pydantic import ValidationError
 import compute_provisioning_contracts as contracts
@@ -8,7 +7,6 @@ from compute_provisioning_contracts import (
     ConnectivityHostKey,
     ConnectivityResult,
     HostKeyCaptureRequest,
-    PROVISIONING_ROUTE_CONTRACTS,
     HostCreate,
     HostResponse,
     HostUpdate,
@@ -17,7 +15,6 @@ from compute_provisioning_contracts import (
     RelayGrantKeyActivate,
     RelayGrantKeyStage,
     RelayResponse,
-    resolve_provisioning_route,
 )
 
 
@@ -77,114 +74,6 @@ def test_the_lease_state_has_no_provisioning_failure():
     for retired in ("provisioning", "provisioning_failed"):
         with pytest.raises(ValueError, match="unsupported reservation state"):
             contracts.lease_state_for_reservation_state(retired)
-
-
-@pytest.mark.parametrize(
-    "contract",
-    [
-        contract
-        for contract in PROVISIONING_ROUTE_CONTRACTS
-        if contract.method in {"POST", "PUT", "PATCH", "DELETE"}
-    ],
-    ids=lambda contract: contract.operation,
-)
-def test_every_bound_mutation_contract_is_reachable(contract):
-    path = re.sub(
-        r"\(\?P<[^>]+>\[\^/\]\+\)",
-        "resource-1",
-        contract.pattern.pattern,
-    )
-    path = path.replace("(?P<trust_role>admin|seller)", "admin")
-    body = (
-        {contract.body_resource: "resource-1"}
-        if contract.body_resource is not None
-        else {}
-    )
-
-    operation, resource = resolve_provisioning_route(
-        contract.method,
-        path,
-        body,
-    )
-
-    assert operation == contract.operation
-    assert resource == contract.resource(contract.matches(contract.method, path), body)
-
-
-def test_family_routes_name_their_roles():
-    """Every family route admits the administrator; a seller's routes admit the
-    seller too, and system routes are the administrator's alone."""
-    routes = {contract.operation: contract for contract in PROVISIONING_ROUTE_CONTRACTS}
-
-    for operation in (
-        "provisioning_fulfillment_status",
-        "provisioning_fulfillment_result",
-        "provisioning_fulfillment_begin",
-    ):
-        assert routes[operation].allowed_roles == ("seller", "admin")
-    assert routes["provisioning_system_status"].allowed_roles == ("admin",)
-
-
-def test_the_family_table_declares_no_route_another_owner_owns():
-    """Site capacity, pools, capacity definitions, and host import are
-    declared by their owners."""
-    patterns = [contract.pattern.pattern for contract in PROVISIONING_ROUTE_CONTRACTS]
-    for prefix in ("/api/v1/capacity", "/api/v1/pools", "/api/v1/hosts/import"):
-        assert not [pattern for pattern in patterns if pattern.startswith(prefix)], prefix
-
-
-def test_every_relay_route_is_the_administrators_alone():
-    """Relays are the family's operator infrastructure; no storefront
-    administers them, so every relay route admits only the administrator."""
-    relay_routes = [
-        contract
-        for contract in PROVISIONING_ROUTE_CONTRACTS
-        if contract.pattern.pattern.startswith("/api/v1/relays")
-    ]
-
-    assert {contract.operation for contract in relay_routes} == {
-        "provisioning_relays_list",
-        "provisioning_relay_create",
-        "provisioning_relay_get",
-        "provisioning_relay_update",
-        "provisioning_relay_rotate_token",
-        "provisioning_relay_enable",
-        "provisioning_relay_disable",
-        "provisioning_relay_leases",
-        "provisioning_relay_grant_key_stage",
-        "provisioning_relay_grant_key_activate",
-    }
-    assert all(contract.allowed_roles == ("admin",) for contract in relay_routes)
-
-
-@pytest.mark.parametrize(
-    "method, path, operation",
-    [
-        ("GET", "/api/v1/relays", "provisioning_relays_list"),
-        ("GET", "/api/v1/relays/site-a", "provisioning_relay_get"),
-        ("POST", "/api/v1/relays/site-a/token", "provisioning_relay_rotate_token"),
-        ("POST", "/api/v1/relays/site-a/enable", "provisioning_relay_enable"),
-        ("POST", "/api/v1/relays/site-a/disable", "provisioning_relay_disable"),
-        ("GET", "/api/v1/relays/site-a/leases", "provisioning_relay_leases"),
-        (
-            "POST",
-            "/api/v1/relays/site-a/grant-keys/stage",
-            "provisioning_relay_grant_key_stage",
-        ),
-        (
-            "POST",
-            "/api/v1/relays/site-a/grant-keys/activate",
-            "provisioning_relay_grant_key_activate",
-        ),
-    ],
-)
-def test_a_relay_id_never_matches_an_action_path(method, path, operation):
-    """A capture takes no slash, so a bare relay id never matches the token,
-    enable, disable, leases, or grant-key path, and each resolves to its own
-    operation."""
-    resolved, _ = resolve_provisioning_route(method, path, {})
-
-    assert resolved == operation
 
 
 #: A relay read as a service from ``marketplace-v0.3.0`` answers it: no
@@ -261,20 +150,6 @@ def test_an_activation_names_the_staged_key(body):
     with pytest.raises(ValidationError, match="kid"):
         RelayGrantKeyActivate(**body)
     assert RelayGrantKeyActivate(kid="k1").kid == "k1"
-
-
-def test_every_fulfillment_route_is_a_family_route():
-    """Fulfillment is the family's; each of its routes resolves in the family table."""
-    for method, path, body in (
-        ("POST", "/api/v1/fulfillment/schedule", {"capacity_reservation_id": "r-1"}),
-        ("POST", "/api/v1/fulfillment/validate", {"capacity_reservation_id": "r-1"}),
-        ("POST", "/api/v1/fulfillment/begin", {"capacity_reservation_id": "r-1"}),
-        ("POST", "/api/v1/fulfillment/f-1/begin-teardown", {}),
-        ("GET", "/api/v1/fulfillment/f-1/status", None),
-        ("GET", "/api/v1/fulfillment/f-1/result", None),
-    ):
-        operation, _ = resolve_provisioning_route(method, path, body)
-        assert operation.startswith("provisioning_fulfillment")
 
 
 def test_no_contract_registers_a_lease():

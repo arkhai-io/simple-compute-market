@@ -42,7 +42,6 @@ would share, and no scenario declares it.
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Callable
 from typing import Any
 
@@ -54,11 +53,11 @@ from market_resource_pools_contracts.hints import (
     UNCONFIRMED_FUNDING_SECONDS_POLICY_TAG,
 )
 from market_resource_pools_contracts import PoolCreate, PoolUpdate
-from compute_provisioning_client import ComputeProvisioningError
-from market_resource_pools_client import SyncResourcePoolClient
+from compute_provisioning_client import RefusalError
 from compute_provisioning_contracts import ConnectionSubmission
 
 from tests.e2e.roles.helpers.hosts import register_e2e_host
+from tests.helpers.provisioning import stated
 
 #: One executor per scenario, so no scenario's declaration changes what another can
 #: reserve, as one declaration per executor requires.
@@ -286,11 +285,6 @@ def claim_attributes(resource: dict[str, Any], *, resource_id: str) -> dict[str,
     return {"resource_id": resource_id, **({"gpu_count": gpus[0]} if gpus else {})}
 
 
-def _pools(provisioning_client: Any) -> SyncResourcePoolClient:
-    """Pool administration over the family client's signing transport."""
-    return SyncResourcePoolClient(provisioning_client)
-
-
 def register_e2e_pool(
     provisioning_client: Any,
     *,
@@ -334,8 +328,8 @@ def register_e2e_pool(
     # lookup. A transport or auth failure means the service is unreachable, and
     # creating on top of that would report success over an error.
     try:
-        existing = _pools(provisioning_client).get_pool(pool_id)
-    except ComputeProvisioningError:
+        existing = provisioning_client.get_pool_sync(pool_id)
+    except RefusalError:
         existing = None
 
     if existing is not None:
@@ -355,14 +349,14 @@ def register_e2e_pool(
         }
         config_changed = provider_config is not None and existing.provider_config != provider_config
         if config_changed or any(tags.get(k) != v for k, v in wanted.items()):
-            _pools(provisioning_client).patch_pool(pool_id, PoolUpdate(
+            provisioning_client.patch_pool_sync(pool_id, stated(PoolUpdate(
                 policy_tags={**tags, **wanted},
                 **({"provider_config": provider_config} if provider_config is not None else {}),
-            ))
-            return _pools(provisioning_client).get_pool(pool_id)
+            )))
+            return provisioning_client.get_pool_sync(pool_id)
         return existing
 
-    _pools(provisioning_client).create_pool(PoolCreate(
+    provisioning_client.create_pool_sync(stated(PoolCreate(
         id=pool_id,
         label=label or pool_id,
         provider="vm.ansible",
@@ -381,8 +375,8 @@ def register_e2e_pool(
                if unconfirmed_funding is not None else {}),
         },
         provider_config=provider_config or {},
-    ))
-    return _pools(provisioning_client).get_pool(pool_id)
+    )))
+    return provisioning_client.get_pool_sync(pool_id)
 
 
 def _backed_declarations(deliverable_modes: tuple[str, ...]) -> dict[str, Any]:
@@ -430,19 +424,17 @@ def declare_e2e_capacity(
     default here would silently disagree with one of them. A declaration missing
     either reproduces the `no_matching_inventory` refusal this helper prevents.
     """
-    # The capacity-admin client is async-only, so the call is driven here
-    # rather than making every caller async: these helpers run from synchronous
-    # test stages, and one `asyncio.run` at the boundary keeps that so.
-    return asyncio.run(
-        site_admin_client.register_resource(
-            resource_id,
-            total_units=sellable_units,
-            resource_type="compute.gpu",
-            pool_id=pool_id,
-            capacity=_declared_capacity(sellable_units, capacity),
-            host_id=host_id, attributes={**attributes},
-        )
-    )
+    return site_admin_client.register_resource_sync(
+        resource_id,
+        {
+            **({"total_units": sellable_units} if sellable_units is not None else {}),
+            "resource_type": "compute.gpu",
+            "pool_id": pool_id,
+            "capacity": _declared_capacity(sellable_units, capacity),
+            "host_id": host_id,
+            "attributes": {**attributes},
+        },
+    ).to_dict()
 
 
 def _declared_capacity(

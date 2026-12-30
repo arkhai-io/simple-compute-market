@@ -15,8 +15,13 @@ import injected_time
 import pytest
 from arkhai_vms import make_vm_provision_terms
 from arkhai_vms_buyer.lifecycle import buyer_lifecycle
-from compute_provisioning_client import ComputeProvisioningClient
-from compute_provisioning_contracts import LeaseEndedEvent, sign_lease_end
+from compute_provisioning_client import ProvisioningSite
+from compute_provisioning_client.fixtures.service import build_answer
+from compute_provisioning_contracts import (
+    COMPUTE_PROVISIONING_CONTRACT_VERSION,
+    LeaseEndedEvent,
+    sign_lease_end,
+)
 from core_storefront.service_peers import ServicePeerTrust
 from fastapi import FastAPI
 from market_authenticated_requests import REPLAY_TABLE
@@ -170,12 +175,13 @@ async def test_hosted_buyer_commit_and_end_capture_signed_push_retry_and_pull(ma
                 "event_id": "fixture-earlier-end", "effective_at": now - 1,
             }), SITE)
             reports = [report, other]
-            lease = {
-                "version": 1, "capacity_reservation_id": RESERVATION,
-                "deal_ref": {"negotiation_id": NEGOTIATION}, "offering_mode": "vm",
-                "executor_target": "fixture", "lease_end_utc": datetime.fromtimestamp(now, timezone.utc).isoformat(),
-                "status": "releasing", "end_reports": [value.model_dump(mode="json") for value in reports],
-            }
+            lease = build_answer(
+                "Lease", contract_version=COMPUTE_PROVISIONING_CONTRACT_VERSION,
+                capacity_reservation_id=RESERVATION, deal_ref={"negotiation_id": NEGOTIATION},
+                offering_mode="vm", executor_target="fixture",
+                lease_end_utc=datetime.fromtimestamp(now, timezone.utc).isoformat(),
+                status="releasing", end_reports=[value.model_dump(mode="json") for value in reports],
+            )
 
             def read(request):
                 # The site's lease read admits only a version 3 request addressed
@@ -196,16 +202,17 @@ async def test_hosted_buyer_commit_and_end_capture_signed_push_retry_and_pull(ma
                     200, content=content, headers={"content-type": "application/json", **signature.headers},
                 )
 
-            async with ComputeProvisioningClient(
-                "http://site", signer=SELLER, caller_role="seller",
-                expected_authorities=TrustedIdentitySet(identities=(SITE.identity,)),
+            provisioner = ProvisioningSite(
+                "http://site", signer=SELLER,
+                trusted=TrustedIdentitySet(identities=(SITE.identity,)),
                 transport=httpx.MockTransport(read),
-            ) as provisioner:
-                h.lifecycle.fulfillment = AggregateFulfillmentClient(
-                    {SITE_ID: provisioner}, reservation_sites={},
-                )
-                await h.lifecycle.recover_site_reports(NEGOTIATION)
-                await h.lifecycle.recover_site_reports(NEGOTIATION)
+            )
+            h.lifecycle.fulfillment = AggregateFulfillmentClient(
+                {SITE_ID: provisioner}, reservation_sites={},
+            )
+            await h.lifecycle.recover_site_reports(NEGOTIATION)
+            await h.lifecycle.recover_site_reports(NEGOTIATION)
+            await provisioner.close()
             assert verification_threads and all(value != loop_thread for value in verification_threads)
             with transaction(h.db.db_path) as conn:
                 view = EndSession(conn).view(NEGOTIATION)

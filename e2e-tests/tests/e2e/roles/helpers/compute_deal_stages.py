@@ -75,6 +75,7 @@ from tests.e2e.roles.helpers.compute_deal import (
 from tests.e2e.roles.helpers.domain_deal import DomainDealState, require_state
 from tests.e2e.roles.helpers.escrow import create_buyer_escrow
 from tests.e2e.roles.helpers.lane_time import LaneTime, wait_until
+from tests.helpers.provisioning import operator_events, service_status
 
 log = logging.getLogger(__name__)
 
@@ -532,7 +533,7 @@ class Stage00c_ProvisioningHealth:
         run.
         """
         require_state(deal_state, "_storefront_healthy", "_registry_reachable")
-        status = provisioning_client.get_system_status()
+        status = service_status(provisioning_client)
         execution = (status.checks or {}).get("execution", "absent")
         not_ready = [c.name for c in status.components if not c.ready]
         assert execution == "ok" and status.components and not not_ready, (
@@ -581,7 +582,7 @@ class Stage00c2_ProvisioningContractPins:
             "_registry_reachable",
             "_provisioning_healthy",
         )
-        provisioning_status = provisioning_client.get_system_status()
+        provisioning_status = service_status(provisioning_client)
         seller_status = storefront_admin_client.get_system_status()
 
         service_pin = provisioning_status.provisioning_contract_version
@@ -661,7 +662,7 @@ class Stage00e_ProvisioningMockMode(MockLaneStage):
         provisioning container.
         """
         require_state(deal_state, "_provisioning_healthy")
-        execution = provisioning_client.get_system_status().execution
+        execution = service_status(provisioning_client).execution
         assert execution.mocked, (
             f"Provisioning executes jobs for real: {execution!r}.\n"
             "The e2e deal flow requires mock mode to avoid running real Ansible "
@@ -770,7 +771,7 @@ class Stage00h_ProvisioningStorefrontLink:
         """
         require_state(deal_state, "_provisioning_healthy", "_storefront_healthy")
 
-        health = provisioning_client.get_system_status()
+        health = service_status(provisioning_client)
         checks = health.checks
 
         sf_check = checks.get("storefront", "absent")
@@ -1284,7 +1285,7 @@ class Stage08b_SettlementSubmittedAndJobQueued:
             f"no fulfillment was dispatched after settlement: {settle_resp}"
         )
 
-        status = provisioning_client.get_fulfillment_status(fulfillment_id).model_dump(mode="json")
+        status = provisioning_client.get_fulfillment_status_sync(fulfillment_id).to_dict()
         assert status.get("state") == "dispatching", (
             f"Expected fulfillment dispatched and not yet converged, got: {status}"
         )
@@ -1341,9 +1342,9 @@ class Stage09a_FulfillmentConvergesToActive:
         """
         require_state(deal_state, "fulfillment_id", "_create_job_completed")
 
-        provisioning_client.advance_fulfillment_convergence_cycle()
+        provisioning_client.advance_fulfillment_convergence_cycle_sync()
 
-        status = provisioning_client.get_fulfillment_status(deal_state.fulfillment_id).model_dump(mode="json")
+        status = provisioning_client.get_fulfillment_status_sync(deal_state.fulfillment_id).to_dict()
         assert status.get("state") == "active", (
             f"Expected fulfillment to converge to active, got: {status}"
         )
@@ -1602,13 +1603,13 @@ class Stage10b_LeaseCycleBeginsTeardown:
     ):
         require_state(deal_state, "_termination_requested", "deal_lease",
                       "reserved_resource_id")
-        summary = provisioning_client.check_leases()
+        summary = provisioning_client.check_leases_sync()
         assert summary.checked >= 1, summary
         lease = deal_state.deal_lease.refresh()
         assert lease.get("status") == "releasing", lease
         fulfillment_id = lease.get("fulfillment_id")
         assert fulfillment_id, lease
-        fulfillment = provisioning_client.get_fulfillment_status(fulfillment_id).model_dump(mode="json")
+        fulfillment = provisioning_client.get_fulfillment_status_sync(fulfillment_id).to_dict()
         assert fulfillment.get("state") == "teardown_dispatch_pending", fulfillment
         assert deal_state.deal_lease.resource_consumed(
             storefront_admin_client, deal_state.reserved_resource_id
@@ -1628,10 +1629,10 @@ class Stage11a_TeardownDispatch:
         self, provisioning_client, storefront_admin_client, deal_state: ComputeDealState,
     ):
         require_state(deal_state, "teardown_fulfillment_id", "reserved_resource_id")
-        provisioning_client.advance_fulfillment_convergence_cycle()
-        fulfillment = provisioning_client.get_fulfillment_status(
+        provisioning_client.advance_fulfillment_convergence_cycle_sync()
+        fulfillment = provisioning_client.get_fulfillment_status_sync(
             deal_state.teardown_fulfillment_id
-        ).model_dump(mode="json")
+        ).to_dict()
         assert fulfillment.get("state") == "tearing_down", fulfillment
         assert deal_state.deal_lease.resource_consumed(
             storefront_admin_client, deal_state.reserved_resource_id
@@ -1676,7 +1677,7 @@ class Stage11b_TeardownCompletion:
             provisioning_client, deal_state.teardown_fulfillment_id, "torn_down",
         )
 
-        release_summary = provisioning_client.check_leases()
+        release_summary = provisioning_client.check_leases_sync()
         assert release_summary.released >= 1, release_summary
         lease = deal_state.deal_lease.refresh()
         assert lease.get("status") == "released", lease
@@ -1736,7 +1737,7 @@ class Stage11c_LeaseEventsRecorded:
         finish of each job bound to it, each recorded with the transition it
         reports, in sequence order."""
         require_state(deal_state, "lease_id", "_teardown_job_completed")
-        listed = provisioning_client.list_events(reference=f"lease:{deal_state.lease_id}")
+        listed = operator_events(provisioning_client, reference=f"lease:{deal_state.lease_id}")
         kinds = [event.kind for event in listed.events]
         assert "site.lease_ended" in kinds, kinds
         assert kinds.count("site.capacity_released") == 1, kinds

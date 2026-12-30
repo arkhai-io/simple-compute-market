@@ -16,7 +16,7 @@ import json
 import pytest
 from arkhai_bare_metal import NODE_RECLAIM_ACCESS_ACTION
 from compute_provisioning_ansible import MockAnsibleRunner
-from compute_provisioning_client import ComputeProvisioningError
+from compute_provisioning_client import RefusalError
 from compute_provisioning_contracts import LeaseTermination
 from dependency_injector import providers
 from eventing import RouteRefused
@@ -25,7 +25,7 @@ from bare_metal_provisioning_adapter.services.mock_output import bare_metal_mock
 from compute_provisioning_service import container as _container_module
 from compute_provisioning_service.services.operator_events import EventsSettings
 
-from .conftest import app
+from .conftest import app, stated
 from .test_bare_metal_leases_api import _HELPER_REFUSAL, _active
 from .test_lease_release_api import _converge_cycle, _teardown_jobs
 
@@ -70,26 +70,28 @@ async def test_held_work_is_routed_to_the_push_sink(client_and_queue, test_clien
     clients, queue = client_and_queue
     # The worker's first cycle registers its consumer, as the service's timer
     # does at startup: a consumer starts at the events already recorded.
-    await clients.family.run_event_delivery_cycle()
+    await clients.operator.run_event_delivery_cycle()
     reservation, _ = await _active(clients, test_client)
     await test_client.add_bare_metal_mock_rule(
-        rule_id="bounded-refusal",
-        match={"action": NODE_RECLAIM_ACCESS_ACTION},
-        fail_with="working-data helper refused unsafe fixture",
-        failure_record=_HELPER_REFUSAL,
+        {
+            "rule_id": "bounded-refusal",
+            "match": {"action": NODE_RECLAIM_ACCESS_ACTION},
+            "fail_with": "working-data helper refused unsafe fixture",
+            "failure_record": _HELPER_REFUSAL,
+        },
     )
-    await clients.family.terminate_lease(reservation, LeaseTermination())
+    await clients.operator.terminate_lease(reservation, stated(LeaseTermination()))
     await _converge_cycle(clients)
     await asyncio.wait_for(queue.wait_until_idle(), timeout=5)
     assert await _container_module.resolved_job_engine.requeue_due_retries(queue) == 1
     (reclaim,) = _teardown_jobs(reservation)
-    assert (await test_client.wait_for_job(reclaim.id, timeout=5))["status"] == "failed"
+    assert (await test_client.wait_for_job(reclaim.id, timeout=5)).status == "failed"
     await asyncio.wait_for(queue.wait_until_idle(), timeout=5)
     await _converge_cycle(clients)
-    await clients.family.check_leases()
-    assert (await clients.family.get_lease(reservation)).status == "release_failed"
+    await clients.operator.check_leases()
+    assert (await clients.operator.get_lease(reservation)).status == "release_failed"
 
-    cycle = await clients.family.run_event_delivery_cycle()
+    cycle = await clients.operator.run_event_delivery_cycle()
 
     pushed = _pushed(push_file)
     assert [event["kind"] for event in pushed] == [
@@ -104,7 +106,7 @@ async def test_held_work_is_routed_to_the_push_sink(client_and_queue, test_clien
     assert failed["details"]["teardown_job_id"] == reclaim.id
     assert cycle.consumers["event-sinks"]["delivered"] == 2
     (destination,) = [
-        item for item in (await clients.family.get_event_deliveries()).destinations
+        item for item in (await clients.operator.get_event_deliveries()).destinations
         if item.consumer == "event-sinks"
     ]
     assert (destination.destination, destination.state, destination.delivered) == (
@@ -117,13 +119,13 @@ async def test_an_administrator_lists_a_lease_s_events_in_sequence_order(
 ):
     clients, queue = client_and_queue
     reservation, _ = await _active(clients, test_client)
-    await clients.family.terminate_lease(reservation, LeaseTermination())
+    await clients.operator.terminate_lease(reservation, stated(LeaseTermination()))
     await _converge_cycle(clients)
     await asyncio.wait_for(queue.wait_until_idle(), timeout=5)
     await _converge_cycle(clients)
-    assert (await clients.family.check_leases()).released == 1
+    assert (await clients.operator.check_leases()).released == 1
 
-    listed = await clients.family.list_events(reference=f"lease:{reservation}")
+    listed = await clients.operator.list_events(reference=f"lease:{reservation}")
 
     kinds = [event.kind for event in listed.events]
     assert kinds == [
@@ -135,9 +137,11 @@ async def test_an_administrator_lists_a_lease_s_events_in_sequence_order(
     sequences = [event.sequence for event in listed.events]
     assert sequences == sorted(sequences)
     create, ended, reclaim, released = listed.events
-    assert create.attributes["action"] == "create" and reclaim.attributes["action"] == "teardown"
-    assert ended.subject.id == reservation and released.attributes["forced"] is False
-    only_ended = await clients.family.list_events(
+    assert create.to_dict()["attributes"]["action"] == "create"
+    assert reclaim.to_dict()["attributes"]["action"] == "teardown"
+    assert ended.subject.id == reservation
+    assert released.to_dict()["attributes"]["forced"] is False
+    only_ended = await clients.operator.list_events(
         kind="site.lease_ended", reference=f"lease:{reservation}"
     )
     assert [event.id for event in only_ended.events] == [ended.id]
@@ -146,8 +150,8 @@ async def test_an_administrator_lists_a_lease_s_events_in_sequence_order(
 async def test_the_delivery_worker_is_held_and_released_by_its_controls(client_and_queue):
     clients, _ = client_and_queue
 
-    paused = await clients.family.pause_event_delivery()
-    resumed = await clients.family.resume_event_delivery()
+    paused = await clients.operator.pause_event_delivery()
+    resumed = await clients.operator.resume_event_delivery()
 
     assert paused.paused and paused.at_gate
     assert not resumed.paused
@@ -156,10 +160,10 @@ async def test_the_delivery_worker_is_held_and_released_by_its_controls(client_a
 async def test_resuming_a_destination_no_consumer_has_is_refused(client_and_queue):
     clients, _ = client_and_queue
 
-    with pytest.raises(ComputeProvisioningError) as refused:
-        await clients.family.resume_event_destination("ops-mail")
+    with pytest.raises(RefusalError) as refused:
+        await clients.operator.resume_event_destination("ops-mail", {})
 
-    assert refused.value.status_code == 404
+    assert refused.value.status == 404
 
 
 async def test_a_route_naming_a_sink_not_enabled_refuses_the_service_s_start(client_and_queue):

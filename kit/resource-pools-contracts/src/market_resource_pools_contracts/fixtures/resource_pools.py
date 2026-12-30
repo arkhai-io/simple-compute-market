@@ -1,6 +1,6 @@
 """Contract fixtures for the resource-pool projection.
 
-The shape of ``SiteCapacityClient.resource_pool_projection()``: every Resource
+The shape of a site authority's ``resource_pool_projection`` answer: every Resource
 Pool at a site with its metadata and projected members. A site authority produces
 it, and a storefront derives listings from it. The pair keeps the two sides on one
 shape:

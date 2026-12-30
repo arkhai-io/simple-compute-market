@@ -5,10 +5,7 @@ import pytest
 from compute_provisioning.leases import lease_view as _lease_view
 
 from compute_provisioning_service import container as _container_module
-from compute_provisioning_client import (
-    ComputeProvisioningClient,
-    ComputeProvisioningError,
-)
+from compute_provisioning_client import RefusalError
 from compute_provisioning_ansible import ssh_connection
 from compute_provisioning_contracts import HostCreate, LeaseState
 from market_fulfillment import SettlementRecord, SettlementRecordState
@@ -16,17 +13,7 @@ from market_site.db import ReservationState
 from market_site.ledger import ALLOCATION_MODE_EXCLUSIVE
 
 
-from .conftest import SERVICE_AUTHORITIES, STOREFRONT_SIGNER, served
-
-
-def _compute_provisioning_client(base_url: str, *, transport):
-    return ComputeProvisioningClient(
-        base_url,
-        signer=STOREFRONT_SIGNER,
-        caller_role="seller",
-        expected_authorities=SERVICE_AUTHORITIES,
-        transport=transport,
-    )
+from .conftest import seller_client, served
 
 
 def _register_host(host_id: str) -> None:
@@ -188,7 +175,7 @@ async def test_begin_fulfillment_teardown_client_drives_the_real_aggregate_idemp
         reservation["capacity_reservation_id"], fulfillment_id=fulfillment_id,
     )
 
-    async with _compute_provisioning_client("http://test", transport=served()) as client:
+    async with seller_client(served()) as client:
         first = await client.begin_fulfillment_teardown(fulfillment_id)
         repeated = await client.begin_fulfillment_teardown(fulfillment_id)
 
@@ -204,11 +191,11 @@ async def test_begin_fulfillment_teardown_client_drives_the_real_aggregate_idemp
 async def test_begin_fulfillment_teardown_client_maps_unknown_fulfillment_to_404(
     client_and_queue,
 ):
-    async with _compute_provisioning_client("http://test", transport=served()) as client:
-        with pytest.raises(ComputeProvisioningError) as exc_info:
+    async with seller_client(served()) as client:
+        with pytest.raises(RefusalError) as exc_info:
             await client.begin_fulfillment_teardown("no-such-fulfillment")
 
-    assert exc_info.value.status_code == 404
+    assert exc_info.value.status == 404
 
 
 async def test_begin_fulfillment_teardown_client_maps_non_active_aggregate_to_409(
@@ -222,8 +209,8 @@ async def test_begin_fulfillment_teardown_client_maps_non_active_aggregate_to_40
         state="failed",
     )
 
-    async with _compute_provisioning_client("http://test", transport=served()) as client:
-        with pytest.raises(ComputeProvisioningError) as exc_info:
+    async with seller_client(served()) as client:
+        with pytest.raises(RefusalError) as exc_info:
             await client.begin_fulfillment_teardown(fulfillment_id)
 
-    assert exc_info.value.status_code == 409
+    assert exc_info.value.status == 409

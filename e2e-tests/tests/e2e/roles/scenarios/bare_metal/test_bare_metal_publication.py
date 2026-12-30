@@ -28,7 +28,6 @@ lane cannot inject a registry fault or stop a service mid-run.
 
 from __future__ import annotations
 
-import asyncio
 import uuid
 from dataclasses import dataclass, field
 from typing import Any
@@ -43,6 +42,7 @@ from tests.e2e.roles.helpers.compute_deal import assert_storefront_loops_held
 from tests.e2e.roles.helpers.domain_deal import require_state
 from tests.e2e.roles.helpers.hosts import register_e2e_host
 from tests.e2e.roles.scenarios.bare_metal.conftest import lane_setting
+from tests.helpers.provisioning import stated
 
 pytestmark = [
     # Listed first, so the holds are taken before, and released after, every
@@ -160,7 +160,7 @@ def _machine(resource_id: str) -> str:
     return f"machine-{resource_id}"
 
 
-async def _declare_whole_host(
+def _declare_whole_host(
     capacity_client,
     provisioning_client,
     resource_id: str,
@@ -176,12 +176,14 @@ async def _declare_whole_host(
     the host, so it is registered with a placeholder connection.
     """
     register_e2e_host(provisioning_client, name=_machine(resource_id), pool_id=pool_id)
-    await capacity_client.register_resource(
+    capacity_client.register_resource_sync(
         resource_id,
-        pool_id=pool_id,
-        host_id=_machine(resource_id),
-        capacity=dict(capacity),
-        attributes=_whole_host(resource_id, gpu_model=gpu_model),
+        {
+            "pool_id": pool_id,
+            "host_id": _machine(resource_id),
+            "capacity": dict(capacity),
+            "attributes": _whole_host(resource_id, gpu_model=gpu_model),
+        },
     )
 
 
@@ -235,26 +237,23 @@ class TestStage01_DeclareSupply:
             (state.advertised_pool, True),
             (state.dark_pool, False),
         ):
-            bare_metal_site_operator.create_pool(
-                PoolCreate(
+            bare_metal_site_operator.create_pool_sync(
+                stated(PoolCreate(
                     id=pool_id,
                     label=pool_id,
                     provider="bare_metal.ansible",
                     policy_tags=_declarations(advertised=advertised),
                     provider_config={},
-                )
+                ))
             )
 
-        async def declare() -> None:
-            for resource_id, pool_id in (
-                (state.advertised_resource, state.advertised_pool),
-                (state.dark_resource, state.dark_pool),
-            ):
-                await _declare_whole_host(
-                    bare_metal_site_capacity, provisioning_client, resource_id, pool_id
-                )
-
-        asyncio.run(declare())
+        for resource_id, pool_id in (
+            (state.advertised_resource, state.advertised_pool),
+            (state.dark_resource, state.dark_pool),
+        ):
+            _declare_whole_host(
+                bare_metal_site_capacity, provisioning_client, resource_id, pool_id
+            )
 
 
 class TestStage02_Publish:
@@ -330,9 +329,9 @@ class TestStage04_Withdraw:
         state: PublicationState,
     ):
         require_state(state, "listing_id")
-        bare_metal_site_operator.patch_pool(
+        bare_metal_site_operator.patch_pool_sync(
             state.advertised_pool,
-            PoolUpdate(policy_tags=_declarations(advertised=False)),
+            stated(PoolUpdate(policy_tags=_declarations(advertised=False))),
         )
 
         report = _step_after_the_site_changed(bare_metal_storefront_admin)
@@ -354,9 +353,9 @@ class TestStage05_Reinstate:
         state: PublicationState,
     ):
         require_state(state, "withdrawn")
-        bare_metal_site_operator.patch_pool(
+        bare_metal_site_operator.patch_pool_sync(
             state.advertised_pool,
-            PoolUpdate(policy_tags=_declarations(advertised=True)),
+            stated(PoolUpdate(policy_tags=_declarations(advertised=True))),
         )
 
         report = _step_after_the_site_changed(bare_metal_storefront_admin)
@@ -386,9 +385,9 @@ class TestStage05b_PriceThePool:
         state: PublicationState,
     ):
         require_state(state, "reinstated")
-        bare_metal_site_operator.patch_pool(
+        bare_metal_site_operator.patch_pool_sync(
             state.advertised_pool,
-            PoolUpdate(policy_tags=_declarations(advertised=True, asking_rate="12.50")),
+            stated(PoolUpdate(policy_tags=_declarations(advertised=True, asking_rate="12.50"))),
         )
 
         report = _step_after_the_site_changed(bare_metal_storefront_admin)
@@ -469,15 +468,13 @@ class TestStage05e_MachineWithoutGpus:
         # The advertised pool advertises again only once it was reinstated.
         require_state(state, "reinstated")
         resource_id = f"bm-cpu-host-{state.run}"
-        asyncio.run(
-            _declare_whole_host(
-                bare_metal_site_capacity,
-                provisioning_client,
-                resource_id,
-                state.advertised_pool,
-                capacity=CPU_HOST_CAPACITY,
-                gpu_model=None,
-            )
+        _declare_whole_host(
+            bare_metal_site_capacity,
+            provisioning_client,
+            resource_id,
+            state.advertised_pool,
+            capacity=CPU_HOST_CAPACITY,
+            gpu_model=None,
         )
 
         report = _step_after_the_site_changed(bare_metal_storefront_admin)
@@ -511,7 +508,7 @@ class TestStage05f_DisableTheHost:
         The declaration itself is untouched: the operator's listing still
         reports it enabled."""
         require_state(state, "reinstated")
-        provisioning_client.disable_host(_machine(state.advertised_resource))
+        provisioning_client.disable_host_sync(_machine(state.advertised_resource))
 
         report = _step_after_the_site_changed(bare_metal_storefront_admin)
 
@@ -520,10 +517,10 @@ class TestStage05f_DisableTheHost:
         ], report
         assert _status(bare_metal_registry, state.listing_id) == "closed"
         declared = {
-            row["resource_id"]: row
-            for row in asyncio.run(bare_metal_site_capacity.list_resources())
+            row.resource_id: row
+            for row in bare_metal_site_capacity.list_resources_sync().resources
         }
-        assert declared[state.advertised_resource]["enabled"] is True
+        assert declared[state.advertised_resource].enabled is True
         state.host_disabled = True
 
 
@@ -537,7 +534,7 @@ class TestStage05g_EnableTheHost:
         state: PublicationState,
     ):
         require_state(state, "host_disabled")
-        provisioning_client.enable_host(_machine(state.advertised_resource))
+        provisioning_client.enable_host_sync(_machine(state.advertised_resource))
 
         report = _step_after_the_site_changed(bare_metal_storefront_admin)
 
@@ -568,22 +565,20 @@ class TestStage06_RegionlessPool:
         require_state(state, "listing_id")
         state.regionless_pool = f"bm-regionless-{state.run}"
         resource_id = f"bm-regionless-host-{state.run}"
-        bare_metal_site_operator.create_pool(
-            PoolCreate(
+        bare_metal_site_operator.create_pool_sync(
+            stated(PoolCreate(
                 id=state.regionless_pool,
                 label=state.regionless_pool,
                 provider="bare_metal.ansible",
                 policy_tags=_declarations(advertised=True, region=None),
                 provider_config={},
-            )
+            ))
         )
-        asyncio.run(
-            _declare_whole_host(
-                bare_metal_site_capacity,
-                provisioning_client,
-                resource_id,
-                state.regionless_pool,
-            )
+        _declare_whole_host(
+            bare_metal_site_capacity,
+            provisioning_client,
+            resource_id,
+            state.regionless_pool,
         )
 
         report = _step_after_the_site_changed(bare_metal_storefront_admin)

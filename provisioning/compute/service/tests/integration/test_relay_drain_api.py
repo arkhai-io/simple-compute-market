@@ -7,9 +7,7 @@ already carries run to their end: a VM guest's teardown and a bare-metal
 grant's reclaim run on it and release their ports, and the relay then reads
 drained. Enabled again before it drains, it takes new delivery as before.
 
-Every step a route serves goes through the canonical typed clients: relays,
-hosts, pools, scheduling, fulfillment, and leases through the family client;
-declarations, admission, and projections through the site clients. The
+Every step a route serves goes through the service's client. The
 bare-metal declaration and reservation, which a site's operator and a
 storefront make at the site, are made on the composed ledger, as the
 bare-metal suites make them. Only the Ansible runs are doubled. Public
@@ -27,7 +25,7 @@ import pytest
 
 from compute_provisioning_ansible import MockAnsibleRunner, ssh_connection
 from compute_provisioning_ansible.runner import AnsibleResult
-from compute_provisioning_client import ComputeProvisioningError
+from compute_provisioning_client import RefusalError
 from compute_provisioning_contracts import (
     FulfillmentRequestBody,
     FulfillmentScheduleRequest,
@@ -36,7 +34,6 @@ from compute_provisioning_contracts import (
     RelayCreate,
 )
 from market_resource_pools_contracts import PoolCreate, PoolUpdate
-from market_site_client import SiteCapacityAdminClient, SiteCapacityClient
 from vm_provisioning_adapter.codec import VM_RESULT_FACTS
 from vm_provisioning_adapter.guest_names import fulfillment_guest_name
 from vm_provisioning_adapter.services.mock_output import shipped_output, tenant_account
@@ -48,7 +45,7 @@ from .bare_metal_deal import (
     committed_reservation,
     schedule as schedule_bare_metal,
 )
-from .conftest import SERVICE_AUTHORITIES, STOREFRONT_SIGNER, served
+from .conftest import operator_client, served, stated, storefront_site
 from .test_bare_metal_relay import _relayed_output
 
 RELAY = "drain-relay"
@@ -71,7 +68,7 @@ class Site:
 
     def __init__(self, clients, queue, admin, site) -> None:
         self.clients = clients
-        self.family = clients.family
+        self.operator = clients.operator
         self.queue = queue
         self.admin = admin
         self.site = site
@@ -81,7 +78,7 @@ class Site:
         the whole test, so no cycle runs but the ones a test steps, and the
         harness's settings bound a cycle's batch to one record of each state."""
         for _ in range(records):
-            await self.family.advance_fulfillment_convergence_cycle()
+            await self.operator.advance_fulfillment_convergence_cycle()
 
     async def settle(self, records: int) -> None:
         """Dispatch what convergence owes, run it, then converge on its outcome."""
@@ -91,12 +88,12 @@ class Site:
 
     async def relay_with_a_vm_pool(self) -> None:
         """The relay, a VM pool on it, the pool's host, and its declaration."""
-        await self.family.create_relay(RelayCreate(
+        await self.operator.create_relay(stated(RelayCreate(
             id=RELAY, relay_addr=RELAY_ADDR, relay_port=7000,
             vm_port_range_start=6100, vm_port_range_count=10,
             token="fixture-admission-token",
-        ))
-        await self.clients.pools.create_pool(PoolCreate(
+        )))
+        await self.clients.operator.create_pool(stated(PoolCreate(
             id=VM_POOL, label=VM_POOL, provider="vm.ansible",
             policy_tags={
                 "advertisable_modes": ["vm"],
@@ -104,14 +101,14 @@ class Site:
                 "deliverable_modes": ["vm"],
             },
             provider_config={"playbook_path": "playbooks/vm-operations.yaml", "relay_id": RELAY},
-        ))
-        await self.family.register_host(HostCreate(
+        )))
+        await self.operator.register_host(stated(HostCreate(
             host_id=VM_HOST,
             connection=ssh_connection(ssh_host="192.0.2.40", key_path="/keys/id"),
             pool_id=VM_POOL,
-        ))
+        )))
         await self.admin.register_resource(
-            VM_RESOURCE, pool_id=VM_POOL, host_id=VM_HOST, total_units=4,
+            VM_RESOURCE, {"pool_id": VM_POOL, "host_id": VM_HOST, "total_units": 4},
         )
 
     async def vm_hold(self) -> str:
@@ -127,9 +124,9 @@ class Site:
         return reserved["capacity_reservation_id"]
 
     async def schedule_vm(self, capacity_reservation_id: str):
-        return await self.family.schedule_resource(FulfillmentScheduleRequest(
+        return await self.operator.schedule_resource(stated(FulfillmentScheduleRequest(
             capacity_reservation_id=capacity_reservation_id, market="vms",
-        ))
+        )))
 
     @staticmethod
     def vm_request(capacity_reservation_id: str) -> FulfillmentRequestBody:
@@ -144,8 +141,8 @@ class Site:
         )
 
     async def begin_vm(self, capacity_reservation_id: str) -> str:
-        accepted = await self.family.begin_fulfillment(
-            self.vm_request(capacity_reservation_id)
+        accepted = await self.operator.begin_fulfillment(
+            stated(self.vm_request(capacity_reservation_id))
         )
         return accepted.fulfillment_id
 
@@ -153,7 +150,7 @@ class Site:
         """The relay's unreleased leases, by owner."""
         return {
             lease.owner_id: lease.remote_port
-            for lease in (await self.family.list_relay_leases(RELAY)).leases
+            for lease in (await self.operator.list_relay_leases(RELAY)).leases
             if lease.released_at is None
         }
 
@@ -170,25 +167,21 @@ class Site:
 async def service(client_and_queue):
     clients, queue = client_and_queue
     transport = served()
-    admin = SiteCapacityAdminClient(
-        "http://test", STOREFRONT_SIGNER, SERVICE_AUTHORITIES, transport=transport,
-    )
-    site = SiteCapacityClient(
-        "http://test", STOREFRONT_SIGNER, SERVICE_AUTHORITIES, transport=transport,
-    )
+    admin = operator_client(transport)
+    site = storefront_site(transport)
     # Held from the start: a timer cycle between two stepped ones would claim
     # a record and leave the next stepped cycle nothing to advance. A cycle
     # already running when the pause lands finishes first, so the pause is
     # repeated, a bounded number of times, until the loop answers at its gate.
     for _ in range(50):
-        if (await clients.family.pause_fulfillment_convergence()).at_gate:
+        if (await clients.operator.pause_fulfillment_convergence()).at_gate:
             break
     else:
         raise AssertionError("the fulfillment convergence loop never reached its gate")
     try:
         yield Site(clients, queue, admin, site)
     finally:
-        await clients.family.resume_fulfillment_convergence()
+        await clients.operator.resume_fulfillment_convergence()
 
 
 def _relayed_create(capacity_reservation_id: str, port: int) -> AnsibleResult:
@@ -265,8 +258,8 @@ async def test_a_disabled_relay_takes_no_new_delivery_and_its_leases_drain(
     await service.schedule_vm(vm)
     vm_fulfillment = await service.begin_vm(vm)
     await bare_metal_capacity(service.clients)
-    await service.clients.pools.patch_pool(
-        BARE_METAL_POOL, PoolUpdate(provider_config={"relay_id": RELAY})
+    await service.clients.operator.patch_pool(
+        BARE_METAL_POOL, stated(PoolUpdate(provider_config={"relay_id": RELAY}))
     )
     bare_metal = committed_reservation("escrow-drain-bm")
     await schedule_bare_metal(service.clients, bare_metal)
@@ -276,7 +269,7 @@ async def test_a_disabled_relay_takes_no_new_delivery_and_its_leases_drain(
     await asyncio.wait_for(service.queue.wait_until_idle(), timeout=5)
     await service.converge(records=2)
     for fulfillment in (vm_fulfillment, bare_metal_fulfillment):
-        assert (await service.family.get_fulfillment_status(fulfillment)).state == "active"
+        assert (await service.operator.get_fulfillment_status(fulfillment)).state == "active"
     assert await service.held() == {vm: 6100, bare_metal: 6101}
     # A second hold on the VM declaration, made while the relay took delivery,
     # and the declaration still has capacity for a third.
@@ -284,33 +277,33 @@ async def test_a_disabled_relay_takes_no_new_delivery_and_its_leases_drain(
     pinned = {**VM_CLAIM, "resource_id": VM_RESOURCE}
     assert await service.site.probe(claim=pinned) is not None
 
-    disabled = await service.family.set_relay_enabled(RELAY, False)
+    disabled = await service.operator.disable_relay(RELAY)
 
     assert (disabled.active_lease_count, disabled.drained) == (2, False)
     # Admission answers no capacity on the declaration, placement refuses it
     # even for the hold made before the disable, and the projections show both
     # pools' declarations not enabled.
     assert await service.site.probe(claim=pinned) is None
-    with pytest.raises(ComputeProvisioningError) as refused:
+    with pytest.raises(RefusalError) as refused:
         await service.schedule_vm(waiting)
-    assert refused.value.status_code == 422
-    assert "no_eligible_resource" in str(refused.value)
+    assert refused.value.status == 422
+    assert "no_eligible_resource" in str(refused.value.body)
     assert await service.projected(VM_POOL, VM_RESOURCE) is False
     assert await service.projected(BARE_METAL_POOL, "bare-metal-node-1") is False
 
     # The deliveries it carries end as their leases end: the guest's teardown
     # and the grant's reclaim run on the disabled relay.
-    await service.family.terminate_lease(vm, LeaseTermination())
-    await service.family.terminate_lease(bare_metal, LeaseTermination())
+    await service.operator.terminate_lease(vm, stated(LeaseTermination()))
+    await service.operator.terminate_lease(bare_metal, stated(LeaseTermination()))
     await service.settle(records=2)
     for fulfillment in (vm_fulfillment, bare_metal_fulfillment):
-        assert (await service.family.get_fulfillment_status(fulfillment)).state == "torn_down"
-    assert (await service.family.get_relay(RELAY)).drained is False
+        assert (await service.operator.get_fulfillment_status(fulfillment)).state == "torn_down"
+    assert (await service.operator.get_relay(RELAY)).drained is False
 
-    await service.family.check_leases()
+    await service.operator.check_leases()
 
     assert await service.held() == {}
-    drained = await service.family.get_relay(RELAY)
+    drained = await service.operator.get_relay(RELAY)
     assert (drained.active_lease_count, drained.drained) == (0, True)
 
 
@@ -323,17 +316,17 @@ async def test_acceptance_on_a_pool_whose_relay_is_disabled_leases_no_port(servi
     vm = await service.vm_hold()
     await service.schedule_vm(vm)
 
-    await service.family.set_relay_enabled(RELAY, False)
+    await service.operator.disable_relay(RELAY)
 
-    validated = await service.family.validate_fulfillment(service.vm_request(vm))
+    validated = await service.operator.validate_fulfillment(stated(service.vm_request(vm)))
     assert validated.valid is False
     (issue,) = validated.model_dump()["issues"]
     assert f"'{RELAY}'" in issue["message"]
-    with pytest.raises(ComputeProvisioningError) as refused:
+    with pytest.raises(RefusalError) as refused:
         await service.begin_vm(vm)
-    assert refused.value.status_code == 422
-    assert "provider_config_invalid" in str(refused.value)
-    assert (await service.family.list_relay_leases(RELAY)).leases == []
+    assert refused.value.status == 422
+    assert "provider_config_invalid" in str(refused.value.body)
+    assert (await service.operator.list_relay_leases(RELAY)).leases == []
 
 
 async def test_a_create_accepted_before_its_relay_is_disabled_runs(
@@ -350,21 +343,21 @@ async def test_a_create_accepted_before_its_relay_is_disabled_runs(
     vm = await service.vm_hold()
     fake_ansible.wait_for_playbook.side_effect = [_relayed_create(vm, 6100)]
     await service.schedule_vm(vm)
-    await service.family.disable_host(VM_HOST)
+    await service.operator.disable_host(VM_HOST)
 
-    accepted = await service.family.begin_fulfillment(service.vm_request(vm))
+    accepted = await service.operator.begin_fulfillment(stated(service.vm_request(vm)))
 
     assert accepted.state == "dispatch_pending"
     assert await service.held() == {vm: 6100}
 
-    disabled = await service.family.set_relay_enabled(RELAY, False)
+    disabled = await service.operator.disable_relay(RELAY)
     assert (disabled.active_lease_count, disabled.drained) == (1, False)
-    await service.family.enable_host(VM_HOST)
+    await service.operator.enable_host(VM_HOST)
     await service.settle(records=1)
 
-    assert (await service.family.get_fulfillment_status(accepted.fulfillment_id)).state == "active"
+    assert (await service.operator.get_fulfillment_status(accepted.fulfillment_id)).state == "active"
     assert await service.held() == {vm: 6100}
-    relay = await service.family.get_relay(RELAY)
+    relay = await service.operator.get_relay(RELAY)
     assert (relay.enabled, relay.active_lease_count, relay.drained) == (False, 1, False)
 
 
@@ -382,11 +375,11 @@ async def test_a_relay_enabled_again_before_it_drains_takes_new_delivery(
     delivered = await service.begin_vm(first)
     await asyncio.wait_for(service.queue.wait_until_idle(), timeout=5)
     await service.converge()
-    assert (await service.family.get_fulfillment_status(delivered)).state == "active"
+    assert (await service.operator.get_fulfillment_status(delivered)).state == "active"
 
-    await service.family.set_relay_enabled(RELAY, False)
+    await service.operator.disable_relay(RELAY)
     assert await service.projected(VM_POOL, VM_RESOURCE) is False
-    enabled = await service.family.set_relay_enabled(RELAY, True)
+    enabled = await service.operator.enable_relay(RELAY)
 
     assert (enabled.active_lease_count, enabled.drained) == (1, False)
     assert await service.projected(VM_POOL, VM_RESOURCE) is True
@@ -398,4 +391,4 @@ async def test_a_relay_enabled_again_before_it_drains_takes_new_delivery(
     assert await service.held() == {first: 6100, second: 6101}
     # The delivery the relay carried through the disable was never touched.
     await service.converge()
-    assert (await service.family.get_fulfillment_status(delivered)).state == "active"
+    assert (await service.operator.get_fulfillment_status(delivered)).state == "active"

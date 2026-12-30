@@ -31,11 +31,9 @@ from typing import Any
 
 import httpx
 import pytest
-from compute_provisioning_client import (
-    ComputeProvisioningAuthenticationError,
-    ComputeProvisioningClient,
-)
-from compute_provisioning_contracts import PROVISIONING_ROUTE_TABLE, LeaseState
+from compute_provisioning_client import ProvisioningSite, RefusalError, Unverified
+from compute_provisioning_client.fixtures.service import build_answer, requested_operation
+from compute_provisioning_contracts import COMPUTE_PROVISIONING_CONTRACT_VERSION, LeaseState
 from core_storefront.identity_authority import SERVICE_PEER_AUTHORITY
 from core_storefront.service_peers import ServicePeerTrust
 from fastapi import FastAPI
@@ -54,7 +52,6 @@ from market_identity import (
     sign_rotation,
     verify_market_request,
 )
-from market_site_client import SiteCapacityClient
 from storefront_client.client import StorefrontClient, StorefrontClientError
 
 import market_storefront.container as container
@@ -110,10 +107,10 @@ class _FulfillmentSurface:
         path = request.url.path
         sent = json.loads(request.content) if request.content else None
         signer = self.site.signer
-        contract, resource = PROVISIONING_ROUTE_TABLE.resolve(request.method, path, sent)
+        operation, resource = requested_operation(request)
         binding = RequestBinding(
             method=request.method,
-            operation=contract.operation,
+            operation=operation,
             resource=resource,
             request_id=request.headers["Market-Request-ID"],
         )
@@ -127,27 +124,31 @@ class _FulfillmentSurface:
         verified = verification.request
         if verified is None:
             return _signed(signer, binding, 401, {"detail": verification.code.value})
-        if (verified.operation, verified.resource) != (contract.operation, resource):
+        if (verified.operation, verified.resource) != (operation, resource):
             return _signed(signer, binding, 400, {"code": "operation_mismatch"})
         if not verified.addressed_to(signer.identity):
             return _signed(signer, binding, 421, {"code": "audience_mismatch"})
         if path.endswith("/terminate"):
             reservation = path.split("/")[-2]
             self.terminations.append((reservation, sent.get("reason")))
-            body = {
-                "capacity_reservation_id": reservation,
-                "deal_ref": {"negotiation_id": "negotiation-1"},
-                "offering_mode": "vm",
-                "executor_target": "host-1",
-                "lease_end_utc": "2030-01-01T00:00:00+00:00",
-                "status": "releasing",
-            }
+            body = build_answer(
+                "Lease",
+                contract_version=COMPUTE_PROVISIONING_CONTRACT_VERSION,
+                capacity_reservation_id=reservation,
+                deal_ref={"negotiation_id": "negotiation-1"},
+                offering_mode="vm",
+                executor_target="host-1",
+                lease_end_utc="2030-01-01T00:00:00+00:00",
+                status="releasing",
+            )
         else:
-            body = {
-                "fulfillment_id": path.split("/")[-2],
-                "capacity_reservation_id": "reservation-1",
-                "state": "active",
-            }
+            body = build_answer(
+                "FulfillmentStatus",
+                contract_version=COMPUTE_PROVISIONING_CONTRACT_VERSION,
+                fulfillment_id=path.split("/")[-2],
+                capacity_reservation_id="reservation-1",
+                state="active",
+            )
         return _signed(signer, binding, 200, body)
 
 
@@ -219,19 +220,18 @@ async def world(tmp_path) -> AsyncIterator[World]:
     saved = {name: getattr(container, name) for name in _CONTAINER_FIELDS}
 
     def site_client(site, signer):
-        return SiteCapacityClient(
+        return ProvisioningSite(
             site.url,
             signer=signer,
-            expected_authorities=site.expected_authorities,
+            trusted=site.expected_authorities,
             transport=sites[site.site_id].transport(),
         )
 
     def provisioning_client(site_id, url, signer, authorities):
-        return ComputeProvisioningClient(
+        return ProvisioningSite(
             url,
             signer=signer,
-            caller_role="seller",
-            expected_authorities=authorities,
+            trusted=authorities,
             transport=surfaces[site_id].transport(),
         )
 
@@ -312,7 +312,8 @@ async def _fulfillment_verifies(
     world.sites[site_id].signer = signer
     try:
         status = await world.fulfillment.get_fulfillment_status("fulfillment-1", site_id=site_id)
-    except ComputeProvisioningAuthenticationError:
+    except RefusalError as refusal:
+        assert refusal.unverified is Unverified.PROOF_FAILED
         return False
     assert status.state == "active"
     return True
@@ -436,10 +437,11 @@ async def test_a_lease_terminates_only_at_its_sites_and_verifies_against_its_pee
 
     # The home site's principal does not verify the away site's answer.
     world.sites["away"].signer = _HOME
-    with pytest.raises(ComputeProvisioningAuthenticationError):
+    with pytest.raises(RefusalError) as unverified:
         await terminate_vm_lease(
             world.fulfillment, capacity_reservation_id="reservation-9", site_id="away"
         )
+    assert unverified.value.unverified is Unverified.PROOF_FAILED
 
 
 async def test_a_capacity_released_notification_resent_hours_later_converges(world: World):

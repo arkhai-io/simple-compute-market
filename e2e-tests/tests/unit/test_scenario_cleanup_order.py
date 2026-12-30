@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.helpers.provisioning import checked_provisioning_client
 from tests.helpers.registry import checked_registry_client
 from tests.unit.test_scenario_holds import HOLD_FIXTURE_NAMES
 
@@ -127,15 +128,19 @@ def _closes_only(yielded: ast.expr | None, statements: list[ast.stmt]) -> bool:
     )
 
 
-def _yields_a_registry_client(statement: ast.stmt) -> bool:
-    """Whether the statement is a ``with`` over the harness's registry client that only
-    yields it: leaving it closes the client's connections and nothing else."""
+#: The harness's client builders whose client a fixture yields from a ``with``.
+CHECKED_CLIENTS = {checked_provisioning_client.__name__, checked_registry_client.__name__}
+
+
+def _yields_a_checked_client(statement: ast.stmt) -> bool:
+    """Whether the statement is a ``with`` over one of the harness's checked clients that
+    only yields it: leaving it closes the client's connections and nothing else."""
     if not isinstance(statement, ast.With) or len(statement.items) != 1:
         return False
     (item,) = statement.items
     return (
         isinstance(item.context_expr, ast.Call)
-        and ast.unparse(item.context_expr.func) == checked_registry_client.__name__
+        and ast.unparse(item.context_expr.func) in CHECKED_CLIENTS
         and isinstance(item.optional_vars, ast.Name)
         and [ast.unparse(inner) for inner in statement.body] == [f"yield {item.optional_vars.id}"]
     )
@@ -146,7 +151,7 @@ def _cleans_up(node: ast.FunctionDef) -> bool:
         return True
     for index, statement in enumerate(node.body):
         if any(isinstance(inner, (ast.Yield, ast.YieldFrom)) for inner in ast.walk(statement)):
-            if _yields_a_registry_client(statement):
+            if _yields_a_checked_client(statement):
                 return bool(node.body[index + 1:])
             if not (isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Yield)):
                 # A yield inside any other `with` or `try`, or a `yield from`,
@@ -342,20 +347,21 @@ def test_closing_a_client_is_not_cleanup_and_other_finalisers_are():
     assert found == {"client": False, "release": True, "held": True, "plain": False}
 
 
-def test_leaving_a_registry_client_is_not_cleanup_and_anything_beside_it_is():
+@pytest.mark.parametrize("built_by", sorted(CHECKED_CLIENTS))
+def test_leaving_a_checked_client_is_not_cleanup_and_anything_beside_it_is(built_by):
     source = (
         "@pytest.fixture\n"
         "def client():\n"
-        "    with checked_registry_client(url) as c:\n"
+        f"    with {built_by}(url) as c:\n"
         "        yield c\n"
         "@pytest.fixture\n"
         "def then_more():\n"
-        "    with checked_registry_client(url) as c:\n"
+        f"    with {built_by}(url) as c:\n"
         "        yield c\n"
         "    release_everything()\n"
         "@pytest.fixture\n"
         "def more_within():\n"
-        "    with checked_registry_client(url) as c:\n"
+        f"    with {built_by}(url) as c:\n"
         "        yield c\n"
         "        c.release_everything()\n"
     )

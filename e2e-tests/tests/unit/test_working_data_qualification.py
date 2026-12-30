@@ -11,6 +11,8 @@ from unittest.mock import MagicMock
 
 import pytest
 import yaml
+from compute_provisioning_client.generated import models as answers
+from compute_provisioning_contracts import EventListResponse, OperatorEvent
 from pydantic import ValidationError
 
 from e2e_harness.real_provisioning_target import BareMetalHost, CleanupQualification
@@ -108,12 +110,20 @@ def _job(**changes):
 
 
 def _held(retry_count=1, failure_class="cleanup_refused", retries_left=2, job_id="job"):
-    return SimpleNamespace(
-        id="event", kind=TEARDOWN_ATTEMPT_HELD, summary="held", severity="action_required",
-        subject=SimpleNamespace(type="job", id=job_id),
+    return OperatorEvent(
+        envelope_version=1, id="event", kind=TEARDOWN_ATTEMPT_HELD, kind_version=1,
+        data_schema="schema", source={"service": "provisioning", "instance": "site"}, sequence=1,
+        occurred_at="2027-01-01T00:00:00Z", summary="held", severity="action_required",
+        subject={"type": "job", "id": job_id},
         attributes={"failure_class": failure_class, "retries_left": retries_left},
         details={"retry_count": retry_count, "host_id": "bm-02"},
     )
+
+
+def _events(*events):
+    """The client's answer listing ``events``."""
+    page = EventListResponse(events=list(events), next_after=None)
+    return answers.EventListResponse.from_dict(page.model_dump(mode="json"))
 
 
 def test_the_held_attempt_event_is_the_current_attempt_s_refusal():
@@ -150,9 +160,9 @@ def test_refusal_observes_real_error_and_held_capacity_before_fixture_repair(tmp
     driver.assert_management_connected = MagicMock()
     driver.reservation_of.return_value = ("reservation", "tearing_down")
     driver.jobs.only_job.return_value = SimpleNamespace(job_id="job")
-    driver.provisioning_client.get_job.return_value = _job()
-    driver.provisioning_client.get_job_logs.return_value = SimpleNamespace(logs="foreign descendant")
-    driver.provisioning_client.list_events.return_value = SimpleNamespace(events=[_held()])
+    driver.provisioning_client.get_job_sync.return_value = _job()
+    driver.provisioning_client.get_job_logs_sync.return_value = SimpleNamespace(logs="foreign descendant")
+    driver.provisioning_client.list_events_sync.return_value = _events(_held())
     state = SimpleNamespace(teardown_fulfillment_id="teardown", create_job_id="grant", deal_lease=MagicMock(), reserved_resource_id="resource")
     state.deal_lease.refresh.return_value = {"status": "releasing"}
     state.deal_lease.resource_consumed.return_value = True
@@ -162,11 +172,10 @@ def test_refusal_observes_real_error_and_held_capacity_before_fixture_repair(tmp
     observer.observe_refusal_and_repair(driver=driver, deal_state=state, storefront_admin_client=object())
     assert events == ["capacity-held", "repair"]
     assert observer.state["refusal_observed"]
-    driver.provisioning_client.list_events.assert_called_once_with(
+    driver.provisioning_client.list_events_sync.assert_called_once_with(
         kind=TEARDOWN_ATTEMPT_HELD, subject="job:job"
     )
     driver.jobs.until_succeeded.assert_not_called()
-    driver.provisioning_client.submit_job.assert_not_called()
 
 
 @pytest.mark.parametrize("error,held", [("unrelated transport failure", True), ("foreign descendant", False)])
@@ -177,9 +186,9 @@ def test_unrelated_failure_or_available_capacity_never_authorizes_repair(tmp_pat
     driver.assert_management_connected = MagicMock()
     driver.reservation_of.return_value = ("reservation", "tearing_down")
     driver.jobs.only_job.return_value = SimpleNamespace(job_id="job")
-    driver.provisioning_client.get_job.return_value = _job()
-    driver.provisioning_client.get_job_logs.return_value = SimpleNamespace(logs=error)
-    driver.provisioning_client.list_events.return_value = SimpleNamespace(events=[_held()])
+    driver.provisioning_client.get_job_sync.return_value = _job()
+    driver.provisioning_client.get_job_logs_sync.return_value = SimpleNamespace(logs=error)
+    driver.provisioning_client.list_events_sync.return_value = _events(_held())
     state = SimpleNamespace(teardown_fulfillment_id="teardown", create_job_id="grant", deal_lease=MagicMock(), reserved_resource_id="resource")
     state.deal_lease.refresh.return_value = {"status": "releasing"}
     state.deal_lease.resource_consumed.return_value = held

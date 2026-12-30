@@ -26,7 +26,7 @@ from typing import Any, Optional
 
 import injected_time
 import pytest
-from compute_provisioning_client import ComputeProvisioningError
+from compute_provisioning_client import RefusalError
 from compute_provisioning_contracts import ConnectionSubmission
 from storefront_client import StorefrontClientError
 
@@ -44,6 +44,7 @@ from tests.e2e.roles.scenarios.vms.host_registry import (
     provision_e2e_executor,
     refresh_storefront_projections,
 )
+from tests.helpers.provisioning import lease_view
 
 log = logging.getLogger(__name__)
 
@@ -202,13 +203,13 @@ def listed_guests(job: Any) -> list[str]:
 
 
 def assert_guest_absent(
-    watch: JobWatch, vm_operator_client: Any, *, host_id: str, vm_name: str
+    watch: JobWatch, provisioning_client: Any, *, host_id: str, vm_name: str
 ) -> list[str]:
     """Run a VM list job on the host and require it not to name ``vm_name``.
 
     Returns the guests it names.
     """
-    submitted = vm_operator_client.list_vms(host_id)
+    submitted = provisioning_client.list_vms_sync(host_id)
     job = watch.until_succeeded(submitted.job_id, describe="VM list job")
     guests = listed_guests(job)
     assert vm_name not in guests, (
@@ -221,7 +222,6 @@ def assert_guest_absent(
 class RealVmComputeDealDriver(VmDealDriverBase, RealComputeObservations):
     """VM's ``ComputeDealDriver`` for a real host: no mock gate, by construction."""
 
-    vm_operator_client: Any
     target: VmHost
     #: The OpenSSH public line of the key generated for this run.
     buyer_public_key: str
@@ -256,9 +256,9 @@ class RealVmComputeDealDriver(VmDealDriverBase, RealComputeObservations):
         """
         configured_relay(self.provisioning_client, self.target)
         try:
-            existing = self.provisioning_client.get_host(self.target.host_id)
-        except ComputeProvisioningError as exc:
-            if exc.status_code != 404:
+            existing = self.provisioning_client.get_host_sync(self.target.host_id)
+        except RefusalError as exc:
+            if exc.status != 404:
                 raise
             pins = None
         else:
@@ -282,7 +282,7 @@ class RealVmComputeDealDriver(VmDealDriverBase, RealComputeObservations):
         refresh_storefront_projections(self.storefront_admin_client)
 
     def registered_host(self) -> Any:
-        return self.provisioning_client.get_host(self.target.host_id)
+        return self.provisioning_client.get_host_sync(self.target.host_id)
 
     def provision_terms(self) -> dict[str, Any]:
         return {
@@ -365,7 +365,7 @@ class RealVmComputeDealDriver(VmDealDriverBase, RealComputeObservations):
 
     def assert_guest_absent(self, vm_name: str) -> list[str]:
         return assert_guest_absent(
-            self.jobs, self.vm_operator_client, host_id=self.target.host_id, vm_name=vm_name
+            self.jobs, self.provisioning_client, host_id=self.target.host_id, vm_name=vm_name
         )
 
     def second_deal_state(self, state: RealVmDealState) -> RealVmDealState:
@@ -493,11 +493,11 @@ class RealVmComputeDealDriver(VmDealDriverBase, RealComputeObservations):
                 advance_fulfillment_to(self.provisioning_client, fulfillment_id, "active")
             elif not known["guest"]:
                 known["guest"] = created_guest_name(
-                    self.provisioning_client.get_job(known["create job"])
+                    self.provisioning_client.get_job_sync(known["create job"])
                 )
             # The lease is recorded once the fulfillment is active; the read
             # fails for one that never was, which is reported below.
-            lease = self.provisioning_client.get_lease(reservation)
+            lease = lease_view(self.provisioning_client, reservation)
             now = injected_time.now_datetime()
             if lease.status == "active" and lease.lease_end_utc > now:
                 end = now - E2E_LEASE_EXPIRY_BACKDATE
@@ -505,12 +505,12 @@ class RealVmComputeDealDriver(VmDealDriverBase, RealComputeObservations):
                     reservation, end.isoformat().replace("+00:00", "Z")
                 ) is not None, f"the site refused to truncate lease {reservation}"
             if lease.status != "released" and not lease.release_job_id:
-                self.provisioning_client.check_leases()
-                lease = self.provisioning_client.get_lease(reservation)
+                self.provisioning_client.check_leases_sync()
+                lease = lease_view(self.provisioning_client, reservation)
             assert lease.release_job_id, (
                 f"lease {reservation} is {lease.status!r} with no release begun"
             )
-            teardown_state = self.provisioning_client.get_fulfillment_status(
+            teardown_state = self.provisioning_client.get_fulfillment_status_sync(
                 lease.release_job_id
             ).state
             if teardown_state == "teardown_dispatch_pending":
@@ -525,7 +525,7 @@ class RealVmComputeDealDriver(VmDealDriverBase, RealComputeObservations):
             self.jobs.until_succeeded(teardown.job_id, describe="teardown job")
             if lease.status != "released":
                 advance_fulfillment_to(self.provisioning_client, lease.release_job_id, "torn_down")
-                self.provisioning_client.check_leases()
+                self.provisioning_client.check_leases_sync()
             self.assert_guest_absent(known["guest"])
         except (Exception, pytest.fail.Exception) as error:
             named = ", ".join(f"{name} {value!r}" for name, value in known.items())

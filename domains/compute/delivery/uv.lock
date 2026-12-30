@@ -139,7 +139,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-compute-delivery"
-version = "0.3.3"
+version = "0.4.0"
 source = { editable = "." }
 dependencies = [
     { name = "arkhai-compute-provisioning-contracts" },
@@ -149,12 +149,14 @@ dependencies = [
     { name = "arkhai-kit-deal-lifecycle-contracts" },
     { name = "arkhai-kit-deal-servicing" },
     { name = "arkhai-kit-identity" },
-    { name = "arkhai-kit-site-client" },
+    { name = "arkhai-kit-signed-http" },
+    { name = "httpx" },
     { name = "pydantic" },
 ]
 
 [package.dev-dependencies]
 dev = [
+    { name = "arkhai-compute-provisioning-client" },
     { name = "arkhai-core-storefront" },
     { name = "arkhai-injected-time" },
     { name = "arkhai-kit-alkahest" },
@@ -162,7 +164,6 @@ dev = [
     { name = "arkhai-kit-authenticated-requests" },
     { name = "arkhai-kit-schema-migrations" },
     { name = "arkhai-kit-site" },
-    { name = "httpx" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "sqlalchemy" },
@@ -177,12 +178,14 @@ requires-dist = [
     { name = "arkhai-kit-deal-lifecycle-contracts", specifier = ">=0.1.0" },
     { name = "arkhai-kit-deal-servicing", specifier = ">=0.5.0" },
     { name = "arkhai-kit-identity", specifier = "==0.10.0" },
-    { name = "arkhai-kit-site-client", specifier = ">=0.14.0" },
+    { name = "arkhai-kit-signed-http", specifier = ">=0.1.0" },
+    { name = "httpx", specifier = ">=0.27" },
     { name = "pydantic", specifier = ">=2.7" },
 ]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "arkhai-compute-provisioning-client", specifier = ">=0.15.0" },
     { name = "arkhai-core-storefront", specifier = ">=0.20.0" },
     { name = "arkhai-injected-time", specifier = ">=0.1.0" },
     { name = "arkhai-kit-alkahest", specifier = ">=0.13.0" },
@@ -190,10 +193,27 @@ dev = [
     { name = "arkhai-kit-authenticated-requests", specifier = ">=0.1.0" },
     { name = "arkhai-kit-schema-migrations", specifier = ">=0.2.0" },
     { name = "arkhai-kit-site", specifier = ">=0.16.0" },
-    { name = "httpx", specifier = ">=0.27" },
     { name = "pytest", specifier = ">=8.3.4,<9" },
     { name = "pytest-asyncio", specifier = ">=0.25,<1" },
     { name = "sqlalchemy", specifier = ">=2.0" },
+]
+
+[[package]]
+name = "arkhai-compute-provisioning-client"
+version = "0.15.0"
+source = { registry = "../../../.dist" }
+dependencies = [
+    { name = "arkhai-compute-provisioning-contracts" },
+    { name = "arkhai-core" },
+    { name = "arkhai-kit-identity" },
+    { name = "arkhai-kit-signed-http" },
+    { name = "httpx" },
+    { name = "pydantic" },
+    { name = "python-dateutil" },
+    { name = "typing-extensions" },
+]
+wheels = [
+    { path = "arkhai_compute_provisioning_client-0.15.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -510,21 +530,6 @@ dependencies = [
 ]
 wheels = [
     { path = "arkhai_kit_site-0.16.0-py3-none-any.whl" },
-]
-
-[[package]]
-name = "arkhai-kit-site-client"
-version = "0.14.3"
-source = { registry = "../../../.dist" }
-dependencies = [
-    { name = "arkhai-injected-time" },
-    { name = "arkhai-kit-identity" },
-    { name = "arkhai-kit-resource-pools-contracts" },
-    { name = "httpx" },
-    { name = "pydantic" },
-]
-wheels = [
-    { path = "arkhai_kit_site_client-0.14.3-py3-none-any.whl" },
 ]
 
 [[package]]

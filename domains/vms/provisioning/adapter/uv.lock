@@ -370,7 +370,6 @@ dependencies = [
     { name = "arkhai-kit-resource-pools" },
     { name = "arkhai-kit-schema-migrations" },
     { name = "arkhai-vms" },
-    { name = "arkhai-vms-provisioning-operator-client" },
     { name = "dependency-injector" },
     { name = "fastapi" },
     { name = "pydantic" },
@@ -396,7 +395,6 @@ requires-dist = [
     { name = "arkhai-kit-resource-pools", specifier = ">=0.3.0" },
     { name = "arkhai-kit-schema-migrations", specifier = ">=0.1.0" },
     { name = "arkhai-vms", specifier = ">=0.6.0" },
-    { name = "arkhai-vms-provisioning-operator-client", specifier = ">=0.14.0" },
     { name = "dependency-injector", specifier = ">=4.41.0" },
     { name = "fastapi", specifier = ">=0.115.0" },
     { name = "pydantic", specifier = ">=2.7" },
@@ -408,18 +406,6 @@ dev = [
     { name = "cryptography", specifier = ">=42.0" },
     { name = "pytest", specifier = ">=9.0.2" },
     { name = "pytest-asyncio", specifier = ">=0.23" },
-]
-
-[[package]]
-name = "arkhai-vms-provisioning-operator-client"
-version = "0.14.0"
-source = { registry = "../../../../.dist" }
-dependencies = [
-    { name = "arkhai-compute-provisioning-contracts" },
-    { name = "pydantic" },
-]
-wheels = [
-    { path = "arkhai_vms_provisioning_operator_client-0.14.0-py3-none-any.whl" },
 ]
 
 [[package]]

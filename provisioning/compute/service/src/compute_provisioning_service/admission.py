@@ -19,9 +19,12 @@ from market_identity import Identity, Signer
 from request_replay import Entry, Outcome, ReplayStore, Row
 from starlette.requests import Request
 
-from compute_provisioning_contracts import PROVISIONING_TIME_OPERATION
 from compute_provisioning_service.config import settings
 from compute_provisioning_service.container import container
+
+#: The operation that sets the service's time, whose request carries the time to set and so
+#: is not held to the service's own.
+TIME_SETTING_OPERATION = "provisioning_system_time"
 
 
 class _RoleTrust:
@@ -75,7 +78,7 @@ provisioning_core = AdmissionCore(
     store=_ContainerStore(),
     settings=settings.authenticated_requests,
     max_skew_seconds=int(getattr(settings, "identity_max_timestamp_skew_seconds", 300)),
-    time_setting_operation=PROVISIONING_TIME_OPERATION,
+    time_setting_operation=TIME_SETTING_OPERATION,
 )
 
 

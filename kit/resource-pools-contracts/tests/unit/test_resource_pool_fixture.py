@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from market_site_client.fixtures.resource_pools import (
+from market_resource_pools_contracts.fixtures.resource_pools import (
     build_projected_resource,
     build_resource_pool_projection,
     build_resource_pool_row,

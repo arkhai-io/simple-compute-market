@@ -1,16 +1,15 @@
 """
 Integration tests for the system API endpoints.
 
-All calls go through the family client's methods — no route strings in test code.
+Every call goes through the service's client, signed as its operator.
 
 Coverage:
   - GET /health — fast liveness probe (api, database, job_processor checks only)
   - GET /api/v1/system/status — operator status: storefront checks, watchdog
     state, the contract pin, execution, and the Ansible readiness component,
     composed from the harness's executors as production composes them
-  - the convergence and lease-watchdog controls, each answering its typed
-    model, including the advance refused while convergence runs
-  - the identity rotation route (``main.py``), answering its typed model
+  - the convergence and lease-watchdog controls, including the advance refused while convergence runs
+  - the identity rotation route
 
 What is NOT covered here (unit test jurisdiction):
   - the readiness component's playbook, key, and version rules
@@ -31,17 +30,12 @@ from compute_provisioning_ansible.readiness import (
     ANSIBLE_READINESS_KIND,
     AnsibleReadinessDetail,
 )
-from compute_provisioning_client import ComputeProvisioningError
+from compute_provisioning_client import RefusalError
+from compute_provisioning_client.generated.models import SystemStatus, SystemStatusComponent
 from compute_provisioning_contracts import (
     COMPUTE_PROVISIONING_CONTRACT_VERSION,
     SUPPORTED_COMPUTE_PROVISIONING_MAJOR_VERSIONS,
-    ConvergenceCycleResponse,
-    HealthResponse,
     HostCreate,
-    LeaseCheckResponse,
-    PrincipalRotationResponse,
-    SystemStatusResponse,
-    WorkerPauseResponse,
 )
 from market_identity import Ed25519Signer, RotationIntent, sign_rotation
 import pytest
@@ -53,11 +47,16 @@ from compute_provisioning_service.services.system_status import (
     StatusComponentProvider,
 )
 
-from .conftest import STOREFRONT_SIGNER
+from .conftest import stated, STOREFRONT_SIGNER, system_status
+
+
+def _component(status: SystemStatus, name: str) -> SystemStatusComponent | None:
+    """The status's component of the name, if it reports one."""
+    return next((component for component in status.components if component.name == name), None)
 
 
 class TestHealthEndpoint:
-    """GET /health — fast liveness probe via ComputeProvisioningClient.get_health().
+    """GET /health — fast liveness probe via get_health().
 
     The health endpoint performs only local checks (api, database, job_processor).
     It must never make outbound HTTP calls — that would make it unsuitable as a
@@ -66,40 +65,38 @@ class TestHealthEndpoint:
 
     async def test_local_checks_only_and_ok(self, client_and_queue):
         client, _ = client_and_queue
-        resp = await client.family.get_health()
+        resp = await client.operator.get_health()
 
-        assert isinstance(resp, HealthResponse)
         assert resp.status == "ok"
         assert resp.checks == {"api": "ok", "database": "ok", "job_processor": "ok"}
 
     async def test_the_versioned_alias_answers_the_same(self, client_and_queue):
         client, _ = client_and_queue
 
-        assert await client.family.get_system_health() == await client.family.get_health()
+        assert await client.operator.get_system_health() == await client.operator.get_health()
 
     async def test_health_carries_no_status_fields(self, client_and_queue):
         """The contract pin and execution are status's, not liveness's."""
         client, _ = client_and_queue
-        resp = await client.family.get_health()
+        resp = await client.operator.get_health()
 
-        assert set(resp.model_dump()) == {"status", "checks"}
+        assert set(resp.to_dict()) == {"status", "checks"}
 
 
 class TestSystemStatus:
     """GET /api/v1/system/status — operator status via get_system_status().
 
     There is no real storefront here, so the storefront checks report it
-    unreachable and the status is degraded; the typed client reads the 503
-    body all the same.
+    unreachable and the status is degraded, answered as a 503 whose body is the
+    status.
     """
 
     _WATCHDOG_VALUES = {"running", "paused", "disabled"}
 
-    async def test_returns_the_typed_status(self, client_and_queue):
+    async def test_reports_every_kind_of_check(self, client_and_queue):
         client, _ = client_and_queue
-        resp = await client.family.get_system_status()
+        resp = await system_status(client.operator)
 
-        assert isinstance(resp, SystemStatusResponse)
         assert {"storefront", "storefront_auth", "lease_watchdog", "execution"} <= set(
             resp.checks
         )
@@ -111,7 +108,7 @@ class TestSystemStatus:
         speaks before mutations resume, and there is no other way to ask a
         running service for it."""
         client, _ = client_and_queue
-        resp = await client.family.get_system_status()
+        resp = await system_status(client.operator)
 
         assert resp.provisioning_contract_version == COMPUTE_PROVISIONING_CONTRACT_VERSION
         assert sorted(resp.provisioning_contract_supported_majors) == sorted(
@@ -126,7 +123,7 @@ class TestSystemStatus:
         """Integration tests set lease_watchdog_enabled=False (conftest
         mock_settings) to prevent background timer cycles."""
         client, _ = client_and_queue
-        resp = await client.family.get_system_status()
+        resp = await system_status(client.operator)
 
         assert resp.checks["lease_watchdog"] == "disabled"
 
@@ -135,7 +132,7 @@ class TestSystemStatus:
         and failed rather than reporting 'unconfigured'; a failed reachability
         check is repeated as the authentication check."""
         client, _ = client_and_queue
-        resp = await client.family.get_system_status()
+        resp = await system_status(client.operator)
         value = resp.checks["storefront"]
 
         assert value in ("unreachable", "timeout") or value.startswith("error:")
@@ -144,7 +141,7 @@ class TestSystemStatus:
 
     async def test_status_does_not_include_local_probe_checks(self, client_and_queue):
         client, _ = client_and_queue
-        resp = await client.family.get_system_status()
+        resp = await system_status(client.operator)
 
         assert not {"api", "database", "job_processor"} & set(resp.checks)
 
@@ -152,7 +149,7 @@ class TestSystemStatus:
         """The harness composes both bundles over runners that are not the
         mock, so neither mode, nor the deployment, reports mocked execution."""
         client, _ = client_and_queue
-        resp = await client.family.get_system_status()
+        resp = await system_status(client.operator)
 
         assert resp.execution.mocked is False
         assert {(e.offering_mode, e.mocked) for e in resp.execution.executors} == {
@@ -166,8 +163,8 @@ class TestSystemStatus:
         """Bare metal's playbook is reported beside VM's, from the executors
         composed, and a missing playbook degrades execution."""
         client, _ = client_and_queue
-        resp = await client.family.get_system_status()
-        component = resp.component(ANSIBLE_COMPONENT)
+        resp = await system_status(client.operator)
+        component = _component(resp, ANSIBLE_COMPONENT)
 
         assert component is not None
         assert (component.detail.kind, component.detail.schema_version) == (
@@ -192,17 +189,17 @@ class TestSystemStatus:
         blob = b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20" + b"r" * 32
         pinned = "ssh-ed25519 " + b64encode(blob).decode("ascii")
         for host, host_keys in (("pinned", [pinned]), ("pending", None), ("unpinned", None)):
-            await clients.family.register_host(HostCreate(
+            await clients.operator.register_host(stated(HostCreate(
                 host_id=host,
                 connection=ssh_connection(
                     ssh_host="192.0.2.44", key_path=str(key_path), host_keys=host_keys,
                 ),
-            ))
+            )))
         with session_factory() as db, db.begin():
             db.get(Host, "pending").host_key_adoption_pending = True
 
-        status = await clients.family.get_system_status()
-        component = status.component(ANSIBLE_COMPONENT)
+        status = await system_status(clients.operator)
+        component = _component(status, ANSIBLE_COMPONENT)
         assert component is not None and not component.ready
         detail = AnsibleReadinessDetail.model_validate(component.detail.payload)
         assert detail.hosts_pending_key_adoption == ["pending"]
@@ -211,16 +208,16 @@ class TestSystemStatus:
 
     async def test_status_discloses_no_database_url(self, client_and_queue):
         client, _ = client_and_queue
-        resp = await client.family.get_system_status()
+        resp = await system_status(client.operator)
 
-        assert "sqlite://" not in resp.model_dump_json()
+        assert "sqlite://" not in resp.to_json()
 
     async def test_status_and_health_are_independent(self, client_and_queue):
         """Health stays ok while status is degraded by an unreachable storefront."""
         client, _ = client_and_queue
 
-        assert (await client.family.get_health()).status == "ok"
-        assert (await client.family.get_system_status()).status == "degraded"
+        assert (await client.operator.get_health()).status == "ok"
+        assert (await system_status(client.operator)).status == "degraded"
 
 
 class TestComponentFailure:
@@ -241,12 +238,12 @@ class TestComponentFailure:
             (*composed._components, StatusComponentProvider("exploding", raising)),
         )
 
-        resp = await client.family.get_system_status()
+        resp = await system_status(client.operator)
 
-        failed = resp.component("exploding")
+        failed = _component(resp, "exploding")
         assert failed is not None and failed.ready is False
         assert failed.detail.kind == COMPONENT_FAILURE_KIND
-        assert resp.component(ANSIBLE_COMPONENT) is not None
+        assert _component(resp, ANSIBLE_COMPONENT) is not None
         assert resp.checks["execution"] == "degraded"
 
 
@@ -256,10 +253,10 @@ class TestWorkerControls:
     async def test_advance_is_refused_while_convergence_runs(self, client_and_queue):
         client, _ = client_and_queue
 
-        with pytest.raises(ComputeProvisioningError) as raised:
-            await client.family.advance_fulfillment_convergence_cycle()
+        with pytest.raises(RefusalError) as raised:
+            await client.operator.advance_fulfillment_convergence_cycle()
 
-        assert raised.value.status_code == 409
+        assert raised.value.status == 409
 
     async def test_a_paused_convergence_is_at_its_gate_advances_then_resumes(
         self, client_and_queue
@@ -269,19 +266,18 @@ class TestWorkerControls:
         off the gate."""
         client, _ = client_and_queue
 
-        paused = await client.family.pause_fulfillment_convergence()
+        paused = await client.operator.pause_fulfillment_convergence()
         try:
-            advanced = await client.family.advance_fulfillment_convergence_cycle()
-            ran = await client.family.run_fulfillment_convergence_cycle()
-            again = await client.family.pause_fulfillment_convergence()
+            advanced = await client.operator.advance_fulfillment_convergence_cycle()
+            ran = await client.operator.run_fulfillment_convergence_cycle()
+            again = await client.operator.pause_fulfillment_convergence()
         finally:
-            resumed = await client.family.resume_fulfillment_convergence()
+            resumed = await client.operator.resume_fulfillment_convergence()
 
-        assert paused == WorkerPauseResponse(paused=True, at_gate=True)
-        assert again == WorkerPauseResponse(paused=True, at_gate=True)
-        assert resumed == WorkerPauseResponse(paused=False, at_gate=False)
+        assert paused.to_dict() == {"paused": True, "at_gate": True}
+        assert again.to_dict() == {"paused": True, "at_gate": True}
+        assert resumed.to_dict() == {"paused": False, "at_gate": False}
         for cycle in (advanced, ran):
-            assert isinstance(cycle, ConvergenceCycleResponse)
             assert cycle.after.failed_count == 0
             assert cycle.after.teardown_failed_count == 0
             assert all(counts.total == 0 for counts in cycle.after.per_state.values())
@@ -291,21 +287,23 @@ class TestWorkerControls:
     ):
         client, _ = client_and_queue
 
-        paused = await client.family.pause_lease_watchdog()
+        paused = await client.operator.pause_lease_watchdog()
         try:
-            cycle = await client.family.check_leases()
-            again = await client.family.pause_lease_watchdog()
+            cycle = await client.operator.check_leases()
+            again = await client.operator.pause_lease_watchdog()
         finally:
-            resumed = await client.family.resume_lease_watchdog()
+            resumed = await client.operator.resume_lease_watchdog()
 
-        assert paused == WorkerPauseResponse(paused=True, at_gate=True)
-        assert again == WorkerPauseResponse(paused=True, at_gate=True)
-        assert resumed == WorkerPauseResponse(paused=False, at_gate=False)
-        assert cycle == LeaseCheckResponse(checked=0, released=0, release_failed=0, skipped=0)
+        assert paused.to_dict() == {"paused": True, "at_gate": True}
+        assert again.to_dict() == {"paused": True, "at_gate": True}
+        assert resumed.to_dict() == {"paused": False, "at_gate": False}
+        assert cycle.to_dict() == {
+            "checked": 0, "released": 0, "release_failed": 0, "skipped": 0,
+        }
 
 
 class TestIdentityRotation:
-    """The rotation route answers its typed model through the family client."""
+    """The rotation route, called through the service's client."""
 
     async def test_a_seller_rotation_answers_the_replacement_and_its_generation(
         self, client_and_queue
@@ -327,10 +325,10 @@ class TestIdentityRotation:
             ),
         )
 
-        rotated = await client.family.rotate_trusted_principal("seller", request)
+        rotated = await client.operator.rotate_trusted_principal("seller", stated(request))
 
-        assert isinstance(rotated, PrincipalRotationResponse)
-        assert (rotated.role, rotated.replacement) == ("seller", replacement.identity)
+        assert rotated.role == "seller"
+        assert rotated.replacement.to_dict() == replacement.identity.model_dump(mode="json")
 
 
 class TestMockedExecution:
@@ -347,32 +345,32 @@ class TestMockedExecution:
 
     async def test_every_executor_mocked(self, client_and_queue):
         client, _ = client_and_queue
-        resp = await client.family.get_system_status()
+        resp = await system_status(client.operator)
 
         assert resp.execution.mocked is True
         assert all(executor.mocked for executor in resp.execution.executors)
-        assert resp.component(ANSIBLE_COMPONENT).ready is True
+        assert _component(resp, ANSIBLE_COMPONENT).ready is True
         assert resp.checks["execution"] == "ok"
 
 
 class TestEvaluateJob:
-    """POST /test/evaluate-job — VM's dry run, through the family's mock-rule client.
-
-    The client parses each answer into the family's ``MockJobEvaluation``.
-    """
+    """POST /test/evaluate-job — VM's dry run."""
 
     async def test_the_answer_states_every_field(self, test_client):
-        """The route states each field rather than leaving the model's defaults
-        to fill it."""
-        resp = await test_client.evaluate_job("non-existent-host", vm_action="create")
-        assert resp.model_fields_set == set(type(resp).model_fields)
+        """The route states each field, none of them left for a reader to assume."""
+        resp = await test_client.evaluate_vm_job({"host": "non-existent-host", "vm_action": "create"})
+        assert set(resp.to_dict()) == {
+            "params_valid", "host_exists", "rule_matched", "would_pause", "errors",
+        }
 
     async def test_unknown_host_returns_host_exists_false(self, test_client):
         """Host not in inventory → host_exists=False, errors mentions inventory."""
-        resp = await test_client.evaluate_job(
-            "definitely-not-a-real-host",
-            vm_target="eval-target",
-            vm_action="create",
+        resp = await test_client.evaluate_vm_job(
+            {
+                "host": "definitely-not-a-real-host",
+                "vm_target": "eval-target",
+                "vm_action": "create",
+            },
         )
         assert resp.host_exists is False
         assert resp.params_valid is False
@@ -382,21 +380,23 @@ class TestEvaluateJob:
 
     async def test_no_armed_rule_returns_rule_matched_none(self, test_client):
         """When no mock rules are armed, rule_matched=None and would_pause=False."""
-        resp = await test_client.evaluate_job("some-host", vm_action="create")
+        resp = await test_client.evaluate_vm_job({"host": "some-host", "vm_action": "create"})
         assert resp.rule_matched is None
         assert resp.would_pause is False
 
     async def test_armed_rule_is_reflected(self, test_client):
         """After arming a mock rule, evaluate_job returns rule_matched and would_pause."""
         rule_id = "eval-job-test-rule"
-        await test_client.add_mock_rule(
-            rule_id=rule_id,
-            match={"vm_action": "create"},
-            pause_before_result=True,
+        await test_client.add_vm_mock_rule(
+            {
+                "rule_id": rule_id,
+                "match": {"vm_action": "create"},
+                "pause_before_result": True,
+            },
         )
         try:
-            resp = await test_client.evaluate_job("any-host", vm_action="create")
+            resp = await test_client.evaluate_vm_job({"host": "any-host", "vm_action": "create"})
             assert resp.rule_matched == rule_id
             assert resp.would_pause is True
         finally:
-            await test_client.delete_mock_rule(rule_id)
+            await test_client.delete_vm_mock_rule(rule_id)

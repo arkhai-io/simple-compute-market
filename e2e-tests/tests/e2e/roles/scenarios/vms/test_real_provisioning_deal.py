@@ -120,6 +120,7 @@ from tests.e2e.roles.scenarios.vms.real_compute_deal_driver import (
     configured_relay,
     vm_executor_is_real,
 )
+from tests.helpers.provisioning import service_status
 
 log = logging.getLogger(__name__)
 
@@ -163,7 +164,7 @@ def real_vm_execution(real_vm_target, provisioning_client):
     A fixture, not only a stage, because the module's holds pause the shared
     services when they are set up, before the first stage runs.
     """
-    executor = vm_executor_is_real(provisioning_client.get_system_status().execution)
+    executor = vm_executor_is_real(service_status(provisioning_client).execution)
     configured_relay(provisioning_client, real_vm_target)
     return executor
 
@@ -204,7 +205,6 @@ def deal_driver(
     buyer_key,
     offer_resource,
     provisioning_client,
-    vm_operator_client,
     storefront_client,
     storefront_admin_client,
     storefront_service_client,
@@ -219,7 +219,6 @@ def deal_driver(
         site_capacity_admin_client=site_capacity_admin_client,
         site_capacity=site_capacity,
         site_id=capacity_site_id(),
-        vm_operator_client=vm_operator_client,
         target=real_vm_target,
         buyer_public_key=buyer_key.public_line,
         listing_shape=capacity_source_for(offer_resource)["listing_shape"],
@@ -283,7 +282,7 @@ class TestStage00e1_VmExecutionIsReal:
         written; this records it in the run's results and the deal's state.
         """
         require_state(deal_state, "_provisioning_healthy")
-        executor = vm_executor_is_real(provisioning_client.get_system_status().execution)
+        executor = vm_executor_is_real(service_status(provisioning_client).execution)
         deal_state._provisioning_execution_confirmed = True
         log.info("[00e1] VM execution is real: %s", executor)
 
@@ -661,8 +660,8 @@ class TestStage09l_SecondLeaseCutShort:
         reservation, _state = deal_driver.reservation_of(deal_state.second_fulfillment_id)
         end = injected_time.now_datetime() - E2E_LEASE_EXPIRY_BACKDATE
         assert deal_driver.site_capacity.truncate_lease(reservation, end.isoformat().replace("+00:00", "Z")) is not None
-        provisioning_client.check_leases()
-        lease = provisioning_client.get_lease(reservation)
+        provisioning_client.check_leases_sync()
+        lease = provisioning_client.get_lease_sync(reservation)
         assert lease.release_job_id, lease
         deal_state.second_teardown_fulfillment_id = lease.release_job_id
         advance_fulfillment_to(provisioning_client, lease.release_job_id, "tearing_down")
@@ -680,10 +679,10 @@ class TestStage09m_SecondGuestReleased:
         existing = storefront_admin_client.get_events(limit=500, stage=sync_stage)
         since = max((event.id for event in existing.events), default=0)
         advance_fulfillment_to(provisioning_client, deal_state.second_teardown_fulfillment_id, "torn_down")
-        provisioning_client.check_leases()
+        provisioning_client.check_leases_sync()
         wait_for_stage_event(storefront_admin_client, sync_stage, sync_event, since_id=since, timeout=10)
         reservation, _state = deal_driver.reservation_of(deal_state.second_fulfillment_id)
-        assert provisioning_client.get_lease(reservation).status == "released"
+        assert provisioning_client.get_lease_sync(reservation).status == "released"
         deal_driver.assert_guest_absent(deal_state.second_vm_name)
         ssh.assert_refused(deal_state.second_access, buyer_key)
         deal_driver.assert_relay_released(deal_state.second_fulfillment_id, deal_state.second_access)

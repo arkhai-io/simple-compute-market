@@ -14,7 +14,6 @@ at the site.
 
 from __future__ import annotations
 
-import asyncio
 import uuid
 from dataclasses import dataclass, field
 from typing import Any
@@ -36,6 +35,7 @@ from tests.e2e.roles.helpers.compute_deal import (
     delete_mock_rules_if_present,
 )
 from tests.e2e.roles.helpers.compute_deal_stages import DURATION_HOURS
+from tests.helpers.provisioning import stated
 
 BARE_METAL = "bare_metal"
 REGION = "us-central"
@@ -194,8 +194,8 @@ class BareMetalComputeDealDriver(BareMetalDealDriverBase):
         scheduled resource's own host and machine against the accepted terms.
         """
         held_before = self._held_generation()
-        self.site_operator.create_pool(
-            PoolCreate(
+        self.site_operator.create_pool_sync(
+            stated(PoolCreate(
                 id=self.pool_id,
                 label=self.pool_id,
                 provider="bare_metal.ansible",
@@ -211,10 +211,10 @@ class BareMetalComputeDealDriver(BareMetalDealDriverBase):
                     ),
                 },
                 provider_config={},
-            )
+            ))
         )
-        self.provisioning_client.register_host(
-            HostCreate(
+        self.provisioning_client.register_host_sync(
+            stated(HostCreate(
                 host_id=self.host_id,
                 connection=ConnectionSubmission(
                     kind="ssh",
@@ -227,18 +227,18 @@ class BareMetalComputeDealDriver(BareMetalDealDriverBase):
                 ),
                 enabled=True,
                 pool_id=self.pool_id,
-            )
+            ))
         )
-        asyncio.run(
-            self.site_capacity_admin.register_resource(
-                self.reserved_resource_id,
-                pool_id=self.pool_id,
-                host_id=self.host_id,
+        self.site_capacity_admin.register_resource_sync(
+            self.reserved_resource_id,
+            {
+                "pool_id": self.pool_id,
+                "host_id": self.host_id,
                 # Settlement schedules the deal's machine among resources of
                 # this kind only.
-                resource_type=BARE_METAL_RESOURCE_KIND,
-                capacity=dict(WHOLE_HOST_CAPACITY),
-                attributes={
+                "resource_type": BARE_METAL_RESOURCE_KIND,
+                "capacity": dict(WHOLE_HOST_CAPACITY),
+                "attributes": {
                     "gpu_model": GPU_MODEL,
                     "physical_host_id": self.physical_host_id,
                     "allocation_mode": "exclusive",
@@ -249,7 +249,7 @@ class BareMetalComputeDealDriver(BareMetalDealDriverBase):
                         "access_methods": ["ssh"],
                     },
                 },
-            )
+            },
         )
         # The storefront reads the site's projection from the state its poller
         # holds, and the scenario holds that poller: one step of it loads the

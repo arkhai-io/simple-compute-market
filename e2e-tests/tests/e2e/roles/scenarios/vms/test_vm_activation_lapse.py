@@ -76,6 +76,7 @@ from tests.e2e.roles.scenarios.vms.host_registry import (
 )
 from tests.e2e.roles.scenarios.vms.payment_deal import commit, lifecycle_read
 from tests.e2e.roles.scenarios.vms.test_full_deal import OFFER_RESOURCE
+from tests.helpers.provisioning import lease_view
 
 #: This scenario's own resource, the canonical deal's shape under another id. A
 #: listing's binding to its resource outlives the listing, so whichever scenario
@@ -231,7 +232,7 @@ def test_01_a_deal_starting_later_is_committed_with_its_accepted_deadline(
     (reservation,) = site_capacity.reservations_for_negotiation(negotiation_id)
     assert reservation["state"] == "leased", reservation
     reservation_id = reservation["capacity_reservation_id"]
-    lease = provisioning_client.get_lease(reservation_id)
+    lease = lease_view(provisioning_client, reservation_id)
     deadline = start + timedelta(seconds=accepted_deadline)
     assert lease.activation_deadline_utc == deadline, (lease, deadline)
     assert lease.activated_at_utc is None, lease
@@ -277,8 +278,8 @@ def test_02_the_watchdog_leaves_the_lease_short_of_its_deadline(
     _blocked_on_wall_time(lane_time)
     assert_lease_watchdog_held(provisioning_client)
     reach_agreement_instant(lane_time, lapse.deadline - timedelta(seconds=1))
-    provisioning_client.check_leases()
-    lease = provisioning_client.get_lease(lapse.reservation_id)
+    provisioning_client.check_leases_sync()
+    lease = lease_view(provisioning_client, lapse.reservation_id)
     assert lease.status.value == "active" and not lease.end_reports, lease
 
 
@@ -297,9 +298,9 @@ def test_03_at_its_deadline_the_site_reclaims_the_undelivered_lease(
     _blocked_on_wall_time(lane_time)
     assert_lease_watchdog_held(provisioning_client)
     deadline = reach_agreement_instant(lane_time, lapse.deadline)
-    provisioning_client.check_leases()
+    provisioning_client.check_leases_sync()
 
-    lease = provisioning_client.get_lease(lapse.reservation_id)
+    lease = lease_view(provisioning_client, lapse.reservation_id)
     assert lease.status.value == "released", lease
     (report,) = lease.end_reports
     event = verify_lease_end(
@@ -329,7 +330,7 @@ def test_04_the_report_reaches_the_storefront_and_is_the_seller_s_failure(
     callback marks the deal released, once.
     """
     require_state(lapse, "negotiation_id", "reservation_id", "deadline", "report")
-    provisioning_client.run_event_delivery_cycle()
+    provisioning_client.run_event_delivery_cycle_sync()
     assert len(_released_events(storefront_admin_client, lapse.reservation_id)) == 1
     view = lifecycle_read(lapse.negotiation_id)
     (kept,) = view.delivery.site_reports

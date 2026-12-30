@@ -27,17 +27,16 @@ from compute_provisioning_contracts import (
     LeaseState,
     LeaseTermination,
     SignedLeaseEndedReport,
-    WorkerPauseResponse,
     verify_lease_end,
 )
 from compute_provisioning_service import container as _container_module
 
-from .conftest import SERVICE_AUTHORITIES
+from .conftest import SERVICE_AUTHORITIES, stated, system_status
 from .storefront_peer_double import CAPACITY_RELEASED, LEASE_ENDED
 from .test_leases_api import _aggregate, _committed, _seeded, _set_aggregate
 
 SITE = "default"
-HELD = WorkerPauseResponse(paused=True, at_gate=True)
+HELD = {"paused": True, "at_gate": True}
 
 
 @pytest.fixture
@@ -58,9 +57,9 @@ async def clients(source, client_and_queue):
 @pytest_asyncio.fixture
 async def delivery_paused(clients):
     """Event delivery held for the test, resumed after it whatever its outcome."""
-    assert await clients.family.pause_event_delivery() == HELD
+    assert (await clients.operator.pause_event_delivery()).to_dict() == HELD
     yield
-    await clients.family.resume_event_delivery()
+    await clients.operator.resume_event_delivery()
 
 
 def _ended(sent, reservation: str):
@@ -78,18 +77,18 @@ async def test_a_terminate_while_event_delivery_is_paused(
     reservation = _committed("fixture-paused-terminate")
     ended_at = injected_time.now()
 
-    lease = await clients.family.terminate_lease(
-        reservation, LeaseTermination(reason="fixture maintenance")
+    lease = await clients.operator.terminate_lease(
+        reservation, stated(LeaseTermination(reason="fixture maintenance"))
     )
     assert lease.status == LeaseState.RELEASED
     assert storefront_peer_double.requests == []
-    (kept,) = lease.end_reports or (await clients.family.get_lease(reservation)).end_reports
+    (kept,) = lease.end_reports or (await clients.operator.get_lease(reservation)).end_reports
 
     source.set(ended_at + 60)
-    await clients.family.run_event_delivery_cycle()
+    await clients.operator.run_event_delivery_cycle()
 
     (sent,) = storefront_peer_double.taken(LEASE_ENDED)
-    assert sent.content == canonical_json(kept)
+    assert sent.content == canonical_json(kept.to_dict())
     event = _ended(sent, reservation)
     assert (event.cause, event.effective_at) == ("termination", ended_at)
     (callback,) = storefront_peer_double.taken(CAPACITY_RELEASED)
@@ -104,22 +103,22 @@ async def test_a_retry_release_while_event_delivery_is_paused(
     pause; the release a retry completes waits for the cycle."""
     reservation = _committed("fixture-paused-retry")
     _aggregate(reservation, SettlementRecordState.active.value, "fulfillment-paused-retry")
-    await clients.family.terminate_lease(reservation, LeaseTermination())
+    await clients.operator.terminate_lease(reservation, stated(LeaseTermination()))
     _set_aggregate("fulfillment-paused-retry", SettlementRecordState.teardown_failed.value)
-    await clients.family.check_leases()
-    assert (await clients.family.get_lease(reservation)).status == LeaseState.RELEASE_FAILED
+    await clients.operator.check_leases()
+    assert (await clients.operator.get_lease(reservation)).status == LeaseState.RELEASE_FAILED
     sent_before = len(storefront_peer_double.requests)
 
-    assert await clients.family.pause_event_delivery() == HELD
+    assert (await clients.operator.pause_event_delivery()).to_dict() == HELD
     try:
         _set_aggregate("fulfillment-paused-retry", SettlementRecordState.torn_down.value)
-        lease = await clients.family.retry_lease_release(reservation, LeaseRetryRelease())
+        lease = await clients.operator.retry_lease_release(reservation, stated(LeaseRetryRelease()))
         assert lease.status == LeaseState.RELEASED
         assert len(storefront_peer_double.requests) == sent_before
 
-        await clients.family.run_event_delivery_cycle()
+        await clients.operator.run_event_delivery_cycle()
     finally:
-        await clients.family.resume_event_delivery()
+        await clients.operator.resume_event_delivery()
 
     (callback,) = storefront_peer_double.taken(CAPACITY_RELEASED)
     assert callback.resource == reservation
@@ -131,13 +130,13 @@ async def test_a_force_release_while_event_delivery_is_paused(
 ):
     reservation = _committed("fixture-paused-force")
 
-    released = await clients.family.force_release_lease(
-        reservation, LeaseForceRelease(reason="fixture host inspected")
+    released = await clients.operator.force_release_lease(
+        reservation, stated(LeaseForceRelease(reason="fixture host inspected"))
     )
     assert released.status == LeaseState.FORCE_RELEASED
     assert storefront_peer_double.requests == []
 
-    await clients.family.run_event_delivery_cycle()
+    await clients.operator.run_event_delivery_cycle()
 
     (sent,) = storefront_peer_double.taken(LEASE_ENDED)
     assert _ended(sent, reservation).cause == "force_release"
@@ -152,20 +151,20 @@ async def test_a_stepped_watchdog_cycle_while_event_delivery_is_paused(
     """Event delivery and the lease watchdog held, a lease past its end: the
     stepped cycle records its end and release, and neither reaches the
     storefront until event delivery is stepped."""
-    assert await clients.family.pause_lease_watchdog() == HELD
+    assert (await clients.operator.pause_lease_watchdog()).to_dict() == HELD
     try:
         end = injected_time.now_datetime() + timedelta(seconds=60)
         reservation = _committed("fixture-paused-expiry", end=end)
         source.set(int(end.timestamp()) + 1)
 
-        cycle = await clients.family.check_leases()
+        cycle = await clients.operator.check_leases()
         assert cycle.released == 1
-        assert (await clients.family.get_lease(reservation)).status == LeaseState.RELEASED
+        assert (await clients.operator.get_lease(reservation)).status == LeaseState.RELEASED
         assert storefront_peer_double.requests == []
 
-        await clients.family.run_event_delivery_cycle()
+        await clients.operator.run_event_delivery_cycle()
     finally:
-        await clients.family.resume_lease_watchdog()
+        await clients.operator.resume_lease_watchdog()
 
     (sent,) = storefront_peer_double.taken(LEASE_ENDED)
     event = _ended(sent, reservation)
@@ -180,7 +179,7 @@ async def test_unpaused_a_terminate_s_report_is_delivered_before_it_returns(
 ):
     reservation = _committed("fixture-unpaused-terminate")
 
-    await clients.family.terminate_lease(reservation, LeaseTermination())
+    await clients.operator.terminate_lease(reservation, stated(LeaseTermination()))
 
     assert [sent.resource for sent in storefront_peer_double.taken(LEASE_ENDED)] == [reservation]
     assert [callback.resource for callback in storefront_peer_double.taken(CAPACITY_RELEASED)] == [
@@ -202,36 +201,36 @@ async def test_the_capacity_reservation_watchdog_is_held(clients, source):
     )
     reservation = held["capacity_reservation_id"]
 
-    assert await clients.family.pause_capacity_reservation_watchdog() == HELD
+    assert (await clients.operator.pause_capacity_reservation_watchdog()).to_dict() == HELD
     try:
         source.set(injected_time.now() + 120)
         assert ledger.get_reservation(reservation)["state"] == "reserved"
-        assert (await clients.family.list_events(
+        assert (await clients.operator.list_events(
             kind="site.lease_ended", reference=f"lease:{reservation}")).events == []
 
-        assert await clients.family.run_capacity_reservation_watchdog_cycle() == HELD
+        assert (await clients.operator.run_capacity_reservation_watchdog_cycle()).to_dict() == HELD
         expired = ledger.get_reservation(reservation)
         assert (expired["state"], expired["failure_reason"]) == ("released", "hold_expired")
-        (ended,) = (await clients.family.list_events(
+        (ended,) = (await clients.operator.list_events(
             kind="site.lease_ended", reference=f"lease:{reservation}")).events
         assert ended.subject.id == reservation
     finally:
-        resumed = await clients.family.resume_capacity_reservation_watchdog()
+        resumed = await clients.operator.resume_capacity_reservation_watchdog()
 
-    assert resumed == WorkerPauseResponse(paused=False, at_gate=False)
+    assert resumed.to_dict() == {"paused": False, "at_gate": False}
 
 
 async def test_status_reads_back_the_event_delivery_and_reservation_watchdog_holds(clients):
     """Each worker's hold, read through the service's status, as a lane stage
     reads the event-delivery hold instead of pausing."""
-    running = (await clients.family.get_system_status()).checks
-    await clients.family.pause_event_delivery()
-    await clients.family.pause_capacity_reservation_watchdog()
+    running = (await system_status(clients.operator)).checks
+    await clients.operator.pause_event_delivery()
+    await clients.operator.pause_capacity_reservation_watchdog()
     try:
-        held = (await clients.family.get_system_status()).checks
+        held = (await system_status(clients.operator)).checks
     finally:
-        await clients.family.resume_event_delivery()
-        await clients.family.resume_capacity_reservation_watchdog()
+        await clients.operator.resume_event_delivery()
+        await clients.operator.resume_capacity_reservation_watchdog()
 
     assert (running["event_delivery"], running["capacity_reservation_watchdog"]) == (
         "running", "running",

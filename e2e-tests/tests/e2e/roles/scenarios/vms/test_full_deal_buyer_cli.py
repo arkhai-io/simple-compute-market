@@ -57,7 +57,7 @@ Phase 8 — Settlement pipeline (buyer driven by `market settle` background)
          (resource identity confirmed later, via admin introspection, at 09c)
 
 Phase 9 — Provisioning completion
-  09a  Release gate + job completes: resume_rule; wait_for_job → succeeded
+  09a  Release gate + job completes: resume_rule; drain; one convergence cycle → active
   09b  Buyer observes ready + clean subprocess exit + seller-side state:
          wait_for_event("settle_terminal", predicate=status=="ready")
          body.tenant_credentials present
@@ -137,6 +137,7 @@ from tests.e2e.roles.scenarios.vms.lifecycle_deal import (
     CliLifecycleBuyer, Stage12a_SecondDealActive, Stage12b_BuyerSurrendersTwice,
     Stage12c_CapacityReleasedOnce,
 )
+from tests.helpers.provisioning import component, service_status
 
 
 @pytest.fixture(scope="module")
@@ -310,8 +311,8 @@ class TestStage00c_ProvisioningHealth:
         cannot run.
         """
         require_state(deal_state, "_storefront_healthy", "_registry_reachable")
-        status = provisioning_client.get_system_status()
-        ansible = status.component("ansible")
+        status = service_status(provisioning_client)
+        ansible = component(status, "ansible")
         assert ansible is not None and ansible.ready, (
             f"Provisioning's Ansible component is not ready: {ansible!r}\n"
             "Ensure ACTIVE_PROFILES=mock is set on the provisioning container.\n"
@@ -363,7 +364,7 @@ class TestStage00e_ProvisioningMockMode:
         provisioning container.
         """
         require_state(deal_state, "_provisioning_healthy")
-        execution = provisioning_client.get_system_status().execution
+        execution = service_status(provisioning_client).execution
         assert execution.mocked, (
             f"Provisioning executes jobs for real: {execution!r}.\n"
             "The e2e deal flow requires mock mode to avoid running real Ansible "
@@ -490,7 +491,7 @@ class TestStage00h_ProvisioningStorefrontLink:
         """
         require_state(deal_state, "_provisioning_healthy", "_storefront_healthy")
 
-        health = provisioning_client.get_system_status()
+        health = service_status(provisioning_client)
         checks = health.checks
 
         sf_check = checks.get("storefront", "absent")
@@ -1071,7 +1072,7 @@ class TestStage08b_SettlementSubmittedAndJobQueued:
             f"fulfillment_id absent from settle status after job_submitted event: {status_resp}"
         )
 
-        status = provisioning_client.get_fulfillment_status(fulfillment_id).model_dump(mode="json")
+        status = provisioning_client.get_fulfillment_status_sync(fulfillment_id).to_dict()
         assert status.get("state") == "dispatching", (
             f"Expected fulfillment dispatched but gated on the paused mock rule, got: {status}"
         )
@@ -1091,18 +1092,17 @@ class TestStage09a_ProvisioningCompletes:
         """Release the provisioning gate, then deterministically converge
         the fulfillment to a terminal state.
 
-        See ``test_full_deal.py``'s stage 09a docstring for why this can't
-        ``wait_for_job(<id>)`` the way the legacy direct-dispatch path
-        could, and why job completion and fulfillment convergence are two
-        separate things that must each be driven explicitly.
+        See ``test_full_deal.py``'s stage 09a docstring for why job completion
+        and fulfillment convergence are two separate things that must each be
+        driven explicitly.
         """
         require_state(deal_state, "fulfillment_id")
 
         provisioning_test_client.vm_rules.resume_rule(PROV_RULE_ID)
         provisioning_test_client.drain(timeout=30)
-        provisioning_client.advance_fulfillment_convergence_cycle()
+        provisioning_client.advance_fulfillment_convergence_cycle_sync()
 
-        status = provisioning_client.get_fulfillment_status(deal_state.fulfillment_id).model_dump(mode="json")
+        status = provisioning_client.get_fulfillment_status_sync(deal_state.fulfillment_id).to_dict()
         assert status.get("state") == "active", (
             f"Expected fulfillment to converge to active, got: {status}"
         )
@@ -1433,13 +1433,13 @@ class TestStage10b_LeaseCycleBeginsTeardown:
         deal_state: DealState,
     ):
         require_state(deal_state, "_termination_requested", "deal_lease", "reserved_resource_id")
-        summary = provisioning_client.check_leases()
+        summary = provisioning_client.check_leases_sync()
         assert summary.checked >= 1, summary
         lease = deal_state.deal_lease.refresh()
         assert lease.get("status") == "releasing", lease
         fulfillment_id = lease.get("fulfillment_id")
         assert fulfillment_id, lease
-        fulfillment = provisioning_client.get_fulfillment_status(fulfillment_id).model_dump(mode="json")
+        fulfillment = provisioning_client.get_fulfillment_status_sync(fulfillment_id).to_dict()
         assert fulfillment.get("state") == "teardown_dispatch_pending", fulfillment
         assert deal_state.deal_lease.resource_consumed(
             storefront_admin_client, deal_state.reserved_resource_id
@@ -1461,8 +1461,8 @@ class TestStage11a_TeardownDispatch:
         deal_state: DealState,
     ):
         require_state(deal_state, "fulfillment_id", "reserved_resource_id")
-        provisioning_client.advance_fulfillment_convergence_cycle()
-        fulfillment = provisioning_client.get_fulfillment_status(deal_state.fulfillment_id).model_dump(mode="json")
+        provisioning_client.advance_fulfillment_convergence_cycle_sync()
+        fulfillment = provisioning_client.get_fulfillment_status_sync(deal_state.fulfillment_id).to_dict()
         assert fulfillment.get("state") == "tearing_down", fulfillment
         assert deal_state.deal_lease.resource_consumed(
             storefront_admin_client, deal_state.reserved_resource_id
@@ -1493,7 +1493,7 @@ class TestStage11b_TeardownCompletion:
             provisioning_client, deal_state.fulfillment_id, "torn_down",
         )
 
-        release_summary = provisioning_client.check_leases()
+        release_summary = provisioning_client.check_leases_sync()
         assert release_summary.released >= 1, release_summary
         lease = deal_state.deal_lease.refresh()
         assert lease.get("status") == "released", lease

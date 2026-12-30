@@ -18,6 +18,7 @@ and bare metal's ``deal_driver``.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from contextlib import ExitStack
 from dataclasses import dataclass
 from typing import Any, Optional
@@ -25,10 +26,8 @@ from typing import Any, Optional
 import pytest
 from arkhai_bare_metal_buyer.fulfillment import BareMetalFulfillmentTransport
 from market_identity import Identity, TrustedIdentitySet, create_signer
-from market_site_client import SiteCapacityAdminClient
 from storefront_client import SyncStorefrontClient
-from compute_provisioning_client import SyncComputeProvisioningClient
-from market_resource_pools_client import SyncResourcePoolClient
+from compute_provisioning_client import ComputeProvisioningClient
 
 from e2e_harness.provisioning_test_client import ProvisioningTestClient
 from e2e_harness.settings import settings
@@ -39,6 +38,7 @@ from tests.e2e.roles.helpers.lane_time import lane_time_settings, registry_admin
 from tests.e2e.roles.scenarios.bare_metal.compute_deal_driver import (
     BareMetalComputeDealDriver,
 )
+from tests.helpers.provisioning import checked_provisioning_client
 from tests.helpers.registry import checked_registry_client
 
 
@@ -100,35 +100,30 @@ def bare_metal_registry():
 
 @pytest.fixture(scope="module")
 def bare_metal_site_operator():
-    """The site's administrator, which declares and changes resource pools.
-
-    Pool administration is the resource-pool authority's typed client over the
-    provisioning service's family client, signed as that service's admin.
-    """
-    client = SyncComputeProvisioningClient(
-        lane_setting("site_url"),
-        _signer("site_admin"),
-        "admin",
-        _pinned("site_authority"),
-    )
-    yield SyncResourcePoolClient(client)
-    client.close()
+    """The site's administrator, which declares and changes resource pools."""
+    with checked_provisioning_client(
+        lane_setting("site_url"), signer=_signer("site_admin"), role="admin",
+        trusted=_pinned("site_authority"),
+    ) as client:
+        yield client
 
 
 @pytest.fixture(scope="module")
-def bare_metal_site_capacity() -> SiteCapacityAdminClient:
+def bare_metal_site_capacity() -> Iterator[ComputeProvisioningClient]:
     """Capacity declarations, signed as the storefront the site serves.
 
     Declaring sellable capacity is a seller's act, and the site binds its
     seller role to the one storefront principal it is configured to serve.
     """
-    return SiteCapacityAdminClient(
+    with checked_provisioning_client(
         lane_setting("site_url"),
-        create_signer(
+        signer=create_signer(
             lane_setting("storefront_scheme"), lane_setting("storefront_credential")
         ),
-        _pinned("site_authority"),
-    )
+        role="seller",
+        trusted=_pinned("site_authority"),
+    ) as client:
+        yield client
 
 
 # ---------------------------------------------------------------------------
@@ -189,35 +184,28 @@ def registry_client(bare_metal_registry):
 
 @pytest.fixture(scope="module")
 def provisioning_client():
-    """The site's family client, signed as its administrator."""
-    client = SyncComputeProvisioningClient(
-        lane_setting("site_url"),
-        _signer("site_admin"),
-        "admin",
-        _pinned("site_authority"),
-    )
-    yield client
-    client.close()
-
-
-@pytest.fixture(scope="module")
-def provisioning_test_client():
-    """The site's ``/test/*`` controls, present in its mock profile."""
-    with ProvisioningTestClient(
-        lane_setting("site_url"),
-        signer=_signer("site_admin"),
-        expected_authorities=_pinned("site_authority"),
-        timeout=20.0,
+    """The site's client, signed as its administrator."""
+    with checked_provisioning_client(
+        lane_setting("site_url"), signer=_signer("site_admin"), role="admin",
+        trusted=_pinned("site_authority"),
     ) as client:
         yield client
 
 
 @pytest.fixture(scope="module")
-def site_capacity() -> SiteCapacity:
+def provisioning_test_client():
+    """The site's ``/test/*`` controls, present in its mock profile."""
+    with checked_provisioning_client(
+        lane_setting("site_url"), signer=_signer("site_admin"), role="admin",
+        trusted=_pinned("site_authority"), timeout=20.0,
+    ) as client:
+        yield ProvisioningTestClient(client)
+
+
+@pytest.fixture(scope="module")
+def site_capacity(provisioning_client) -> SiteCapacity:
     """The site's capacity reads, release, and lease truncation, as its admin."""
-    return SiteCapacity(
-        lane_setting("site_url"), _signer("site_admin"), _pinned("site_authority")
-    )
+    return SiteCapacity(provisioning_client)
 
 
 def buyer_wallet_config(ssh_public_key: str) -> dict[str, str]:

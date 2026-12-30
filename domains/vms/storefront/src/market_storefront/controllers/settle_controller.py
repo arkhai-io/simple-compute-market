@@ -6,8 +6,7 @@ import json
 import logging
 from typing import Any
 
-from compute_delivery import AccessRefused
-from compute_provisioning_client import ComputeProvisioningError
+from compute_delivery import SITE_ERRORS, AccessRefused, site_reason
 from market_core.schemas import settlement_option_schema
 from core_storefront.models.settle_models import (
     EvaluateSettleRequest,
@@ -95,8 +94,8 @@ async def _with_credentials(
                 status_code=410, detail="delivery has ended; no credential is disclosed",
             ) from exc
         return answer
-    except ComputeProvisioningError as exc:
-        logger.warning("[SETTLE] credentials for %s are unavailable now: %s", negotiation_id, exc)
+    except SITE_ERRORS as exc:
+        logger.warning("[SETTLE] credentials for %s are unavailable now: %s", negotiation_id, site_reason(exc))
         return answer
     if credentials:
         answer["tenant_credentials"] = credentials

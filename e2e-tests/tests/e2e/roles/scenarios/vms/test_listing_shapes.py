@@ -83,6 +83,7 @@ from tests.e2e.roles.scenarios.vms.host_registry import (
     provision_e2e_executor,
     refresh_storefront_projections,
 )
+from tests.helpers.provisioning import stated
 
 log = logging.getLogger(__name__)
 
@@ -229,7 +230,7 @@ class TestStage00_Setup:
         shape_state.held = True
 
     def test_00b_pool_states_a_shape_and_its_declaration_every_dimension(
-        self, provisioning_client, resource_pool_client, site_capacity_admin_client,
+        self, provisioning_client, site_capacity_admin_client,
         storefront_admin_client, shape_state,
     ):
         require_state(shape_state, "held")
@@ -249,7 +250,7 @@ class TestStage00_Setup:
             # The region the listing advertises; see the module docstring.
             region=REGION,
         )
-        pool_row = resource_pool_client.get_pool(E2E_LISTING_SHAPES_POOL_ID)
+        pool_row = provisioning_client.get_pool_sync(E2E_LISTING_SHAPES_POOL_ID)
         assert pool_row.policy_tags["listing_shapes"] == {"vm": [SHAPE]}
         assert pool_row.policy_tags["region"] == REGION
         sites = refresh_storefront_projections(storefront_admin_client)
@@ -387,7 +388,7 @@ def _vm_sizing(provisioning_client, reservation_ids: tuple[str, ...]) -> tuple:
     jobs = [
         job
         for reservation_id in reservation_ids
-        for job in provisioning_client.list_jobs(capacity_reservation_id=reservation_id).jobs
+        for job in provisioning_client.list_jobs_sync(capacity_reservation_id=reservation_id).jobs
     ]
     creates = [job for job in jobs if job.params.get("vm_action") == "create"]
     assert creates, f"no create job for reservations {reservation_ids}: {jobs}"
@@ -614,16 +615,16 @@ def _carries_no_constraint(value) -> bool:
 
 class TestStage08_ShapeConstraints:
     def test_08a_the_pool_states_its_shape_with_constraints(
-        self, resource_pool_client, storefront_admin_client, shape_state
+        self, provisioning_client, storefront_admin_client, shape_state
     ):
         require_state(shape_state, "declared", "override_cleared")
-        tags = dict(resource_pool_client.get_pool(E2E_LISTING_SHAPES_POOL_ID).policy_tags)
-        resource_pool_client.patch_pool(
+        tags = dict(provisioning_client.get_pool_sync(E2E_LISTING_SHAPES_POOL_ID).policy_tags)
+        provisioning_client.patch_pool_sync(
             E2E_LISTING_SHAPES_POOL_ID,
-            PoolUpdate(policy_tags={**tags, "listing_shapes": {"vm": [CONSTRAINED_SHAPE]}}),
+            stated(PoolUpdate(policy_tags={**tags, "listing_shapes": {"vm": [CONSTRAINED_SHAPE]}})),
         )
         # The site stores the constraints verbatim.
-        assert resource_pool_client.get_pool(E2E_LISTING_SHAPES_POOL_ID).policy_tags[
+        assert provisioning_client.get_pool_sync(E2E_LISTING_SHAPES_POOL_ID).policy_tags[
             "listing_shapes"
         ] == {"vm": [CONSTRAINED_SHAPE]}
         refresh_storefront_projections(storefront_admin_client)
@@ -660,7 +661,7 @@ class TestStage08_ShapeConstraints:
 
 class TestStage09_ShapeWithoutGpus:
     def test_09a_a_pool_states_a_shape_without_gpus_over_a_machine_without_gpus(
-        self, provisioning_client, resource_pool_client, site_capacity_admin_client,
+        self, provisioning_client, site_capacity_admin_client,
         storefront_admin_client, shape_state,
     ):
         require_state(shape_state, "site_id")
@@ -679,7 +680,7 @@ class TestStage09_ShapeWithoutGpus:
             pricing=PRICING,
             region=CPU_REGION,
         )
-        assert resource_pool_client.get_pool(E2E_LISTING_SHAPES_CPU_POOL_ID).policy_tags[
+        assert provisioning_client.get_pool_sync(E2E_LISTING_SHAPES_CPU_POOL_ID).policy_tags[
             "listing_shapes"
         ] == {"vm": [CPU_SHAPE]}
         refresh_storefront_projections(storefront_admin_client)
@@ -788,7 +789,7 @@ class TestStage09_ShapeWithoutGpus:
         creates = [
             job
             for reservation in reservations
-            for job in provisioning_client.list_jobs(
+            for job in provisioning_client.list_jobs_sync(
                 capacity_reservation_id=str(reservation["capacity_reservation_id"])
             ).jobs
             if job.params.get("vm_action") == "create"

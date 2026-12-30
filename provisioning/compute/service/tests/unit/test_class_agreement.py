@@ -36,10 +36,7 @@ from market_site.http_models import (
     TruncateLeaseRequest,
 )
 from vm_provisioning_adapter.models.system_model import EvaluateJobRequest
-from vm_provisioning_operator.models import (
-    CreateVmRequest,
-    VmActionRequest,
-)
+from vm_provisioning_adapter.models.vm_request_model import CreateVmRequest, VmActionRequest
 
 
 def test_every_mapped_class_agrees_with_its_schema() -> None:

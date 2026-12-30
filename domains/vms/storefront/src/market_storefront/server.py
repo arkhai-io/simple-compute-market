@@ -92,7 +92,7 @@ from market_storefront.utils.config import (
 from market_storefront.utils.migrations import require_compatible_storefront_database
 from market_storefront.utils.sqlite_client import get_sqlite_client
 
-from market_storefront.services.capacity_client import site_pool_projection
+from market_storefront.services.capacity_client import close_site_clients, site_pool_projection
 from market_storefront.services.vm_pool_override_contribution import (
     VmPoolOverrideContribution,
 )
@@ -584,6 +584,7 @@ async def _stop_vm_services(services: VmStorefrontServices) -> None:
         await services.settlement_composition.payments_coordinator.stop()
     if services.contact_exchange.custody is not None:
         services.contact_exchange.custody.dispose()
+    await close_site_clients()
     _container.clear_lifespan_state(registry=services.registry)
     logger.info("[SHUTDOWN] Storefront shutting down")
 

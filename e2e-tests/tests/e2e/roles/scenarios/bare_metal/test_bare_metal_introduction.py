@@ -22,7 +22,6 @@ after deletion is proven by the storefront's own tests.
 
 from __future__ import annotations
 
-import asyncio
 import uuid
 from dataclasses import dataclass, field
 from typing import Any
@@ -46,6 +45,7 @@ from tests.e2e.roles.helpers.compute_deal import assert_storefront_loops_held
 from tests.e2e.roles.helpers.domain_deal import require_state
 from tests.e2e.roles.helpers.hosts import register_e2e_host
 from tests.e2e.roles.scenarios.bare_metal.conftest import lane_setting
+from tests.helpers.provisioning import stated
 
 pytestmark = [
     # Listed first, so the holds are taken before, and released after, every
@@ -175,8 +175,8 @@ class TestStage01_OfferIntroduction:
     ):
         state.pool_id = f"bm-intro-{state.run}"
         state.resources = [f"bm-intro-host-{state.run}-{index}" for index in (1, 2)]
-        bare_metal_site_operator.create_pool(
-            PoolCreate(
+        bare_metal_site_operator.create_pool_sync(
+            stated(PoolCreate(
                 id=state.pool_id,
                 label=state.pool_id,
                 provider="bare_metal.ansible",
@@ -187,28 +187,27 @@ class TestStage01_OfferIntroduction:
                     "region": REGION,
                 },
                 provider_config={},
-            )
+            ))
         )
 
-        async def declare() -> None:
-            for resource_id in state.resources:
-                # The pool is backed and its provider delivers through a host,
-                # so each machine is offered only while its host is registered
-                # and enabled. Nothing connects to it under the mock profile.
-                register_e2e_host(
-                    provisioning_client,
-                    name=f"machine-{resource_id}",
-                    pool_id=state.pool_id,
-                )
-                await bare_metal_site_capacity.register_resource(
-                    resource_id,
-                    pool_id=state.pool_id,
-                    host_id=f"machine-{resource_id}",
-                    capacity=dict(WHOLE_HOST_CAPACITY),
-                    attributes=_whole_host(resource_id),
-                )
-
-        asyncio.run(declare())
+        for resource_id in state.resources:
+            # The pool is backed and its provider delivers through a host,
+            # so each machine is offered only while its host is registered
+            # and enabled. Nothing connects to it under the mock profile.
+            register_e2e_host(
+                provisioning_client,
+                name=f"machine-{resource_id}",
+                pool_id=state.pool_id,
+            )
+            bare_metal_site_capacity.register_resource_sync(
+                resource_id,
+                {
+                    "pool_id": state.pool_id,
+                    "host_id": f"machine-{resource_id}",
+                    "capacity": dict(WHOLE_HOST_CAPACITY),
+                    "attributes": _whole_host(resource_id),
+                },
+            )
         # The held poller does not see the new pool; one step of it does.
         bare_metal_storefront_admin.admin_run_lifecycle_cycle(SITE_PROJECTIONS)
         # Only this pool offers introduction: the lane's configured clauses are

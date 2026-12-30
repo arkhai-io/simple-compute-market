@@ -33,25 +33,6 @@ wheels = [
 ]
 
 [[package]]
-name = "arkhai-kit-capability-admissibility"
-version = "0.1.1"
-source = { registry = "../../.dist" }
-dependencies = [
-    { name = "arkhai-kit-capability-shape" },
-]
-wheels = [
-    { path = "arkhai_kit_capability_admissibility-0.1.1-py3-none-any.whl" },
-]
-
-[[package]]
-name = "arkhai-kit-capability-shape"
-version = "0.3.0"
-source = { registry = "../../.dist" }
-wheels = [
-    { path = "arkhai_kit_capability_shape-0.3.0-py3-none-any.whl" },
-]
-
-[[package]]
 name = "arkhai-kit-identity"
 version = "0.10.0"
 source = { registry = "../../.dist" }
@@ -71,26 +52,12 @@ wheels = [
 ]
 
 [[package]]
-name = "arkhai-kit-resource-pools-contracts"
-version = "0.8.0"
-source = { registry = "../../.dist" }
-dependencies = [
-    { name = "arkhai-kit-capability-admissibility" },
-    { name = "arkhai-kit-capability-shape" },
-    { name = "pydantic" },
-]
-wheels = [
-    { path = "arkhai_kit_resource_pools_contracts-0.8.0-py3-none-any.whl" },
-]
-
-[[package]]
 name = "arkhai-kit-site-client"
-version = "0.14.3"
+version = "0.15.0"
 source = { editable = "." }
 dependencies = [
     { name = "arkhai-injected-time" },
     { name = "arkhai-kit-identity" },
-    { name = "arkhai-kit-resource-pools-contracts" },
     { name = "httpx" },
     { name = "pydantic" },
 ]
@@ -105,7 +72,6 @@ dev = [
 requires-dist = [
     { name = "arkhai-injected-time", specifier = ">=0.1.0" },
     { name = "arkhai-kit-identity", specifier = "==0.10.0" },
-    { name = "arkhai-kit-resource-pools-contracts", specifier = ">=0.5.0" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "pydantic", specifier = ">=2" },
 ]

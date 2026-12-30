@@ -38,6 +38,7 @@ from tests.e2e.roles.scenarios.vms.host_registry import (
     provision_e2e_executor,
     refresh_storefront_projections,
 )
+from tests.helpers.provisioning import stated
 
 VM = "vm"
 PUBLICATION = "publication"
@@ -88,7 +89,6 @@ class VmIntroductionDriver:
     storefront_admin_client: Any
     registry_client: RegistryClient
     provisioning_client: Any
-    resource_pool_client: Any
     site_capacity_admin_client: Any
     seller_contact_email: str = SELLER_CONTACT_EMAIL
 
@@ -116,12 +116,12 @@ class VmIntroductionDriver:
             listing_shapes={VM: [SHAPE]},
             region=REGION,
         )
-        backed = self.resource_pool_client.get_pool(backed_pool)
-        self.resource_pool_client.patch_pool(backed_pool, _with_rate(backed, BACKED_RATE))
+        backed = self.provisioning_client.get_pool_sync(backed_pool)
+        self.provisioning_client.patch_pool_sync(backed_pool, stated(_with_rate(backed, BACKED_RATE)))
         # Unbacked supply: declared and advertised, never delivered, so no
         # executor stands behind it.
-        self.resource_pool_client.create_pool(
-            PoolCreate(
+        self.provisioning_client.create_pool_sync(
+            stated(PoolCreate(
                 id=unbacked_pool,
                 label=unbacked_pool,
                 provider="vm.ansible",
@@ -135,7 +135,7 @@ class VmIntroductionDriver:
                     "asking_rates": {VM: [_rate(UNBACKED_RATE)]},
                 },
                 provider_config=dict(backed.provider_config or {}),
-            )
+            ))
         )
         declare_e2e_capacity(
             self.site_capacity_admin_client,

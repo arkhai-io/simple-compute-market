@@ -60,8 +60,6 @@ adapters = [
     # Both codecs classify their failures for the executor.
     "arkhai-vms-provisioning-adapter>=0.23.0",
     "arkhai-bare-metal-provisioning-adapter>=0.17.0",
-    # VM's request models, which the specification's class mapping names.
-    "arkhai-vms-provisioning-operator-client>=0.14.0",
 ]
 
 [project.scripts]
@@ -85,20 +83,14 @@ asyncio_mode = "auto"
 [dependency-groups]
 dev = [
     "arkhai-vms-provisioning-adapter>=0.23.0",
-    # VM's typed operator client, which the integration suite drives VM's
-    # routes with.
-    "arkhai-vms-provisioning-operator-client>=0.14.0",
     "arkhai-bare-metal-provisioning-adapter>=0.17.0",
     # The bare-metal view's contract fixture, which the producer test validates
     # its projected views against.
     "arkhai-bare-metal>=0.13.0",
-    # The canonical typed clients the integration suite drives every route with.
+    # The service's client, which the integration suite drives every operation with.
     "arkhai-compute-provisioning-client>=0.15.0",
-    "arkhai-kit-resource-pools-client>=0.2.0",
-    "arkhai-kit-site-client>=0.14.0",
     # The storefront-side projection state and the aggregate it reads sites
-    # through, which one integration test composes over the real site client
-    # against this service.
+    # through, which one integration test composes over the service's client.
     "arkhai-kit-capacity-publication==0.15.0",
     "arkhai-core-storefront>=0.20.0",
     "arkhai-kit-authenticated-requests[class-agreement]>=0.3.0",

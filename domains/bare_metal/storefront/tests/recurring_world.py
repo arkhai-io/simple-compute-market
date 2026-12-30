@@ -33,7 +33,6 @@ from market_settlement_runtime.rate_servicing import (
     RateServicing,
     RateServicingDeclaration,
 )
-from market_site_client import SiteCapacityClientError
 from market_storefront_kit.dispute_configuration import RegistryDisputePolicy
 from pytest import MonkeyPatch
 from storefront_client import StorefrontClient
@@ -164,7 +163,7 @@ class WorldSite(_CapacityClient):
 
     async def reserve(self, **request: Any) -> dict[str, Any]:
         if self.unreachable:
-            raise SiteCapacityClientError("site unreachable")
+            raise httpx.ConnectError("site unreachable")
         return await super().reserve(**request)
 
 

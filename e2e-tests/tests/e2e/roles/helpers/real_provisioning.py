@@ -21,7 +21,7 @@ def configured_relay(provisioning_client: Any, target: VmHost | BareMetalHost) -
     """Read an operator-owned relay before any scenario mutation; never create it."""
     if target.access.mode == "direct":
         return None
-    relay = provisioning_client.get_relay(target.access.relay_id)
+    relay = provisioning_client.get_relay_sync(target.access.relay_id)
     assert relay.id == target.access.relay_id, "relay read returned another identity"
     assert relay.enabled, f"target relay {relay.id!r} is disabled"
     assert relay.token_configured, f"target relay {relay.id!r} has no configured token"
@@ -40,7 +40,7 @@ def pin_registered_vm(provisioning_client: Any, host: Any) -> Any:
     scenario's jobs then send it the relay token and a buyer's keys. With no pin,
     the scenario stops before declaring the host's supply.
     """
-    registered = provisioning_client.get_host(host.host_id)
+    registered = provisioning_client.get_host_sync(host.host_id)
     assert registered.connection.public.get("host_keys"), (
         f"management host {host.host_id!r} has no SSH host key pin: state the host's "
         "public key as ssh_host_public_key in the real-provisioning target, or check "
@@ -62,7 +62,7 @@ class JobWatch:
 
     def reservation_jobs(self, capacity_reservation_id: str) -> list[Any]:
         return list(
-            self.provisioning_client.list_jobs(
+            self.provisioning_client.list_jobs_sync(
                 capacity_reservation_id=capacity_reservation_id,
                 limit=100,
                 sort="created_at_asc",
@@ -107,7 +107,7 @@ class JobWatch:
         """The job once it succeeds; fails once it fails, or at the bound."""
         deadline = self.clock() + self.bound
         while True:
-            job = self.provisioning_client.get_job(job_id)
+            job = self.provisioning_client.get_job_sync(job_id)
             if job.status == "succeeded":
                 return job
             if job.status in ("failed", "cancelled"):
@@ -124,7 +124,7 @@ class JobWatch:
 
     def _logs(self, job_id: str) -> str:
         try:
-            logs = self.provisioning_client.get_job_logs(job_id).logs or ""
+            logs = self.provisioning_client.get_job_logs_sync(job_id).logs or ""
         except Exception as error:
             return f"Its logs could not be read: {error}"
         return f"Its logs, last {_LOG_TAIL} characters:\n{logs[-_LOG_TAIL:]}"
@@ -139,7 +139,7 @@ class RealComputeObservations:
     jobs: JobWatch
 
     def assert_management_connected(self) -> None:
-        result = self.provisioning_client.check_connectivity(self.target.host_id)
+        result = self.provisioning_client.check_connectivity_sync(self.target.host_id)
         assert result.host == self.target.host_id and result.reachable, (
             f"target management connection failed: {result}"
         )
@@ -148,7 +148,7 @@ class RealComputeObservations:
         if self.target.access.mode == "direct":
             return
         reservation, _state = self.reservation_of(fulfillment_id)
-        holdings = self.provisioning_client.list_relay_leases(self.target.access.relay_id)
+        holdings = self.provisioning_client.list_relay_leases_sync(self.target.access.relay_id)
         owned = [lease for lease in holdings.leases
                  if lease.owner_kind == "fulfillment" and lease.owner_id == reservation]
         assert len(owned) == 1 and owned[0].released_at is None, (
@@ -162,7 +162,7 @@ class RealComputeObservations:
         if self.target.access.mode == "direct":
             return
         reservation, _state = self.reservation_of(fulfillment_id)
-        holdings = self.provisioning_client.list_relay_leases(self.target.access.relay_id)
+        holdings = self.provisioning_client.list_relay_leases_sync(self.target.access.relay_id)
         owned = [lease for lease in holdings.leases
                  if lease.owner_kind == "fulfillment" and lease.owner_id == reservation]
         assert len(owned) == 1, f"no unique released relay holding for {reservation!r}"
@@ -177,7 +177,7 @@ class RealComputeObservations:
 
     def reservation_of(self, fulfillment_id: str) -> tuple[str, str]:
         """The capacity reservation a fulfillment serves, and its state."""
-        status = self.provisioning_client.get_fulfillment_status(fulfillment_id)
+        status = self.provisioning_client.get_fulfillment_status_sync(fulfillment_id)
         return status.capacity_reservation_id, status.state
 
     def create_job(self, fulfillment_id: str) -> Any:

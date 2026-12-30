@@ -20,6 +20,7 @@ from tests.e2e.roles.helpers.compute_deal_stages import (
     Stage08b_SettlementSubmittedAndJobQueued,
 )
 from tests.e2e.roles.scenarios.vms.compute_deal_driver import VmDealDriverBase
+from tests.unit.provisioning_fakes import fulfillment_answer
 
 LISTING = "listing-1"
 EARLIER = "negotiation-earlier"
@@ -98,8 +99,8 @@ class FakeSettlement:
 
 
 class FakeProvisioning:
-    def get_fulfillment_status(self, fulfillment_id):
-        return SimpleNamespace(model_dump=lambda mode: {"fulfillment_id": fulfillment_id, "state": "dispatching"})
+    def get_fulfillment_status_sync(self, fulfillment_id):
+        return fulfillment_answer(state="dispatching", reservation="reservation")
 
 
 def _driver(log: FakeEventLog) -> VmDealDriverBase:

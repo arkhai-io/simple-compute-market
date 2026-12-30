@@ -56,6 +56,7 @@ from tests.e2e.roles.helpers.escrow import create_buyer_escrow
 from tests.e2e.roles.scenarios.vms.compute_deal_driver import PROV_RULE_ID, REMOVE_RULE_ID
 from tests.e2e.roles.scenarios.vms.conftest import step_listing_reconciliation
 from tests.e2e.roles.scenarios.vms.lifecycle_deal import LifecyclePurchase
+from tests.helpers.provisioning import lease_view
 
 log = logging.getLogger(__name__)
 
@@ -185,7 +186,7 @@ class Stage13a_ForwardDealCommittedAndWaiting:
 
         (reservation,) = site_capacity.reservations_for_negotiation(deal.negotiation_id)
         assert reservation["state"] == "leased", f"the deal's reservation is not committed: {reservation}"
-        lease = provisioning_client.get_lease(reservation["capacity_reservation_id"])
+        lease = lease_view(provisioning_client, reservation["capacity_reservation_id"])
         _assert_agreement_window(lease, deal)
         assert lease.activated_at_utc is None, f"a lease was activated before its start: {lease}"
         assert storefront_client.get_settle_status(deal.escrow_uid).fulfillment_id is None
@@ -240,7 +241,7 @@ class Stage13b_ForwardDealDeliveredAtItsStart:
 
         reservations = site_capacity.reservations_for_negotiation(deal.negotiation_id)
         assert [r["capacity_reservation_id"] for r in reservations] == [reservation_id], reservations
-        lease = provisioning_client.get_lease(reservation_id)
+        lease = lease_view(provisioning_client, reservation_id)
         _assert_agreement_window(lease, deal)
         assert lease.activated_at_utc is not None, f"the delivered lease is not activated: {lease}"
         assert lease.activated_at_utc >= deal.start - WINDOW_TOLERANCE, (
@@ -270,13 +271,13 @@ class Stage13c_ForwardDealEndedAndReleased:
         existing = storefront_admin_client.get_events(stage="fulfillment", limit=500)
         since_id = max((event.id for event in existing.events), default=0)
         assert_event_delivery_held(provisioning_client)
-        provisioning_client.check_leases()
+        provisioning_client.check_leases_sync()
         deliver_site_events(provisioning_client)
         assert [
             event for event in storefront_admin_client.get_events(stage="fulfillment", limit=500).events
             if event.event == "capacity_released" and event.id > since_id
         ], "the storefront recorded no capacity_released after the release was delivered"
-        assert provisioning_client.get_lease(reservation_id).status == "released"
+        assert provisioning_client.get_lease_sync(reservation_id).status == "released"
         deal_state._forward_deal_released = True
 
 

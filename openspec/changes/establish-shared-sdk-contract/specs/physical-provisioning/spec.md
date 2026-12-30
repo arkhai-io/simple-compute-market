@@ -41,15 +41,15 @@ Shared storefront/provisioner DTOs, the job, host, credential, lease, system-sta
 
 #### Scenario: A test reads a mock rule through the family client
 - **WHEN** a test lists or installs a bare-metal or VM mock rule through the provisioning client
-- **THEN** the request is signed with the domain's existing path and operation name, and the test receives the family's typed rule model from the contracts distribution
+- **THEN** the request is signed with the domain's existing path and operation name, and the test receives the rule as the client's typed class for it
 
 #### Scenario: A compute domain mounts the mock mechanism
 - **WHEN** a compute domain mounts the mock mechanism's routes
 - **THEN** it names its mount and takes the family's handlers, and the service's specification declares the routes under that domain's path and operation names
 
 #### Scenario: An operator runs a worker control
-- **WHEN** an operator checks leases, runs or advances a convergence cycle, or rotates the provisioning identity through the family client
-- **THEN** the answer is a typed model from the contracts distribution
+- **WHEN** an operator checks leases, runs or advances a convergence cycle, or rotates the provisioning identity through the provisioning client
+- **THEN** the answer is the client's typed class for it
 
 ### Requirement: Every provisioning route admits the administrator
 

@@ -989,7 +989,6 @@ async def _place_capacity_hold(
         negotiation_id=acceptance.negotiation_id,
         listing_id=acceptance.listing_id,
         capacity_reservation_id=held.get("capacity_reservation_id"),
-        resource_id=held.get("resource_id"),
         site=held.get("site"),
         hold_expires_at=held.get("hold_expires_at"),
     )

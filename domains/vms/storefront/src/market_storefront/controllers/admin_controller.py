@@ -23,6 +23,8 @@ from arkhai_vms_listings.reconciler import (
     closed_available_listing_ids,
     stale_open_listing_ids,
 )
+from compute_delivery import site_reason
+from compute_provisioning_client import RefusalError
 from core_storefront.admission import ADMIN_TIME_OPERATION
 from core_storefront.identity_authority import (
     IdentityAuthorityError,
@@ -115,7 +117,6 @@ from market_resource_pools_contracts.backing import (
 )
 
 logger = logging.getLogger(__name__)
-
 # Site-ledger reservation states that still hold capacity.
 _INTERRUPTIBLE_HELD_STATES = frozenset({"reserved", "leased", "releasing"})
 
@@ -783,7 +784,6 @@ class AdminController:
     ) -> PublicationBinding:
         """Resolve one reservation's binding through its supplied authority and
         durable listing."""
-        from market_site_client import SiteCapacityClientError
         from market_storefront.services.capacity_client import (
             capacity_binding_for_listing,
         )
@@ -792,8 +792,8 @@ class AdminController:
             reservation = await self._runtime().site_client(site_id).get_reservation(
                 capacity_reservation_id
             )
-        except SiteCapacityClientError as exc:
-            if exc.status_code != 404:
+        except RefusalError as exc:
+            if exc.unverified is not None or exc.status != 404:
                 raise
             reservation = None
         deal_ref = (reservation or {}).get("deal_ref") or {}
@@ -807,7 +807,7 @@ class AdminController:
             return binding
         # A reservation with no listing exists only because the site admitted
         # it, so its binding takes the backing an admitted reservation implies.
-        source_id = str((reservation or {}).get("resource_id") or capacity_reservation_id)
+        source_id = str((reservation or {}).get("settlement_resource_id") or capacity_reservation_id)
         return PublicationBinding(site_id, "vm", source_id, admitted_backing())
 
     async def _apply_fulfillment_event(
@@ -830,8 +830,11 @@ class AdminController:
                 binding, capacity_reservation_id=capacity_reservation_id
             )
             if released is not None:
-                result = released
-                result.setdefault("gpu_count", released.get("allocated_gpu_count"))
+                result = {
+                    **released,
+                    "resource_id": released.get("settlement_resource_id"),
+                    "gpu_count": released.get("allocated_gpu_count"),
+                }
         except CapacityNotAdmittedError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except CapacityBindingError as exc:
@@ -840,7 +843,7 @@ class AdminController:
             raise HTTPException(
                 status_code=502,
                 detail=f"Could not reach site {site_id!r} for reservation "
-                f"{capacity_reservation_id!r}: {exc}",
+                f"{capacity_reservation_id!r}: {site_reason(exc)}",
             ) from exc
         reopened_listing_ids = await self._reopen_available_compute_listings(site_id)
         stage_event(
@@ -857,7 +860,7 @@ class AdminController:
             state="released",
             resource_id=result.get("resource_id"),
             gpu_count=result.get("gpu_count"),
-            resource_state=result.get("resource_state"),
+            resource_state=result.get("state"),
             closed_listing_ids=[],
             reopened_listing_ids=reopened_listing_ids,
         )
@@ -1047,7 +1050,7 @@ class AdminController:
                 ) from exc
             except Exception as exc:
                 raise ConnectionError(
-                    f"site {binding.site_id!r}: {exc}"
+                    f"site {binding.site_id!r}: {site_reason(exc)}"
                 ) from exc
             if not reserved:
                 return None
@@ -1069,7 +1072,6 @@ class AdminController:
                 capacity_reservation_id=reserved.get("capacity_reservation_id"),
                 pool_id=reserved.get("pool_id"),
                 member_id=reserved.get("member_id"),
-                resource_id=reserved.get("resource_id"),
                 gpu_count=reserved.get("allocated_gpu_count"),
                 resource_state=reserved.get("state"),
                 listing_id=listing_id,

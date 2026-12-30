@@ -9,6 +9,8 @@ against them.
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from compute_provisioning_contracts import (
@@ -16,7 +18,6 @@ from compute_provisioning_contracts import (
     MockRouteMount,
     MockRuleCreate,
     MockRuleView,
-    assemble_provisioning_route_table,
 )
 
 _VM_TEST_ROUTES = (
@@ -112,38 +113,24 @@ def test_a_mount_yields_the_routes_its_domain_declared(mount, expected) -> None:
     assert mount.route_declarations() == expected
 
 
-def test_two_mounts_compose_into_one_table() -> None:
-    table = assemble_provisioning_route_table(
-        _VM.route_declarations(), _BARE_METAL.route_declarations()
-    )
-
-    vm, vm_rule = table.resolve("POST", "/test/mock-rules/r1/resume")
-    bare_metal, bare_metal_rule = table.resolve(
-        "POST", "/test/bare-metal/mock-rules/r1/resume"
-    )
-
-    assert (vm.operation, vm_rule) == ("provisioning_test_rule_resume", "r1")
-    assert (bare_metal.operation, bare_metal_rule) == (
-        "provisioning_test_bare_metal_rule_resume",
-        "r1",
-    )
-
-
 @pytest.mark.parametrize("mount", (_VM, _BARE_METAL), ids=("vm", "bare-metal"))
-def test_the_paths_a_mount_builds_resolve_to_its_routes(mount) -> None:
-    table = assemble_provisioning_route_table(mount.route_declarations())
+def test_the_paths_a_mount_builds_match_its_routes(mount) -> None:
     requests = (
-        ("POST", mount.rules_path(), "rule_add", None),
-        ("GET", mount.rules_path(), "rules_list", None),
-        ("DELETE", mount.rule_path("r1"), "rule_delete", "r1"),
-        ("POST", mount.rule_resume_path("r1"), "rule_resume", "r1"),
-        ("POST", mount.evaluate_path(), "job_evaluate", None),
+        ("POST", mount.rules_path(), "rule_add"),
+        ("GET", mount.rules_path(), "rules_list"),
+        ("DELETE", mount.rule_path("r1"), "rule_delete"),
+        ("POST", mount.rule_resume_path("r1"), "rule_resume"),
+        ("POST", mount.evaluate_path(), "job_evaluate"),
     )
 
-    for method, path, action, resource in requests:
-        contract, bound = table.resolve(method, path, {})
-        assert (contract.operation, bound) == (mount.operation(action), resource)
-        assert mount.declaration(action)["operation"] == contract.operation
+    for method, path, action in requests:
+        matching = [
+            route["operation"]
+            for route in mount.route_declarations()
+            if route["method"] == method and re.fullmatch(route["path"], path)
+        ]
+        assert matching == [mount.operation(action)]
+        assert mount.declaration(action)["operation"] == mount.operation(action)
 
 
 @pytest.mark.parametrize(

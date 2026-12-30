@@ -91,7 +91,7 @@ def run_stage(stage: type, **arguments: Any) -> None:
 
 def relay_lease_record(provisioning_client: Any, relay_id: str, reservation: str) -> Any:
     """The relay's record of the unreleased port it holds for ``reservation``."""
-    holdings = provisioning_client.list_relay_leases(relay_id)
+    holdings = provisioning_client.list_relay_leases_sync(relay_id)
     owned = [
         lease for lease in holdings.leases
         if lease.owner_kind == "fulfillment" and lease.owner_id == reservation

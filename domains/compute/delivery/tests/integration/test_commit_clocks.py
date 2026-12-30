@@ -34,6 +34,7 @@ from typing import Any
 
 import injected_time
 import pytest
+from compute_provisioning_client import ProvisioningSite
 from core_storefront.aggregation import AggregateCapacityClient
 from httpx import ASGITransport
 from injected_time import InjectedTime
@@ -49,7 +50,6 @@ from market_schema_migrations.sqlalchemy_adapter import SqlAlchemyMigrationConne
 from market_site import CapacityLedgerService
 from market_site import migrations as site_migrations
 from market_site.fixtures.application import site_application
-from market_site_client import SiteCapacityClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import NullPool
@@ -161,10 +161,10 @@ async def _commit_under_offset(rig, tmp_path, *, start, approved_at, commit_at, 
     # Dispatch waits, so the drive ends at the commit.
     rig.adapter.answers["dispatch"] = ["pending"]
     capacity = AggregateCapacityClient({
-        SITE: SiteCapacityClient(
+        SITE: ProvisioningSite(
             f"http://{SITE}",
             signer=STOREFRONT_SIGNER,
-            expected_authorities=TrustedIdentitySet(identities=(SITE_AUTHORITY_SIGNER.identity,)),
+            trusted=TrustedIdentitySet(identities=(SITE_AUTHORITY_SIGNER.identity,)),
             transport=ASGITransport(app=app),
         ),
     })

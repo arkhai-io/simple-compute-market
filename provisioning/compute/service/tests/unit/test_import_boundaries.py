@@ -14,7 +14,6 @@ REPOSITORY = SERVICE_ROOT.parents[2]
 DOMAIN_MODULES = (
     "vm_provisioning_adapter",
     "bare_metal_provisioning_adapter",
-    "vm_provisioning_operator",
     "arkhai_bare_metal",
 )
 # Every place the generic service may name a domain, as (service file, module)

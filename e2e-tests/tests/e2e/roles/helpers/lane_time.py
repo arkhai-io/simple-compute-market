@@ -54,7 +54,6 @@ import injected_time
 import pytest
 from apicredits_service_client.generated.models import TimeSet as CreditsServiceTimeSet
 from apicredits_storefront_client.generated.models import TimeSet as CreditsStorefrontTimeSet
-from compute_provisioning_client.client import SyncComputeProvisioningClient
 from injected_time import InjectedTime, TimeFile, check_instant
 from lane_double_controls import ControlClient
 from market_identity import Identity, TrustedIdentitySet, create_signer
@@ -64,6 +63,7 @@ from storefront_client import SyncStorefrontClient
 
 from e2e_harness.settings import settings
 from tests.helpers.apicredits import checked_credits_service_client, checked_credits_storefront_client
+from tests.helpers.provisioning import checked_provisioning_client, service_status
 from tests.helpers.registry import checked_registry_client
 
 Mode = Literal["injected", "wall"]
@@ -477,10 +477,12 @@ def _credits_storefront(entry: Mapping[str, Any]) -> TimeParty:
 
 
 def _provisioning(entry: Mapping[str, Any]) -> TimeParty:
-    client = SyncComputeProvisioningClient(_required(entry, "url"), _signer(entry, "admin"),
-                                           "admin", _pinned(entry, "authority"))
-    return ClientParty(entry["name"], "provisioning", client.set_time,
-                       lambda: client.get_system_status().time)
+    client = checked_provisioning_client(
+        _required(entry, "url"), signer=_signer(entry, "admin"), role="admin",
+        trusted=_pinned(entry, "authority"))
+    return ClientParty(entry["name"], "provisioning",
+                       lambda now: client.set_time_sync({"now": now}),
+                       lambda: service_status(client).time)
 
 
 @dataclass(frozen=True)

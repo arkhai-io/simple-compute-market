@@ -21,6 +21,7 @@ import httpx
 import injected_time
 import pytest
 import pytest_asyncio
+from compute_provisioning_client import ProvisioningSite
 from fastapi import FastAPI
 from market_identity import Ed25519Signer, ExactRetry, Identity, TrustedIdentitySet
 from core_storefront.admission import ADMIN_TIME_OPERATION
@@ -956,7 +957,6 @@ class TestRealOrchestrationCacheToReconciliation:
         from core_storefront.aggregation import fill_first
         from core_storefront.capacity import CapacityDelta
         from market_capacity_publication import CapacityRuntime, CapacitySite
-        from market_site_client import SiteCapacityClient
         from market_storefront.services.capacity_client import _capacity_reconciler
         from tests.fake_site import (
             TEST_MARKETPLACE_SIGNER,
@@ -995,10 +995,10 @@ class TestRealOrchestrationCacheToReconciliation:
             signer=TEST_MARKETPLACE_SIGNER,
             placement=fill_first,
             reconcile=_capacity_reconciler(lambda: db, site_projections=lambda: held),
-            site_client_factory=lambda configured, signer: SiteCapacityClient(
+            site_client_factory=lambda configured, signer: ProvisioningSite(
                 configured.url,
                 signer=signer,
-                expected_authorities=configured.expected_authorities,
+                trusted=configured.expected_authorities,
                 transport=fake.transport(),
             ),
         )

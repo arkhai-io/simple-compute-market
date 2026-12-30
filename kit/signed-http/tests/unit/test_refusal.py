@@ -155,3 +155,16 @@ def test_an_answer_partly_authenticated_names_the_header_it_lacks(form: str, mis
     assert error.unverified is Unverified.PROOF_FAILED
     assert str(error).endswith(f"incomplete response authentication, missing {missing}")
     assert not [value for value in partly(exchange.sent[0]).headers.values() if len(value) > 3 and value in _shown(error)]
+
+
+@pytest.mark.parametrize(
+    ("body", "reason"),
+    [
+        ({"detail": "the pool is disabled"}, "the pool is disabled"),
+        ({"error": "listing_closed"}, "refused with HTTP 409"),
+        ("no such page", "no such page"),
+        (None, "refused with HTTP 409"),
+    ],
+)
+def test_a_refusals_reason_is_its_services_words_where_it_states_any(body: Any, reason: str) -> None:
+    assert RefusalError("refused with HTTP 409", operation_id="read", status=409, body=body).reason == reason

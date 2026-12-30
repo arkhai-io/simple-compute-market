@@ -29,6 +29,7 @@ from tests.e2e.roles.scenarios.vms.conftest import (
     step_listing_reconciliation,
 )
 from tests.e2e.roles.scenarios.vms.compute_deal_driver import PROV_RULE_ID, REMOVE_RULE_ID
+from tests.helpers.provisioning import lease_view
 
 
 @dataclass
@@ -190,7 +191,7 @@ class Stage12b_BuyerSurrendersTwice:
         delivery = vm_lifecycle_buyer.read(purchase)
         assert delivery["progress"] == "tearing_down", delivery
         assert len(delivery["site_reports"]) == 1, delivery
-        site = provisioning_client.get_lease(purchase.reservation_id)
+        site = lease_view(provisioning_client, purchase.reservation_id)
         assert site.status == "releasing", site
         assert len(site.end_reports) == 1, site
         assert site.release_job_id == purchase.fulfillment_id, site
@@ -213,23 +214,23 @@ class Stage12c_CapacityReleasedOnce:
         purchase = deal_state.lifecycle_purchase
         assert purchase.receipt and purchase.reports
         assert_lease_watchdog_held(provisioning_client)
-        provisioning_client.advance_fulfillment_convergence_cycle()
-        assert provisioning_client.get_fulfillment_status(purchase.fulfillment_id).state == "tearing_down"
+        provisioning_client.advance_fulfillment_convergence_cycle_sync()
+        assert provisioning_client.get_fulfillment_status_sync(purchase.fulfillment_id).state == "tearing_down"
         assert vm_lifecycle_buyer.read(purchase)["progress"] == "tearing_down"
         provisioning_test_client.vm_rules.resume_rule(REMOVE_RULE_ID)
         provisioning_test_client.drain(timeout=30)
         advance_fulfillment_to(provisioning_client, purchase.fulfillment_id, "torn_down")
         assert vm_lifecycle_buyer.read(purchase)["progress"] == "tearing_down"
         assert_event_delivery_held(provisioning_client)
-        provisioning_client.check_leases()
+        provisioning_client.check_leases_sync()
         # A repeated cycle and surrender cannot release or terminate again.
-        provisioning_client.check_leases()
+        provisioning_client.check_leases_sync()
         deliver_site_events(provisioning_client)
         delivery = vm_lifecycle_buyer.read(purchase)
         assert delivery["progress"] == "released", delivery
         assert delivery["site_reports"] == purchase.reports
         assert delivery["recorded_end"] == purchase.receipt["selected_end"]
-        site = provisioning_client.get_lease(purchase.reservation_id)
+        site = provisioning_client.get_lease_sync(purchase.reservation_id)
         assert site.status == "released" and len(site.end_reports) == 1, site
         assert site.release_job_id == purchase.fulfillment_id, site
         # VM release events are reservation-scoped, not negotiation-scoped.

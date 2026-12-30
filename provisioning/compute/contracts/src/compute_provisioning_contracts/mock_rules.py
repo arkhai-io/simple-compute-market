@@ -6,7 +6,7 @@ that mechanism's rule and evaluate-job routes under a prefix of its own, so a
 rule installed through one adapter never matches another adapter's jobs. The
 routes are the family's wherever they are, so their declarations come
 from one template: a ``MockRouteMount`` names where a domain's are and
-yields their declarations, for the family's mock-rule client to sign from.
+yields their declarations.
 
 A job's parameters are the domain's, so a rule's ``match`` and an evaluated
 job are opaque mappings here; only the rule's own fields and the dry run's

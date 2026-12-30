@@ -1747,7 +1747,7 @@ market --config <buyer.toml> bare-metal buy <listing-id> \
 
 For VM buyer flows, use `market listing list` and `market listing show <listing-id>`, then inspect `market buy --help`; the VM plugin's ordinary `market buy` discovers and negotiates from the configured typed resource and settlement selections. Record the emitted buyer run ID and accepted transaction/fulfillment identifiers rather than constructing a second scenario client.
 
-Using the operator's `SyncComputeProvisioningClient`, take typed pre-run reads with `list_hosts()`, `list_leases()`, and `list_jobs()`. Correlate the returned reservation and job identifiers, then use `get_lease(reservation_id)` and `get_job(job_id)` to observe the create/release lifecycle. On the buyer side, retain the actual result and authorized access views; for bare metal, the supported recovery reads are:
+With `ComputeProvisioningClient`, signing as the site's administrator, take typed pre-run reads with `list_hosts_sync()`, `list_leases_sync()`, and `list_jobs_sync()`. Correlate the returned reservation and job identifiers, then use `get_lease_sync(reservation_id)` and `get_job_sync(job_id)` to observe the create/release lifecycle. On the buyer side, retain the actual result and authorized access views; for bare metal, the supported recovery reads are:
 
 ```bash
 market --config <buyer.toml> bare-metal result --run-id <run-id> --config <buyer.toml>

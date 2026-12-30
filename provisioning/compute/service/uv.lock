@@ -175,7 +175,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-bare-metal"
-version = "0.16.0"
+version = "0.17.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-compute" },
@@ -186,7 +186,7 @@ dependencies = [
     { name = "pydantic-core" },
 ]
 wheels = [
-    { path = "arkhai_bare_metal-0.16.0-py3-none-any.whl" },
+    { path = "arkhai_bare_metal-0.17.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -269,10 +269,12 @@ source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-compute-provisioning-contracts" },
     { name = "arkhai-core" },
-    { name = "arkhai-injected-time" },
     { name = "arkhai-kit-identity" },
+    { name = "arkhai-kit-signed-http" },
     { name = "httpx" },
     { name = "pydantic" },
+    { name = "python-dateutil" },
+    { name = "typing-extensions" },
 ]
 wheels = [
     { path = "arkhai_compute_provisioning_client-0.15.0-py3-none-any.whl" },
@@ -332,7 +334,6 @@ dependencies = [
 adapters = [
     { name = "arkhai-bare-metal-provisioning-adapter" },
     { name = "arkhai-vms-provisioning-adapter" },
-    { name = "arkhai-vms-provisioning-operator-client" },
 ]
 
 [package.dev-dependencies]
@@ -343,11 +344,8 @@ dev = [
     { name = "arkhai-core-storefront" },
     { name = "arkhai-kit-authenticated-requests", extra = ["class-agreement"] },
     { name = "arkhai-kit-capacity-publication" },
-    { name = "arkhai-kit-resource-pools-client" },
     { name = "arkhai-kit-signed-http", extra = ["answer-check"] },
-    { name = "arkhai-kit-site-client" },
     { name = "arkhai-vms-provisioning-adapter" },
-    { name = "arkhai-vms-provisioning-operator-client" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
 ]
@@ -375,7 +373,6 @@ requires-dist = [
     { name = "arkhai-kit-site", specifier = ">=0.16.0" },
     { name = "arkhai-request-replay", specifier = ">=0.1.0" },
     { name = "arkhai-vms-provisioning-adapter", marker = "extra == 'adapters'", specifier = ">=0.23.0" },
-    { name = "arkhai-vms-provisioning-operator-client", marker = "extra == 'adapters'", specifier = ">=0.14.0" },
     { name = "cachetools", specifier = ">=5.3" },
     { name = "cryptography", specifier = ">=42.0" },
     { name = "dependency-injector", specifier = ">=4.41.0" },
@@ -398,11 +395,8 @@ dev = [
     { name = "arkhai-core-storefront", specifier = ">=0.20.0" },
     { name = "arkhai-kit-authenticated-requests", extras = ["class-agreement"], specifier = ">=0.3.0" },
     { name = "arkhai-kit-capacity-publication", specifier = "==0.15.0" },
-    { name = "arkhai-kit-resource-pools-client", specifier = ">=0.2.0" },
     { name = "arkhai-kit-signed-http", extras = ["answer-check"], specifier = ">=0.1.0" },
-    { name = "arkhai-kit-site-client", specifier = ">=0.14.0" },
     { name = "arkhai-vms-provisioning-adapter", specifier = ">=0.23.0" },
-    { name = "arkhai-vms-provisioning-operator-client", specifier = ">=0.14.0" },
     { name = "pytest", specifier = ">=9.0.2" },
     { name = "pytest-asyncio", specifier = ">=0.23" },
 ]
@@ -689,17 +683,6 @@ wheels = [
 ]
 
 [[package]]
-name = "arkhai-kit-resource-pools-client"
-version = "0.2.0"
-source = { registry = "../../../.dist" }
-dependencies = [
-    { name = "arkhai-kit-resource-pools-contracts" },
-]
-wheels = [
-    { path = "arkhai_kit_resource_pools_client-0.2.0-py3-none-any.whl" },
-]
-
-[[package]]
 name = "arkhai-kit-resource-pools-contracts"
 version = "0.8.0"
 source = { registry = "../../../.dist" }
@@ -779,21 +762,6 @@ wheels = [
 ]
 
 [[package]]
-name = "arkhai-kit-site-client"
-version = "0.14.3"
-source = { registry = "../../../.dist" }
-dependencies = [
-    { name = "arkhai-injected-time" },
-    { name = "arkhai-kit-identity" },
-    { name = "arkhai-kit-resource-pools-contracts" },
-    { name = "httpx" },
-    { name = "pydantic" },
-]
-wheels = [
-    { path = "arkhai_kit_site_client-0.14.3-py3-none-any.whl" },
-]
-
-[[package]]
 name = "arkhai-request-replay"
 version = "0.1.0"
 source = { registry = "../../../.dist" }
@@ -838,7 +806,6 @@ dependencies = [
     { name = "arkhai-kit-resource-pools" },
     { name = "arkhai-kit-schema-migrations" },
     { name = "arkhai-vms" },
-    { name = "arkhai-vms-provisioning-operator-client" },
     { name = "dependency-injector" },
     { name = "fastapi" },
     { name = "pydantic" },
@@ -846,18 +813,6 @@ dependencies = [
 ]
 wheels = [
     { path = "arkhai_vms_provisioning_adapter-0.23.0-py3-none-any.whl" },
-]
-
-[[package]]
-name = "arkhai-vms-provisioning-operator-client"
-version = "0.14.0"
-source = { registry = "../../../.dist" }
-dependencies = [
-    { name = "arkhai-compute-provisioning-contracts" },
-    { name = "pydantic" },
-]
-wheels = [
-    { path = "arkhai_vms_provisioning_operator_client-0.14.0-py3-none-any.whl" },
 ]
 
 [[package]]

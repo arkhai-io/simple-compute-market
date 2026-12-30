@@ -4,15 +4,17 @@ A declaration in a backed pool whose provider needs a host is admitted and
 published only while the host it names is registered and enabled, so a
 scenario registers each host such a declaration names before declaring it. A
 declaration in an unbacked pool needs no registered host. Registration goes
-through the provisioning service's family client.
+through the provisioning service's client.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from compute_provisioning_client import ComputeProvisioningError
+from compute_provisioning_client import RefusalError
 from compute_provisioning_contracts import ConnectionSubmission, HostCreate, HostUpdate
+
+from tests.helpers.provisioning import stated
 
 #: The connection a host is registered with when the scenario reaches it through
 #: the mock profile, which connects to nothing. A `key_path` connection names a
@@ -60,27 +62,27 @@ def register_e2e_host(
     declaration's, never the host's.
     """
     try:
-        existing = provisioning_client.get_host(name)
-    except ComputeProvisioningError:
+        existing = provisioning_client.get_host_sync(name)
+    except RefusalError:
         existing = None
 
     if existing is None:
-        provisioning_client.register_host(HostCreate(
+        provisioning_client.register_host_sync(stated(HostCreate(
             host_id=name,
             connection=connection or PLACEHOLDER_CONNECTION,
             pool_id=pool_id,
-        ))
+        )))
     else:
         replace = connection is not None and _connection_differs(existing.connection, connection)
         if replace or existing.pool_id != pool_id:
-            provisioning_client.update_host(name, HostUpdate(
+            provisioning_client.update_host_sync(name, stated(HostUpdate(
                 pool_id=pool_id,
                 **({"connection": connection} if replace else {}),
-            ))
-        if not provisioning_client.get_host(name).enabled:
-            provisioning_client.enable_host(name)
+            )))
+        if not provisioning_client.get_host_sync(name).enabled:
+            provisioning_client.enable_host_sync(name)
 
-    host = provisioning_client.get_host(name)
+    host = provisioning_client.get_host_sync(name)
     assert host is not None, f"host {name!r} absent after registration"
     assert host.pool_id == pool_id, (
         f"host {name!r} is in pool {host.pool_id!r}, not {pool_id!r} — another "

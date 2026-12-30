@@ -1,8 +1,7 @@
 """The compute provisioning family's wire contract.
 
 Versioned contract models, the host, job, relay, system, and mock-rule models, and the
-route contracts the provisioning service authenticates and every typed client
-signs from, the mock mechanism's as a template each compute domain mounts. A
+mock mechanism's route contracts, as a template each compute domain mounts. A
 thin distribution: it carries no service code, so the family kit, the service,
 its adapters, and its clients all depend on it without depending on each other.
 """
@@ -122,23 +121,6 @@ from .system import (
     VersionResponse,
     WorkerPauseResponse,
 )
-from .routes import (
-    ADMIN_PROVISIONING_OPERATIONS,
-    PROVISIONING_ROLES,
-    PROVISIONING_TIME_OPERATION,
-    PROVISIONING_ROUTE_CONTRACTS,
-    PROVISIONING_ROUTE_TABLE,
-    ProvisioningRouteContract,
-    ProvisioningRouteMethodNotAllowed,
-    ProvisioningRouteNotFound,
-    ProvisioningRouteResolutionError,
-    ProvisioningRouteResourceUnbound,
-    ProvisioningRouteTable,
-    assemble_provisioning_route_table,
-    resolve_provisioning_route,
-    resolve_provisioning_route_contract,
-    route_contract_from_declaration,
-)
 
 __all__ = [
     "EventDeliveriesResponse",
@@ -238,19 +220,4 @@ __all__ = [
     "ConvergenceStateCounts",
     "LeaseCheckResponse",
     "PrincipalRotationResponse",
-    "ADMIN_PROVISIONING_OPERATIONS",
-    "PROVISIONING_TIME_OPERATION",
-    "PROVISIONING_ROLES",
-    "PROVISIONING_ROUTE_CONTRACTS",
-    "PROVISIONING_ROUTE_TABLE",
-    "ProvisioningRouteContract",
-    "ProvisioningRouteMethodNotAllowed",
-    "ProvisioningRouteNotFound",
-    "ProvisioningRouteResolutionError",
-    "ProvisioningRouteResourceUnbound",
-    "ProvisioningRouteTable",
-    "assemble_provisioning_route_table",
-    "resolve_provisioning_route",
-    "resolve_provisioning_route_contract",
-    "route_contract_from_declaration",
 ]

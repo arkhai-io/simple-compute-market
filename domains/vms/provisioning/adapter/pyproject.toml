@@ -12,7 +12,6 @@ dependencies = [
     # The codec protocol's classify and the failure record it reads.
     "arkhai-compute-provisioning-ansible>=0.11.0",
     "arkhai-injected-time>=0.1.0",
-    "arkhai-vms-provisioning-operator-client>=0.14.0",
     "arkhai-vms>=0.6.0",
     "arkhai-kit-resource-pools>=0.3.0",
     "arkhai-kit-fulfillment>=0.9.1",

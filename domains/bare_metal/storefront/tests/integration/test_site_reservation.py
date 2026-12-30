@@ -5,7 +5,7 @@ served through `kit/authenticated-requests`' admission core, signing as the site
 authority, as a hosting service composes it; and
 the claim bare metal's delivery port builds reaches it through the guarded
 capacity effects over the storefront's production capacity client: an
-`AggregateCapacityClient` over `SiteCapacityClient`, over `ASGITransport`. The
+`AggregateCapacityClient` over `ProvisioningSite`, over `ASGITransport`. The
 ledger is configured as the compute provisioning service configures its own, so
 admission, the reservation it records, and the commit are the site's, not a
 matcher called beside the claim. The storefront's record of the accepted deal is
@@ -24,6 +24,7 @@ from typing import Any
 
 import pytest
 from arkhai_bare_metal import BareMetalListing
+from compute_provisioning_client import ProvisioningSite
 from core_storefront.aggregation import AggregateCapacityClient
 from httpx import ASGITransport
 from market_authenticated_requests import (
@@ -38,7 +39,6 @@ from market_schema_migrations import Chain, Floor, SqliteMigrationConnection, mi
 from market_site.db import Base
 from market_site.fixtures.application import site_application
 from market_site.ledger import CapacityLedgerService
-from market_site_client import SiteCapacityClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -164,10 +164,10 @@ async def test_a_machine_without_gpus_is_reserved_and_leased_at_the_site(site) -
     deal = AcceptedDeal(listing)
     capacity = AggregateCapacityClient(
         {
-            SITE: SiteCapacityClient(
+            SITE: ProvisioningSite(
                 "http://site-a",
                 signer=STOREFRONT_SIGNER,
-                expected_authorities=TrustedIdentitySet(
+                trusted=TrustedIdentitySet(
                     identities=(SITE_AUTHORITY_SIGNER.identity,)
                 ),
                 transport=ASGITransport(app=app),

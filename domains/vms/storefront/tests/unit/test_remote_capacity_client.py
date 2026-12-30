@@ -2,7 +2,7 @@
 aggregate composition, and delta delivery.
 
 The client's own wire-contract tests live in
-kit/site-client/tests/unit/test_client.py -- these tests cover this
+provisioning/compute/client/tests -- these tests cover this
 package's own orchestration on top of the client: aggregate/placement
 composition, the listing-reconcile subscriber, the projection state
 wiring, and the event-feed poller. The FakeSite transport mirrors the
@@ -28,8 +28,8 @@ from market_capacity_publication import (
     capacity_availability,
     remote_site_clients,
 )
+from compute_provisioning_client import ProvisioningSite
 from dynaconf import Dynaconf
-from market_site_client import SiteCapacityClient
 
 from market_storefront.services import capacity_client as cc
 from tests.fake_site import (
@@ -62,17 +62,17 @@ def site() -> FakeSite:
 
 
 @pytest.fixture
-def client(site: FakeSite) -> cc.SiteCapacityClient:
-    return cc.SiteCapacityClient(
+def client(site: FakeSite) -> ProvisioningSite:
+    return ProvisioningSite(
         "http://site-authority:8081",
         signer=TEST_MARKETPLACE_SIGNER,
-        expected_authorities=TEST_SITE_AUTHORITIES,
+        trusted=TEST_SITE_AUTHORITIES,
         transport=site.transport(),
     )
 
 
 def test_site_capacity_client_satisfies_the_site_capacity_authority_protocol(
-    client: cc.SiteCapacityClient,
+    client: ProvisioningSite,
 ):
     """The per-site client satisfies the narrower per-site protocol
     (no subscribe -- a per-site client has no local bus of its own),
@@ -86,7 +86,7 @@ def test_site_capacity_client_satisfies_the_site_capacity_authority_protocol(
 
 
 def test_aggregate_capacity_client_satisfies_the_full_capacity_client_protocol(
-    client: cc.SiteCapacityClient,
+    client: ProvisioningSite,
 ):
     from core_storefront.capacity import CapacityClient
 
@@ -124,7 +124,7 @@ def _reset_aggregate_cache():
 
 @pytest.mark.asyncio
 async def test_exact_site_availability_reflects_consumption(
-    client: cc.SiteCapacityClient,
+    client: ProvisioningSite,
 ):
     await client.reserve(
         placement_key="neg-1:hold",
@@ -233,16 +233,16 @@ async def test_most_available_ranks_by_legacy_gpu_count_claim_through_the_real_a
         built = cc.build_capacity_client(lambda: None)
     # Swap in the fake transports for each named site without going
     # through real HTTP.
-    built._sites["small"] = cc.SiteCapacityClient(
+    built._sites["small"] = ProvisioningSite(
         "http://small:8081",
         signer=TEST_MARKETPLACE_SIGNER,
-        expected_authorities=TEST_SITE_AUTHORITIES,
+        trusted=TEST_SITE_AUTHORITIES,
         transport=small_site.transport(),
     )
-    built._sites["big"] = cc.SiteCapacityClient(
+    built._sites["big"] = ProvisioningSite(
         "http://big:8081",
         signer=TEST_MARKETPLACE_SIGNER,
-        expected_authorities=TEST_SITE_AUTHORITIES,
+        trusted=TEST_SITE_AUTHORITIES,
         transport=big_site.transport(),
     )
 
@@ -271,16 +271,16 @@ async def test_most_available_excludes_a_resource_type_mismatch_through_the_real
         ),
     ):
         built = cc.build_capacity_client(lambda: None)
-    built._sites["wrong"] = cc.SiteCapacityClient(
+    built._sites["wrong"] = ProvisioningSite(
         "http://wrong:8081",
         signer=TEST_MARKETPLACE_SIGNER,
-        expected_authorities=TEST_SITE_AUTHORITIES,
+        trusted=TEST_SITE_AUTHORITIES,
         transport=wrong_type_site.transport(),
     )
-    built._sites["right"] = cc.SiteCapacityClient(
+    built._sites["right"] = ProvisioningSite(
         "http://right:8081",
         signer=TEST_MARKETPLACE_SIGNER,
-        expected_authorities=TEST_SITE_AUTHORITIES,
+        trusted=TEST_SITE_AUTHORITIES,
         transport=right_type_site.transport(),
     )
 
@@ -635,7 +635,7 @@ def test_the_site_client_answers_every_call_the_kit_makes_of_a_site() -> None:
 
     assert stated
     for name, parameters in stated.items():
-        supplied = inspect.signature(getattr(SiteCapacityClient, name)).parameters
+        supplied = inspect.signature(getattr(ProvisioningSite, name)).parameters
         for parameter in parameters.values():
             assert (supplied[parameter.name].kind, supplied[parameter.name].default) == (
                 parameter.kind, parameter.default), f"{name}({parameter.name})"

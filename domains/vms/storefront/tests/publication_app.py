@@ -33,7 +33,7 @@ from registry_client.fixtures.listings import build_listing
 from market_config.config_loader import ChainConfig
 from market_capacity_publication import SiteDerivationLog
 from market_capacity_publication.capacity_remote import reset_site_event_cursors
-from market_site_client.fixtures.resource_pools import (
+from market_resource_pools_contracts.fixtures.resource_pools import (
     build_projected_resource,
     build_resource_pool_row,
 )

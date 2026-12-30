@@ -47,6 +47,15 @@ class RefusalError(Exception):
         self.code = code
         self.unverified = unverified
 
+    @property
+    def reason(self) -> str:
+        """Why the service refused: the ``detail`` its body states, a body that is not an
+        object as it is, and the error's message where it states neither."""
+
+        if self.body is None:
+            return str(self)
+        return str(self.body.get("detail", self) if isinstance(self.body, dict) else self.body)
+
 
 def refused(operation_id: str, status: int, content: bytes) -> RefusalError:
     """The error for a refusal whose body is ``content``."""

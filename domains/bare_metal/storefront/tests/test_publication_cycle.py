@@ -51,7 +51,7 @@ from market_capacity_publication import (
 from market_identity import TrustedIdentitySet, create_signer
 from market_resource_pools_contracts.backing import BACKED, UNBACKED, CapacityBacking
 from market_pool_overrides import PoolOverrideRecord, SQLitePoolOverrideStore
-from market_site_client.fixtures.resource_pools import (
+from market_resource_pools_contracts.fixtures.resource_pools import (
     build_projected_resource,
     build_resource_pool_projection,
     build_resource_pool_row,

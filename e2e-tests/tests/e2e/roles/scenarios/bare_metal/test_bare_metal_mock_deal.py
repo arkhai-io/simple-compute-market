@@ -474,7 +474,7 @@ class TestStage12d_BuyerTeardownSentTwice:
             event = verify_lease_end(report, capacity_reservation_id=reservation_id,
                                      site_id=lane_setting("site_id"), expected_sites=_pinned("site_authority"))
             assert event.cause == "termination"
-        assert provisioning_client.get_lease(reservation_id).status != "released"
+        assert provisioning_client.get_lease_sync(reservation_id).status != "released"
         deal_state.second_teardown = {"capacity_reservation_id": reservation_id, "receipt": first,
                                       "site_reports": delivery["site_reports"]}
 
@@ -492,7 +492,7 @@ class TestStage12e_CapacityReleasedOnce:
             provisioning_client, deal_state.second_fulfillment_id, "torn_down"
         )
         assert_event_delivery_held(provisioning_client)
-        provisioning_client.check_leases()
+        provisioning_client.check_leases_sync()
         deliver_site_events(provisioning_client)
 
         events = storefront_admin_client.get_events(

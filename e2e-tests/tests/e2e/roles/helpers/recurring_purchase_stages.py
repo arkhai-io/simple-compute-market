@@ -376,11 +376,11 @@ def begin_teardown(
     status = deal_driver.purchase_fulfillment(deal_state.negotiation_id)
     fulfillment_id = str(status.get("fulfillment_id") or "")
     assert fulfillment_id and fulfillment_id == lease.get("fulfillment_id"), (status, lease)
-    pending = provisioning_client.get_fulfillment_status(fulfillment_id).model_dump(mode="json")
+    pending = provisioning_client.get_fulfillment_status_sync(fulfillment_id).to_dict()
     assert pending.get("state") == "teardown_dispatch_pending", pending
 
-    provisioning_client.advance_fulfillment_convergence_cycle()
-    dispatched = provisioning_client.get_fulfillment_status(fulfillment_id).model_dump(mode="json")
+    provisioning_client.advance_fulfillment_convergence_cycle_sync()
+    dispatched = provisioning_client.get_fulfillment_status_sync(fulfillment_id).to_dict()
     assert dispatched.get("state") == "tearing_down", dispatched
     assert deal_state.deal_lease.resource_consumed(
         storefront_admin_client, deal_state.reserved_resource_id

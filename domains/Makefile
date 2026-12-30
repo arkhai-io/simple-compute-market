@@ -108,7 +108,7 @@ dist-provisioning-operator-client: ## Build arkhai-vms-provisioning-operator-cli
 	-mkdir -p $(DIST_DIR)
 	cd vms/provisioning/client && uv build --wheel --out-dir $(DIST_DIR)
 
-dist-provisioning-adapters: dist-bare-metal dist-provisioning-operator-client ## Build VM and bare-metal provisioning adapter wheels (also needs kit + arkhai-compute-provisioning -- see root Makefile)
+dist-provisioning-adapters: dist-bare-metal ## Build VM and bare-metal provisioning adapter wheels (also needs kit + arkhai-compute-provisioning -- see root Makefile)
 	-mkdir -p $(DIST_DIR)
 	cd vms/provisioning/adapter && uv build --wheel --out-dir $(DIST_DIR)
 	cd bare_metal/provisioning/adapter && uv build --wheel --out-dir $(DIST_DIR)

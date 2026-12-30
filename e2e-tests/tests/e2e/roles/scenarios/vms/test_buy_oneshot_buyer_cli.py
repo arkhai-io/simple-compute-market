@@ -65,6 +65,7 @@ from tests.e2e.roles.scenarios.vms.conftest import (
     one_site,
     require_state,
 )
+from tests.helpers.provisioning import service_status
 
 log = logging.getLogger(__name__)
 
@@ -168,7 +169,7 @@ class TestStageB0_Readiness:
         assert health.status == "ok", f"Storefront unhealthy: {health}"
         deal_state._storefront_healthy = True
 
-        execution = provisioning_client.get_system_status().execution
+        execution = service_status(provisioning_client).execution
         assert execution.mocked, (
             f"Provisioning must be in mock mode for the e2e buy, got {execution!r}. "
             "Set ACTIVE_PROFILES=...,mock on the provisioning container."

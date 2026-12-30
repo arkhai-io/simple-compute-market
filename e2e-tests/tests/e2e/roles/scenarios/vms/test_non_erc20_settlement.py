@@ -43,6 +43,7 @@ from tests.e2e.roles.scenarios.vms.host_registry import (
     provision_e2e_executor,
     refresh_storefront_projections,
 )
+from tests.helpers.provisioning import service_status
 
 log = logging.getLogger(__name__)
 
@@ -304,10 +305,10 @@ def _assert_services_ready(storefront_admin_client, provisioning_client) -> None
     assert (status.checks or {}).get("registry") == "ok"
     assert "anvil" in ((status.checks or {}).get("alkahest", ""))
 
-    provisioning_health = provisioning_client.get_health()
+    provisioning_health = provisioning_client.get_health_sync()
     assert provisioning_health.status == "ok"
 
-    assert provisioning_client.get_system_status().execution.mocked
+    assert service_status(provisioning_client).execution.mocked
 
 
 @pytest.mark.parametrize("case", _settlement_cases(), ids=lambda c: c.name)
@@ -507,8 +508,8 @@ def test_scalar_non_erc20_settlement_reaches_ready(
     # `advance` rather than `run`: a plain cycle cannot reach a row whose
     # claim lease is still live, which is the case straight after a pending
     # poll. See test_full_deal.py's stage 09a.
-    provisioning_client.advance_fulfillment_convergence_cycle()
-    fulfillment_status = provisioning_client.get_fulfillment_status(fulfillment_id).model_dump(mode="json")
+    provisioning_client.advance_fulfillment_convergence_cycle_sync()
+    fulfillment_status = provisioning_client.get_fulfillment_status_sync(fulfillment_id).to_dict()
     assert fulfillment_status.get("state") == "active", fulfillment_status
 
     wait = storefront_admin_client.wait_for_settlement(escrow_uid, timeout=60.0)

@@ -99,6 +99,7 @@ from tests.e2e.roles.scenarios.bare_metal.real_purchase_driver import RealBareMe
 from tests.e2e.roles.scenarios.bare_metal.working_data_qualification import (
     WorkingDataQualification,
 )
+from tests.helpers.provisioning import service_status
 
 log = logging.getLogger(__name__)
 
@@ -210,7 +211,7 @@ def cleanup_preflight(real_bare_metal_target, cleanup_cycle, cleanup_history):
 
 @pytest.fixture(scope="module")
 def real_bare_metal_execution(real_bare_metal_target, provisioning_client, cleanup_preflight):
-    executor = bare_metal_executor_is_real(provisioning_client.get_system_status().execution)
+    executor = bare_metal_executor_is_real(service_status(provisioning_client).execution)
     configured_relay(provisioning_client, real_bare_metal_target)
     return executor
 

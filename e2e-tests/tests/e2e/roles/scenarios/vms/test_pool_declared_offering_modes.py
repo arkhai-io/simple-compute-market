@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pytest
-from market_site_client import SiteCapacityClientError
+from compute_provisioning_client import RefusalError
 
 
 pytestmark = [
@@ -39,7 +39,7 @@ def test_undeclared_mode_is_refused_before_a_reservation_exists(site_capacity) -
     escrow_uid = f"e2e-undeclared-mode-{resource_id}"
     assert site_capacity.list_reservations(escrow_uid=escrow_uid) == []
 
-    with pytest.raises(SiteCapacityClientError) as exc_info:
+    with pytest.raises(RefusalError) as exc_info:
         site_capacity.reserve(
             placement_key=f"{escrow_uid}:settlement",
             claim={
@@ -50,6 +50,6 @@ def test_undeclared_mode_is_refused_before_a_reservation_exists(site_capacity) -
             deal_ref={"escrow_uid": escrow_uid},
         )
 
-    assert exc_info.value.status_code == 409
-    assert "e2e_unsupported_mode" in str(exc_info.value)
+    assert exc_info.value.status == 409
+    assert "e2e_unsupported_mode" in str(exc_info.value.body)
     assert site_capacity.list_reservations(escrow_uid=escrow_uid) == []

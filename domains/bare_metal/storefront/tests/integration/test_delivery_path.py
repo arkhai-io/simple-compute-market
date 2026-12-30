@@ -29,7 +29,6 @@ from market_deal_lifecycle_contracts.models import Rejected
 from market_deal_servicing import Classification, EndSession, FinalRequest
 from market_deal_servicing.evidence import transaction
 from market_identity import TrustedIdentitySet
-from market_site_client import SiteCapacityClientError
 from storefront_client import StorefrontClient
 from test_http_settlement import (
     ADMIN_SIGNER,
@@ -286,7 +285,7 @@ async def test_a_lost_reserve_acknowledgement_is_replayed_by_its_placement_key(
         async def reserve(self, **request):
             reserved = await super().reserve(**request)
             if len(self.reserve_calls) == 1:
-                raise SiteCapacityClientError("connection reset", status_code=None)
+                raise httpx.ReadError("connection reset")
             return reserved
 
     runtime, negotiation_id = await _verified(tmp_path, capacity=LostAcknowledgement())

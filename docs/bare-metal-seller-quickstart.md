@@ -181,7 +181,7 @@ resources:
 
 On a running service, an administrator declares one resource through
 `PUT /api/v1/capacity/resources/<resource_id>`, whose body holds the entry's other
-fields, as `SiteCapacityAdminClient.register_resource` sends it. The operator
+fields, as the provisioning client's `register_resource` sends it. The operator
 handbook's ["Capacity definitions"](operator-handbook.md#capacity-definitions)
 describes the document's rules in full.
 

@@ -1,8 +1,8 @@
 """
 Integration tests for the host registry API.
 
-All calls go through the canonical typed clients — no route strings in test code.
-ComputeProvisioningError is raised by the client on non-2xx responses.
+Every call but a rejection-path test's goes through the service's client.
+RefusalError is raised by the client on non-2xx responses.
 
 Coverage:
   - All CRUD endpoints round-trip correctly through the client
@@ -10,7 +10,7 @@ Coverage:
   - enable/disable lifecycle transitions are persisted
   - connectivity endpoint delegates to AnsibleService with DB-rendered inventory
   - VM's host diagnostics job runs under the mock profile and reads back typed
-  - The family client's host methods match the API contract end-to-end
+  - The client's host operations match the API contract end-to-end
 
 What is NOT covered here (unit test jurisdiction):
   - INI parsing edge cases
@@ -35,19 +35,18 @@ from compute_provisioning_ansible import MockAnsibleRunner, SshConnectionCodec, 
 from compute_provisioning_ansible.host_keys import key_fingerprint
 from compute_provisioning_ansible.runner import AnsibleRunner
 from vm_provisioning_adapter.services.mock_output import vm_mock_output
-from vm_provisioning_operator.models import CreateVmRequest, HostDiagnostics
-from vm_provisioning_operator.routes import vm_route
+from vm_provisioning_adapter.models.vm_request_model import CreateVmRequest
 
-from compute_provisioning_client import ComputeProvisioningError, ComputeProvisioningJobError
+from compute_provisioning_client import HostDiagnostics, RefusalError
+from market_signed_http.fixtures.answer_check import rejection_test
 from pydantic import ValidationError
 import pytest
 from sqlalchemy import text
 
-from .conftest import TEST_CONNECTION_KEY, ProvisioningClients
+from .conftest import finished_job, ProvisioningClients, stated, TEST_CONNECTION_KEY
 from compute_provisioning_contracts import (
     ConnectionSubmission,
     HostCreate,
-    HostListResponse,
     HostResponse,
     HostUpdate,
 )
@@ -105,14 +104,13 @@ _SAMPLE_INI = (
 
 
 async def _register(client: ProvisioningClients, body: HostCreate = _SAMPLE_HOST) -> HostResponse:
-    return await client.family.register_host(body)
+    return await client.operator.register_host(stated(body))
 
 
 class TestListHostsEmpty:
     async def test_empty_table_returns_empty_list(self, client_and_queue):
         client, _ = client_and_queue
-        result = await client.family.list_hosts()
-        assert isinstance(result, HostListResponse)
+        result = await client.operator.list_hosts()
         assert result.hosts == []
         assert result.total == 0
 
@@ -121,7 +119,6 @@ class TestRegisterHost:
     async def test_register_returns_host_response(self, client_and_queue):
         client, _ = client_and_queue
         host = await _register(client)
-        assert isinstance(host, HostResponse)
         assert host.host_id == "kvm1"
         assert host.connection.public["ssh_host"] == "10.0.0.1"
         assert host.connection.public["ssh_user"] == "ubuntu"
@@ -130,7 +127,7 @@ class TestRegisterHost:
     async def test_register_appears_in_list(self, client_and_queue):
         client, _ = client_and_queue
         await _register(client)
-        result = await client.family.list_hosts()
+        result = await client.operator.list_hosts()
         assert any(h.host_id == "kvm1" for h in result.hosts)
         assert result.total == len(result.hosts)
 
@@ -140,19 +137,18 @@ class TestRegisterHost:
         client, _ = client_and_queue
         await _register(client)
 
-        with pytest.raises(ComputeProvisioningError) as refused:
+        with pytest.raises(RefusalError) as refused:
             await _register(client)
 
-        assert refused.value.status_code == 409
-        assert _SAMPLE_HOST.host_id in str(refused.value)
-        first = await client.family.get_host(_SAMPLE_HOST.host_id)
+        assert refused.value.status == 409
+        assert _SAMPLE_HOST.host_id in str(refused.value.body)
+        first = await client.operator.get_host(_SAMPLE_HOST.host_id)
         assert first.connection.public["ssh_host"] == "10.0.0.1"
 
     async def test_register_host_client_contract(self, client_and_queue):
         """register_host return value is a typed HostResponse — contract enforced."""
         client, _ = client_and_queue
         host = await _register(client)
-        assert isinstance(host, HostResponse)
         assert host.host_id == _SAMPLE_HOST.host_id
         assert host.connection.public["ssh_host"] == _SAMPLE_HOST.connection.public["ssh_host"]
 
@@ -167,8 +163,8 @@ class TestRegisterHost:
             **_SAMPLE_HOST.model_dump(), gpu_count=8, gpu_model="H100"
         )
 
-        created = await client.family.register_host(body)
-        fetched = await client.family.get_host("kvm1")
+        created = await client.operator.register_host(stated(body))
+        fetched = await client.operator.get_host("kvm1")
 
         assert created.host_id == fetched.host_id == "kvm1"
         assert fetched.connection.public["ssh_host"] == "10.0.0.1"
@@ -181,30 +177,30 @@ class TestGetHost:
     async def test_get_registered_host(self, client_and_queue):
         client, _ = client_and_queue
         await _register(client)
-        host = await client.family.get_host("kvm1")
-        assert isinstance(host, HostResponse)
+        host = await client.operator.get_host("kvm1")
         assert host.host_id == "kvm1"
 
     async def test_get_unknown_host_raises_404(self, client_and_queue):
         client, _ = client_and_queue
-        with pytest.raises(ComputeProvisioningError) as exc_info:
-            await client.family.get_host("does-not-exist")
-        assert exc_info.value.status_code == 404
+        with pytest.raises(RefusalError) as exc_info:
+            await client.operator.get_host("does-not-exist")
+        assert exc_info.value.status == 404
 
 
 class TestUpdateHost:
     async def test_update_kvm_host_ip(self, client_and_queue):
         client, _ = client_and_queue
         await _register(client)
-        updated = await client.family.update_host("kvm1", HostUpdate(connection=_connection(ssh_host="10.0.0.99")))
-        assert isinstance(updated, HostResponse)
+        updated = await client.operator.update_host(
+            "kvm1", stated(HostUpdate(connection=_connection(ssh_host="10.0.0.99")))
+        )
         assert updated.connection.public["ssh_host"] == "10.0.0.99"
 
     async def test_update_persisted_on_get(self, client_and_queue):
         client, _ = client_and_queue
         await _register(client)
-        await client.family.update_host("kvm1", HostUpdate(connection=_connection(ssh_user="root")))
-        host = await client.family.get_host("kvm1")
+        await client.operator.update_host("kvm1", stated(HostUpdate(connection=_connection(ssh_user="root"))))
+        host = await client.operator.get_host("kvm1")
         assert host.connection.public["ssh_user"] == "root"
 
     async def test_an_update_carrying_gpu_fields_applies_the_rest(
@@ -213,66 +209,64 @@ class TestUpdateHost:
         client, _ = client_and_queue
         await _register(client)
 
-        updated = await client.family.update_host(
-            "kvm1", _HostUpdateWithGpus(enabled=False, gpu_count=8, gpu_model="A100")
+        updated = await client.operator.update_host(
+            "kvm1", stated(_HostUpdateWithGpus(enabled=False, gpu_count=8, gpu_model="A100"))
         )
 
         assert updated.enabled is False
-        assert (await client.family.get_host("kvm1")).enabled is False
+        assert (await client.operator.get_host("kvm1")).enabled is False
         assert not {"gpu_count", "gpu_model"} & set(_stored_row(session_factory, "kvm1"))
 
     async def test_update_unknown_host_raises_404(self, client_and_queue):
         client, _ = client_and_queue
-        with pytest.raises(ComputeProvisioningError) as exc_info:
-            await client.family.update_host("ghost", HostUpdate(connection=_connection(ssh_host="1.2.3.4")))
-        assert exc_info.value.status_code == 404
+        with pytest.raises(RefusalError) as exc_info:
+            await client.operator.update_host("ghost", stated(HostUpdate(connection=_connection(ssh_host="1.2.3.4"))))
+        assert exc_info.value.status == 404
 
 
 class TestEnableDisableHost:
     async def test_disable_sets_enabled_false(self, client_and_queue):
         client, _ = client_and_queue
         await _register(client)
-        host = await client.family.disable_host("kvm1")
-        assert isinstance(host, HostResponse)
+        host = await client.operator.disable_host("kvm1")
         assert host.enabled is False
 
     async def test_disabled_host_excluded_from_default_list(self, client_and_queue):
         client, _ = client_and_queue
         await _register(client)
-        await client.family.disable_host("kvm1")
-        result = await client.family.list_hosts()
+        await client.operator.disable_host("kvm1")
+        result = await client.operator.list_hosts()
         assert not any(h.host_id == "kvm1" for h in result.hosts)
         assert result.total == len(result.hosts)
 
     async def test_disabled_host_visible_with_include_disabled(self, client_and_queue):
         client, _ = client_and_queue
         await _register(client)
-        await client.family.disable_host("kvm1")
-        result = await client.family.list_hosts(include_disabled=True)
+        await client.operator.disable_host("kvm1")
+        result = await client.operator.list_hosts(include_disabled=True)
         assert any(h.host_id == "kvm1" for h in result.hosts)
         assert result.total == len(result.hosts)
 
     async def test_enable_restores_visibility(self, client_and_queue):
         client, _ = client_and_queue
         await _register(client)
-        await client.family.disable_host("kvm1")
-        await client.family.enable_host("kvm1")
-        result = await client.family.list_hosts()
+        await client.operator.disable_host("kvm1")
+        await client.operator.enable_host("kvm1")
+        result = await client.operator.list_hosts()
         assert any(h.host_id == "kvm1" for h in result.hosts)
         assert result.total == len(result.hosts)
 
     async def test_disable_unknown_host_raises_404(self, client_and_queue):
         client, _ = client_and_queue
-        with pytest.raises(ComputeProvisioningError) as exc_info:
-            await client.family.disable_host("ghost")
-        assert exc_info.value.status_code == 404
+        with pytest.raises(RefusalError) as exc_info:
+            await client.operator.disable_host("ghost")
+        assert exc_info.value.status == 404
 
 
 class TestImportHosts:
     async def test_import_ini_upserts_hosts(self, client_and_queue):
         client, _ = client_and_queue
-        result = await client.host_import.import_hosts_from_text(_SAMPLE_INI, ssh_key_type="path")
-        assert isinstance(result, HostListResponse)
+        result = await client.operator.import_hosts(("inventory.ini", _SAMPLE_INI.encode()), ssh_key_type="path")
         names = [h.host_id for h in result.hosts]
         assert "kvm1" in names
         assert "ww2" in names
@@ -281,8 +275,8 @@ class TestImportHosts:
     async def test_import_is_idempotent(self, client_and_queue):
         client, _ = client_and_queue
         for _ in range(2):
-            await client.host_import.import_hosts_from_text(_SAMPLE_INI, ssh_key_type="path")
-        result = await client.family.list_hosts()
+            await client.operator.import_hosts(("inventory.ini", _SAMPLE_INI.encode()), ssh_key_type="path")
+        result = await client.operator.list_hosts()
         names = [h.host_id for h in result.hosts]
         assert len(names) == len(set(names))
         assert "kvm1" in names
@@ -298,8 +292,8 @@ class TestImportHosts:
             "ww2  ansible_host=10.0.0.2  ansible_user=ubuntu  "
             "ansible_ssh_private_key_file=/home/appuser/.ssh/id_ed25519\n"
         )
-        await client.host_import.import_hosts_from_text(ini_ww2_only, ssh_key_type="path")
-        host = await client.family.get_host("kvm1")
+        await client.operator.import_hosts(("inventory.ini", ini_ww2_only.encode()), ssh_key_type="path")
+        host = await client.operator.get_host("kvm1")
         assert host.enabled is True
 
 
@@ -320,15 +314,15 @@ class TestHostPlacement:
         client, _ = client_and_queue
         created = await _register(client)
         assert created.pool_id is None
-        assert (await client.family.get_host("kvm1")).pool_id is None
-        listed = await client.family.list_hosts()
+        assert (await client.operator.get_host("kvm1")).pool_id is None
+        listed = await client.operator.list_hosts()
         assert [h.pool_id for h in listed.hosts if h.host_id == "kvm1"] == [None]
 
     async def test_an_update_omitting_the_pool_keeps_it(self, client_and_queue):
         client, _ = client_and_queue
         await _register(client, _SAMPLE_HOST.model_copy(update={"pool_id": "default"}))
 
-        updated = await client.family.update_host("kvm1", HostUpdate(enabled=False))
+        updated = await client.operator.update_host("kvm1", stated(HostUpdate(enabled=False)))
 
         assert (updated.pool_id, updated.enabled) == ("default", False)
 
@@ -336,23 +330,23 @@ class TestHostPlacement:
         client, _ = client_and_queue
         await _register(client, _SAMPLE_HOST.model_copy(update={"pool_id": "default"}))
 
-        updated = await client.family.update_host("kvm1", HostUpdate(pool_id=None))
+        updated = await client.operator.update_host("kvm1", stated(HostUpdate(pool_id=None)))
 
         assert updated.pool_id is None
-        assert (await client.family.get_host("kvm1")).pool_id is None
+        assert (await client.operator.get_host("kvm1")).pool_id is None
 
     async def test_an_empty_inventory_pool_unplaces_an_existing_host(self, client_and_queue):
         client, _ = client_and_queue
-        await client.host_import.import_hosts_from_text(
-            "[kvm_hosts]\n" + _inventory_line("kvm1", "10.0.0.1", "default")
+        await client.operator.import_hosts(
+            ("inventory.ini", ("[kvm_hosts]\n" + _inventory_line("kvm1", "10.0.0.1", "default")).encode())
         )
 
-        result = await client.host_import.import_hosts_from_text(
-            "[kvm_hosts]\n" + _inventory_line("kvm1", "10.0.0.1", "")
+        result = await client.operator.import_hosts(
+            ("inventory.ini", ("[kvm_hosts]\n" + _inventory_line("kvm1", "10.0.0.1", "")).encode())
         )
 
         assert [h.pool_id for h in result.hosts] == [None]
-        assert (await client.family.get_host("kvm1")).pool_id is None
+        assert (await client.operator.get_host("kvm1")).pool_id is None
 
     async def test_an_inventory_stating_no_pool_keeps_an_existing_host_s_and_places_no_new_one(
         self, client_and_queue,
@@ -360,40 +354,42 @@ class TestHostPlacement:
         client, _ = client_and_queue
         await _register(client, _SAMPLE_HOST.model_copy(update={"pool_id": "default"}))
 
-        result = await client.host_import.import_hosts_from_text(
-            "[kvm_hosts]\n"
-            + _inventory_line("kvm1", "10.0.0.99", None)
-            + _inventory_line("ww2", "10.0.0.2", None)
+        result = await client.operator.import_hosts(
+            ("inventory.ini", (
+                "[kvm_hosts]\n"
+                + _inventory_line("kvm1", "10.0.0.99", None)
+                + _inventory_line("ww2", "10.0.0.2", None)
+            ).encode())
         )
 
         pools = {h.host_id: h.pool_id for h in result.hosts}
         assert pools == {"kvm1": "default", "ww2": None}
-        kvm1 = await client.family.get_host("kvm1")
+        kvm1 = await client.operator.get_host("kvm1")
         assert (kvm1.pool_id, kvm1.connection.public["ssh_host"]) == ("default", "10.0.0.99")
-        assert (await client.family.get_host("ww2")).pool_id is None
+        assert (await client.operator.get_host("ww2")).pool_id is None
 
     async def test_an_unknown_pool_is_refused_on_every_host_write(self, client_and_queue):
         client, _ = client_and_queue
         await _register(client, _SAMPLE_HOST.model_copy(update={"pool_id": "default"}))
 
-        with pytest.raises(ComputeProvisioningError) as on_create:
-            await client.family.register_host(
-                _SAMPLE_HOST.model_copy(update={"host_id": "ww2", "pool_id": "missing"})
+        with pytest.raises(RefusalError) as on_create:
+            await client.operator.register_host(
+                stated(_SAMPLE_HOST.model_copy(update={"host_id": "ww2", "pool_id": "missing"}))
             )
-        with pytest.raises(ComputeProvisioningError) as on_update:
-            await client.family.update_host("kvm1", HostUpdate(pool_id="missing"))
-        with pytest.raises(ComputeProvisioningError) as on_import:
-            await client.host_import.import_hosts_from_text(
-                "[kvm_hosts]\n" + _inventory_line("kvm1", "10.0.0.99", "missing")
+        with pytest.raises(RefusalError) as on_update:
+            await client.operator.update_host("kvm1", stated(HostUpdate(pool_id="missing")))
+        with pytest.raises(RefusalError) as on_import:
+            await client.operator.import_hosts(
+                ("inventory.ini", ("[kvm_hosts]\n" + _inventory_line("kvm1", "10.0.0.99", "missing")).encode())
             )
 
-        assert {on_create.value.status_code, on_update.value.status_code,
-                on_import.value.status_code} == {400}
-        kvm1 = await client.family.get_host("kvm1")
+        assert {on_create.value.status, on_update.value.status,
+                on_import.value.status} == {400}
+        kvm1 = await client.operator.get_host("kvm1")
         assert (kvm1.pool_id, kvm1.connection.public["ssh_host"]) == ("default", "10.0.0.1")
-        with pytest.raises(ComputeProvisioningError) as missing:
-            await client.family.get_host("ww2")
-        assert missing.value.status_code == 404
+        with pytest.raises(RefusalError) as missing:
+            await client.operator.get_host("ww2")
+        assert missing.value.status == 404
 
 
 async def test_pending_adoption_does_not_appear_in_host_reads_or_exports(
@@ -404,23 +400,12 @@ async def test_pending_adoption_does_not_appear_in_host_reads_or_exports(
     with session_factory() as db, db.begin():
         db.get(Host, "kvm1").host_key_adoption_pending = True
 
-    responses = []
-
-    async def observe(response):
-        await response.aread()
-        responses.append(response.json())
-
-    response_hooks = clients.family._client.event_hooks["response"]
-    response_hooks.append(observe)
-    try:
-        host = await clients.family.get_host("kvm1")
-    finally:
-        response_hooks.remove(observe)
-    exported = await clients.family.export_hosts()
+    host = await clients.operator.get_host("kvm1")
+    exported = await clients.operator.export_hosts()
 
     assert host.host_id == "kvm1"
-    (wire_host,) = responses
-    assert "host_key_adoption_pending" not in wire_host
+    # The client keeps a member its specification does not state.
+    assert "host_key_adoption_pending" not in host.to_dict()
     assert "host_key_adoption_pending" not in exported
     assert "kvm1" in exported
 
@@ -429,14 +414,14 @@ class TestConnectivity:
     async def test_connectivity_registered_host(self, client_and_queue):
         client, _ = client_and_queue
         await _register(client)
-        result = await client.family.check_connectivity("kvm1")
+        result = await client.operator.check_connectivity("kvm1")
         assert result.host == "kvm1"
         assert "reachable" in result.__dict__
 
     async def test_connectivity_uses_db_inventory(self, client_and_queue, fake_ansible):
         client, _ = client_and_queue
         await _register(client)
-        await client.family.check_connectivity("kvm1")
+        await client.operator.check_connectivity("kvm1")
         fake_ansible.write_inventory.assert_called_once()
         called_hosts = fake_ansible.write_inventory.call_args[0][0]
         assert len(called_hosts) == 1
@@ -444,13 +429,13 @@ class TestConnectivity:
 
     async def test_connectivity_unknown_host_raises_404(self, client_and_queue):
         client, _ = client_and_queue
-        with pytest.raises(ComputeProvisioningError) as exc_info:
-            await client.family.check_connectivity("ghost")
-        assert exc_info.value.status_code == 404
+        with pytest.raises(RefusalError) as exc_info:
+            await client.operator.check_connectivity("ghost")
+        assert exc_info.value.status == 404
 
 
 class TestHostDiagnostics:
-    """A host diagnostics job submitted through VM's typed client, run by the
+    """A host diagnostics job submitted through the typed client, run by the
     mock profile's default output, and read back through the typed parse."""
 
     @pytest.fixture
@@ -459,12 +444,12 @@ class TestHostDiagnostics:
 
     @staticmethod
     async def _job_count(client) -> int:
-        return (await client.family.list_jobs(limit=100)).total
+        return (await client.operator.list_jobs(limit=100)).total
 
     @staticmethod
     async def _finished(client, queue, job_id: str):
         await asyncio.wait_for(queue.wait_until_idle(), timeout=5)
-        return await client.family.get_job(job_id)
+        return await client.operator.get_job(job_id)
 
     async def test_a_diagnosis_naming_a_management_unit_succeeds_with_a_fact_the_parse_reads(
         self, client_and_queue,
@@ -472,7 +457,7 @@ class TestHostDiagnostics:
         client, queue = client_and_queue
         await _register(client)
 
-        submit = await client.vm.diagnose_host("kvm1", management_unit="operator-agent.service")
+        submit = await client.operator.diagnose_host("kvm1", management_unit="operator-agent.service")
         final = await self._finished(client, queue, submit.job_id)
 
         assert final.status == "succeeded"
@@ -487,51 +472,32 @@ class TestHostDiagnostics:
         client, queue = client_and_queue
         await _register(client)
 
-        submit = await client.vm.diagnose_host("kvm1")
+        submit = await client.operator.diagnose_host("kvm1")
         final = await self._finished(client, queue, submit.job_id)
 
         diagnostics = HostDiagnostics.from_job_result(final.result)
         assert diagnostics.management is None
         assert set(diagnostics.units) == {"libvirtd.service", "frpc-buyers.service"}
 
-    async def test_the_typed_client_refuses_an_invalid_unit_before_sending(self, client_and_queue):
+    async def test_an_invalid_unit_is_refused_and_queues_no_job(self, client_and_queue):
         client, _ = client_and_queue
         await _register(client)
         before = await self._job_count(client)
 
-        with pytest.raises(ValidationError):
-            await client.vm.diagnose_host("kvm1", management_unit="../agent.service")
+        with pytest.raises(RefusalError) as refused:
+            await client.operator.diagnose_host("kvm1", management_unit="../agent.service")
 
-        assert await self._job_count(client) == before
-
-    async def test_the_route_refuses_an_invalid_unit_and_queues_no_job(self, client_and_queue):
-        """Rejection-path test: the typed client refuses to build this request,
-        so its path and query are written here by hand and signed through the
-        family transport under the route's declaration. It asserts the status
-        and the stored jobs only."""
-        client, _ = client_and_queue
-        await _register(client)
-        before = await self._job_count(client)
-
-        with pytest.raises(ComputeProvisioningError) as refused:
-            await client.family.authenticated_request(
-                "GET",
-                "/api/v1/hosts/kvm1/diagnostics",
-                query={"management_unit": "../agent.service"},
-                route=vm_route("provisioning_host_diagnostics"),
-            )
-
-        assert refused.value.status_code == 422
+        assert refused.value.status == 422
         assert await self._job_count(client) == before
 
     async def test_an_unknown_host_is_not_found_and_no_job_is_queued(self, client_and_queue):
         client, _ = client_and_queue
         before = await self._job_count(client)
 
-        with pytest.raises(ComputeProvisioningError) as missing:
-            await client.vm.diagnose_host("ghost")
+        with pytest.raises(RefusalError) as missing:
+            await client.operator.diagnose_host("ghost")
 
-        assert missing.value.status_code == 404
+        assert missing.value.status == 404
         assert await self._job_count(client) == before
 
 
@@ -547,11 +513,11 @@ class TestSshPort:
 
     async def test_register_with_a_tunnel_port_round_trips(self, client_and_queue):
         client, _ = client_and_queue
-        host = await client.family.register_host(HostCreate(
+        host = await client.operator.register_host(stated(HostCreate(
             host_id="kvm1", connection=ssh_connection(ssh_host="10.0.0.1", ssh_user="ubuntu", ssh_port=6000, key_path="/home/appuser/.ssh/id_ed25519"),
-        ))
+        )))
         assert host.connection.public["ssh_port"] == 6000
-        assert (await client.family.get_host("kvm1")).connection.public["ssh_port"] == 6000
+        assert (await client.operator.get_host("kvm1")).connection.public["ssh_port"] == 6000
 
     async def test_register_without_a_port_defaults_to_22(self, client_and_queue):
         client, _ = client_and_queue
@@ -561,45 +527,45 @@ class TestSshPort:
     async def test_update_changes_the_port(self, client_and_queue):
         client, _ = client_and_queue
         await _register(client)
-        updated = await client.family.update_host("kvm1", HostUpdate(connection=_connection(ssh_port=6005)))
+        updated = await client.operator.update_host("kvm1", stated(HostUpdate(connection=_connection(ssh_port=6005))))
         assert updated.connection.public["ssh_port"] == 6005
-        assert (await client.family.get_host("kvm1")).connection.public["ssh_port"] == 6005
+        assert (await client.operator.get_host("kvm1")).connection.public["ssh_port"] == 6005
 
     async def test_an_update_without_a_connection_leaves_it_alone(self, client_and_queue):
         client, _ = client_and_queue
-        await client.family.register_host(HostCreate(
+        await client.operator.register_host(stated(HostCreate(
             host_id="kvm1", connection=_connection(ssh_port=6000),
-        ))
-        updated = await client.family.update_host("kvm1", HostUpdate(enabled=False))
+        )))
+        updated = await client.operator.update_host("kvm1", stated(HostUpdate(enabled=False)))
         assert updated.connection.public["ssh_port"] == 6000
 
     async def test_the_port_appears_in_the_list_response(self, client_and_queue):
         client, _ = client_and_queue
-        await client.family.register_host(HostCreate(
+        await client.operator.register_host(stated(HostCreate(
             host_id="kvm1", connection=ssh_connection(ssh_host="10.0.0.1", ssh_user="ubuntu", ssh_port=6001, key_path="/home/appuser/.ssh/id_ed25519"),
-        ))
-        listed = await client.family.list_hosts()
+        )))
+        listed = await client.operator.list_hosts()
         assert [h.connection.public["ssh_port"] for h in listed.hosts if h.host_id == "kvm1"] == [6001]
 
     async def test_an_imported_inventory_port_reaches_the_registry(
         self, client_and_queue,
     ):
         client, _ = client_and_queue
-        result = await client.host_import.import_hosts_from_text(
-            "[kvm_hosts]\n"
+        result = await client.operator.import_hosts(
+            ("inventory.ini", "[kvm_hosts]\n"
             "kvm1  ansible_host=10.0.0.1  ansible_user=ubuntu  ansible_port=6000  "
-            "ansible_ssh_private_key_file=/home/appuser/.ssh/id_ed25519\n",
+            "ansible_ssh_private_key_file=/home/appuser/.ssh/id_ed25519\n".encode()),
             ssh_key_type="path",
         )
         assert [h.connection.public["ssh_port"] for h in result.hosts if h.host_id == "kvm1"] == [6000]
-        assert (await client.family.get_host("kvm1")).connection.public["ssh_port"] == 6000
+        assert (await client.operator.get_host("kvm1")).connection.public["ssh_port"] == 6000
 
     async def test_an_imported_inventory_without_a_port_defaults_to_22(
         self, client_and_queue,
     ):
         client, _ = client_and_queue
-        await client.host_import.import_hosts_from_text(_SAMPLE_INI, ssh_key_type="path")
-        assert (await client.family.get_host("kvm1")).connection.public["ssh_port"] == 22
+        await client.operator.import_hosts(("inventory.ini", _SAMPLE_INI.encode()), ssh_key_type="path")
+        assert (await client.operator.get_host("kvm1")).connection.public["ssh_port"] == 22
 
 
 class TestSshPortRejection:
@@ -618,9 +584,8 @@ class TestSshPortRejection:
             )
 
     @pytest.mark.parametrize("port", [0, 70000, "not-a-port"])
-    async def test_the_api_rejects_an_out_of_range_port(self, client_and_queue, port):
-        client, _ = client_and_queue
-        response = await client.family._client.post(  # noqa: SLF001 - malformed body by design
+    async def test_the_api_rejects_an_out_of_range_port(self, raw, port):
+        response = await raw.post(
             "/api/v1/hosts",
             json={
                 "host_id": "kvm1",
@@ -633,6 +598,7 @@ class TestSshPortRejection:
                     },
                 },
             },
+            extensions=rejection_test(400),
         )
         # The ssh codec, not the generic wire model, owns the port's range.
         assert response.status_code == 400
@@ -647,15 +613,15 @@ class TestEmbeddedKey:
         self, client_and_queue, session_factory,
     ):
         client, _ = client_and_queue
-        registered = await client.family.register_host(HostCreate(
+        registered = await client.operator.register_host(stated(HostCreate(
             host_id="bm1",
             connection=ssh_connection(ssh_host="10.0.1.1", private_key=self._PEM),
-        ))
-        fetched = await client.family.get_host("bm1")
+        )))
+        fetched = await client.operator.get_host("bm1")
 
         for response in (registered, fetched):
             assert response.connection.protected == {"private_key": "fernet-v1"}
-            assert "fixture" not in response.model_dump_json()
+            assert "fixture" not in response.to_json()
         with session_factory() as db:
             stored = db.get(Host, "bm1").connection_protected["private_key"]
         assert stored["scheme"] == "fernet-v1"
@@ -666,16 +632,16 @@ class TestEmbeddedKey:
         self, client_and_queue, session_factory,
     ):
         client, _ = client_and_queue
-        await client.family.register_host(HostCreate(
+        await client.operator.register_host(stated(HostCreate(
             host_id="bm1",
             connection=ssh_connection(ssh_host="10.0.1.1", private_key=self._PEM),
-        ))
+        )))
         with session_factory() as db:
             before = dict(db.get(Host, "bm1").connection_protected)
 
-        updated = await client.family.update_host("bm1", HostUpdate(
+        updated = await client.operator.update_host("bm1", stated(HostUpdate(
             connection=ssh_connection(ssh_host="10.0.1.2", public_port=2222),
-        ))
+        )))
 
         assert (updated.connection.version, updated.connection.public["public_port"]) == (3, 2222)
         with session_factory() as db:
@@ -716,10 +682,8 @@ class TestTenantFacingRoute:
 
     @staticmethod
     async def _run_a_job(client, host_id: str) -> None:
-        submit = await client.vm.create_vm(host_id, CreateVmRequest(vm_target="tenant-route-vm"))
-        final = await client.family.poll_until_complete(
-            submit.job_id, timeout=5.0, poll_interval=0.05
-        )
+        submit = await client.operator.create_vm(host_id, stated(CreateVmRequest(vm_target="tenant-route-vm")))
+        final = await finished_job(client.operator, submit.job_id, timeout=5.0)
         assert final.status == "succeeded"
 
     async def test_a_registered_route_reads_back_and_renders_into_a_jobs_inventory(
@@ -727,16 +691,16 @@ class TestTenantFacingRoute:
     ):
         client, _ = client_and_queue
         rendered = self._render_for_real(fake_ansible)
-        await client.family.register_host(HostCreate(
+        await client.operator.register_host(stated(HostCreate(
             host_id="routed",
             connection=ssh_connection(
                 ssh_host="198.51.100.1", ssh_user="ubuntu", ssh_port=6000,
                 public_host="192.0.2.10", public_port=22,
                 key_path="/home/appuser/.ssh/id_ed25519",
             ),
-        ))
+        )))
 
-        connection = (await client.family.get_host("routed")).connection
+        connection = (await client.operator.get_host("routed")).connection
         public = connection.public
         assert (public["ssh_port"], public["public_host"], public["public_port"]) == (6000, "192.0.2.10", 22)
         # The tenant-facing port survives storage in the current connection version.
@@ -764,7 +728,7 @@ class TestTenantFacingRoute:
         rendered = self._render_for_real(fake_ansible)
         await _register(client)
 
-        connection = (await client.family.get_host("kvm1")).connection
+        connection = (await client.operator.get_host("kvm1")).connection
         public = connection.public
         assert public["public_host"] is None and "public_port" not in public
         assert connection.version == 3
@@ -791,7 +755,7 @@ class TestTenantFacingRoute:
     ):
         client, _ = client_and_queue
         rendered = self._render_for_real(fake_ansible)
-        await client.host_import.import_hosts_from_text(_SAMPLE_INI, ssh_key_type="path")
+        await client.operator.import_hosts(("inventory.ini", _SAMPLE_INI.encode()), ssh_key_type="path")
 
         with session_factory() as db:
             stored = db.get(Host, "kvm1")
@@ -818,91 +782,88 @@ class TestConnectionVersions:
         # Synthetic SSH public blob for parsing only, never for network use.
         blob = b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20" + b"a" * 32
         pin = "ssh-ed25519 " + b64encode(blob).decode("ascii")
-        await client.family.register_host(
-            HostCreate(host_id="pinned", connection=ssh_connection(**self._PUBLIC, host_keys=[pin]))
+        await client.operator.register_host(
+            stated(HostCreate(host_id="pinned", connection=ssh_connection(**self._PUBLIC, host_keys=[pin])))
         )
-        assert (await client.family.get_host("pinned")).connection.public["host_keys"] == [pin]
-        await client.family.update_host(
-            "pinned", HostUpdate(connection=ssh_connection(**self._PUBLIC, ssh_port=2200))
+        assert (await client.operator.get_host("pinned")).connection.public["host_keys"] == [pin]
+        await client.operator.update_host(
+            "pinned", stated(HostUpdate(connection=ssh_connection(**self._PUBLIC, ssh_port=2200)))
         )
-        updated = await client.family.get_host("pinned")
+        updated = await client.operator.get_host("pinned")
         assert updated.connection.public["host_keys"] == [pin]
         assert updated.connection.public["ssh_port"] == 2200
 
-        await client.host_import.import_hosts_from_text(
-            "[kvm_hosts]\n"
+        await client.operator.import_hosts(
+            ("inventory.ini", "[kvm_hosts]\n"
             "pinned ansible_host=198.51.100.1 ansible_user=ubuntu ansible_port=2200 "
-            "ansible_ssh_private_key_file=/home/appuser/.ssh/id_ed25519\n",
+            "ansible_ssh_private_key_file=/home/appuser/.ssh/id_ed25519\n".encode()),
             ssh_key_type="path",
         )
-        after_import = await client.family.get_host("pinned")
+        after_import = await client.operator.get_host("pinned")
         assert after_import.connection.public["host_keys"] == [pin]
         assert after_import.updated_at == updated.updated_at
 
     async def test_an_empty_pin_is_refused_without_storing_the_host(self, client_and_queue):
         client, _ = client_and_queue
-        with pytest.raises(ComputeProvisioningError) as refused:
-            await client.family.register_host(HostCreate(
+        with pytest.raises(RefusalError) as refused:
+            await client.operator.register_host(stated(HostCreate(
                 host_id="empty-pin",
                 connection=ConnectionSubmission(
                     kind="ssh", version=3, public={**self._PUBLIC, "host_keys": []}
                 ),
-            ))
-        assert refused.value.status_code == 400
-        assert "host_keys" in str(refused.value)
-        with pytest.raises(ComputeProvisioningError) as missing:
-            await client.family.get_host("empty-pin")
-        assert missing.value.status_code == 404
+            )))
+        assert refused.value.status == 400
+        assert "host_keys" in str(refused.value.body)
+        with pytest.raises(RefusalError) as missing:
+            await client.operator.get_host("empty-pin")
+        assert missing.value.status == 404
 
-    async def test_a_registration_stating_no_version_is_refused(self, client_and_queue):
+    async def test_a_registration_stating_no_version_is_refused(self, client_and_queue, raw):
         """Rejection-path test: the typed client refuses to build a connection
-        without its required ``version``, so the body is written here by hand
-        and signed through the family transport under the route's declaration.
-        It asserts the status and the stored hosts only: the submission is
+        without its required ``version``. It asserts the status and the stored hosts only: the submission is
         refused, never read as some default version."""
         client, _ = client_and_queue
-        with pytest.raises(ComputeProvisioningError) as refused:
-            await client.family.authenticated_request(
-                "POST",
-                "/api/v1/hosts",
-                {"host_id": "unversioned", "connection": {"kind": "ssh", "public": self._PUBLIC}},
-            )
-        assert refused.value.status_code == 422
-        with pytest.raises(ComputeProvisioningError) as missing:
-            await client.family.get_host("unversioned")
-        assert missing.value.status_code == 404
+        refused = await raw.post(
+            "/api/v1/hosts",
+            json={"host_id": "unversioned", "connection": {"kind": "ssh", "public": self._PUBLIC}},
+            extensions=rejection_test(422),
+        )
+        assert refused.status_code == 422
+        with pytest.raises(RefusalError) as missing:
+            await client.operator.get_host("unversioned")
+        assert missing.value.status == 404
 
     @pytest.mark.parametrize("version", [1, 2, 4], ids=["retired version 1", "retired version 2", "later version"])
     async def test_another_version_is_refused_and_nothing_is_stored(
         self, client_and_queue, version,
     ):
         client, _ = client_and_queue
-        with pytest.raises(ComputeProvisioningError) as refused:
-            await client.family.register_host(HostCreate(
+        with pytest.raises(RefusalError) as refused:
+            await client.operator.register_host(stated(HostCreate(
                 host_id="other-version",
                 connection=ConnectionSubmission(kind="ssh", version=version, public=self._PUBLIC),
-            ))
-        assert refused.value.status_code == 400
-        assert f"is at version 3, not {version}" in str(refused.value)
-        with pytest.raises(ComputeProvisioningError) as missing:
-            await client.family.get_host("other-version")
-        assert missing.value.status_code == 404
+            )))
+        assert refused.value.status == 400
+        assert f"is at version 3, not {version}" in str(refused.value.body)
+        with pytest.raises(RefusalError) as missing:
+            await client.operator.get_host("other-version")
+        assert missing.value.status == 404
 
     async def test_a_registration_stating_a_quoted_port_is_refused(self, client_and_queue):
         """The ``ssh`` codec validates strictly for every submission, so a quoted
         number is the wrong type rather than a port to coerce."""
         client, _ = client_and_queue
         public = {**self._PUBLIC, "ssh_port": "2222"}
-        with pytest.raises(ComputeProvisioningError) as refused:
-            await client.family.register_host(HostCreate(
+        with pytest.raises(RefusalError) as refused:
+            await client.operator.register_host(stated(HostCreate(
                 host_id="quoted-port",
                 connection=ConnectionSubmission(kind="ssh", version=3, public=public),
-            ))
-        assert refused.value.status_code == 400
-        assert "ssh_port" in str(refused.value)
-        with pytest.raises(ComputeProvisioningError) as missing:
-            await client.family.get_host("quoted-port")
-        assert missing.value.status_code == 404
+            )))
+        assert refused.value.status == 400
+        assert "ssh_port" in str(refused.value.body)
+        with pytest.raises(RefusalError) as missing:
+            await client.operator.get_host("quoted-port")
+        assert missing.value.status == 404
 
 
 class TestHostsStoredAtVersion1:
@@ -948,12 +909,11 @@ class TestHostsStoredAtVersion1:
         written = fake_ansible.write_inventory.call_count
         started = fake_ansible.start_playbook.call_count
 
-        submit = await client.vm.create_vm("legacy", CreateVmRequest(vm_target="legacy-vm"))
-        with pytest.raises(ComputeProvisioningJobError, match="re-register the host at version 3"):
-            await client.family.poll_until_complete(
-                submit.job_id, timeout=5.0, poll_interval=0.05
-            )
+        submit = await client.operator.create_vm("legacy", stated(CreateVmRequest(vm_target="legacy-vm")))
+        failed = await finished_job(client.operator, submit.job_id, timeout=5.0)
 
+        assert failed.status == "failed"
+        assert "re-register the host at version 3" in failed.error
         assert fake_ansible.write_inventory.call_count == written
         assert fake_ansible.start_playbook.call_count == started
 
@@ -972,23 +932,21 @@ class TestHostsStoredAtVersion1:
 
         fake_ansible.write_inventory.side_effect = write_inventory
 
-        updated = await client.family.update_host("legacy", HostUpdate(connection=ssh_connection(
+        updated = await client.operator.update_host("legacy", stated(HostUpdate(connection=ssh_connection(
             ssh_host="198.51.100.9", public_host="192.0.2.9", ssh_port=6000, ssh_user="ops",
-        )))
+        ))))
 
         assert updated.connection.version == 3
         assert updated.connection.protected == {"private_key": "fernet-v1"}
-        assert "legacy-fixture" not in updated.model_dump_json()
+        assert "legacy-fixture" not in updated.to_json()
         with session_factory() as db:
             stored = db.get(Host, "legacy")
             assert stored.connection_version == 3
             assert stored.connection_public == self._PUBLIC
             assert dict(stored.connection_protected) == seeded
 
-        submit = await client.vm.create_vm("legacy", CreateVmRequest(vm_target="legacy-vm"))
-        final = await client.family.poll_until_complete(
-            submit.job_id, timeout=5.0, poll_interval=0.05
-        )
+        submit = await client.operator.create_vm("legacy", stated(CreateVmRequest(vm_target="legacy-vm")))
+        final = await finished_job(client.operator, submit.job_id, timeout=5.0)
         assert final.status == "succeeded"
         assert keys == [self._PEM]
 
@@ -996,9 +954,9 @@ class TestHostsStoredAtVersion1:
         client, _ = client_and_queue
         self._seed(session_factory, embedded=False)
 
-        await client.host_import.import_hosts_from_text(
-            "[nodes]\nlegacy  ansible_host=198.51.100.9  ansible_user=ops  ansible_port=6000  "
-            "public_host=192.0.2.9  ansible_ssh_private_key_file=/home/appuser/.ssh/id_ed25519\n",
+        await client.operator.import_hosts(
+            ("inventory.ini", "[nodes]\nlegacy  ansible_host=198.51.100.9  ansible_user=ops  ansible_port=6000  "
+            "public_host=192.0.2.9  ansible_ssh_private_key_file=/home/appuser/.ssh/id_ed25519\n".encode()),
             ssh_key_type="path",
         )
 
@@ -1062,9 +1020,11 @@ class TestHostKeyCapture:
     def connectivity_probe_runner(self, capture_fixture):
         return AnsibleRunner(SimpleNamespace(ansible_timeout_seconds=3))
 
-    async def test_capture_and_connectivity_compare_the_ssh_host_key(self, client_and_queue, capture_fixture):
+    async def test_capture_and_connectivity_compare_the_ssh_host_key(
+        self, client_and_queue, raw, capture_fixture
+    ):
         clients, _ = client_and_queue
-        client = clients.family
+        client = clients.operator
         fixture = capture_fixture
         await _register(clients)
 
@@ -1075,23 +1035,24 @@ class TestHostKeyCapture:
         assert unpinned.host_key.presented == first
         assert "host_keys" not in (await client.get_host("kvm1")).connection.public
 
-        with pytest.raises(ComputeProvisioningError) as mismatch:
-            await client.capture_host_key("kvm1", other.split()[1])
-        assert mismatch.value.status_code == 409 and mismatch.value.code == "host_key_mismatch"
+        with pytest.raises(RefusalError) as mismatch:
+            await client.capture_host_key("kvm1", {"fingerprint": other.split()[1]})
+        assert mismatch.value.status == 409 and mismatch.value.code == "host_key_mismatch"
         with pytest.raises(ValidationError, match="fingerprint"):
-            await client.capture_host_key("kvm1", "invalid")
+            await client.capture_host_key("kvm1", {"fingerprint": "invalid"})
         # Rejection-path test: the typed client refuses this fingerprint before
         # sending it, so a raw request proves the server's own validation.
-        with pytest.raises(ComputeProvisioningError) as invalid:
-            await client.authenticated_request(
-                "POST", "/api/v1/hosts/kvm1/host-keys/capture", {"fingerprint": "invalid"},
-            )
-        assert invalid.value.status_code == 422
-        with pytest.raises(ComputeProvisioningError) as missing:
-            await client.capture_host_key("unregistered", first.split()[1])
-        assert missing.value.status_code == 404
+        invalid = await raw.post(
+            "/api/v1/hosts/kvm1/host-keys/capture",
+            json={"fingerprint": "invalid"},
+            extensions=rejection_test(422),
+        )
+        assert invalid.status_code == 422
+        with pytest.raises(RefusalError) as missing:
+            await client.capture_host_key("unregistered", {"fingerprint": first.split()[1]})
+        assert missing.value.status == 404
 
-        captured = await client.capture_host_key("kvm1", first.split()[1])
+        captured = await client.capture_host_key("kvm1", {"fingerprint": first.split()[1]})
         assert captured.pinned_fingerprints == [first]
         result = await client.check_connectivity("kvm1")
         assert result.reachable and result.host_key.pinned and result.host_key.matched
@@ -1100,17 +1061,17 @@ class TestHostKeyCapture:
         refused = await client.check_connectivity("kvm1")
         assert not refused.reachable and refused.host_key.matched is False
         assert refused.host_key.pinned_fingerprints == [first]
-        with pytest.raises(ComputeProvisioningError) as pinned:
-            await client.capture_host_key("kvm1", other.split()[1])
-        assert pinned.value.status_code == 409 and pinned.value.code == "host_key_pinned"
+        with pytest.raises(RefusalError) as pinned:
+            await client.capture_host_key("kvm1", {"fingerprint": other.split()[1]})
+        assert pinned.value.status == 409 and pinned.value.code == "host_key_pinned"
 
         fixture.present(None)
-        with pytest.raises(ComputeProvisioningError) as absent:
-            await client.capture_host_key("kvm1", other.split()[1], replace=True)
+        with pytest.raises(RefusalError) as absent:
+            await client.capture_host_key("kvm1", {"fingerprint": other.split()[1], "replace": True})
         assert absent.value.code == "no_host_key_presented"
         assert (await client.get_host("kvm1")).connection.public["host_keys"] != [fixture.second]
         fixture.present(fixture.second)
-        updated = await client.capture_host_key("kvm1", other.split()[1], replace=True)
+        updated = await client.capture_host_key("kvm1", {"fingerprint": other.split()[1], "replace": True})
         assert updated.pinned_fingerprints == [other]
         assert (await client.get_host("kvm1")).connection.public["host_keys"] == [fixture.second]
 
@@ -1121,7 +1082,7 @@ class TestHostKeyCapture:
         with session_factory() as db, db.begin():
             db.get(Host, "kvm1").host_key_adoption_pending = True
 
-        result = await clients.family.check_connectivity("kvm1")
+        result = await clients.operator.check_connectivity("kvm1")
 
         assert result.reachable and result.host_key.pinned and result.host_key.matched
         with session_factory() as db:

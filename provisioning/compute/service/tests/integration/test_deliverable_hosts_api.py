@@ -2,10 +2,8 @@
 
 A declaration in a backed pool whose provider needs a host is offered only
 while the host it names is registered and enabled. Every step goes through the
-canonical typed clients: hosts through the family client, pools through
-``ResourcePoolClient``, declarations through ``SiteCapacityAdminClient``,
-admission and projections through ``SiteCapacityClient``, and scheduling and
-acceptance through ``ComputeProvisioningClient``. Host addresses are
+service's client: hosts, pools and declarations as its operator, and admission,
+projections, scheduling and acceptance as a storefront. Host addresses are
 documentation-range placeholders nothing connects to.
 """
 
@@ -16,10 +14,7 @@ import uuid
 import pytest
 
 from compute_provisioning_ansible import ssh_connection
-from compute_provisioning_client import (
-    ComputeProvisioningClient,
-    ComputeProvisioningError,
-)
+from compute_provisioning_client import RefusalError
 from compute_provisioning_contracts import (
     FulfillmentRequestBody,
     FulfillmentScheduleRequest,
@@ -27,9 +22,8 @@ from compute_provisioning_contracts import (
 )
 from market_resource_pools_contracts import PoolCreate
 from market_site.ledger import ALLOCATION_MODE_EXCLUSIVE
-from market_site_client import SiteCapacityAdminClient, SiteCapacityClient
 
-from .conftest import SERVICE_AUTHORITIES, STOREFRONT_SIGNER, served
+from .conftest import operator_client, seller_client, served, stated, storefront_site
 
 VM_POOL = "pool-deliverable-vm"
 BARE_METAL_POOL = "pool-deliverable-bare-metal"
@@ -47,20 +41,20 @@ class Site:
         self.compute = compute
 
     async def register_host(self, host_id: str) -> None:
-        await self.provisioning.family.register_host(HostCreate(
+        await self.provisioning.operator.register_host(stated(HostCreate(
             host_id=host_id,
             connection=ssh_connection(
                 ssh_host="192.0.2.1", ssh_user="ubuntu", key_path="/keys/id"
             ),
-        ))
+        )))
 
     async def schedule(self, capacity_reservation_id: str, **constraint):
-        return await self.compute.schedule_resource(FulfillmentScheduleRequest(
+        return await self.compute.schedule_resource(stated(FulfillmentScheduleRequest(
             capacity_reservation_id=capacity_reservation_id, market="vms", **constraint,
-        ))
+        )))
 
     async def declared(self) -> dict[str, dict]:
-        return {row["resource_id"]: row for row in await self.admin.list_resources()}
+        return {row["resource_id"]: row for row in (await self.admin.list_resources()).to_dict()["resources"]}
 
     async def snapshot_ids(self) -> set[str]:
         return {row["resource_id"] for row in await self.site.snapshot()}
@@ -89,20 +83,10 @@ class Site:
 async def service(client_and_queue):
     provisioning, _ = client_and_queue
     transport = served()
-    admin = SiteCapacityAdminClient(
-        "http://test", STOREFRONT_SIGNER, SERVICE_AUTHORITIES, transport=transport,
-    )
-    site = SiteCapacityClient(
-        "http://test", STOREFRONT_SIGNER, SERVICE_AUTHORITIES, transport=transport,
-    )
-    async with ComputeProvisioningClient(
-        "http://test",
-        signer=STOREFRONT_SIGNER,
-        caller_role="seller",
-        expected_authorities=SERVICE_AUTHORITIES,
-        transport=transport,
-    ) as compute:
-        await provisioning.pools.create_pool(PoolCreate(
+    admin = operator_client(transport)
+    site = storefront_site(transport)
+    async with seller_client(transport) as compute:
+        await provisioning.operator.create_pool(stated(PoolCreate(
             id=VM_POOL, label=VM_POOL, provider="vm.ansible",
             policy_tags={
                 "advertisable_modes": ["vm"],
@@ -110,7 +94,7 @@ async def service(client_and_queue):
                 "deliverable_modes": ["vm"],
             },
             provider_config={"playbook_path": "playbooks/vm-operations.yaml"},
-        ))
+        )))
         yield Site(provisioning, admin, site, compute)
 
 
@@ -119,7 +103,7 @@ async def test_a_disabled_hosts_declaration_is_neither_admitted_placed_nor_offer
 ):
     await service.register_host("kvm-deliverable")
     await service.admin.register_resource(
-        "on-host", pool_id=VM_POOL, host_id="kvm-deliverable", total_units=4,
+        "on-host", {"pool_id": VM_POOL, "host_id": "kvm-deliverable", "total_units": 4},
     )
     reserved = await service.site.reserve(placement_key=f"placement-{uuid.uuid4()}", claim=VM_CLAIM, deal_ref={})
     assert reserved is not None
@@ -127,17 +111,17 @@ async def test_a_disabled_hosts_declaration_is_neither_admitted_placed_nor_offer
     assert await service.bucketed(VM_POOL) == 1
     version = await service.capacity_version()
 
-    await service.provisioning.family.disable_host("kvm-deliverable")
+    await service.provisioning.operator.disable_host("kvm-deliverable")
 
     # Admission answers no capacity, the ordinary way.
     assert await service.site.probe(claim=VM_CLAIM) is None
     assert await service.site.reserve(placement_key=f"placement-{uuid.uuid4()}", claim=VM_CLAIM, deal_ref={}) is None
     # Placement refuses the declaration before any executor is reached, even
     # for the hold admission placed on it before the disable.
-    with pytest.raises(ComputeProvisioningError) as refused:
+    with pytest.raises(RefusalError) as refused:
         await service.schedule(hold, resource_id="on-host")
-    assert refused.value.status_code == 422
-    assert "no_eligible_resource" in str(refused.value)
+    assert refused.value.status == 422
+    assert "no_eligible_resource" in str(refused.value.body)
     # Every projection shows it not offered; the operator's listing keeps what
     # was declared; and the host's state recorded no capacity event.
     assert (await service.projected(VM_POOL))["on-host"]["enabled"] is False
@@ -146,7 +130,7 @@ async def test_a_disabled_hosts_declaration_is_neither_admitted_placed_nor_offer
     assert (await service.declared())["on-host"]["enabled"] is True
     assert await service.capacity_version() == version
 
-    await service.provisioning.family.enable_host("kvm-deliverable")
+    await service.provisioning.operator.enable_host("kvm-deliverable")
 
     assert (await service.projected(VM_POOL))["on-host"]["enabled"] is True
     assert await service.bucketed(VM_POOL) == 1
@@ -160,7 +144,7 @@ async def test_a_disabled_hosts_declaration_is_neither_admitted_placed_nor_offer
 async def test_a_bare_metal_view_reports_a_disabled_hosts_machine_unavailable(
     service: Site,
 ):
-    await service.provisioning.pools.create_pool(PoolCreate(
+    await service.provisioning.operator.create_pool(stated(PoolCreate(
         id=BARE_METAL_POOL, label=BARE_METAL_POOL, provider="bare_metal.ansible",
         policy_tags={
             "deliverable_modes": ["bare_metal"],
@@ -168,17 +152,16 @@ async def test_a_bare_metal_view_reports_a_disabled_hosts_machine_unavailable(
             "capacity_backing": "backed",
         },
         provider_config={},
-    ))
+    )))
     await service.register_host("bm-deliverable")
     await service.admin.register_resource(
-        "machine", pool_id=BARE_METAL_POOL, host_id="bm-deliverable", total_units=1,
-        attributes={
+        "machine", {"pool_id": BARE_METAL_POOL, "host_id": "bm-deliverable", "total_units": 1, "attributes": {
             "physical_host_id": "physical-deliverable",
             "allocation_mode": ALLOCATION_MODE_EXCLUSIVE,
             "bare_metal_publication": {
                 "enabled": True, "access_methods": ["ssh"], "capabilities": {},
             },
-        },
+        }},
     )
 
     def view(entries):
@@ -186,13 +169,13 @@ async def test_a_bare_metal_view_reports_a_disabled_hosts_machine_unavailable(
 
     assert view(await service.projected(BARE_METAL_POOL))["available"] is True
 
-    await service.provisioning.family.disable_host("bm-deliverable")
+    await service.provisioning.operator.disable_host("bm-deliverable")
     disabled = await service.projected(BARE_METAL_POOL)
 
     assert disabled["machine"]["enabled"] is False
     assert view(disabled)["available"] is False
 
-    await service.provisioning.family.enable_host("bm-deliverable")
+    await service.provisioning.operator.enable_host("bm-deliverable")
 
     assert view(await service.projected(BARE_METAL_POOL))["available"] is True
 
@@ -201,7 +184,7 @@ async def test_a_declaration_naming_an_unregistered_host_is_refused_and_not_offe
     service: Site,
 ):
     await service.admin.register_resource(
-        "unregistered", pool_id=VM_POOL, host_id="never-registered", total_units=4,
+        "unregistered", {"pool_id": VM_POOL, "host_id": "never-registered", "total_units": 4},
     )
 
     assert await service.site.probe(claim=VM_CLAIM) is None
@@ -214,15 +197,15 @@ async def test_a_declaration_naming_an_unregistered_host_is_refused_and_not_offe
     # A hold on a usable declaration cannot be placed on the unregistered one.
     await service.register_host("kvm-usable")
     await service.admin.register_resource(
-        "usable", pool_id=VM_POOL, host_id="kvm-usable", total_units=4,
+        "usable", {"pool_id": VM_POOL, "host_id": "kvm-usable", "total_units": 4},
     )
     hold = (await service.site.reserve(placement_key=f"placement-{uuid.uuid4()}", claim=VM_CLAIM, deal_ref={}))[
         "capacity_reservation_id"
     ]
-    with pytest.raises(ComputeProvisioningError) as refused:
+    with pytest.raises(RefusalError) as refused:
         await service.schedule(hold, resource_id="unregistered")
-    assert refused.value.status_code == 422
-    assert "no_eligible_resource" in str(refused.value)
+    assert refused.value.status == 422
+    assert "no_eligible_resource" in str(refused.value.body)
 
     # Registering the host is what makes the declaration deliverable.
     await service.register_host("never-registered")
@@ -235,7 +218,7 @@ async def test_a_declaration_naming_an_unregistered_host_is_refused_and_not_offe
 
 
 async def test_an_unbacked_pools_declaration_keeps_its_own_enabled(service: Site):
-    await service.provisioning.pools.create_pool(PoolCreate(
+    await service.provisioning.operator.create_pool(stated(PoolCreate(
         id=UNBACKED_POOL, label=UNBACKED_POOL, provider="bare_metal.ansible",
         policy_tags={
             "deliverable_modes": [],
@@ -243,12 +226,12 @@ async def test_an_unbacked_pools_declaration_keeps_its_own_enabled(service: Site
             "capacity_backing": "unbacked",
         },
         provider_config={},
-    ))
+    )))
     await service.register_host("bm-unbacked")
     await service.admin.register_resource(
-        "introduction", pool_id=UNBACKED_POOL, host_id="bm-unbacked", total_units=1,
+        "introduction", {"pool_id": UNBACKED_POOL, "host_id": "bm-unbacked", "total_units": 1},
     )
-    await service.provisioning.family.disable_host("bm-unbacked")
+    await service.provisioning.operator.disable_host("bm-unbacked")
 
     assert (await service.projected(UNBACKED_POOL))["introduction"]["enabled"] is True
 
@@ -258,19 +241,19 @@ async def test_an_existing_assignment_keeps_its_disabled_host_and_waits_at_dispa
 ):
     await service.register_host("kvm-assigned")
     await service.admin.register_resource(
-        "assigned", pool_id=VM_POOL, host_id="kvm-assigned", total_units=4,
+        "assigned", {"pool_id": VM_POOL, "host_id": "kvm-assigned", "total_units": 4},
     )
     reserved = await service.site.reserve(placement_key=f"placement-{uuid.uuid4()}", claim=VM_CLAIM, deal_ref={})
     capacity_reservation_id = reserved["capacity_reservation_id"]
     first = await service.schedule(capacity_reservation_id)
 
-    await service.provisioning.family.disable_host("kvm-assigned")
+    await service.provisioning.operator.disable_host("kvm-assigned")
     again = await service.schedule(capacity_reservation_id)
 
     assert again == first
     assert again.host_id == "kvm-assigned"
 
-    begun = await service.compute.begin_fulfillment(FulfillmentRequestBody(
+    begun = await service.compute.begin_fulfillment(stated(FulfillmentRequestBody(
         capacity_reservation_id=capacity_reservation_id,
         market="vms",
         fulfillment_request={
@@ -278,23 +261,23 @@ async def test_an_existing_assignment_keeps_its_disabled_host_and_waits_at_dispa
             "schema_version": 1,
             "payload": {"ssh_pubkey": "ssh-ed25519 AAAA"},
         },
-    ))
+    )))
 
     # Job submission refuses a create against a disabled host, so no job is
     # recorded and the create waits to be retried.
     assert begun.state == "dispatch_pending"
-    family = service.provisioning.family
-    assert (await family.list_jobs()).total == 0
+    operator = service.provisioning.operator
+    assert (await operator.list_jobs()).total == 0
 
     # The host was the only obstacle: once it is enabled, one convergence
     # cycle submits the same create.
-    await family.enable_host("kvm-assigned")
+    await operator.enable_host("kvm-assigned")
     _, job_queue = client_and_queue
-    await family.pause_fulfillment_convergence()
+    await operator.pause_fulfillment_convergence()
     try:
-        await family.advance_fulfillment_convergence_cycle()
+        await operator.advance_fulfillment_convergence_cycle()
     finally:
-        await family.resume_fulfillment_convergence()
+        await operator.resume_fulfillment_convergence()
     await job_queue.wait_until_idle()
 
-    assert (await family.list_jobs()).total == 1
+    assert (await operator.list_jobs()).total == 1

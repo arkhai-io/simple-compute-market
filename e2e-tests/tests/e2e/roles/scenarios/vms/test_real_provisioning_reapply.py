@@ -52,7 +52,6 @@ from typing import Any, Optional
 
 import injected_time
 import pytest
-from compute_provisioning_client import SyncComputeProvisioningClient
 
 from e2e_harness.real_provisioning_target import SECTION, BareMetalHost, VmHost
 from e2e_harness.settings import settings
@@ -100,6 +99,7 @@ from tests.e2e.roles.scenarios.vms.real_compute_deal_driver import (
     RealVmComputeDealDriver,
     vm_executor_is_real,
 )
+from tests.helpers.provisioning import checked_provisioning_client, relay_leases, service_status
 
 log = logging.getLogger(__name__)
 
@@ -161,17 +161,17 @@ def real_bare_metal_target() -> BareMetalHost:
 
 @pytest.fixture(scope="module")
 def bare_metal_provisioning_client():
-    """The bare-metal site's family client, signed as its administrator."""
-    client = SyncComputeProvisioningClient(
-        lane_setting("site_url"), _signer("site_admin"), "admin", _pinned("site_authority"),
-    )
-    yield client
-    client.close()
+    """The bare-metal site's client, signed as its administrator."""
+    with checked_provisioning_client(
+        lane_setting("site_url"), signer=_signer("site_admin"), role="admin",
+        trusted=_pinned("site_authority"),
+    ) as client:
+        yield client
 
 
 @pytest.fixture(scope="module")
-def bare_metal_site_reads() -> SiteCapacity:
-    return SiteCapacity(lane_setting("site_url"), _signer("site_admin"), _pinned("site_authority"))
+def bare_metal_site_reads(bare_metal_provisioning_client) -> SiteCapacity:
+    return SiteCapacity(bare_metal_provisioning_client)
 
 
 @pytest.fixture(scope="module")
@@ -179,8 +179,8 @@ def real_executions(real_vm_target, real_bare_metal_target, provisioning_client,
                     bare_metal_provisioning_client):
     """Both services' executors, required real, and both relays configured."""
     executors = (
-        vm_executor_is_real(provisioning_client.get_system_status().execution),
-        bare_metal_executor_is_real(bare_metal_provisioning_client.get_system_status().execution),
+        vm_executor_is_real(service_status(provisioning_client).execution),
+        bare_metal_executor_is_real(service_status(bare_metal_provisioning_client).execution),
     )
     configured_relay(provisioning_client, real_vm_target)
     configured_relay(bare_metal_provisioning_client, real_bare_metal_target)
@@ -199,7 +199,7 @@ def reapply_state() -> ReapplyState:
 
 @pytest.fixture(scope="module")
 def vm_driver(
-    real_vm_target, provisioning_client, vm_operator_client, storefront_client,
+    real_vm_target, provisioning_client, storefront_client,
     storefront_admin_client, storefront_service_client, site_capacity_admin_client, site_capacity,
 ) -> RealVmComputeDealDriver:
     """The VM host's canonical registration, as the real lanes reconcile it."""
@@ -208,7 +208,7 @@ def vm_driver(
         storefront_admin_client=storefront_admin_client,
         storefront_service_client=storefront_service_client,
         site_capacity_admin_client=site_capacity_admin_client, site_capacity=site_capacity,
-        site_id=capacity_site_id(), vm_operator_client=vm_operator_client, target=real_vm_target,
+        site_id=capacity_site_id(), target=real_vm_target,
         # This module makes no deal, so it negotiates no key.
         buyer_public_key="",
         listing_shape=capacity_source_for(real_target_resource(real_vm_target))["listing_shape"],
@@ -245,11 +245,11 @@ def uid_observer(real_bare_metal_target):
 
 def _registration(provisioning_client: Any, site_capacity: Any, target: VmHost | BareMetalHost,
                   listings: list[Any], *, now: datetime) -> RegistrationSnapshot:
-    hosts = provisioning_client.list_hosts(include_disabled=True).hosts
+    hosts = provisioning_client.list_hosts_sync(include_disabled=True).hosts
     declarations = [row for row in site_capacity.snapshot() if row.get("host_id") == target.host_id]
     quarantined, active = (), ()
     if target.access.mode == "relay":
-        leases = provisioning_client.list_relay_leases(target.access.relay_id).leases
+        leases = relay_leases(provisioning_client, target.access.relay_id)
         quarantined = quarantined_ports(leases, now)
         active = tuple(sorted(lease.remote_port for lease in leases if lease.released_at is None))
     return RegistrationSnapshot(

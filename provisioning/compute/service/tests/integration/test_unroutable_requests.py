@@ -1,8 +1,8 @@
 """Rejection path: the service answers a request that resolves to no route.
 
-The typed clients resolve their own route table before sending, so they never
-send an unknown path, an unserved method, or a body missing its resource;
-these requests are built by hand against the composed application. A request
+The typed client sends only what its specification declares, so it never sends an
+unknown path, an unserved method, or a body missing its resource; these requests
+are built by hand against the composed application. A request
 stating a request identity is answered by the admission core, signed over the
 identity it states; one stating none is answered unsigned. Only the status, the
 refusal's code, ``Allow`` and the signature are asserted.
@@ -12,26 +12,15 @@ from __future__ import annotations
 
 import json
 
-import httpx
 import pytest
-import pytest_asyncio
 from market_signed_http.fixtures.answer_check import rejection_test
 
-
-from .conftest import UNSIGNED_MARKER, served, sign_raw, signed_by_the_service
+from .conftest import UNSIGNED_MARKER, sign_raw, signed_by_the_service
 
 pytestmark = pytest.mark.asyncio
 
 _SCHEDULE = "provisioning_fulfillment_schedule"
 _NOT_SERVED = rejection_test(404, "operation_not_served")
-
-
-@pytest_asyncio.fixture
-async def raw(client_and_queue):
-    async with httpx.AsyncClient(
-        transport=served(), base_url="http://test"
-    ) as http:
-        yield http
 
 
 async def test_an_unknown_path_answers_a_signed_404(raw) -> None:

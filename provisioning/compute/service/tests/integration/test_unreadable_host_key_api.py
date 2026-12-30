@@ -22,19 +22,18 @@ from base64 import b64encode
 
 from types import SimpleNamespace
 
-import pytest
 from compute_provisioning.hosts import ConnectionEnvelope, ProtectedValue
 from compute_provisioning.hosts.db import Host
 from compute_provisioning_ansible import SshConnectionCodec, ssh_connection
 from compute_provisioning_ansible.readiness import ANSIBLE_COMPONENT, AnsibleReadinessDetail
 from compute_provisioning_ansible.runner import AnsibleRunner
-from compute_provisioning_client import ComputeProvisioningJobError
-from compute_provisioning_contracts import HostCreate, SystemStatusResponse
+from compute_provisioning_client.generated.models import SystemStatus
+from compute_provisioning_contracts import HostCreate
 from cryptography.fernet import Fernet
 from market_config import encrypt_secret
-from vm_provisioning_operator.models import CreateVmRequest
+from vm_provisioning_adapter.models.vm_request_model import CreateVmRequest
 
-from .conftest import TEST_CONNECTION_KEY
+from .conftest import finished_job, stated, system_status, TEST_CONNECTION_KEY
 
 _PEM = "-----BEGIN OPENSSH PRIVATE KEY-----\nunreadable-fixture\n-----END OPENSSH PRIVATE KEY-----\n"
 _PUBLIC = {
@@ -81,11 +80,11 @@ def _unreadable(host_id: str) -> str:
     )
 
 
-async def _ansible(client) -> tuple[AnsibleReadinessDetail, SystemStatusResponse]:
+async def _ansible(client) -> tuple[AnsibleReadinessDetail, SystemStatus]:
     """The ``ansible`` component's detail, and the whole status it came in."""
-    status = await client.family.get_system_status()
-    component = status.component(ANSIBLE_COMPONENT)
-    assert component is not None and component.ready is False
+    status = await system_status(client.operator)
+    (component,) = [item for item in status.components if item.name == ANSIBLE_COMPONENT]
+    assert component.ready is False
     return AnsibleReadinessDetail.model_validate(component.detail.payload), status
 
 
@@ -98,11 +97,9 @@ class TestAKeyProtectedUnderAnotherKey:
         _rendered_by_a_real_runner(fake_ansible)
         started = fake_ansible.start_playbook.call_count
 
-        submit = await client.vm.create_vm("rotated", CreateVmRequest(vm_target="rotated-vm"))
-        with pytest.raises(ComputeProvisioningJobError):
-            await client.family.poll_until_complete(submit.job_id, timeout=5.0, poll_interval=0.05)
+        submit = await client.operator.create_vm("rotated", stated(CreateVmRequest(vm_target="rotated-vm")))
+        job = await finished_job(client.operator, submit.job_id, timeout=5.0)
 
-        job = await client.family.get_job(submit.job_id)
         assert job.status == "failed"
         assert _unreadable("rotated") in job.error
         assert ciphertext not in job.error and "unreadable-fixture" not in job.error
@@ -119,7 +116,7 @@ class TestAKeyProtectedUnderAnotherKey:
         ciphertext = _seed(session_factory, "rotated", key=Fernet.generate_key().decode())
         _rendered_by_a_real_runner(fake_ansible)
 
-        result = await client.family.check_connectivity("rotated")
+        result = await client.operator.check_connectivity("rotated")
 
         assert (result.host, result.reachable) == ("rotated", False)
         assert result.detail == _unreadable("rotated")
@@ -134,10 +131,10 @@ class TestAKeyProtectedUnderAnotherKey:
         # Deterministic test-only key, never a public-network identity.
         blob = b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20" + b"p" * 32
         pin = "ssh-ed25519 " + b64encode(blob).decode("ascii")
-        await client.family.register_host(
-            HostCreate(host_id="current", connection=ssh_connection(
+        await client.operator.register_host(
+            stated(HostCreate(host_id="current", connection=ssh_connection(
                 ssh_host="198.51.100.21", ssh_user="ops", private_key=_PEM, host_keys=[pin],
-            ))
+            )))
         )
         with session_factory() as db:
             current = db.get(Host, "current").connection_protected["private_key"]["ciphertext"]
@@ -175,10 +172,10 @@ async def test_a_connectivity_checks_output_is_returned_redacted(
     on ``PATH`` that prints a credential-shaped value, a fixture never used
     anywhere."""
     client, _ = client_and_queue
-    await client.family.register_host(
-        HostCreate(host_id="probed", connection=ssh_connection(
+    await client.operator.register_host(
+        stated(HostCreate(host_id="probed", connection=ssh_connection(
             ssh_host="198.51.100.22", ssh_user="ops", key_path="/home/appuser/.ssh/id_ed25519",
-        ))
+        )))
     )
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -197,7 +194,7 @@ async def test_a_connectivity_checks_output_is_returned_redacted(
         runner.check_connectivity_with_inventory
     )
 
-    result = await client.family.check_connectivity("probed")
+    result = await client.operator.check_connectivity("probed")
 
     assert (result.host, result.reachable) == ("probed", True)
     assert "probed | SUCCESS" in result.detail

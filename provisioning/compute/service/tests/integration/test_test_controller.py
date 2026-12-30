@@ -2,13 +2,11 @@
 
 Verifies:
   - All /test/* endpoints are reachable when mock profile is simulated
-  - Mock rule add/list/delete/resume round-trip, answered with the family's
-    typed models through the family's mock-rule client
+  - Mock rule add/list/delete/resume round-trip
   - drain and wait endpoints work correctly
   - The mock's controls answer 503 when VM jobs run on no programmable mock
 
-All calls go through AsyncProvisioningTestClient — no raw HTTP calls in
-test bodies.  See AsyncProvisioningTestClient below for rationale.
+Application integration, through the service's client signing as the administrator.
 """
 
 from __future__ import annotations
@@ -22,18 +20,19 @@ from typing import AsyncIterator
 import pytest
 from compute_provisioning_ansible.runner import MaterializedInventory
 import pytest_asyncio
-from httpx import AsyncClient
 
 from .conftest import (
-    ADMIN_SIGNER,
-    SERVICE_AUTHORITIES,
-    SERVICE_SIGNER,
-    STOREFRONT_SIGNER,
-    ProvisioningClients,
     _initialize_test_database,
+    ADMIN_SIGNER,
     app,
+    finished_job,
+    operator_client,
     provisioning_clients,
+    ProvisioningClients,
     served,
+    SERVICE_SIGNER,
+    stated,
+    STOREFRONT_SIGNER,
 )
 from compute_provisioning_service.identity import ProvisioningIdentityContext
 from market_authenticated_requests.sqlalchemy_support import sqlalchemy_replay_store
@@ -43,7 +42,7 @@ from compute_provisioning_service.services.principal_authority import (
 
 from compute_provisioning_service import container as _container_module
 from compute_provisioning_service.db.database import create_db_engine
-from vm_provisioning_operator.models import CreateVmRequest
+from vm_provisioning_adapter.models.vm_request_model import CreateVmRequest
 from compute_provisioning_ansible.runner import AnsibleRunner
 from vm_provisioning_adapter.codec import VmAnsibleCodec
 from compute_provisioning.jobs.queue import AsyncJobQueue
@@ -55,14 +54,8 @@ from compute_provisioning_service.services.job_retry import retry_policy_from
 from compute_provisioning.jobs.submission import JobSubmissionService
 from compute_provisioning.jobs.executor_mock import MockRule
 from compute_provisioning_ansible import MockAnsibleRunner
-from compute_provisioning_client import ComputeProvisioningError
-from compute_provisioning_contracts import (
-    HostCreate,
-    MockRuleAdded,
-    MockRuleDeleted,
-    MockRuleResumed,
-    MockRuleView,
-)
+from compute_provisioning_client import ComputeProvisioningClient, RefusalError
+from compute_provisioning_contracts import HostCreate
 from vm_provisioning_adapter.services.mock_output import vm_mock_output
 from compute_provisioning.relays import RelayPortAllocator
 
@@ -82,16 +75,6 @@ def db_engine(tmp_path):
     engine.dispose()
 
 
-# ---------------------------------------------------------------------------
-# AsyncProvisioningTestClient
-#
-# The canonical ProvisioningTestClient (e2e-tests/src/e2e_harness/) is sync-only.
-# This async variant is backed by the same ASGITransport as the main
-# the canonical clients so all calls share the in-process app.  No raw HTTP
-# calls appear in test bodies — all test code calls named methods here.
-# ---------------------------------------------------------------------------
-
-from .conftest import AsyncProvisioningTestClient, AsyncProvisioningTestClientError
 @pytest.fixture
 def programmable_mock() -> MockAnsibleRunner:
     svc = MockAnsibleRunner(default_output=vm_mock_output)
@@ -112,7 +95,7 @@ async def client_and_queue(
     programmable_mock,
     monkeypatch,
     job_executor_table_for,
-) -> AsyncIterator[tuple[ProvisioningClients, AsyncJobQueue, MockAnsibleRunner, AsyncProvisioningTestClient]]:
+) -> AsyncIterator[tuple[ProvisioningClients, AsyncJobQueue, MockAnsibleRunner, ComputeProvisioningClient]]:
     mock_settings = MagicMock(
         default_max_retries=3,
         retry_backoff_initial_seconds=60,
@@ -218,7 +201,7 @@ async def client_and_queue(
 
     transport = served()
     prov_client = provisioning_clients(transport)
-    test_client = AsyncProvisioningTestClient(transport)
+    test_client = operator_client(transport)
 
     yield prov_client, job_queue, programmable_mock, test_client
 
@@ -259,71 +242,68 @@ def _make_event_seam(job_queue: AsyncJobQueue) -> asyncio.Event:
 # ---------------------------------------------------------------------------
 
 class TestMockRuleCrud:
-    """VM's rule routes, through the family's mock-rule client and VM's mount."""
-
     async def test_add_rule_and_list(self, client_and_queue):
         _, _, _, test_client = client_and_queue
-        result = await test_client.add_mock_rule(
-            rule_id="test-r1",
-            match={"vm_action": "create"},
-            pause_before_result=False,
+        result = await test_client.add_vm_mock_rule(
+            {"rule_id": "test-r1", "match": {"vm_action": "create"}, "pause_before_result": False}
         )
-        assert result == MockRuleAdded(rule_id="test-r1", status="added")
+        assert (result.rule_id, result.status) == ("test-r1", "added")
 
-        rules = await test_client.list_mock_rules()
-        assert rules == [
-            MockRuleView(
-                rule_id="test-r1",
-                match={"vm_action": "create"},
-                pause_before_result=False,
-                fail_with=None,
-                result_stdout=False,
-                paused=False,
-                waiting=0,
-            )
+        rules = await test_client.list_vm_mock_rules()
+        assert [rule.to_dict() for rule in rules] == [
+            {
+                "rule_id": "test-r1",
+                "match": {"vm_action": "create"},
+                "pause_before_result": False,
+                "fail_with": None,
+                "failure_record": False,
+                "result_stdout": False,
+                "paused": False,
+                "waiting": 0,
+            }
         ]
 
     async def test_a_vm_rule_holds_a_vm_job_until_resumed(self, client_and_queue):
-        """A gated rule installed through VM's mount holds the VM job it matches,
-        and resuming it through the same mount releases the job."""
+        """A gated VM rule holds the VM job it matches, and resuming it releases
+        the job."""
         prov_client, _, mock, test_client = client_and_queue
-        await test_client.add_mock_rule(rule_id="gate", match={}, pause_before_result=True)
-        submit = await prov_client.vm.create_vm(HOST, CreateVmRequest(
+        await test_client.add_vm_mock_rule({"rule_id": "gate", "match": {}, "pause_before_result": True})
+        submit = await prov_client.operator.create_vm(HOST, stated(CreateVmRequest(
             vm_target="held-vm", vm_ram=2048, vm_vcpus=2,
             vm_disk_size="20G", ssh_pubkey="ssh-ed25519 AAAA test",
-        ))
+        )))
         await asyncio.wait_for(mock.rules.wait_until_held("gate"), timeout=5.0)
-        held = await test_client.list_mock_rules()
+        held = await test_client.list_vm_mock_rules()
 
-        resumed = await test_client.resume_rule("gate")
+        resumed = await test_client.resume_vm_mock_rule("gate")
         finished = await test_client.wait_for_job(submit.job_id, timeout=10.0)
         await asyncio.wait_for(mock.rules.wait_until_released("gate"), timeout=5.0)
 
         assert (held[0].paused, held[0].waiting) == (True, 1)
-        assert resumed == MockRuleResumed(rule_id="gate", resumed=True)
-        assert finished["status"] == "succeeded", finished
-        assert (await test_client.list_mock_rules())[0].waiting == 0
+        assert (resumed.rule_id, resumed.resumed) == ("gate", True)
+        assert finished.status == "succeeded", finished
+        assert (await test_client.list_vm_mock_rules())[0].waiting == 0
 
     async def test_delete_rule(self, client_and_queue):
         _, _, _, test_client = client_and_queue
-        await test_client.add_mock_rule(rule_id="del-me", match={})
-        result = await test_client.delete_mock_rule("del-me")
-        assert result == MockRuleDeleted(rule_id="del-me", deleted=True)
+        await test_client.add_vm_mock_rule({"rule_id": "del-me", "match": {}})
+        result = await test_client.delete_vm_mock_rule("del-me")
+        assert (result.rule_id, result.deleted) == ("del-me", True)
 
-        rules = await test_client.list_mock_rules()
+        rules = await test_client.list_vm_mock_rules()
         ids = {r.rule_id for r in rules}
         assert "del-me" not in ids
 
     async def test_delete_nonexistent_returns_false(self, client_and_queue):
         _, _, _, test_client = client_and_queue
-        result = await test_client.delete_mock_rule("ghost")
+        result = await test_client.delete_vm_mock_rule("ghost")
         assert result.deleted is False
 
     async def test_resume_nonexistent_returns_404(self, client_and_queue):
         _, _, _, test_client = client_and_queue
-        with pytest.raises(ComputeProvisioningError) as exc_info:
-            await test_client.resume_rule("ghost")
-        assert exc_info.value.status_code == 404
+        with pytest.raises(RefusalError) as exc_info:
+            await test_client.resume_vm_mock_rule("ghost")
+        assert exc_info.value.status == 404
 
 
 # ---------------------------------------------------------------------------
@@ -333,23 +313,23 @@ class TestMockRuleCrud:
 class TestJobSummary:
     async def test_summary_empty(self, client_and_queue):
         _, _, _, test_client = client_and_queue
-        body = await test_client.job_summary()
-        assert body["total"] == 0
-        assert body["total_active"] == 0
-        assert body["total_terminal"] == 0
+        body = await test_client.get_job_summary()
+        assert body.total == 0
+        assert body.total_active == 0
+        assert body.total_terminal == 0
 
     async def test_summary_counts_after_job(self, client_and_queue):
         prov_client, job_queue, _, test_client = client_and_queue
         dispatched = _make_event_seam(job_queue)
-        submit = await prov_client.vm.create_vm(HOST, CreateVmRequest(
+        submit = await prov_client.operator.create_vm(HOST, stated(CreateVmRequest(
             vm_target="test-vm", vm_ram=2048, vm_vcpus=2,
             vm_disk_size="20G", ssh_pubkey="ssh-ed25519 AAAA test",
-        ))
+        )))
         await asyncio.wait_for(dispatched.wait(), timeout=5.0)
-        await prov_client.family.poll_until_complete(submit.job_id, timeout=10.0)
-        body = await test_client.job_summary()
-        assert body["total"] >= 1
-        assert body["counts"].get("succeeded", 0) >= 1
+        await finished_job(prov_client.operator, submit.job_id, timeout=10.0)
+        body = await test_client.get_job_summary()
+        assert body.total >= 1
+        assert body.counts.get("succeeded", 0) >= 1
 
 
 # ---------------------------------------------------------------------------
@@ -359,19 +339,19 @@ class TestJobSummary:
 class TestDrain:
     async def test_drain_with_no_jobs_returns_immediately(self, client_and_queue):
         _, _, _, test_client = client_and_queue
-        result = await test_client.drain(timeout=5.0)
-        assert result["drained"] is True
+        result = await test_client.drain_jobs(timeout=5.0)
+        assert result.drained is True
 
     async def test_drain_waits_for_job_to_complete(self, client_and_queue):
         prov_client, job_queue, _, test_client = client_and_queue
         dispatched = _make_event_seam(job_queue)
-        await prov_client.vm.create_vm(HOST, CreateVmRequest(
+        await prov_client.operator.create_vm(HOST, stated(CreateVmRequest(
             vm_target="drain-vm", vm_ram=2048, vm_vcpus=2,
             vm_disk_size="20G", ssh_pubkey="ssh-ed25519 AAAA test",
-        ))
+        )))
         await asyncio.wait_for(dispatched.wait(), timeout=5.0)
-        result = await test_client.drain(timeout=10.0)
-        assert result["drained"] is True
+        result = await test_client.drain_jobs(timeout=10.0)
+        assert result.drained is True
 
 
 # ---------------------------------------------------------------------------
@@ -382,36 +362,36 @@ class TestWaitForJob:
     async def test_wait_returns_terminal_status(self, client_and_queue):
         prov_client, job_queue, _, test_client = client_and_queue
         dispatched = _make_event_seam(job_queue)
-        submit = await prov_client.vm.create_vm(HOST, CreateVmRequest(
+        submit = await prov_client.operator.create_vm(HOST, stated(CreateVmRequest(
             vm_target="wait-vm", vm_ram=2048, vm_vcpus=2,
             vm_disk_size="20G", ssh_pubkey="ssh-ed25519 AAAA test",
-        ))
+        )))
         await asyncio.wait_for(dispatched.wait(), timeout=5.0)
         result = await test_client.wait_for_job(submit.job_id, timeout=10.0)
-        assert result["status"] in {"succeeded", "failed"}
+        assert result.status in {"succeeded", "failed"}
 
     async def test_wait_404_unknown_job(self, client_and_queue):
         """A job absent at the deadline is unknown; a deadline of now asks that
         without waiting for another process that could still create it."""
         _, _, _, test_client = client_and_queue
-        with pytest.raises(AsyncProvisioningTestClientError) as exc_info:
+        with pytest.raises(RefusalError) as exc_info:
             await test_client.wait_for_job("does-not-exist", timeout=0)
-        assert exc_info.value.status_code == 404
+        assert exc_info.value.status == 404
 
     async def test_wait_timeout_returns_408(self, client_and_queue):
         prov_client, job_queue, mock, test_client = client_and_queue
         mock.add_rule(MockRule(rule_id="block-all", match={}, pause_before_result=True))
         dispatched = _make_event_seam(job_queue)
-        submit = await prov_client.vm.create_vm(HOST, CreateVmRequest(
+        submit = await prov_client.operator.create_vm(HOST, stated(CreateVmRequest(
             vm_target="timeout-vm", vm_ram=2048, vm_vcpus=2,
             vm_disk_size="20G", ssh_pubkey="ssh-ed25519 AAAA test",
-        ))
+        )))
         await asyncio.wait_for(dispatched.wait(), timeout=5.0)
         # The job is held at the mock's gate, so it is not terminal at a
         # deadline of now.
-        with pytest.raises(AsyncProvisioningTestClientError) as exc_info:
+        with pytest.raises(RefusalError) as exc_info:
             await test_client.wait_for_job(submit.job_id, timeout=0)
-        assert exc_info.value.status_code == 408
+        assert exc_info.value.status == 408
         mock.resume_rule("block-all")
 
 
@@ -427,8 +407,8 @@ class TestControllerGating:
         original = _container_module.resolved_ansible_service
         _container_module.resolved_ansible_service = MagicMock(spec=AnsibleRunner)
         try:
-            with pytest.raises(ComputeProvisioningError) as exc_info:
-                await test_client.add_mock_rule(match={})
-            assert exc_info.value.status_code == 503
+            with pytest.raises(RefusalError) as exc_info:
+                await test_client.add_vm_mock_rule({"match": {}})
+            assert exc_info.value.status == 503
         finally:
             _container_module.resolved_ansible_service = original

@@ -12,6 +12,7 @@ import pytest
 import yaml
 from eth_account import Account
 from market_identity import Identity, IdentityScheme, TrustedIdentitySet, create_signer
+from compute_provisioning_client import ComputeProvisioningClient
 from registry_client import RegistryClient
 
 from e2e_harness import settings as settings_module
@@ -76,9 +77,10 @@ def _client(fixture):
         generator.close()
 
 
-def _signs_and_trusts(client: RegistryClient) -> tuple[Identity, TrustedIdentitySet]:
-    """The principal a registry client signs as, and those it trusts to answer."""
-    signing = client.api_client.rest_client.pool_manager._transport._signing
+def _signs_and_trusts(client: RegistryClient | ComputeProvisioningClient) -> tuple[Identity, TrustedIdentitySet]:
+    """The principal a client signs as, and those it trusts to answer."""
+    transport = client.api_client.rest_client.pool_manager._transport
+    signing = transport._signing if isinstance(client, RegistryClient) else transport
     return signing._signer.identity, signing._trusted
 
 
@@ -98,8 +100,9 @@ def test_vm_typed_clients_share_profile_signers_and_exact_publisher_pins(configu
         for fixture, principal in ((vm.registry_client, buyer), (vm.registry_seller_client, seller)):
             client = stack.enter_context(_client(fixture))
             assert _signs_and_trusts(client) == (principal, vm._registry_trust())
+        site = stack.enter_context(_client(vm.site_capacity_admin_client))
+        assert _signs_and_trusts(site) == (seller, vm._provisioning_authority_trust())
     assert vm._registry_trust().identities == (create_signer("ed25519", AUTHORITY_SEED).identity,)
-    assert vm.site_capacity_admin_client.__wrapped__()._signer.identity == seller
 
 
 def test_vm_wallet_stays_evm_while_marketplace_identity_is_ed25519(configured):

@@ -108,7 +108,9 @@ async def _stop_runtime(runtime: BareMetalStorefrontRuntime) -> None:
     No cycle is left running against a runtime its app has uninstalled, and an
     app started again over the same runtime registers and starts its loops
     afresh. A publication cycle cancelled mid-run stops its worker thread
-    through the kit's cycle driver; this waits for the loop's task only.
+    through the kit's cycle driver; this waits for the loop's task only. The
+    runtime's site clients stay open, since a closed one sends nothing for the
+    app started again.
     """
     await runtime.loops.stop_loops()
     await runtime.lifecycle.close()

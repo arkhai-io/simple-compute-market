@@ -17,6 +17,8 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
+from compute_provisioning_client import RefusalError
+
 logger = logging.getLogger(__name__)
 
 # Imported at module level so unit tests can patch them directly on this module.
@@ -29,7 +31,6 @@ from market_storefront.utils.escrow_verification import (  # noqa: E402
     verify_escrow_against_plan,
 )
 from market_storefront.services.fulfillment_service import _build_provisioning_job_spec  # noqa: E402
-from market_site_client import SiteCapacityClientError  # noqa: E402
 from market_storefront.services.capacity_client import build_capacity_runtime  # noqa: E402
 from market_storefront.services.vm_job_spec_service import (  # noqa: E402
     compute_capacity_claim_from_order,
@@ -240,8 +241,8 @@ class AdminSettleService:
                 reservation = await build_capacity_runtime(
                     lambda: self._db
                 ).site_client(site_id).get_reservation(reservation_id)
-            except SiteCapacityClientError as exc:
-                if exc.status_code != 404:
+            except RefusalError as exc:
+                if exc.unverified is not None or exc.status != 404:
                     raise
                 reservation = None
             host_id = (reservation or {}).get("host_id")

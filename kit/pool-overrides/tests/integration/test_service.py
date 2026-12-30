@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import sqlite3
 
+import httpx
 import pytest
-from market_site_client import SiteCapacityAuthenticationError, SiteCapacityClientError
+from market_signed_http import RefusalError, Unverified
+from pydantic import TypeAdapter, ValidationError
 
 from market_pool_overrides import (
     OVERRIDE_APPLIED,
@@ -130,12 +132,31 @@ async def test_a_request_refusable_without_the_site_never_calls_it(tmp_path, rec
     assert await world.stored() == [] and world.events == []
 
 
+def _refusal(status: int, unverified: Unverified | None = None, detail: str | None = None) -> RefusalError:
+    return RefusalError(
+        "refused", operation_id="resource_pool_projection", status=status, unverified=unverified,
+        body=None if detail is None else {"detail": detail},
+    )
+
+
+def _unreadable_answer() -> ValidationError:
+    """What a generated client raises for a verified answer its specification does not describe."""
+
+    with pytest.raises(ValidationError) as unreadable:
+        TypeAdapter(int).validate_python("seven")
+    return unreadable.value
+
+
 @pytest.mark.parametrize(
     ("answer", "reason"),
     [
-        (SiteCapacityClientError("connection refused"), "unreachable"),
-        (SiteCapacityAuthenticationError("bad signature", status_code=200), "did not verify"),
-        (SiteCapacityClientError("boom", status_code=500), "HTTP 500"),
+        (httpx.ConnectError("connection refused"), "unreachable"),
+        (_refusal(200, unverified=Unverified.PROOF_FAILED), "did not verify"),
+        (_refusal(401, unverified=Unverified.UNAUTHENTICATED), "did not verify"),
+        (_refusal(500), "HTTP 500"),
+        (_refusal(403, detail="the caller is no seller"), "HTTP 403: the caller is no seller"),
+        (_unreadable_answer(), "unusable"),
+        (httpx.DecodingError("not gzip"), "unusable"),
         ({"revision": "7", "digest": "d", "resource_pools": []}, "unusable"),
         # A verified answer whose rows are not pool objects cannot be judged.
         ({"revision": 7, "digest": "d", "resource_pools": [1]}, "unusable"),

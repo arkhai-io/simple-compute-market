@@ -32,7 +32,7 @@ ReleaseRequest = "market_site.http_models.ReleaseRequest"
 TruncateLeaseRequest = "market_site.http_models.TruncateLeaseRequest"
 
 # Each domain's.
-CreateVmRequest = "vm_provisioning_operator.models.CreateVmRequest"
-VmActionRequest = "vm_provisioning_operator.models.VmActionRequest"
+CreateVmRequest = "vm_provisioning_adapter.models.vm_request_model.CreateVmRequest"
+VmActionRequest = "vm_provisioning_adapter.models.vm_request_model.VmActionRequest"
 VmJobTrial = "vm_provisioning_adapter.models.system_model.EvaluateJobRequest"
 BareMetalJobTrial = "bare_metal_provisioning_adapter.handlers.BareMetalEvaluateJobRequest"

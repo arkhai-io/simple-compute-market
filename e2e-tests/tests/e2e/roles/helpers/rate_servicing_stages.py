@@ -1131,8 +1131,8 @@ class Undelivered05_NothingDeliveredAtTheStart:
         _require_lane_double(lane_time, "a deadline passing undelivered")
         reach_agreement_instant(lane_time, deal_state.agreement_start)
         advance_storefront(storefront_admin_client, DELIVERY_RECOVERY)
-        status = provisioning_client.get_fulfillment_status(
-            deal_state.fulfillment_id).model_dump(mode="json")
+        status = provisioning_client.get_fulfillment_status_sync(
+            deal_state.fulfillment_id).to_dict()
         assert status.get("state") == "dispatching", status
         lease_view, lease = _lease_unavailable(deal_driver, deal_state, activated=False)
         rate = _snapshot_of(payments_config, deal_state)["parts"][deal_driver.rate_terms.rate_part]
@@ -1497,17 +1497,17 @@ class Undelivered11_TeardownDispatched:
         assert_lease_watchdog_held(provisioning_client)
         lease = deal_state.deal_lease.refresh()
         assert (lease.get("status"), lease.get("activated_at_utc")) == ("releasing", None), lease
-        provisioning_client.advance_fulfillment_convergence_cycle()
-        created = provisioning_client.get_fulfillment_status(
-            deal_state.fulfillment_id).model_dump(mode="json")
+        provisioning_client.advance_fulfillment_convergence_cycle_sync()
+        created = provisioning_client.get_fulfillment_status_sync(
+            deal_state.fulfillment_id).to_dict()
         assert created.get("state") == "active", created
-        provisioning_client.check_leases()
-        pending = provisioning_client.get_fulfillment_status(
-            deal_state.fulfillment_id).model_dump(mode="json")
+        provisioning_client.check_leases_sync()
+        pending = provisioning_client.get_fulfillment_status_sync(
+            deal_state.fulfillment_id).to_dict()
         assert pending.get("state") == "teardown_dispatch_pending", pending
-        provisioning_client.advance_fulfillment_convergence_cycle()
-        dispatched = provisioning_client.get_fulfillment_status(
-            deal_state.fulfillment_id).model_dump(mode="json")
+        provisioning_client.advance_fulfillment_convergence_cycle_sync()
+        dispatched = provisioning_client.get_fulfillment_status_sync(
+            deal_state.fulfillment_id).to_dict()
         assert dispatched.get("state") == "tearing_down", dispatched
         assert deal_state.deal_lease.resource_consumed(
             storefront_admin_client, deal_state.reserved_resource_id)

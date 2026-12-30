@@ -16,7 +16,9 @@ import logging
 from collections.abc import Awaitable, Callable, Collection, Mapping
 from typing import Any
 
-from market_site_client import SiteCapacityAuthenticationError, SiteCapacityClientError
+import httpx
+from market_signed_http import RefusalError
+from pydantic import ValidationError
 
 from market_pool_overrides.contribution import PoolOverrideContribution
 from market_pool_overrides.records import PoolOverrideAddress, PoolOverrideRecord
@@ -164,16 +166,20 @@ class PoolOverrideService:
         """
         try:
             answer = await self._site_client(site_id).resource_pool_projection()
-        except SiteCapacityAuthenticationError as exc:
+        except RefusalError as exc:
+            if exc.unverified is not None:
+                raise PoolOverrideRefused(
+                    503, f"site {site_id!r} answered, but its answer did not verify: {exc}"
+                ) from exc
             raise PoolOverrideRefused(
-                503, f"site {site_id!r} answered, but its answer did not verify: {exc}"
+                503, f"site {site_id!r} answered HTTP {exc.status}: {exc.reason}"
             ) from exc
-        except SiteCapacityClientError as exc:
-            if exc.status_code is None:
-                raise PoolOverrideRefused(503, f"site {site_id!r} is unreachable: {exc}") from exc
+        except (httpx.DecodingError, ValidationError) as exc:
             raise PoolOverrideRefused(
-                503, f"site {site_id!r} answered HTTP {exc.status_code}: {exc}"
+                503, f"site {site_id!r} returned an unusable resource-pool projection"
             ) from exc
+        except httpx.RequestError as exc:
+            raise PoolOverrideRefused(503, f"site {site_id!r} is unreachable: {exc!r}") from exc
         revision = answer.get("revision") if isinstance(answer, Mapping) else None
         digest = answer.get("digest") if isinstance(answer, Mapping) else None
         pools = answer.get("resource_pools") if isinstance(answer, Mapping) else None

@@ -49,6 +49,7 @@ from .bare_metal_deal import (
     create_job_id,
     schedule,
 )
+from .conftest import stated
 
 _State = SettlementRecordState
 
@@ -70,7 +71,7 @@ def _converge(capacity_reservation_id: str, state: SettlementRecordState) -> Non
 
 
 async def _expire(clients, capacity_reservation_id: str) -> None:
-    await clients.site.truncate_lease(
+    await clients.storefront.truncate_lease(
         capacity_reservation_id=capacity_reservation_id,
         lease_end_utc=(datetime.now(timezone.utc) - timedelta(seconds=5)).isoformat(),
     )
@@ -92,9 +93,9 @@ async def test_a_bare_metal_lease_expires_through_its_fulfillment(client_and_que
     capacity_reservation_id, fulfillment_id = await _granted(clients, "escrow-bm-expiry")
     await _expire(clients, capacity_reservation_id)
 
-    await clients.family.check_leases()
+    await clients.operator.check_leases()
 
-    releasing = await clients.family.get_lease(capacity_reservation_id)
+    releasing = await clients.operator.get_lease(capacity_reservation_id)
     assert (releasing.status, releasing.release_job_id) == (
         LeaseState.RELEASING,
         fulfillment_id,
@@ -102,9 +103,9 @@ async def test_a_bare_metal_lease_expires_through_its_fulfillment(client_and_que
     assert _aggregate_state(capacity_reservation_id) == _State.teardown_dispatch_pending.value
 
     _converge(capacity_reservation_id, _State.torn_down)
-    await clients.family.check_leases()
+    await clients.operator.check_leases()
 
-    assert (await clients.family.get_lease(capacity_reservation_id)).status == (
+    assert (await clients.operator.get_lease(capacity_reservation_id)).status == (
         LeaseState.RELEASED
     )
 
@@ -116,9 +117,9 @@ async def test_a_lease_whose_fulfillment_never_began_is_released_directly(client
     await schedule(clients, capacity_reservation_id)
     await _expire(clients, capacity_reservation_id)
 
-    await clients.family.check_leases()
+    await clients.operator.check_leases()
 
-    assert (await clients.family.get_lease(capacity_reservation_id)).status == (
+    assert (await clients.operator.get_lease(capacity_reservation_id)).status == (
         LeaseState.RELEASED
     )
     assert _aggregate_state(capacity_reservation_id) == _State.abandoned.value
@@ -129,9 +130,11 @@ async def test_a_lease_terminated_while_its_grant_is_in_flight_waits_then_tears_
 ):
     clients, job_queue = client_and_queue
     await test_client.add_bare_metal_mock_rule(
-        rule_id="grant-gate",
-        match={"action": NODE_GRANT_ACCESS_ACTION, "host_id": HOST_ID},
-        pause_before_result=True,
+        {
+            "rule_id": "grant-gate",
+            "match": {"action": NODE_GRANT_ACCESS_ACTION, "host_id": HOST_ID},
+            "pause_before_result": True,
+        },
     )
     await bare_metal_capacity(clients)
     capacity_reservation_id = committed_reservation("escrow-bm-inflight")
@@ -140,8 +143,8 @@ async def test_a_lease_terminated_while_its_grant_is_in_flight_waits_then_tears_
     await asyncio.wait_for(bare_metal_runner.rules.wait_until_held("grant-gate"), timeout=5.0)
     assert _aggregate_state(capacity_reservation_id) == _State.dispatching.value
 
-    terminated = await clients.family.terminate_lease(capacity_reservation_id, LeaseTermination())
-    await clients.family.check_leases()
+    terminated = await clients.operator.terminate_lease(capacity_reservation_id, stated(LeaseTermination()))
+    await clients.operator.check_leases()
 
     assert (terminated.status, terminated.release_job_id) == (
         LeaseState.RELEASING,
@@ -149,15 +152,15 @@ async def test_a_lease_terminated_while_its_grant_is_in_flight_waits_then_tears_
     )
     assert _aggregate_state(capacity_reservation_id) == _State.dispatching.value
 
-    await test_client.resume_bare_metal_rule("grant-gate")
+    await test_client.resume_bare_metal_mock_rule("grant-gate")
     await _container_module.resolved_job_engine.wait_for_terminal(
         create_job_id(capacity_reservation_id), timeout=5.0
     )
     _converge(capacity_reservation_id, _State.active)
-    await clients.family.check_leases()
+    await clients.operator.check_leases()
 
     assert _aggregate_state(capacity_reservation_id) == _State.teardown_dispatch_pending.value
-    assert (await clients.family.get_lease(capacity_reservation_id)).status == (
+    assert (await clients.operator.get_lease(capacity_reservation_id)).status == (
         LeaseState.RELEASING
     )
     await asyncio.wait_for(job_queue.wait_until_idle(), timeout=5.0)
@@ -170,10 +173,10 @@ async def test_the_site_refuses_to_free_a_delivered_lease(client_and_queue):
     clients, _ = client_and_queue
     capacity_reservation_id, _ = await _granted(clients, "escrow-bm-delivered")
 
-    released = await clients.site.release(capacity_reservation_id=capacity_reservation_id)
+    released = await clients.storefront.release(capacity_reservation_id=capacity_reservation_id)
 
     assert released is None
-    assert (await clients.family.get_lease(capacity_reservation_id)).status == LeaseState.ACTIVE
+    assert (await clients.operator.get_lease(capacity_reservation_id)).status == LeaseState.ACTIVE
 
 
 def _aggregate(capacity_reservation_id: str) -> SettlementRecord:
@@ -185,16 +188,16 @@ def _aggregate(capacity_reservation_id: str) -> SettlementRecord:
 
 async def _converge_cycle(clients) -> None:
     """One convergence cycle, stepped while the timer-driven loop is held."""
-    await clients.family.pause_fulfillment_convergence()
+    await clients.operator.pause_fulfillment_convergence()
     try:
-        await clients.family.advance_fulfillment_convergence_cycle()
+        await clients.operator.advance_fulfillment_convergence_cycle()
     finally:
-        await clients.family.resume_fulfillment_convergence()
+        await clients.operator.resume_fulfillment_convergence()
 
 
 async def _capacity_held(clients, capacity_reservation_id: str) -> bool:
     """The site's guarded release refuses: the capacity is still held."""
-    return await clients.site.release(capacity_reservation_id=capacity_reservation_id) is None
+    return await clients.storefront.release(capacity_reservation_id=capacity_reservation_id) is None
 
 
 async def _grant_without_evidence(clients, test_client, escrow_uid: str) -> tuple[str, str]:
@@ -217,13 +220,15 @@ async def _grant_without_evidence(clients, test_client, escrow_uid: str) -> tupl
         },
     )
     await test_client.add_bare_metal_mock_rule(
-        rule_id=f"no-evidence-{escrow_uid}",
-        match={"action": NODE_GRANT_ACCESS_ACTION},
-        result_stdout=other_tenant,
+        {
+            "rule_id": f"no-evidence-{escrow_uid}",
+            "match": {"action": NODE_GRANT_ACCESS_ACTION},
+            "result_stdout": other_tenant,
+        },
     )
     capacity_reservation_id, fulfillment_id = await begun_bare_metal_deal(clients, escrow_uid)
     granted = await test_client.wait_for_job(create_job_id(capacity_reservation_id), timeout=5.0)
-    assert granted["status"] == "succeeded", granted
+    assert granted.status == "succeeded", granted
     await _converge_cycle(clients)
     record = _aggregate(capacity_reservation_id)
     assert (record.state, record.failure_reason) == (
@@ -256,7 +261,7 @@ async def test_a_grant_without_evidence_is_compensated_by_its_reclaim(
         clients, test_client, "escrow-bm-compensated"
     )
 
-    lease = await clients.family.terminate_lease(capacity_reservation_id, LeaseTermination())
+    lease = await clients.operator.terminate_lease(capacity_reservation_id, stated(LeaseTermination()))
 
     assert (lease.status, lease.release_job_id) == (LeaseState.RELEASING, fulfillment_id)
     record = _aggregate(capacity_reservation_id)
@@ -266,18 +271,18 @@ async def test_a_grant_without_evidence_is_compensated_by_its_reclaim(
     )
     assert "delivery evidence" in (record.failure_message or "")
 
-    repeated = await clients.family.terminate_lease(capacity_reservation_id, LeaseTermination())
+    repeated = await clients.operator.terminate_lease(capacity_reservation_id, stated(LeaseTermination()))
     assert (repeated.status, repeated.release_job_id) == (LeaseState.RELEASING, fulfillment_id)
 
     await _converge_cycle(clients)
     (reclaim,) = _teardown_jobs(capacity_reservation_id)
     reclaimed = await test_client.wait_for_job(reclaim.id, timeout=5.0)
-    assert reclaimed["status"] == "succeeded", reclaimed
+    assert reclaimed.status == "succeeded", reclaimed
     assert reclaim.params["action"] == NODE_RECLAIM_ACCESS_ACTION
     await asyncio.wait_for(job_queue.wait_until_idle(), timeout=5.0)
 
     # The reclaim succeeded, but the aggregate is not yet torn down.
-    assert (await clients.family.check_leases()).released == 0
+    assert (await clients.operator.check_leases()).released == 0
     assert await _capacity_held(clients, capacity_reservation_id)
 
     await _converge_cycle(clients)
@@ -287,12 +292,12 @@ async def test_a_grant_without_evidence_is_compensated_by_its_reclaim(
         CREATE_COMPENSATION,
     )
 
-    assert (await clients.family.check_leases()).released == 1
-    assert (await clients.family.get_lease(capacity_reservation_id)).status == (
+    assert (await clients.operator.check_leases()).released == 1
+    assert (await clients.operator.get_lease(capacity_reservation_id)).status == (
         LeaseState.RELEASED
     )
-    assert (await clients.family.check_leases()).released == 0
-    await clients.family.terminate_lease(capacity_reservation_id, LeaseTermination())
+    assert (await clients.operator.check_leases()).released == 0
+    await clients.operator.terminate_lease(capacity_reservation_id, stated(LeaseTermination()))
     assert len(_teardown_jobs(capacity_reservation_id)) == 1
 
 
@@ -301,27 +306,29 @@ async def test_a_create_in_flight_at_termination_is_compensated_once_it_fails(
 ):
     clients, job_queue = client_and_queue
     await test_client.add_bare_metal_mock_rule(
-        rule_id="grant-gate",
-        match={"action": NODE_GRANT_ACCESS_ACTION, "host_id": HOST_ID},
-        pause_before_result=True,
-        fail_with="host unreachable",
+        {
+            "rule_id": "grant-gate",
+            "match": {"action": NODE_GRANT_ACCESS_ACTION, "host_id": HOST_ID},
+            "pause_before_result": True,
+            "fail_with": "host unreachable",
+        },
     )
     capacity_reservation_id, fulfillment_id = await begun_bare_metal_deal(
         clients, "escrow-bm-inflight-failed"
     )
     await asyncio.wait_for(bare_metal_runner.rules.wait_until_held("grant-gate"), timeout=5.0)
 
-    lease = await clients.family.terminate_lease(capacity_reservation_id, LeaseTermination())
+    lease = await clients.operator.terminate_lease(capacity_reservation_id, stated(LeaseTermination()))
     assert (lease.status, lease.release_job_id) == (LeaseState.RELEASING, fulfillment_id)
     assert _aggregate(capacity_reservation_id).state == _State.dispatching.value
 
-    await test_client.resume_bare_metal_rule("grant-gate")
+    await test_client.resume_bare_metal_mock_rule("grant-gate")
     failed = await test_client.wait_for_job(create_job_id(capacity_reservation_id), timeout=5.0)
-    assert failed["status"] == "failed", failed
+    assert failed.status == "failed", failed
     await _converge_cycle(clients)
     assert _aggregate(capacity_reservation_id).state == _State.failed.value
 
-    await clients.family.check_leases()
+    await clients.operator.check_leases()
 
     record = _aggregate(capacity_reservation_id)
     assert (record.state, record.failure_reason) == (
@@ -335,9 +342,9 @@ async def test_a_create_in_flight_at_termination_is_compensated_once_it_fails(
     assert await _capacity_held(clients, capacity_reservation_id)
 
     await _converge_cycle(clients)
-    await clients.family.check_leases()
+    await clients.operator.check_leases()
 
-    assert (await clients.family.get_lease(capacity_reservation_id)).status == (
+    assert (await clients.operator.get_lease(capacity_reservation_id)).status == (
         LeaseState.RELEASED
     )
 
@@ -371,7 +378,7 @@ async def test_an_ineligible_failed_create_leaves_the_lease_for_an_operator(
     capacity_reservation_id, _ = await _granted(clients, "escrow-bm-ineligible")
     _set_failed(capacity_reservation_id, **fields)
 
-    lease = await clients.family.terminate_lease(capacity_reservation_id, LeaseTermination())
+    lease = await clients.operator.terminate_lease(capacity_reservation_id, stated(LeaseTermination()))
 
     assert (lease.status, lease.failure_reason) == (
         LeaseState.RELEASE_FAILED,
@@ -394,7 +401,7 @@ async def test_a_compensation_whose_create_job_is_missing_is_refused(
             JobRecord.id == create_job_id(capacity_reservation_id)
         ).delete()
 
-    lease = await clients.family.terminate_lease(capacity_reservation_id, LeaseTermination())
+    lease = await clients.operator.terminate_lease(capacity_reservation_id, stated(LeaseTermination()))
 
     assert (lease.status, lease.failure_reason, lease.release_job_id) == (
         LeaseState.RELEASE_FAILED,
@@ -418,15 +425,17 @@ async def test_a_failing_compensation_leaves_the_lease_for_an_operator(
         clients, test_client, "escrow-bm-failing-reclaim"
     )
     await test_client.add_bare_metal_mock_rule(
-        rule_id="reclaim-fails",
-        match={"action": NODE_RECLAIM_ACCESS_ACTION},
-        fail_with="host unreachable",
+        {
+            "rule_id": "reclaim-fails",
+            "match": {"action": NODE_RECLAIM_ACCESS_ACTION},
+            "fail_with": "host unreachable",
+        },
     )
-    await clients.family.terminate_lease(capacity_reservation_id, LeaseTermination())
+    await clients.operator.terminate_lease(capacity_reservation_id, stated(LeaseTermination()))
     await _converge_cycle(clients)
     (reclaim,) = _teardown_jobs(capacity_reservation_id)
     reclaimed = await test_client.wait_for_job(reclaim.id, timeout=5.0)
-    assert reclaimed["status"] == "failed", reclaimed
+    assert reclaimed.status == "failed", reclaimed
     await asyncio.wait_for(job_queue.wait_until_idle(), timeout=5.0)
     await _converge_cycle(clients)
 
@@ -435,8 +444,8 @@ async def test_a_failing_compensation_leaves_the_lease_for_an_operator(
         _State.teardown_failed.value,
         CREATE_COMPENSATION,
     )
-    await clients.family.check_leases()
-    lease = await clients.family.get_lease(capacity_reservation_id)
+    await clients.operator.check_leases()
+    lease = await clients.operator.get_lease(capacity_reservation_id)
     assert (lease.status, lease.failure_reason) == (
         LeaseState.RELEASE_FAILED,
         "teardown_failed",
@@ -457,22 +466,24 @@ async def test_a_delivered_teardown_that_fails_once_is_not_read_as_compensated(
     await _converge_cycle(clients)
     assert _aggregate(capacity_reservation_id).state == _State.active.value
     await test_client.add_bare_metal_mock_rule(
-        rule_id="delivered-reclaim-fails",
-        match={"action": NODE_RECLAIM_ACCESS_ACTION},
-        fail_with="host unreachable",
+        {
+            "rule_id": "delivered-reclaim-fails",
+            "match": {"action": NODE_RECLAIM_ACCESS_ACTION},
+            "fail_with": "host unreachable",
+        },
     )
 
-    await clients.family.terminate_lease(capacity_reservation_id, LeaseTermination())
+    await clients.operator.terminate_lease(capacity_reservation_id, stated(LeaseTermination()))
     await _converge_cycle(clients)
     (reclaim,) = _teardown_jobs(capacity_reservation_id)
     await test_client.wait_for_job(reclaim.id, timeout=5.0)
     await asyncio.wait_for(job_queue.wait_until_idle(), timeout=5.0)
     await _converge_cycle(clients)
     assert _aggregate(capacity_reservation_id).failure_reason == "provider_reported_failure"
-    await clients.family.check_leases()
+    await clients.operator.check_leases()
 
     _converge(capacity_reservation_id, _State.torn_down)
-    lease = await clients.family.retry_lease_release(capacity_reservation_id, LeaseRetryRelease())
+    lease = await clients.operator.retry_lease_release(capacity_reservation_id, stated(LeaseRetryRelease()))
 
     assert lease.status == LeaseState.RELEASED
     record = _aggregate(capacity_reservation_id)
@@ -511,11 +522,11 @@ async def _reclaim_refused(clients, test_client, job_queue, escrow_uid: str) -> 
     refused before its playbook: the aggregate is ``teardown_failed``."""
     capacity_reservation_id, _ = await _granted(clients, escrow_uid)
     _host_version(1)
-    await clients.family.terminate_lease(capacity_reservation_id, LeaseTermination())
+    await clients.operator.terminate_lease(capacity_reservation_id, stated(LeaseTermination()))
     await _converge_cycle(clients)
     (reclaim,) = _teardown_jobs(capacity_reservation_id)
-    refused = await clients.family.get_job(
-        (await test_client.wait_for_job(reclaim.id, timeout=5.0))["job_id"]
+    refused = await clients.operator.get_job(
+        (await test_client.wait_for_job(reclaim.id, timeout=5.0)).job_id
     )
     assert refused.status == "failed", refused
     assert (refused.execution_started_at, refused.finished_at is not None) == (None, True)
@@ -540,8 +551,8 @@ async def test_a_reclaim_refused_before_its_playbook_is_run_again_while_the_leas
         clients, test_client, job_queue, "escrow-bm-rerun"
     )
 
-    await clients.family.check_leases()
-    assert (await clients.family.get_lease(capacity_reservation_id)).status == (
+    await clients.operator.check_leases()
+    assert (await clients.operator.get_lease(capacity_reservation_id)).status == (
         LeaseState.RELEASING
     )
     assert await _capacity_held(clients, capacity_reservation_id)
@@ -554,13 +565,13 @@ async def test_a_reclaim_refused_before_its_playbook_is_run_again_while_the_leas
         f"{capacity_reservation_id}:teardown:rerun-1",
     ]
     rerun = _aggregate(capacity_reservation_id).teardown_provider_metadata["teardown_job_id"]
-    assert (await test_client.wait_for_job(rerun, timeout=5.0))["status"] == "succeeded"
+    assert (await test_client.wait_for_job(rerun, timeout=5.0)).status == "succeeded"
     await asyncio.wait_for(job_queue.wait_until_idle(), timeout=5.0)
     await _converge_cycle(clients)
 
     assert _aggregate_state(capacity_reservation_id) == _State.torn_down.value
-    assert (await clients.family.check_leases()).released == 1
-    assert (await clients.family.get_lease(capacity_reservation_id)).status == (
+    assert (await clients.operator.check_leases()).released == 1
+    assert (await clients.operator.get_lease(capacity_reservation_id)).status == (
         LeaseState.RELEASED
     )
 
@@ -574,8 +585,8 @@ async def test_with_reruns_disabled_a_refused_reclaim_waits_for_an_operator(
         clients, test_client, job_queue, "escrow-bm-disabled"
     )
 
-    await clients.family.check_leases()
-    lease = await clients.family.get_lease(capacity_reservation_id)
+    await clients.operator.check_leases()
+    lease = await clients.operator.get_lease(capacity_reservation_id)
     _host_version(SSH_CONNECTION_VERSION)
     source.set(source.now() + 86400)
     await _converge_cycle(clients)
@@ -602,8 +613,8 @@ async def test_a_reclaim_finished_before_starts_were_recorded_is_not_run_again(
         ):
             job.finished_at = None
 
-    await clients.family.check_leases()
-    lease = await clients.family.get_lease(capacity_reservation_id)
+    await clients.operator.check_leases()
+    lease = await clients.operator.get_lease(capacity_reservation_id)
     _host_version(SSH_CONNECTION_VERSION)
     source.set(source.now() + 86400)
     await _converge_cycle(clients)
@@ -622,31 +633,31 @@ async def test_a_lease_timed_out_with_a_rerun_pending_is_retried_and_waits_for_i
     capacity_reservation_id = await _reclaim_refused(
         clients, test_client, job_queue, "escrow-bm-timeout"
     )
-    fulfillment_id = (await clients.family.get_lease(capacity_reservation_id)).release_job_id
+    fulfillment_id = (await clients.operator.get_lease(capacity_reservation_id)).release_job_id
 
     source.set(source.now() + 301)
-    await clients.family.check_leases()
-    timed_out = await clients.family.get_lease(capacity_reservation_id)
+    await clients.operator.check_leases()
+    timed_out = await clients.operator.get_lease(capacity_reservation_id)
     assert (timed_out.status, timed_out.failure_reason) == (
         LeaseState.RELEASE_FAILED,
         "teardown_timeout",
     )
 
-    retried = await clients.family.retry_lease_release(capacity_reservation_id, LeaseRetryRelease())
-    await clients.family.check_leases()
+    retried = await clients.operator.retry_lease_release(capacity_reservation_id, stated(LeaseRetryRelease()))
+    await clients.operator.check_leases()
     assert (retried.status, retried.release_job_id) == (LeaseState.RELEASING, fulfillment_id)
-    assert (await clients.family.get_lease(capacity_reservation_id)).status == (
+    assert (await clients.operator.get_lease(capacity_reservation_id)).status == (
         LeaseState.RELEASING
     )
 
     _host_version(SSH_CONNECTION_VERSION)
     await _converge_cycle(clients)
     rerun = _aggregate(capacity_reservation_id).teardown_provider_metadata["teardown_job_id"]
-    assert (await test_client.wait_for_job(rerun, timeout=5.0))["status"] == "succeeded"
+    assert (await test_client.wait_for_job(rerun, timeout=5.0)).status == "succeeded"
     await asyncio.wait_for(job_queue.wait_until_idle(), timeout=5.0)
     await _converge_cycle(clients)
 
-    assert (await clients.family.check_leases()).released == 1
+    assert (await clients.operator.check_leases()).released == 1
     assert len(_teardown_jobs(capacity_reservation_id)) == 2
 
 
@@ -659,21 +670,23 @@ async def test_a_teardown_that_outlasts_the_grace_is_released_by_one_retry(
     clients, job_queue = client_and_queue
     capacity_reservation_id, fulfillment_id = await _granted(clients, "escrow-bm-slow")
     await test_client.add_bare_metal_mock_rule(
-        rule_id="slow-reclaim",
-        match={"action": NODE_RECLAIM_ACCESS_ACTION},
-        pause_before_result=True,
+        {
+            "rule_id": "slow-reclaim",
+            "match": {"action": NODE_RECLAIM_ACCESS_ACTION},
+            "pause_before_result": True,
+        },
     )
-    await clients.family.terminate_lease(capacity_reservation_id, LeaseTermination())
+    await clients.operator.terminate_lease(capacity_reservation_id, stated(LeaseTermination()))
     await _converge_cycle(clients)
     await asyncio.wait_for(bare_metal_runner.rules.wait_until_held("slow-reclaim"), timeout=5.0)
 
     try:
         source.set(source.now() + 301)
-        await clients.family.check_leases()
-        timed_out = await clients.family.get_lease(capacity_reservation_id)
+        await clients.operator.check_leases()
+        timed_out = await clients.operator.get_lease(capacity_reservation_id)
     finally:
         # The hold ends whatever the assertions find, and nothing stays held.
-        await test_client.resume_bare_metal_rule("slow-reclaim")
+        await test_client.resume_bare_metal_mock_rule("slow-reclaim")
         await asyncio.wait_for(
             bare_metal_runner.rules.wait_until_released("slow-reclaim"), timeout=5.0
         )
@@ -688,7 +701,7 @@ async def test_a_teardown_that_outlasts_the_grace_is_released_by_one_retry(
     await _converge_cycle(clients)
     assert _aggregate_state(capacity_reservation_id) == _State.torn_down.value
 
-    lease = await clients.family.retry_lease_release(capacity_reservation_id, LeaseRetryRelease())
+    lease = await clients.operator.retry_lease_release(capacity_reservation_id, stated(LeaseRetryRelease()))
 
     assert (lease.status, lease.release_job_id) == (LeaseState.RELEASED, fulfillment_id)
     assert _teardown_keys(capacity_reservation_id) == [f"{capacity_reservation_id}:teardown"]
@@ -703,34 +716,35 @@ async def test_a_reclaim_that_succeeds_on_its_job_retry_releases_the_lease(
     clients, job_queue = client_and_queue
     capacity_reservation_id, _ = await _granted(clients, "escrow-bm-retry")
     await test_client.add_bare_metal_mock_rule(
-        rule_id="reclaim-busy",
-        match={"action": NODE_RECLAIM_ACCESS_ACTION},
-        fail_with="disk busy",
-        # A task that failed on a host that answered is retried.
-        failure_record={"task": "Remove the lease key", "msg": "disk busy", "rc": 1},
+        {
+            "rule_id": "reclaim-busy",
+            "match": {"action": NODE_RECLAIM_ACCESS_ACTION},
+            "fail_with": "disk busy",
+            "failure_record": {"task": "Remove the lease key", "msg": "disk busy", "rc": 1},
+        },
     )
-    await clients.family.terminate_lease(capacity_reservation_id, LeaseTermination())
+    await clients.operator.terminate_lease(capacity_reservation_id, stated(LeaseTermination()))
     await _converge_cycle(clients)
     (reclaim,) = _teardown_jobs(capacity_reservation_id)
     await asyncio.wait_for(job_queue.wait_until_idle(), timeout=5.0)
-    retrying = await clients.family.get_job(reclaim.id)
+    retrying = await clients.operator.get_job(reclaim.id)
     assert (retrying.status, retrying.retry_count) == ("queued", 1)
     assert retrying.execution_started_at is not None
 
     await _converge_cycle(clients)
-    await clients.family.check_leases()
-    assert (await clients.family.get_lease(capacity_reservation_id)).status == (
+    await clients.operator.check_leases()
+    assert (await clients.operator.get_lease(capacity_reservation_id)).status == (
         LeaseState.RELEASING
     )
 
     await test_client.delete_bare_metal_mock_rule("reclaim-busy")
     source.set(source.now() + 60)
     assert await _container_module.resolved_job_engine.requeue_due_retries(job_queue) == 1
-    assert (await test_client.wait_for_job(reclaim.id, timeout=5.0))["status"] == "succeeded"
+    assert (await test_client.wait_for_job(reclaim.id, timeout=5.0)).status == "succeeded"
     await asyncio.wait_for(job_queue.wait_until_idle(), timeout=5.0)
     await _converge_cycle(clients)
 
-    assert (await clients.family.check_leases()).released == 1
+    assert (await clients.operator.check_leases()).released == 1
     assert _teardown_keys(capacity_reservation_id) == [f"{capacity_reservation_id}:teardown"]
 
 
@@ -745,10 +759,10 @@ async def test_a_compensating_reclaim_refused_before_its_playbook_runs_again_com
         clients, test_client, "escrow-bm-compensated-rerun"
     )
     _host_version(1)
-    await clients.family.terminate_lease(capacity_reservation_id, LeaseTermination())
+    await clients.operator.terminate_lease(capacity_reservation_id, stated(LeaseTermination()))
     await _converge_cycle(clients)
     (reclaim,) = _teardown_jobs(capacity_reservation_id)
-    assert (await test_client.wait_for_job(reclaim.id, timeout=5.0))["status"] == "failed"
+    assert (await test_client.wait_for_job(reclaim.id, timeout=5.0)).status == "failed"
     await asyncio.wait_for(job_queue.wait_until_idle(), timeout=5.0)
     await _converge_cycle(clients)
     record = _aggregate(capacity_reservation_id)
@@ -756,8 +770,8 @@ async def test_a_compensating_reclaim_refused_before_its_playbook_runs_again_com
         _State.teardown_failed.value,
         CREATE_COMPENSATION,
     )
-    await clients.family.check_leases()
-    assert (await clients.family.get_lease(capacity_reservation_id)).status == (
+    await clients.operator.check_leases()
+    assert (await clients.operator.get_lease(capacity_reservation_id)).status == (
         LeaseState.RELEASING
     )
 
@@ -765,13 +779,13 @@ async def test_a_compensating_reclaim_refused_before_its_playbook_runs_again_com
     source.set(source.now() + 60)
     await _converge_cycle(clients)
     rerun = _aggregate(capacity_reservation_id).teardown_provider_metadata["teardown_job_id"]
-    assert (await test_client.wait_for_job(rerun, timeout=5.0))["status"] == "succeeded"
+    assert (await test_client.wait_for_job(rerun, timeout=5.0)).status == "succeeded"
     await asyncio.wait_for(job_queue.wait_until_idle(), timeout=5.0)
     await _converge_cycle(clients)
 
     record = _aggregate(capacity_reservation_id)
     assert (record.state, record.failure_reason) == (_State.torn_down.value, CREATE_COMPENSATION)
-    assert (await clients.family.check_leases()).released == 1
+    assert (await clients.operator.check_leases()).released == 1
     assert len(_teardown_jobs(capacity_reservation_id)) == 2
 
 
@@ -790,7 +804,7 @@ async def test_a_release_is_durable_before_teardown_and_a_restart_resumes_it(
 
     with monkeypatch.context() as patched:
         patched.setattr(FulfillmentOrchestrator, "begin_fulfillment_teardown", unreachable)
-        lease = await clients.family.terminate_lease(capacity_reservation_id, LeaseTermination())
+        lease = await clients.operator.terminate_lease(capacity_reservation_id, stated(LeaseTermination()))
 
     assert (lease.status, lease.release_job_id) == (LeaseState.RELEASING, fulfillment_id)
     assert _aggregate_state(capacity_reservation_id) == _State.active.value
@@ -819,7 +833,7 @@ async def test_a_release_is_durable_before_teardown_and_a_restart_resumes_it(
     await restarted.check_leases()
 
     assert _aggregate_state(capacity_reservation_id) == _State.teardown_dispatch_pending.value
-    assert (await clients.family.get_lease(capacity_reservation_id)).status == (
+    assert (await clients.operator.get_lease(capacity_reservation_id)).status == (
         LeaseState.RELEASING
     )
 
@@ -838,13 +852,13 @@ async def test_a_teardown_that_keeps_failing_to_begin_times_out_after_the_grace(
 
     with monkeypatch.context() as patched:
         patched.setattr(FulfillmentOrchestrator, "begin_fulfillment_teardown", unreachable)
-        await clients.family.terminate_lease(capacity_reservation_id, LeaseTermination())
-        await clients.family.check_leases()
-        waiting = await clients.family.get_lease(capacity_reservation_id)
+        await clients.operator.terminate_lease(capacity_reservation_id, stated(LeaseTermination()))
+        await clients.operator.check_leases()
+        waiting = await clients.operator.get_lease(capacity_reservation_id)
 
         source.set(source.now() + 301)
-        await clients.family.check_leases()
-        timed_out = await clients.family.get_lease(capacity_reservation_id)
+        await clients.operator.check_leases()
+        timed_out = await clients.operator.get_lease(capacity_reservation_id)
 
     assert (waiting.status, waiting.release_job_id) == (LeaseState.RELEASING, fulfillment_id)
     assert (timed_out.status, timed_out.failure_reason, timed_out.release_job_id) == (
@@ -861,7 +875,7 @@ async def test_a_bare_metal_lease_reports_the_machine_its_activation_recorded(
     """Nothing registers a lease: convergence, finding the grant succeeded,
     makes the fulfillment active and records the machine it acted on as the
     lease's target in the same transaction. The lease reads back through the
-    family client as a bare-metal lease with its committed window."""
+    service's client as a bare-metal lease with its committed window."""
     clients, _ = client_and_queue
     capacity_reservation_id, _ = await begun_bare_metal_deal(clients, "escrow-bm-activated")
     finished = await _container_module.resolved_job_engine.wait_for_terminal(
@@ -876,8 +890,10 @@ async def test_a_bare_metal_lease_reports_the_machine_its_activation_recorded(
     await _container_module.resolved_fulfillment_convergence_watchdog.converge_creates()
 
     assert _aggregate_state(capacity_reservation_id) == _State.active.value
-    lease = await clients.family.get_lease(capacity_reservation_id)
+    lease = await clients.operator.get_lease(capacity_reservation_id)
     assert lease.executor_target == HOST_ID
     assert lease.offering_mode == "bare_metal"
-    assert lease.lease_end_utc == datetime.fromisoformat(committed["lease_end_utc"])
+    assert datetime.fromisoformat(lease.lease_end_utc) == datetime.fromisoformat(
+        committed["lease_end_utc"]
+    )
     assert lease.create_job_id == create_job_id(capacity_reservation_id)

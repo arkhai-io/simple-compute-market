@@ -43,15 +43,15 @@ class _Provisioning:
         self.resumes = 0
         self.lease_watchdog = lease_watchdog
 
-    def pause_lease_watchdog(self):
+    def pause_lease_watchdog_sync(self):
         if self.pause_error is not None:
             raise self.pause_error
         return SimpleNamespace(paused=True, at_gate=True)
 
-    def resume_lease_watchdog(self):
+    def resume_lease_watchdog_sync(self):
         self.resumes += 1
 
-    def get_system_status(self):
+    def get_system_status_sync(self):
         return SimpleNamespace(checks={"lease_watchdog": self.lease_watchdog})
 
 
@@ -162,7 +162,7 @@ class _Worker:
     def resume(self):
         self.resumes += 1
 
-    def get_system_status(self):
+    def get_system_status_sync(self):
         return SimpleNamespace(checks={self.check: self.state})
 
 
@@ -176,9 +176,9 @@ def _provisioning(worker: _Worker, pause: str, resume: str) -> _Worker:
     ("helper", "check", "pause", "resume"),
     [
         (compute_deal.event_delivery_held, "event_delivery",
-         "pause_event_delivery", "resume_event_delivery"),
+         "pause_event_delivery_sync", "resume_event_delivery_sync"),
         (compute_deal.capacity_reservation_watchdog_held, "capacity_reservation_watchdog",
-         "pause_capacity_reservation_watchdog", "resume_capacity_reservation_watchdog"),
+         "pause_capacity_reservation_watchdog_sync", "resume_capacity_reservation_watchdog_sync"),
     ],
 )
 def test_a_provisioning_worker_hold_resumes_after_a_failing_module(
