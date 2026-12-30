@@ -82,8 +82,9 @@ without a wallet, registry connection, service credential or deployment.
 
 `BuyerLifecycle` receives a resolver for immutable `BuyerDeal` projections from
 retained Agreements, payment/dispute adapter tables, an `OperationStore` and a
-signed `BuyerPeer`. `FileEvidenceStore` also implements the atomic operation
-store; reopening it retains the same-key/content guard across process restarts.
+signed `BuyerPeer`. `StorefrontPeer` is that peer over `LifecycleCalls`, which a buyer
+supplies from its storefront's client, with `SignedExchanges` as the client's capture.
+`FileEvidenceStore` also implements the atomic operation store; reopening it retains the same-key/content guard across process restarts.
 The operation guard is retained even when evidence becomes eligible for pruning.
 The generic kit imports neither a mechanism nor a dispute implementation.
 

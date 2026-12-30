@@ -8,6 +8,7 @@ import json
 import sqlite3
 import threading
 import time
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
 import httpx
@@ -50,6 +51,7 @@ from market_storefront.failure_actions import FulfillmentFailureContext, apply_f
 from market_storefront.services.capacity_client import AggregateFulfillmentClient
 from tests.admission import application, open_negotiation, run_cycle, served
 from tests._settings_overrides import settings_overrides
+from tests.buyer_transport import buying_through
 from tests.integration.test_rate_delivery import PAYER as RATE_PAYER
 from tests.integration.test_rate_delivery import _published, accepted_recurring_deal, approve
 from tests.integration.test_payment_settlement import (
@@ -94,13 +96,16 @@ async def test_hosted_buyer_commit_and_end_capture_signed_push_retry_and_pull(ma
     h.lifecycle.credential_available = lambda candidate: candidate == authority
     h.lifecycle.seller.credential_available = h.lifecycle.credential_available
 
-    def buyer_half():
-        return buyer_lifecycle(
-            agreement_bytes=canonical_json(agreement), settlement_data=h.data.to_wire(),
-            seller_url="http://test", signer=BUYER,
-            publishers=TrustedIdentitySet(identities=(SELLER.identity,)),
-            approval=approval, store=store, transport=h.transport,
-        )
+    @asynccontextmanager
+    async def buyer_half():
+        with buying_through(h.transport):
+            async with buyer_lifecycle(
+                agreement_bytes=canonical_json(agreement), settlement_data=h.data.to_wire(),
+                seller_url="http://test", signer=BUYER,
+                publishers=TrustedIdentitySet(identities=(SELLER.identity,)),
+                approval=approval, store=store,
+            ) as buyer:
+                yield buyer
 
     async with buyer_half() as buyer:
         outcome = await buyer.commit(CommitMessage(
@@ -223,9 +228,12 @@ async def test_hosted_buyer_commit_and_end_capture_signed_push_retry_and_pull(ma
                 retry = await buyer.end_delivery(NEGOTIATION)
                 assert retry.acknowledgement.receipt_at == progress.acknowledgement.receipt_at
                 assert retry.payment.status == "rejected"  # Once-only has no stop.
+                assert h.payments.count("submit_event") == 0
                 assert retry.case.status == "rejected"  # The earlier seller end must not become a payer claim.
             evidence = await store.read(NEGOTIATION)
-            assert len([item for item in evidence.items if item.kind == "lease_ended"]) == 2
+            assert [item.body for item in evidence.items if item.kind == "lease_ended"] == [
+                value.body for value in view.site_reports
+            ]
             assert any(item.kind == "end_delivery_receipt" for item in evidence.items)
             # Only the already authenticated capacity-return callback's local
             # effect is invoked here; its HTTP route has existing regressions.

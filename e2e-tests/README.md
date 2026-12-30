@@ -271,7 +271,7 @@ the logs land, is
 ### Hosted VM servicing
 
 `e2e_vm_payment_deal` runs in the VM lane. It publishes a hosted-only one-hour VM
-option, approves the exact accepted mandate, commits through `LifecycleClient`,
+option, approves the exact accepted mandate, commits through the storefront's client,
 replays commitment and steps servicing. An administrator then ends delivery
 without payee stop rights; the seller files one mediation case while teardown is
 gated. Finally, a seller refund reverses the held payment, separately from
@@ -314,7 +314,7 @@ target all four stages report blocked skips; no Alkahest fallback is used.
 
 `e2e_vm_activation_lapse` runs in the VM lane, on lane time. A hosted VM deal
 whose Agreement starts a minute later is approved and committed through
-`LifecycleClient`; the commit carries the deal's accepted delivery deadline, and
+the storefront's client; the commit carries the deal's accepted delivery deadline, and
 the site's lease view shows the activation deadline it recorded, the Agreement's
 start plus that deadline. The storefront's loops stay held, so nothing is
 dispatched. With lane time a second short of the activation deadline a stepped

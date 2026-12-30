@@ -34,8 +34,8 @@ from core_buyer.negotiation_client import negotiate_with_seller
 from core_buyer.registry_config import RegistryAuthority, registry_account_certificates
 from market_contact_exchange import MECHANISM as CONTACT_MECHANISM
 from market_contact_exchange import (
+    DirectIntroductionCalls,
     RecoveredIntroductionRun,
-    SyncIntroductionBuyerClient,
     create_contact_command_group,
 )
 from core_buyer.deal_helpers import (
@@ -493,9 +493,7 @@ class _IntroductionContext:
         # Each command makes one request, so resolving the seller's publishers
         # once here is resolving them per request: a rotation the registry
         # publishes is the set this command's answer is verified against.
-        client = SyncIntroductionBuyerClient(
-            storefront_client(deal.seller_url, identity.signer, trust())
-        )
+        calls = DirectIntroductionCalls(storefront_client(deal.seller_url, identity.signer, trust()))
 
         def record(name: str, **fields: Any) -> None:
             open_run_log(
@@ -526,7 +524,7 @@ class _IntroductionContext:
         return RecoveredIntroductionRun(
             negotiation_id=deal.negotiation_id,
             settlement_plan=deal.settlement_plan,
-            client=client,
+            calls=calls,
             record=record,
             deliver=deliver_copy if sinks is not None else None,
         )

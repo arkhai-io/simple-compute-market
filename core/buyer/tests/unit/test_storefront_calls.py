@@ -21,10 +21,12 @@ from market_policy.negotiation_middleware import (
     NegotiationRound,
 )
 from market_signed_http import RefusalError
+from pydantic import BaseModel, ValidationError
 
 from core_buyer import BuyConfig, BuyConstraints, RegistryAuthority
 from core_buyer.negotiation_client import negotiate_with_seller
 from core_buyer.orchestration import make_negotiate_hook, submit_settlement_request
+from core_buyer.storefront_calls import failure_text
 
 # Deterministic development keys for these tests only; never used on any network.
 BUYER = Ed25519Signer(b"\x41" * 32)
@@ -223,13 +225,33 @@ def test_a_settle_s_failure_is_raised_once_it_is_not_retried(attempts, retryable
     assert len(storefront.calls) == made
 
 
+def _misshapen() -> ValidationError:
+    """What a client raises for a verified answer that is not of its operation's class."""
+
+    class Answer(BaseModel):
+        status: str
+        key: int
+
+    with pytest.raises(ValidationError) as raised:
+        Answer.model_validate({"key": "a-secret"})
+    return raised.value
+
+
+def test_a_misshapen_answer_is_reported_without_its_values() -> None:
+    said = failure_text(_misshapen())
+
+    assert "status" in said and "key" in said
+    assert "a-secret" not in said
+
+
 @pytest.mark.parametrize(
     ("failure", "stated"),
     [
         (_refused("negotiate_new", 409, "listing is closed"), "listing is closed"),
         (httpx.ConnectError("no route to the seller"), "no route to the seller"),
+        (_misshapen(), "invalid Answer: status"),
     ],
-    ids=["refused", "unanswered"],
+    ids=["refused", "unanswered", "misshapen"],
 )
 def test_a_buy_reports_why_its_storefront_call_failed(failure, stated) -> None:
     listing = {

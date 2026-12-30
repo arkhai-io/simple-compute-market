@@ -286,6 +286,11 @@
       "dist": "arkhai-vms-settlement"
     },
     {
+      "key": "vms-storefront-client",
+      "path": "domains/vms/storefront-client",
+      "dist": "arkhai-vms-storefront-client"
+    },
+    {
       "key": "vms-buyer",
       "path": "domains/vms/buyer",
       "dist": "arkhai-vms-buyer"
@@ -304,11 +309,6 @@
       "key": "compute-provisioning-service",
       "path": "provisioning/compute/service",
       "dist": "arkhai-compute-provisioning-service"
-    },
-    {
-      "key": "vms-storefront-client",
-      "path": "domains/vms/storefront-client",
-      "dist": "arkhai-vms-storefront-client"
     },
     {
       "key": "vms-storefront",

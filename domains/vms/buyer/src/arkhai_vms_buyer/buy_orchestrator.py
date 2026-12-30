@@ -23,7 +23,6 @@ from core_buyer import (  # noqa: F401 — re-exports for existing callers
     query_registry_for_matches_multi,
     run_buy,
 )
-from core_buyer.direct_calls import direct_storefront_calls
 from core_buyer.orchestration import (  # noqa: F401 — re-exports
     DEFAULT_SETTLEMENT_POLL_INTERVAL,
     DEFAULT_SETTLEMENT_TIMEOUT,
@@ -55,6 +54,7 @@ from .settlement_composition import (
 )
 from .settlement_stages import BuyerStageContext
 from .negotiation_amounts import amount_codec, priced_unit_count
+from .storefront_calls import vm_storefront_calls
 
 
 def make_legacy_negotiate_hook(
@@ -83,7 +83,7 @@ def make_legacy_negotiate_hook(
 
     return _core_make_negotiate_hook(
         config=config,
-        storefront_calls=direct_storefront_calls(config.signer, capture=capture),
+        storefront_calls=vm_storefront_calls(config.signer, capture=capture),
         constraints=constraints,
         provision=provision,
         unit_count=lambda listing, proposal: priced_unit_count(listing, proposal, provision.duration_seconds),

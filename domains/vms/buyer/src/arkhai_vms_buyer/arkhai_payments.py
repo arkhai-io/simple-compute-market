@@ -7,18 +7,18 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 from core_buyer import BuyResult
-from core_buyer.direct_calls import DirectStorefrontCalls
 from core_buyer.orchestration import make_publisher_trust_resolver, wait_for_settlement
 from market_arkhai_payments import ArkhaiPaymentsConfig, PaymentApproval
 from market_arkhai_payments.models import AccountId
 from market_config.config_loader import load_user_config
 from market_core.schemas import AgreedPrice, Agreement
-from market_deal_lifecycle_buyer import WaitClock
+from market_deal_lifecycle_buyer import LifecycleCallError, WaitClock
 from market_deal_lifecycle_contracts.models import Accepted, CommitMessage, Pending
 from market_settlement_runtime.buyer_terms import BuyerTermsPolicy
 
 from .evidence import evidence_store
 from .lifecycle import buyer_lifecycle, run_sync
+from .storefront_calls import VmStorefrontCalls
 
 
 @dataclass
@@ -111,7 +111,7 @@ def settle_payment(
     deadline = clock.monotonic() + timeout
 
     async def commit():
-        # ``timeout`` bounds the whole wait; each request keeps the lifecycle
+        # ``timeout`` bounds the whole wait; each request keeps the storefront
         # client's own timeout, so a wait nearly spent still sends its commit.
         async with buyer_lifecycle(
             agreement_bytes=raw, settlement_data=settlement_data, seller_url=seller_url,
@@ -122,7 +122,10 @@ def settle_payment(
                 operation_key="commit:" + transaction,
             )
             while True:
-                outcome = await lifecycle.commit(message)
+                try:
+                    outcome = await lifecycle.commit(message)
+                except LifecycleCallError as error:
+                    raise RuntimeError(f"seller commit: {error}") from error
                 if isinstance(outcome, Accepted):
                     return
                 if not isinstance(outcome, Pending):
@@ -136,9 +139,7 @@ def settle_payment(
     submitted = {"status": "committed", "negotiation_id": negotiation_id, "settlement_ref": transaction}
     on_event("settlement_submitted", {"escrow_uid": negotiation_id, "body": submitted})
     return wait_for_settlement(
-        calls=DirectStorefrontCalls(
-            seller_url, signer=signer, trusted=resolve_seller_principals
-        ),
+        calls=VmStorefrontCalls(seller_url, signer=signer, trusted=resolve_seller_principals),
         escrow_uid=negotiation_id,
         total_timeout=max(0, deadline - clock.monotonic()),
         poll_interval=interval,

@@ -31,7 +31,7 @@ dependencies = [
     "arkhai-kit-schema-migrations>=0.2.0",
     "arkhai-kit-storefront==0.14.0",
     "arkhai-kit-negotiation-runtime==0.6.5",
-    "arkhai-kit-contact-exchange==0.6.4",
+    "arkhai-kit-contact-exchange==0.7.0",
     "arkhai-kit-contact-exchange-storefront==0.2.0",
     "arkhai-kit-delivery==0.3.3",
     "arkhai-kit-delivery-apprise==0.2.3",
@@ -82,9 +82,8 @@ dev = [
     "pytest-asyncio>=0.23.8,<1.0.0",
     "nest-asyncio>=1.6.0,<2.0.0",
     "wandb>=0.23.0",
-    # The production VM buyer, its introduction client and its acceptance-bound
-    # pricing checks, which the introduction and buyer-selection integration
-    # tests drive over loopback.
+    # The production VM buyer, its calls to this storefront and its
+    # acceptance-bound pricing checks, which the integration tests drive.
     "arkhai-vms-buyer>=0.16.0",
     # The buyer core those tests compose with: its settlement selection and its
     # profile root, under which the VM buyer keeps its evidence.

@@ -19,10 +19,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Protocol
 
-from market_introduction_custody_contracts import INTRODUCTION_PAYLOADS_DELETED
-from pydantic import ValidationError
 from storefront_client import StorefrontClientError
 
+from .introductions import IntroductionPayloadsDeleted, deleted_introduction
 from .routes import (
     INTRODUCTION_END_OPERATION,
     INTRODUCTION_END_ROUTE,
@@ -38,48 +37,12 @@ from .routes import (
 )
 
 
-class IntroductionPayloadsDeleted(RuntimeError):
-    """The storefront deleted this introduction's contact payloads.
-
-    An outcome rather than a fault: the deal happened and its obligation stands,
-    but the storefront holds neither party's contact for it, so there is
-    nothing to reveal or re-read.
-    """
-
-    def __init__(self, obligation_ref: str, payloads_deleted_at: str) -> None:
-        super().__init__("the introduction's contact payloads have been deleted")
-        self.obligation_ref = obligation_ref
-        self.payloads_deleted_at = payloads_deleted_at
-
-    def outcome(self) -> dict[str, Any]:
-        """The deleted outcome as the buyer reports it."""
-
-        return {
-            "obligation_ref": self.obligation_ref,
-            "revealed": False,
-            "code": INTRODUCTION_PAYLOADS_DELETED,
-            "payloads_deleted_at": self.payloads_deleted_at,
-        }
-
-
 def deleted_outcome(
     error: StorefrontClientError, obligation_ref: str
 ) -> IntroductionPayloadsDeleted | None:
-    """The deleted outcome ``error`` carries, or None for any other refusal.
+    """The deleted outcome ``error`` carries, or None for any other refusal."""
 
-    Read only from a 410 whose verified body's FastAPI ``detail`` is the route's
-    :class:`IntroductionDeletedOutcome`: ``body`` is None for an unsigned or
-    unverifiable response, so nothing a party other than the storefront wrote
-    can claim deletion, and a detail of any other shape is not the outcome.
-    """
-
-    if error.status_code != 410 or not isinstance(error.body, Mapping):
-        return None
-    try:
-        outcome = IntroductionDeletedOutcome.model_validate(error.body.get("detail"))
-    except ValidationError:
-        return None
-    return IntroductionPayloadsDeleted(obligation_ref, outcome.payloads_deleted_at)
+    return deleted_introduction(error.status_code, error.body, obligation_ref)
 
 
 class _Transport(Protocol):

@@ -4,8 +4,7 @@
 in the VM market's own terms and records the accepted run. Starting and
 re-reading the introduction are the contact-exchange mechanism's commands
 (``market settlement contact …``); this module supplies the VM buyer's run
-recovery, the storefront client the mechanism's buyer client signs with, the
-run log, and sinks to them.
+recovery, its storefront's introduction calls, the run log, and sinks to them.
 """
 
 from __future__ import annotations
@@ -19,7 +18,6 @@ import injected_time
 import typer
 from arkhai_vms import make_vm_provision_terms
 from core_buyer import (
-    DEFAULT_HTTP_TIMEOUT,
     deliver_introduction,
     load_buyer_delivery_sinks,
     report_delivery,
@@ -29,13 +27,13 @@ from core_buyer.deal_helpers import (
     accepted_seller_principal,
     settlement_acceptance_fields,
 )
+from core_buyer.storefront_calls import STOREFRONT_FAILURES, failure_text
 from market_contact_exchange import MECHANISM as CONTACT_MECHANISM
-from market_contact_exchange import RecoveredIntroductionRun, SyncIntroductionBuyerClient
+from market_contact_exchange import RecoveredIntroductionRun
 from market_core.schemas import SettlementOption, SettlementSelection
-from market_identity import Signer, TrustedIdentitySet
+from market_identity import TrustedIdentitySet
 from market_settlement_runtime import derive_obligation_ref
 from pydantic_core import to_jsonable_python
-from storefront_client import SyncStorefrontClient
 
 from .buy_orchestrator import fetch_listing_dict
 from .common import (
@@ -52,6 +50,7 @@ from .deal_helpers import (
     open_run_log,
 )
 from .run_log import RunLog
+from .storefront_calls import VmIntroductionCalls, vm_storefront_calls
 
 
 def _echo(value: Any) -> None:
@@ -65,20 +64,6 @@ def _recovered_deal(run_id: str) -> tuple[Any, Any]:
     return load_deal_context(run_id, signer=identity.signer), identity
 
 
-def storefront_client(
-    seller_url: str, signer: Signer, publishers: TrustedIdentitySet
-) -> SyncStorefrontClient:
-    """The storefront client one introduction command signs and verifies with."""
-
-    return SyncStorefrontClient(
-        seller_url,
-        signer=signer,
-        caller_role="buyer",
-        expected_publishers=publishers,
-        timeout=DEFAULT_HTTP_TIMEOUT,
-    )
-
-
 class IntroductionContext:
     """The VM buyer's run recovery and delivery for the introduction commands."""
 
@@ -87,13 +72,12 @@ class IntroductionContext:
     ) -> RecoveredIntroductionRun:
         sinks = load_buyer_delivery_sinks(config) if deliver else None
         deal, identity = _recovered_deal(run_id)
-        # Each command makes one request, so resolving the seller's publishers
-        # once here is resolving them per request: a rotation the registry
-        # publishes is the set this command's answer is verified against, and
-        # the resolver records it in the run log.
-        publishers = make_deal_publisher_trust_resolver(run_id, deal, identity.signer)()
-        client = SyncIntroductionBuyerClient(
-            storefront_client(deal.seller_url, identity.signer, publishers)
+        # The resolver is read as the command's request is sent: a rotation the
+        # registry publishes is the set the answer is verified against, and the
+        # resolver records it in the run log.
+        calls = VmIntroductionCalls(
+            deal.seller_url, signer=identity.signer,
+            trusted=make_deal_publisher_trust_resolver(run_id, deal, identity.signer),
         )
 
         def record(name: str, **fields: Any) -> None:
@@ -124,7 +108,7 @@ class IntroductionContext:
         return RecoveredIntroductionRun(
             negotiation_id=deal.negotiation_id,
             settlement_plan=deal.settlement_plan,
-            client=client,
+            calls=calls,
             record=record,
             deliver=deliver_copy if sinks is not None else None,
         )
@@ -200,26 +184,31 @@ def request_introduction(
         source_registry_url=registry_url,
         source_registry_authority=registry_authority,
     )
-    outcome = negotiate_with_seller(
-        capture=evidence_store().capture,
-        seller_url=storefront_url,
-        principal=identity.principal,
-        signer=identity.signer,
-        listing_id=listing_id,
-        resolve_seller_principals=lambda: publisher_principals,
-        initial_price=0.0,
-        max_price=0.0,
-        # An introduction provisions nothing, so it carries no access key.
-        provision_terms=make_vm_provision_terms(
-            duration_seconds=duration_seconds, ssh_public_key=""
-        ),
-        settlement_selection=selection,
-        policy_params={
-            "_selected_settlement_option": selected.model_dump(mode="json")
-        },
-        max_rounds=max_rounds,
-        validate_acceptance=None,
-    )
+    try:
+        outcome = negotiate_with_seller(
+            seller_url=storefront_url,
+            principal=identity.principal,
+            storefront_calls=vm_storefront_calls(identity.signer, capture=evidence_store().capture),
+            listing_id=listing_id,
+            resolve_seller_principals=lambda: publisher_principals,
+            initial_price=0.0,
+            max_price=0.0,
+            # An introduction provisions nothing, so it carries no access key.
+            provision_terms=make_vm_provision_terms(
+                duration_seconds=duration_seconds, ssh_public_key=""
+            ),
+            settlement_selection=selection,
+            policy_params={
+                "_selected_settlement_option": selected.model_dump(mode="json")
+            },
+            max_rounds=max_rounds,
+            validate_acceptance=None,
+        )
+    except STOREFRONT_FAILURES as exc:
+        error = failure_text(exc)
+        run_log.end("error", error=error)
+        typer.secho(f"Introduction request failed: {error}", err=True, fg=typer.colors.RED)
+        raise typer.Exit(1) from exc
     if outcome.status != "agreed" or outcome.negotiation_id is None:
         run_log.end("exited", reason=outcome.reason)
         _echo({"run_id": run_log.run_id, **outcome.to_dict()})

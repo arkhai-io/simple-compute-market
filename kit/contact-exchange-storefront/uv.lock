@@ -104,18 +104,19 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-contact-exchange"
-version = "0.6.4"
+version = "0.7.0"
 source = { registry = "../../.dist" }
 dependencies = [
     { name = "arkhai-core" },
     { name = "arkhai-core-storefront-client" },
     { name = "arkhai-kit-introduction-custody-contracts" },
     { name = "arkhai-kit-settlement-runtime" },
+    { name = "arkhai-kit-signed-http" },
     { name = "pydantic" },
     { name = "typer" },
 ]
 wheels = [
-    { path = "arkhai_kit_contact_exchange-0.6.4-py3-none-any.whl" },
+    { path = "arkhai_kit_contact_exchange-0.7.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -257,6 +258,19 @@ dependencies = [
 ]
 wheels = [
     { path = "arkhai_kit_settlement_runtime-0.9.4-py3-none-any.whl" },
+]
+
+[[package]]
+name = "arkhai-kit-signed-http"
+version = "0.1.0"
+source = { registry = "../../.dist" }
+dependencies = [
+    { name = "arkhai-injected-time" },
+    { name = "arkhai-kit-identity" },
+    { name = "httpx" },
+]
+wheels = [
+    { path = "arkhai_kit_signed_http-0.1.0-py3-none-any.whl" },
 ]
 
 [[package]]

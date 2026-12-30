@@ -7,6 +7,7 @@ its request's signed origin, which an exact retry repeats with the request's ID.
 
 from __future__ import annotations
 
+import asyncio
 import sqlite3
 from collections.abc import Iterator
 from typing import Any
@@ -14,8 +15,9 @@ from typing import Any
 import injected_time
 import pytest
 import pytest_asyncio
+from arkhai_vms_buyer.service_cli import send_heartbeat
 from market_authenticated_requests import REPLAY_TABLE
-from market_identity import Ed25519Signer
+from market_identity import Ed25519Signer, TrustedIdentitySet
 from request_replay.harness import DoubleDispatchCase, run_double_dispatch, sqlite_snapshot
 from vm_storefront_client import RefusalError, request_identity
 from vm_storefront_client.generated import HeartbeatRecorded
@@ -24,7 +26,8 @@ import market_storefront.container as _container
 from market_storefront.domain_runtime import build_vm_storefront_domain, build_vm_storefront_registry
 from market_storefront.utils.migrations import migrate_storefront_database
 from market_storefront.utils.sqlite_client import SQLiteClient
-from tests.admission import application, client_of
+from tests.admission import BASE_URL, application, client_of, served
+from tests.buyer_transport import buying_through
 
 BUYER = Ed25519Signer(b"\x31" * 32)
 OTHER = Ed25519Signer(b"\x32" * 32)
@@ -136,6 +139,25 @@ async def test_ed25519_heartbeat_round_trip(storefront):
     assert stored["seller_principal"] == SELLER.identity.model_dump(mode="json")
     assert stored["payload"]["schema"] == "vms.heartbeat.v1"
     assert stored["payload"]["status"] == "healthy"
+
+
+@pytest.mark.asyncio
+async def test_the_buyer_s_service_command_records_a_heartbeat(storefront):
+    app, db = storefront
+
+    def beat():
+        return send_heartbeat(
+            seller_url=BASE_URL, deal_ref=ESCROW_UID, principal=BUYER.identity, signer=BUYER,
+            seller_principal=SELLER.identity,
+            resolve_seller_principals=lambda: TrustedIdentitySet(identities=(SELLER.identity,)),
+        )
+
+    with buying_through(served(app)):
+        acknowledged = await asyncio.to_thread(beat)
+
+    assert (acknowledged.deal_ref, acknowledged.heartbeat_count) == (ESCROW_UID, 1)
+    stored = await db.latest_heartbeat(ESCROW_UID)
+    assert stored["payload"] == {"schema": "vms.heartbeat.v1", "status": "healthy"}
 
 
 @pytest.mark.asyncio

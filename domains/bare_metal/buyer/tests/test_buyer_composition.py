@@ -383,7 +383,6 @@ def test_an_introduction_command_verifies_against_the_publisher_set_the_resolver
                 "role": "buyer",
                 "operation": "introduction_read",
                 "resource": ref,
-                "request_id": None,
             },
         )
     ]

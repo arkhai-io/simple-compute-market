@@ -30,6 +30,7 @@ from market_identity import TrustedIdentitySet
 from storefront_client import SyncStorefrontClient
 from typer.testing import CliRunner
 
+from tests.buyer_transport import buying_through
 from tests.integration.test_payment_settlement import BUYER, SELLER, NEGOTIATION, PAYER, _client, _config
 from tests.integration.test_payment_settlement import make as make
 from tests.integration.test_lifecycle_admin import approve_rate
@@ -162,17 +163,18 @@ async def test_vm_buyer_composition_stops_then_hints_and_retains_priced_notice(m
     approve_rate(h, entitled=True)
     agreement, _ = h.lifecycle.accepted(NEGOTIATION)
     approval = PaymentApproval(_config(), PAYER, client_for_owner=h.payments)
-    async with buyer_lifecycle(
-        agreement_bytes=json.dumps(agreement).encode(), settlement_data=h.data.to_wire(),
-        seller_url="http://test", signer=BUYER,
-        publishers=TrustedIdentitySet(identities=(SELLER.identity,)), approval=approval,
-        store=FileEvidenceStore(tmp_path / "buyer"), transport=h.transport,
-    ) as buyer:
-        progress = await buyer.end(NEGOTIATION)
-        assert progress.mode == "normal_stop" and progress.payment.status == "accepted"
-        assert progress.payment.records[0].at == h.payments.observed_at + 300
-        assert progress.hint.status == "accepted" and progress.acknowledgement is None
-        assert (await buyer.read(NEGOTIATION)).authority.parts[0].pending_stop.at == h.payments.observed_at + 300
+    with buying_through(h.transport):
+        async with buyer_lifecycle(
+            agreement_bytes=json.dumps(agreement).encode(), settlement_data=h.data.to_wire(),
+            seller_url="http://test", signer=BUYER,
+            publishers=TrustedIdentitySet(identities=(SELLER.identity,)), approval=approval,
+            store=FileEvidenceStore(tmp_path / "buyer"),
+        ) as buyer:
+            progress = await buyer.end(NEGOTIATION)
+            assert progress.mode == "normal_stop" and progress.payment.status == "accepted"
+            assert progress.payment.records[0].at == h.payments.observed_at + 300
+            assert progress.hint.status == "accepted" and progress.acknowledgement is None
+            assert (await buyer.read(NEGOTIATION)).authority.parts[0].pending_stop.at == h.payments.observed_at + 300
     with transaction(h.db.db_path) as conn:
         assert EndSession(conn).requests(NEGOTIATION) == []
     h.payments.observed_at += 300

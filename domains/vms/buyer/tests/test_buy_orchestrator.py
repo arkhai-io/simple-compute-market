@@ -2,8 +2,8 @@
 
 The orchestrator's job is to compose discover → negotiate → settle.
 The current compute instantiation still adapts create_escrow into the
-settle hook, and all HTTP goes through urllib.request, so everything is
-mockable.
+settle hook, and every request goes through the storefront client, whose
+transport the tests stand in for.
 
 What the tests verify:
 - Empty registry → no_matches, no further work.
@@ -21,22 +21,21 @@ import json
 import time
 import uuid
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass
 from types import SimpleNamespace
 from unittest.mock import patch
-from urllib.request import Request
 
 import pytest
 import httpx
-from market_deal_lifecycle_client import LifecycleClient
+from market_signed_http import RefusalError
 from arkhai_vms import VmProvisionTerms, make_vm_provision_terms
 from core_buyer.registry_config import RegistryAuthority
 from core_buyer.buyer_config import ResolvedBuyerIdentity
+from core_buyer.storefront_calls import STOREFRONT_FAILURES
 from typer.testing import CliRunner
 from identity_helpers import (
     BUYER_SIGNER,
+    reaching,
     seller_principals,
-    signed_response_headers,
     with_accepted_agreement,
 )
 from market_alkahest.plans import escrow_terms_to_settlement_obligation
@@ -56,7 +55,7 @@ from arkhai_vms_buyer.buy_orchestrator import (
 from arkhai_vms_buyer.buyer_client import NegotiationOutcome
 from arkhai_vms_buyer.escrow_client import looks_like_propagation_lag
 from arkhai_vms_buyer import arkhai_payments, common, deal_helpers, settlement_composition
-from arkhai_vms_buyer.run_log import RunLog
+from arkhai_vms_buyer.run_log import RunLog, read_run
 from arkhai_vms_buyer.cli import app
 from market_arkhai_payments import (
     MandatePolicy,
@@ -259,10 +258,9 @@ def _listing_with_identity(listing):
 
 
 @contextmanager
-def _patched_transport(urlopen):
+def _patched_transport(answer):
     def _query(registry_urls, **_kwargs):
-        response = urlopen(Request(f"{registry_urls[0]}/api/v1/listings"))
-        payload = json.loads(response.read().decode("utf-8"))
+        payload = answer(httpx.Request("GET", f"{registry_urls[0]}/api/v1/listings"))
         return [_listing_with_identity(item) for item in payload.get("items", [])]
 
     with ExitStack() as stack:
@@ -272,12 +270,7 @@ def _patched_transport(urlopen):
                 side_effect=_query,
             )
         )
-        stack.enter_context(
-            patch(
-                "core_buyer.negotiation_client.urllib.request.urlopen",
-                side_effect=urlopen,
-            )
-        )
+        stack.enter_context(reaching(answer))
         stack.enter_context(
             patch(
                 "core_buyer.orchestration.make_publisher_trust_resolver",
@@ -287,49 +280,17 @@ def _patched_transport(urlopen):
         yield
 
 
-@dataclass
-class _FakeResp:
-    text: str
-    headers: dict[str, str] | None = None
-    status: int = 200
+def _in_turn(responses):
+    """Gives the listings, then answers each request, with the next of ``responses``."""
 
-    def read(self):
-        return self.text.encode("utf-8")
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_):
-        pass
-
-
-def _urlopen_sequence(responses):
-    """Return a urlopen stub that yields the given response bodies in order.
-
-    Each item is either a dict (JSON-encoded → 200 OK body) or a raw
-    string (used verbatim).
-    """
     queue = list(responses)
 
-    def _fn(req, timeout=None):
+    def answer(request):
         if not queue:
-            raise AssertionError(f"Unexpected urlopen call: {req.full_url}")
-        nxt = queue.pop(0)
-        if isinstance(nxt, dict):
-            nxt = with_accepted_agreement(req, nxt)
-        body = nxt if isinstance(nxt, str) else json.dumps(nxt)
-        headers = (
-            signed_response_headers(req, nxt)
-            if not isinstance(nxt, str)
-            and any(
-                key.lower() == "market-request-id"
-                for key, _value in req.header_items()
-            )
-            else {}
-        )
-        return _FakeResp(body, headers=headers)
+            raise AssertionError(f"unexpected request: {request.url}")
+        return with_accepted_agreement(request, queue.pop(0))
 
-    return _fn
+    return answer
 
 
 # ---------------------------------------------------------------------------
@@ -338,7 +299,7 @@ def _urlopen_sequence(responses):
 
 
 def test_no_matches_returns_no_matches_status():
-    with _patched_transport(_urlopen_sequence([{"items": []}])):
+    with _patched_transport(_in_turn([{"items": []}])):
         result = _run_buy_with_legacy_hooks(
             config=_config(),
             constraints=_constraints(),
@@ -354,7 +315,7 @@ def test_matches_can_be_preseeded_skipping_registry_query():
     """When caller passes matches directly, registry is never hit."""
     # Negotiation immediately exits so we don't need escrow/settle stubs.
     with _patched_transport(
-        _urlopen_sequence(
+        _in_turn(
             [
                 # /negotiate/new → seller exits
                 {
@@ -486,7 +447,7 @@ def test_happy_path_drives_to_ready():
 
     events: list[tuple[str, dict]] = []
 
-    with _patched_transport(_urlopen_sequence(responses)):
+    with _patched_transport(_in_turn(responses)):
         result = _run_buy_with_legacy_hooks(
             config=_config(),
             constraints=_constraints(),
@@ -555,7 +516,7 @@ def test_the_accepted_agreement_is_shown_before_the_settlement_stage_pays(capsys
         shown_at_payment.append(capsys.readouterr().err)
         return ["0xescrow"]
 
-    with _patched_transport(_urlopen_sequence(responses)):
+    with _patched_transport(_in_turn(responses)):
         result = _run_buy_with_legacy_hooks(
             config=_config(), constraints=_constraints(), provision=_provision(),
             build_escrow_proposal=_build_escrow_proposal(), build_escrow_terms=_build_escrow_terms_ok,
@@ -577,7 +538,7 @@ def test_first_match_exits_second_agrees():
     # Use cheapest_first (sequential) since this test exercises
     # the "first match exits, fall through to second" semantic.
     # best_price runs negotiations in parallel, which
-    # races for the FIFO urlopen mock and makes the test flaky.
+    # races for the seller's queued answers and makes the test flaky.
     config = _config(aggregation_policy="cheapest_first")
     responses = [
         # Registry returns two matches
@@ -606,7 +567,7 @@ def test_first_match_exits_second_agrees():
         # GET /settle/{uid}/status → ready
         {"status": "ready", "fulfillment_uid": "0xattest"},
     ]
-    with _patched_transport(_urlopen_sequence(responses)):
+    with _patched_transport(_in_turn(responses)):
         result = _run_buy_with_legacy_hooks(
             config=config,
             constraints=_constraints(),
@@ -640,7 +601,7 @@ def test_a_signed_horizon_outside_the_listing_bounds_is_refused_before_approval(
         },
     ]
     settled = []
-    with _patched_transport(_urlopen_sequence(responses)):
+    with _patched_transport(_in_turn(responses)):
         result = _run_buy_with_legacy_hooks(
             config=_config(aggregation_policy="cheapest_first"),
             constraints=_constraints(),
@@ -675,7 +636,7 @@ def test_escrow_hook_failure_returns_exited_with_reason():
     def _broken_escrow(escrows):
         raise RuntimeError("chain RPC down")
 
-    with _patched_transport(_urlopen_sequence(responses)):
+    with _patched_transport(_in_turn(responses)):
         result = _run_buy_with_legacy_hooks(
             config=_config(),
             constraints=_constraints(),
@@ -706,7 +667,7 @@ def test_provisioning_failed_returns_failed_status():
         {"escrow_uid": "0xescrow", "status": "provisioning"},
         {"status": "failed", "reason": "no available VM"},
     ]
-    with _patched_transport(_urlopen_sequence(responses)):
+    with _patched_transport(_in_turn(responses)):
         result = _run_buy_with_legacy_hooks(
             config=_config(),
             constraints=_constraints(),
@@ -744,7 +705,7 @@ def test_settlement_timeout_returns_timeout_status():
         {"escrow_uid": "0xescrow", "status": "provisioning"},
     ] + [{"status": "provisioning"}] * 50  # never terminal
 
-    with _patched_transport(_urlopen_sequence(responses)):
+    with _patched_transport(_in_turn(responses)):
         result = _run_buy_with_legacy_hooks(
             config=_config(),
             constraints=_constraints(),
@@ -788,9 +749,9 @@ def test_to_dict_skips_empty_attempts_list():
     assert r.to_dict() == {"status": "no_matches", "rounds": 0}
 
 
-@pytest.mark.parametrize("stray_escrow", [False, True])
-def test_payment_dispatch_and_run_recovery_ignore_stray_escrow(tmp_path, monkeypatch, stray_escrow):
-    """Exercise role dispatch and persisted recovery; payment approval is the external seam."""
+def _payment_run(tmp_path, monkeypatch, *, stray_escrow=False):
+    """An accepted payments deal in a run log, with the hook that settles it and the command
+    that resumes it; payment approval is the external seam."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     payer = "11111111-1111-4111-8111-111111111111"
     payee = "22222222-2222-4222-8222-222222222222"
@@ -872,38 +833,78 @@ def test_payment_dispatch_and_run_recovery_ignore_stray_escrow(tmp_path, monkeyp
         settlement_poll_interval=0, settlement_total_timeout=1, sleep=lambda _s: None,
         settlement_policy=settlement_composition.resolve_buyer_settlement_policy(),
     )
-    def peer(request):
+    identity = ResolvedBuyerIdentity(
+        profile_id=config.buyer_profile_id, principal=config.principal,
+        signer=config.signer, source="recovery",
+    )
+    monkeypatch.setattr(common, "resolve_recovery_buyer_identity", lambda _run: identity)
+    return SimpleNamespace(
+        settle=lambda: hook(
+            NegotiationResult(match=match, outcome=outcome, attempts=[]),
+            lambda stage, body: log.event(stage, **body),
+        ),
+        resume=lambda: CliRunner().invoke(app, [
+            "settle", "--from", log.run_id, "--poll-interval", "0", "--settlement-timeout", "1",
+        ]),
+        run_id=log.run_id, document=document, approvals=approvals,
+        agreement_bytes=raw, settlement_data=data,
+    )
+
+
+@pytest.mark.parametrize("stray_escrow", [False, True])
+def test_payment_dispatch_and_run_recovery_ignore_stray_escrow(tmp_path, monkeypatch, stray_escrow):
+    """Exercise role dispatch and persisted recovery."""
+    run = _payment_run(tmp_path, monkeypatch, stray_escrow=stray_escrow)
+
+    def answer(request):
+        if not request.url.path.endswith("/lifecycle"):
+            return {"status": "ready"}
         submitted = json.loads(request.content)
         assert submitted["kind"] == "commit"
-        assert submitted["commitment_ref"] == transaction_id(mandate)
-        body = {"outcome": {"status": "accepted"}}
-        legacy_request = Request(str(request.url), data=request.content, headers=dict(request.headers), method="POST")
-        return httpx.Response(200, content=json.dumps(body), headers=signed_response_headers(legacy_request, body))
+        assert submitted["commitment_ref"] == run.settlement_data["transaction_id"]
+        return {"outcome": {"status": "accepted"}}
 
-    original_client = LifecycleClient.__init__
-
-    def peer_transport(self, *args, **kwargs):
-        kwargs["transport"] = httpx.MockTransport(peer)
-        return original_client(self, *args, **kwargs)
-
-    monkeypatch.setattr(LifecycleClient, "__init__", peer_transport)
-    responses = [{"status": "ready"}] * 2
-    with _patched_transport(_urlopen_sequence(responses)):
-        result = hook(NegotiationResult(match=match, outcome=outcome, attempts=[]), lambda stage, body: log.event(stage, **body))
+    with _patched_transport(answer):
+        result = run.settle()
         # New admission changes cannot redirect this accepted operation.
-        document["Settlement"] = {"schema_version": 1, "priority": ["alkahest.v1"], "alkahest": {"enabled": True}, "arkhai_payments": {**document["Settlement"]["arkhai_payments"], "enabled": False}}
-        identity = ResolvedBuyerIdentity(
-            profile_id=config.buyer_profile_id, principal=config.principal,
-            signer=config.signer, source="recovery",
-        )
-        monkeypatch.setattr(common, "resolve_recovery_buyer_identity", lambda _run: identity)
-        resumed = CliRunner().invoke(app, [
-            "settle", "--from", log.run_id, "--poll-interval", "0", "--settlement-timeout", "1",
-        ])
+        payments = run.document["Settlement"]["arkhai_payments"]
+        run.document["Settlement"] = {
+            "schema_version": 1, "priority": ["alkahest.v1"], "alkahest": {"enabled": True},
+            "arkhai_payments": {**payments, "enabled": False},
+        }
+        resumed = run.resume()
     assert result.status == "ready"
     assert resumed.exit_code == 0, resumed.output
     assert "ready" in resumed.output
-    assert approvals == [(raw, data)] * 2
+    assert run.approvals == [(run.agreement_bytes, run.settlement_data)] * 2
+
+
+def _commit_refused(_request):
+    return 409, {"detail": "the mandate is not this deal's"}
+
+
+def _commit_unanswered(request):
+    raise httpx.ConnectError("no route to the seller", request=request)
+
+
+@pytest.mark.parametrize(
+    ("answer", "stated"),
+    [(_commit_refused, "the mandate is not this deal's"), (_commit_unanswered, "outcome is unknown")],
+    ids=["refused", "unanswered"],
+)
+def test_a_payment_whose_commit_fails_ends_with_the_reason(tmp_path, monkeypatch, answer, stated):
+    run = _payment_run(tmp_path, monkeypatch)
+
+    with _patched_transport(answer):
+        with pytest.raises(STOREFRONT_FAILURES, match=stated):
+            run.settle()
+        resumed = run.resume()
+
+    assert resumed.exit_code == 1
+    assert stated in resumed.stderr
+    ended = list(read_run(run.run_id, signer=BUYER_SIGNER))[-1]
+    assert (ended["event"], ended["status"]) == ("run_ended", "error")
+    assert stated in ended["error"]
 
 
 def _settle_kwargs(settle_escrow):
@@ -919,6 +920,19 @@ def _settle_kwargs(settle_escrow):
     )
 
 
+def _refused(detail):
+    return RefusalError(
+        "settle_escrow was refused with HTTP 400", operation_id="settle_escrow", status=400,
+        body={"detail": detail},
+    )
+
+
+_UNREAD_ESCROW = (
+    "Failed to read escrow 0xff... from chain: "
+    "ABI decoding failed: buffer overrun while deserializing"
+)
+
+
 def test_submit_settlement_retries_on_propagation_lag():
     """A 400 with the seller's chain-read-failed detail should retry."""
     calls = {"n": 0}
@@ -926,11 +940,7 @@ def test_submit_settlement_retries_on_propagation_lag():
     def settle(*args, **kwargs):
         calls["n"] += 1
         if calls["n"] < 3:
-            raise RuntimeError(
-                "POST .../settle/0xff... -> HTTP 400: "
-                '{"detail":"Failed to read escrow 0xff... from chain: '
-                'ABI decoding failed: buffer overrun while deserializing"}'
-            )
+            raise _refused(_UNREAD_ESCROW)
         return {"escrow_uid": "0x" + "ff" * 32, "status": "provisioning"}
 
     sleeps: list[float] = []
@@ -952,13 +962,11 @@ def test_submit_settlement_does_not_retry_other_400s():
 
     def settle(*args, **kwargs):
         calls["n"] += 1
-        raise RuntimeError(
-            "POST .../settle/0xff... -> HTTP 400: "
-            '{"detail":"agreed_amount mismatch: 1000000 vs 2000000"}'
-        )
+        raise _refused("agreed_amount mismatch: 1000000 vs 2000000")
 
-    with pytest.raises(RuntimeError, match="agreed_amount mismatch"):
+    with pytest.raises(RefusalError) as refused:
         submit_settlement_request(**_settle_kwargs(settle), sleep=lambda _s: None)
+    assert "agreed_amount mismatch" in refused.value.reason
     assert calls["n"] == 1
 
 
@@ -968,13 +976,9 @@ def test_submit_settlement_gives_up_after_max_attempts():
 
     def settle(*args, **kwargs):
         calls["n"] += 1
-        raise RuntimeError(
-            "POST .../settle/0xff... -> HTTP 400: "
-            '{"detail":"Failed to read escrow 0xff... from chain: '
-            'ABI decoding failed: buffer overrun while deserializing"}'
-        )
+        raise _refused(_UNREAD_ESCROW)
 
-    with pytest.raises(RuntimeError, match="buffer overrun"):
+    with pytest.raises(RefusalError):
         submit_settlement_request(
             **_settle_kwargs(settle),
             sleep=lambda _s: None,

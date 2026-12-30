@@ -9,6 +9,7 @@ from typing import Any, Protocol
 import httpx
 from market_identity import TrustedIdentitySet
 from market_signed_http import RefusalError
+from pydantic import ValidationError
 
 
 class StorefrontCalls(Protocol):
@@ -36,13 +37,20 @@ class StorefrontCalls(Protocol):
 StorefrontCallsFactory = Callable[[str, Callable[[], TrustedIdentitySet]], StorefrontCalls]
 
 #: What a negotiation or a settle fails with: what the loop finds wrong in an answer, a
-#: refusal or an answer that cannot be verified, and no answer.
-STOREFRONT_FAILURES = (RuntimeError, RefusalError, httpx.TransportError)
+#: refusal or an answer that cannot be verified, a verified one that is not of its
+#: operation's class, and no answer.
+STOREFRONT_FAILURES = (RuntimeError, RefusalError, ValidationError, httpx.TransportError)
 
 
 def failure_text(error: BaseException) -> str:
-    """What ``error`` says, with a refusal's own words, which its message leaves out."""
+    """What ``error`` says, with a refusal's own words, which its message leaves out, and
+    without the values a message was refused for, which may be a deal's credentials."""
 
+    if isinstance(error, ValidationError):
+        faults = error.errors(include_url=False, include_input=False, include_context=False)
+        return f"invalid {error.title}: " + "; ".join(
+            ": ".join(filter(None, (".".join(map(str, fault["loc"])), fault["msg"]))) for fault in faults
+        )
     body = error.body if isinstance(error, RefusalError) else None
     detail = body.get("detail") if isinstance(body, dict) else None
     return f"{error}: {detail}" if detail else str(error)

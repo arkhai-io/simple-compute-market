@@ -3062,7 +3062,7 @@ Files:
 - `domains/vms/buyer/src/arkhai_vms_buyer/` and `domains/vms/buyer/tests/`;
 - `kit/contact-exchange/` and `kit/deal-lifecycle-buyer/`.
 
-- [ ] 10i.1 State the introduction calls of `kit/contact-exchange` and the lifecycle calls of
+- [x] 10i.1 State the introduction calls of `kit/contact-exchange` and the lifecycle calls of
   `kit/deal-lifecycle-buyer` as Protocols (D19). The mechanism still validates a request by
   its operation's model before anything is signed. The VM buyer and the VM storefront's
   commands supply them from the generated client; the bare-metal ones supply them from the
@@ -3070,16 +3070,61 @@ Files:
   entries and a malformed obligation reference each refused with nothing sent, and deleted
   payloads reported with success; and a unit test in the VM buyer holding its client to each
   Protocol it supplies, `StorefrontCalls` among them once 10i.2 is done.
-- [ ] 10i.2 Move opening, continuing, settling and settle status onto the client (D15, D19),
+  Done. `kit/contact-exchange` (0.7.0) states `BuyerIntroductionCalls`, `SellerIntroductionCalls`
+  and `OperatorIntroductionCalls`, and does what is around them in `BuyerIntroductions` and its two
+  siblings. `kit/deal-lifecycle-buyer` (0.5.0) states `LifecycleCalls`, over which `StorefrontPeer`
+  is its `BuyerPeer`, with the checks the present lifecycle client makes. The VM buyer supplies the
+  buyer's three kinds of call in `storefront_calls.py`. The bare-metal buyer supplies the
+  introduction calls through `DirectIntroductionCalls`, over the present client, and its lifecycle
+  peer stays the present `LifecycleClient`. Differs from the plan: neither storefront's commands
+  make an introduction call, since `contact redeliver` reads the storefront's own database, so
+  nothing supplies the seller's or the operator's Protocol; the kit's tests prove both over a
+  stand-in. The design's D19 table names the storefront commands there; the design is not edited.
+  Unit: `make -C kit test-contact-exchange`, 226, among them 17 contact entries refused with a
+  usage error, seven malformed references each refused for every call that names one, and deleted
+  payloads reported with success, each of the refusals with nothing sent; `make -C kit
+  test-deal-lifecycle-buyer`, 78; and the VM buyer's `test_storefront_calls.py`, which compares each
+  call's signature with its Protocol's for the three it supplies, and sends an introduction's start
+  and end whole.
+- [x] 10i.2 Move opening, continuing, settling and settle status onto the client (D15, D19),
   with the seller's principals from a function, a repeat's request ID and origin kept, and
   the evidence captured as today. Rewrite the tests bound to `core_buyer`'s transport.
   Verify, against the in-process storefront: an opening with a selection and no amount; a
   rejected counter sending `exit`; a settle whose answer was lost, resolved as an exact retry.
-- [ ] 10i.3 Move the end, watchdog and introduction commands onto it (D19), their options and
+  Done. `VmStorefrontCalls` gives the shared loop the storefront's own JSON, read from the answer's
+  raw body, so a run log holds the members the storefront sent and no nulls for the others. One
+  function, `storefront_client`, builds every
+  client of a storefront the buyer opens, and is what the tests replace. Application integration,
+  in the VM storefront's suite, over the real application and database with the answer check
+  beneath: `test_introduction_origins.py`, an opening naming its selection and no amount, accepted;
+  `test_buyer_selection_negotiation.py`, a counter the policy rejects ended with `exit` and the
+  policy's reason, and the exchange kept as evidence that the pricing pin verifies against again;
+  `test_buyer_storefront_calls.py`, a settle of a payments deal whose first answer is lost, sent
+  again three seconds later under one request, delivery started once. That one runs over a loopback
+  port, and the test itself decides to send again: as before, the buyer's commands retry a settle
+  only where the seller's node has not read the escrow, and commit a payments deal through the
+  lifecycle rather than settle it. It proves the client's repeat and the storefront's, not a
+  command's. Unit: the buyer's transport-bound tests now
+  stand in for the seller beneath the client. The stand-in refuses a request the buyer did not sign
+  or that names another seller, and signs each answer; it does not hold a request's operation to its
+  route, which the integration tests do. `test_buy_resume_cli.py`, a continuation refused,
+  unanswered, or answered outside its class ends `negotiate` and `buy` with its reason.
+- [x] 10i.3 Move the end, watchdog and introduction commands onto it (D19), their options and
   results unchanged. Verify: a delivery-only end sends no payment stop; an unreachable
   storefront reports an accepted stop and an unacknowledged hint apart; a site's report is
   kept byte for byte; and a run log written before this change resumes.
-- [ ] 10i.4 Verification. Unit, library integration and application integration:
+  Done. Application integration: `test_lifecycle_ends.py`, a once-only deal ended through the
+  buyer half with no stop reaching the payments engine, its retry answered at the first receipt's
+  time, and both site reports kept with the bytes the storefront holds; `test_spot_notice.py`, a
+  rate deal's stop and hint both accepted; and `test_watchdog_buy.py`, `market buy --watchdog`. The
+  end commands' options and printed result are the buyer half's, which this section did not change.
+  Library integration: `test_watchdog_rate_stop.py`, the stop accepted and the hint unknown where no
+  storefront answers. Unit: `test_introduction_cli.py`, an answer verified against the principals
+  the registry names now; and `test_buy_resume_cli.py`, whose recorded runs are written event by
+  event in the form they had before this section and were not edited by it. No run log written by an earlier
+  release's own command is among them. `test_buy_orchestrator.py`, a payments commit refused or
+  unanswered ends a resumed settle with its reason.
+- [x] 10i.4 Verification. Unit, library integration and application integration:
   - `make domains-test-vms-buyer`, `make domains-test-storefront`, `make test-kits`,
     `make domains-test-bare-metal`, `make test-core` and `make check-packaging` pass;
   - `change-workflow run pre-commit establish-shared-sdk-contract` passes.
@@ -3087,6 +3132,86 @@ Files:
   End-to-end: `e2e_deal_buyer_cli`, `e2e_buy`, `e2e_vm_payment_purchase`,
   `e2e_vm_recurring_purchase`, `e2e_vm_rate_watchdog`, `e2e_vm_rate_dispute`,
   `e2e_vm_dispute_ruled_end` and `e2e_vm_introduction`.
+  Done. `change-workflow run pre-commit establish-shared-sdk-contract` passes, with `make
+  check-packaging` and `make test`, each of the listed suites among them, within it. The VM buyer:
+  388, 1 skipped. The VM storefront: 1178 unit, 1 skipped, and 788 application and library
+  integration. Unit and integration together: `core/buyer` 370, `kit/contact-exchange` 226,
+  `kit/deal-lifecycle-buyer` 78, the bare-metal storefront 811 and buyer 90, and the credits buyer
+  44. Only these notes were edited after that run.
+
+  End-to-end, by reading, with none run here: the plan's scenarios but `e2e_vm_dispute_ruled_end`
+  run this buyer's commands against the deployed storefront. That one opens and settles through the
+  harness's own use of the storefront's client, so it is 10h's evidence and not this section's.
+  `e2e_vm_rate_servicing` and `e2e_listing_shapes` buy with `market buy`, and are added. So do the
+  VM qualification and live modules, which need a real host or real payments. None is owed by
+  a push.
+
+What a buyer can see change:
+
+- A refusal is reported by its operation, status and the storefront's detail, where it was the
+  request's URL and the raw body.
+- An introduction command, `request-introduction`, and a resumed settle whose status read or
+  payments commit the storefront refuses, say so in one line and exit 1, where they ended in a
+  traceback with the same code. The last two also end their run's log. The introduction commands are
+  the bare-metal buyer's too. A resumed settle whose submission is refused exits 5, as before.
+- The negotiation and settlement commands report a storefront that cannot be reached in the
+  transport's words, without the request's URL. The exit codes are as they were.
+
+Outside the plan:
+
+- `market service` signed its heartbeats by hand, through a private function of `core_buyer`. No
+  task names them, but "A production buyer reaches a storefront only through its client" covers
+  them, so they are sent by the generated client. Unit, `test_service_cli.py`, the request;
+  application integration, `test_deals_controller.py`, the storefront recording it.
+- `core_buyer`'s `STOREFRONT_FAILURES` did not hold what a generated client raises for a verified
+  answer outside its class, so the credits buyer's commands, and now the VM's, ended in a traceback
+  with the run's log open. It does now, and `failure_text` names the faulty members and none of
+  their values.
+- `e2e-tests/README.md` named the present lifecycle client for two VM scenarios that 10h moved.
+
+A fresh-context check of the diff found that error escaping, and refusals that lost the
+storefront's reason; no test of what a command prints or logs when a call fails; two introduction
+calls and the heartbeat tried by no test beyond their signatures or a stand-in; a stand-in that
+accepted any signer; a site report compared with a copy of itself; four more claims here that
+overstated their tests; and a stale comment. A second check, of those fixes, found a payments commit
+refused or unanswered escaping `buy` and `settle` in a traceback with the run's log open; the
+bare-metal introduction command printing a refusal's detail twice, with the URL; a test that
+replaced the function reading the status rather than the seller; another stale comment; and five
+more claims here that were wrong or too broad. All are fixed or, for claims, corrected; the second's
+fixes were not checked again. Declined:
+
+- Holding a request's operation to its route in the buyer's stand-in: the storefront's admission
+  does, in the integration tests, and a second table of routes would only copy the specification.
+- Amending D19's table: what it says of the storefront commands is recorded under 10i.1.
+- An introduction command against a storefront that does not answer, or answers outside its class,
+  still ends in a traceback, as before: the kit's commands know the shared refusal alone.
+- A lifecycle answer outside its model is raised as pydantic's error, not `LifecycleCallError`, as
+  the present client does.
+- One wording for a refusal: `core_buyer.failure_text` and the kit's commands each write it, since a
+  kit may not depend on a role package.
+- `test_introduction_cli.py` replaces the identity function `introduction_cli` imports: that module
+  offers no factory of its own, the gap in `ROADMAP.md` that `test-placement.md` cites.
+
+`change-workflow run test-before` at d0bf1cd57: `core/buyer`'s `test_storefront_calls.py` fails
+there in the two cases of a misshapen answer alone. `test_buyer_client.py` fails there as it is
+collected, on a module only this section adds, and the contact-exchange kit's
+`test_buyer_commands.py` on `market_signed_http`, which the kit did not depend on yet; neither shows
+more than that. The others that changed import the same modules, and were not run there.
+
+Handoff:
+
+- 10j: with the bare-metal client, delete `DirectIntroductionCalls` and the kit's
+  `buyer_client.py`, `client.py` and `admin_client.py` once `test_bare_metal_introduction.py`, the
+  end-to-end scenario that calls them, has moved. `arkhai-core-storefront-client` then leaves the
+  kit's dependencies.
+- 10k: the bare-metal buyer's peer becomes `StorefrontPeer`, with `SignedExchanges` as its client's
+  capture. The VM's `_EvidencePeer` adds only the site reports, which the bare-metal buyer does not
+  keep.
+- 10k: `LifecycleCallError` is a `ValueError` because the shared read command reports one as a
+  usage error. Raise it for a refusal and for a lost answer alike.
+- 10k: a call of a storefront is a client opened and closed, and a repeat must state the first
+  origin: `VmStorefrontCalls` remembers it by request ID.
+- 10l: `core_buyer.orchestration._signed_json` has `signed_storefront_json` as its last caller.
 
 ## 10j. The bare-metal storefront and its client
 

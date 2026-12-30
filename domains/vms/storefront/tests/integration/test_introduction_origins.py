@@ -17,6 +17,7 @@ import asyncio
 import pytest
 from arkhai_vms import make_vm_provision_terms
 from arkhai_vms_buyer.buyer_client import negotiate_with_seller
+from arkhai_vms_buyer.storefront_calls import vm_storefront_calls
 from market_contact_exchange_storefront import SELLER_CONTACT_UNAVAILABLE
 from market_core.schemas import SettlementOption, SettlementSelection
 from market_identity import TrustedIdentitySet
@@ -25,6 +26,8 @@ from vm_storefront_client import RefusalError
 import market_storefront.container as container
 from market_storefront.domain_runtime import build_vm_storefront_domain
 
+from tests.admission import BASE_URL, served
+from tests.buyer_transport import Recorded, buying_through
 from tests.introduction_deals import (
     CONTACT_PUBLISHABLE,
     accept_introduction,
@@ -33,7 +36,6 @@ from tests.introduction_deals import (
     reveal,
 )
 from tests.fake_site import TEST_MARKETPLACE_SIGNER
-from tests.loopback import serving
 from tests.publication_app import (
     BUYER_SIGNER,
     SITE,
@@ -218,12 +220,13 @@ async def test_the_vm_buyer_accepts_an_introduction_the_seller_accepts_at_once(
         (raw,) = listing["settlement_options"]
         option = SettlementOption.model_validate(raw)
         rounds: list[tuple[int, str | None]] = []
-        with serving(world.app) as base_url:
+        transport = Recorded(served(world.app))
+        with buying_through(transport):
             outcome = await asyncio.to_thread(
                 lambda: negotiate_with_seller(
-                    seller_url=base_url,
+                    seller_url=BASE_URL,
                     principal=BUYER_SIGNER.identity,
-                    signer=BUYER_SIGNER,
+                    storefront_calls=vm_storefront_calls(BUYER_SIGNER),
                     listing_id=listing["listing_id"],
                     resolve_seller_principals=lambda: TrustedIdentitySet(
                         identities=(TEST_MARKETPLACE_SIGNER.identity,)
@@ -254,6 +257,10 @@ async def test_the_vm_buyer_accepts_an_introduction_the_seller_accepts_at_once(
         assert outcome.status == "agreed", outcome
         assert outcome.agreed_amount is None
         assert rounds == [(0, "accept")]
+        [(path, opening)] = transport.sent
+        assert path == "/api/v1/negotiate/new"
+        assert opening["settlement_selection"]["option_id"] == option.option_id
+        assert "amount" not in opening["proposal"]["fields"]
         (obligation,) = outcome.settlement_plan.obligations
         assert obligation.mechanism == "contact-exchange.v1"
 
