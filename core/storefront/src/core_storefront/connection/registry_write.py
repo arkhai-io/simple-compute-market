@@ -15,13 +15,15 @@ signature, or no answer — is an unknown, which says nothing about the key. So 
 a success that does not state a granted write key: the check passes only on an
 answer whose ``granted`` is true and whose ``scope`` is ``write``.
 
-The registry is named by the URL the configuration names it by; the key is never
-reported, nor any text of the registry's answer.
+The registry is named by the URL the configuration names it by, without any part
+of it that may carry a credential; the key is never reported, nor any text of the
+registry's answer.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 from market_config.registry_url import normalize_registry_url
@@ -56,6 +58,9 @@ RegistryClientFactory = Callable[[str, str, RegistryAuthorityTrust], SyncRegistr
 #: How long one registry's check may take, in seconds.
 REGISTRY_CHECK_TIMEOUT_SECONDS = 10.0
 
+#: What names a registry whose configured URL cannot be printed safely.
+_UNPRINTABLE_REGISTRY = "(a registry URL that cannot be shown)"
+
 
 def seller_registry_clients(
     signer: Signer,
@@ -80,6 +85,27 @@ def seller_registry_clients(
         )
 
     return build
+
+
+def registry_identifier(url: str) -> str:
+    """``url`` as a result or a refusal names its registry: without the user information, query
+    and fragment, any of which may carry a credential. A URL whose parts cannot be
+    told apart with certainty, such as one whose password holds an unencoded
+    slash, is not printed at all."""
+
+    try:
+        parts = urlsplit(url)
+        parts.port  # raises ValueError for a port that is not a number
+    except ValueError:
+        return _UNPRINTABLE_REGISTRY
+    if (
+        parts.scheme not in ("http", "https")
+        or not parts.hostname
+        or "@" in parts.path + parts.query + parts.fragment
+    ):
+        return _UNPRINTABLE_REGISTRY
+    host = parts.netloc.rpartition("@")[2]
+    return urlunsplit((parts.scheme, host, parts.path, "", ""))
 
 
 def classify_write_access(
@@ -167,12 +193,13 @@ def check_registry_write(
     for url, key in keys.items():
         if not key:
             continue
+        shown = registry_identifier(url)
         trust = pins.get(normalize_registry_url(url))
         if trust is None:
             entries.append(
                 RegistryCheck(
-                    url, "failed", CONFIGURATION,
-                    f"[registry.auth] holds a key for {url}, which [registry.authorities] "
+                    shown, "failed", CONFIGURATION,
+                    f"[registry.auth] holds a key for {shown}, which [registry.authorities] "
                     "does not pin: pin the registry, or remove the key",
                 )
             )
@@ -182,7 +209,7 @@ def check_registry_write(
             with client(url, key, trust) as registry:
                 return registry.check_write_access()
 
-        entries.append(classify_write_access(url, present))
+        entries.append(classify_write_access(shown, present))
     if not entries:
         return CheckResult.not_run("registry_write", NOT_APPLICABLE)
     status: CheckStatus = "ok"
@@ -213,5 +240,6 @@ __all__ = [
     "RegistryClientFactory",
     "check_registry_write",
     "classify_write_access",
+    "registry_identifier",
     "seller_registry_clients",
 ]

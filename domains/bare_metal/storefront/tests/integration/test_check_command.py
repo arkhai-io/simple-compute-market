@@ -436,7 +436,7 @@ def test_a_registry_refusing_the_check_fails_it_naming_the_registry(monkeypatch,
     ],
     ids=["no-answer", "error-answer", "not-json", "not-an-object", "not-the-shape"],
 )
-def test_an_endpoint_that_does_not_answer_healthy_fails_naming_its_url(
+def test_an_endpoint_that_does_not_answer_healthy_fails_naming_the_input(
     monkeypatch, configured, status, content, code
 ):
     operator = configured(payments=False, secrets=SECRETS)
@@ -448,7 +448,8 @@ def test_an_endpoint_that_does_not_answer_healthy_fails_naming_its_url(
     assert result.exit_code == 1, result.output
     checks = _checks(result)
     assert _outcome(checks["endpoint"]) == ("failed", code)
-    assert BASE_URL in checks["endpoint"]["action"]
+    assert "base_url" in checks["endpoint"]["action"]
+    assert BASE_URL not in result.output
     assert world.sent == _sent()
     _secrets_absent(result.output)
     assert _tree(operator.root) == before
@@ -465,6 +466,30 @@ def test_the_storefront_url_flag_names_the_endpoint_checked(monkeypatch, configu
     assert world.sent == _sent(storefront=[("GET", "http://seller.test:9000/health")])
     _secrets_absent(result.output)
     assert _tree(operator.root) == before
+
+
+@pytest.mark.parametrize(
+    "status, content",
+    [(None, None), (503, None), (200, b"<html>not the storefront</html>")],
+    ids=["no-answer", "error-answer", "not-json"],
+)
+def test_a_failed_endpoint_check_prints_no_credential_from_its_url(
+    monkeypatch, configured, status, content
+):
+    operator = configured(payments=False, secrets=SECRETS)
+    world = _World()
+    url = "http://placeholder-user:placeholder-password@seller.test:9000/?token=placeholder-token"
+
+    result = _invoke(
+        monkeypatch, world, operator, storefront=world.storefront(status, content),
+        arguments=["--storefront-url", url],
+    )
+
+    assert result.exit_code == 1, result.output
+    endpoint = _checks(result)["endpoint"]
+    assert endpoint["status"] == "failed"
+    assert "--storefront-url" in endpoint["action"]
+    assert "placeholder" not in result.output
 
 
 def test_a_malformed_account_is_refused_before_anything_is_sent(monkeypatch, configured):
@@ -793,6 +818,20 @@ def test_a_value_of_the_wrong_type_exits_two_printing_no_value(monkeypatch, conf
 
     assert result.exit_code == 2, result.output
     assert "CANARY" not in result.output and "Traceback" not in result.output
+    assert world.sent == _sent(registry=(), storefront=())
+
+
+def test_a_refusal_locating_a_registry_table_prints_no_credential_from_its_url(
+    monkeypatch, configured
+):
+    url = "http://placeholder-user:placeholder-password@registry.test/?token=placeholder-token"
+    operator = configured(payments=False, secrets=f'[registry.auth]\n"{url}" = 7\n')
+    world = _World()
+
+    result = _invoke(monkeypatch, world, operator)
+
+    assert result.exit_code == 2, result.output
+    assert "placeholder" not in result.output
     assert world.sent == _sent(registry=(), storefront=())
 
 

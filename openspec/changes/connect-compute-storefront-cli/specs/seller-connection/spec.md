@@ -440,7 +440,10 @@ as "A paid connection is judged on the running storefront's report" requires, MU
 payout status request and read no clock proof of its own, and MUST pass only where that
 storefront trusts a ready status at the moment of the read; a missing, stale, disrupted or
 inapplicable proof, or a missing operating bound, MUST be `failed` with a code of its own, never `ok`. The endpoint check MUST pass only on a health
-response that states its status and checks. Run without `--report`, `check` MUST write
+response that states its status and checks. A configured URL may carry a credential: an
+endpoint result MUST name the input that gave the address, `--storefront-url` or `base_url`, and
+MUST NOT print the URL, and a registry MUST be named by its URL without user information, query
+or fragment, or not by URL at all where those cannot be told apart. Run without `--report`, `check` MUST write
 nothing of its own anywhere. With `--report`, for a connected
 storefront, it MUST then send its result as `arkhai.storefront-connection-checks.v1` to the
 connection service, its one write, which changes nothing at the registry, Payments,
@@ -471,6 +474,11 @@ The Mediation check MUST refuse a binding (one authority's interface, origin, ac
 record key) that more than one `[[DisputeCredential]]` states: it MUST report it `failed` as
 a configuration problem, naming it by its public binding fields, with no request made under
 any of those credentials and no key in the output.
+
+#### Scenario: A failed check over a URL that carries a credential
+
+- **WHEN** the storefront URL or a registry URL carries a password or a token and its check fails
+- **THEN** the output holds neither, the endpoint result names the input, and the registry is named without them
 
 #### Scenario: The storefront database is not where `check` runs
 

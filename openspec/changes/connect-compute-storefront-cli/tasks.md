@@ -1327,7 +1327,8 @@ section 9.
   tree.
   End-to-end: `storefront` and every deal scenario start storefronts with no connection,
   whose settings must read as before; none runs a `paid` marker, and none is owed (D15).
-  Suites on the section's code (`make test`): `core/storefront` 583 passed; VM storefront
+  Suites on the section's code (`make test`, local attempt `20261224T014738`, after the
+  test matrix was widened): `core/storefront` 587 passed; VM storefront
   1176 unit (1 skipped) and 814 integration (3 skipped); bare metal 864. The 37 cases of
   `test_connection_config.py` passed after its parameters were widened by the fresh-context
   compliance check, which found no other breach of guidance. `change-workflow run
@@ -1349,6 +1350,31 @@ section 9.
   test-seller-stack` against it (external-process integration): 3 passed, none skipped.
   End-to-end, confirmed: the pipeline's scenarios start storefronts with no connection,
   which read these settings as before; none runs a `paid` marker, and none is owed.
+
+  Fixes from the triage of implementation review 137 (with validation 139 and the delegated
+  reading 135), over c4369074f:
+  - 137 F1: a failed `endpoint` check names `--storefront-url` or `base_url` and prints no
+    URL; a `registry_write` result names its registry without the URL's user information,
+    query or fragment, or not by URL where those cannot be told apart. The fresh-context
+    check found the same echo in bare metal's refusal of a setting under
+    `[registry.auth]` or `[registry.authorities]`, fixed with it. Accepted configurations
+    are unchanged; a secret in a registry URL's path is still printed.
+  - 137 F3 / O3: both paid-schedule startup tests fail if startup reaches the database
+    boundary, and bare metal's also if it registers loops.
+  - 137 F4 / O2: 6a.4's core storefront count, and the change index row.
+  - 137 F5: the deferred row for the registry's administrator key methods names the
+    storefront suite too.
+  - 137 F2 / O1: validation 139 closed the gap; no edit.
+  Evidence on the fixes' code (tree b134a62b0, local attempt `20261230T104606`, `make
+  validate-local`: `check-packaging` and `make test` passed): `core/storefront` 593
+  passed; VM storefront 1176 unit (1 skipped) and 817 integration (3 skipped); bare metal
+  868. At c4369074f the new `check` cases fail in all three suites (`test-before`,
+  `dist-arkhai-core-storefront`); the startup guards pass there, the code already refusing
+  first. `after-functional-change` and `pre-commit` passed, strict OpenSpec validation and
+  `make check-repository` among them. Two earlier attempts on the same tree failed at
+  `test` for tools missing from the shell's `PATH` (`20261230T093321`, Cargo;
+  `20261230T095631`, Helm); the same tree passed once they were on it. The seller-stack
+  evidence for the fixes follows their commit.
 
 ## 6b. The host clock proof's qualification
 

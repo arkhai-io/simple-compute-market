@@ -94,7 +94,8 @@ _CHECK_ERROR_ACTION = (
 
 @dataclass(frozen=True, slots=True)
 class RegistryCheck:
-    """One registry's answer to the write-key check, named by its URL.
+    """One registry's answer to the write-key check, named by its URL without any
+    credential it carries.
 
     ``definitive`` is true only for a refusal the registry attributes to the key
     itself: an unknown or revoked key, or one that grants no write.

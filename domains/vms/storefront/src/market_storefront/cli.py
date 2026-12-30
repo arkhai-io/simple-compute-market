@@ -402,12 +402,12 @@ def _registry_write_check(source: Any) -> CheckOperation:
     return run
 
 
-def _endpoint_check(url: str) -> CheckOperation:
+def _endpoint_check(url: str, *, named_by: str) -> CheckOperation:
     def read_health() -> Any:
         with SyncStorefrontClient(url, transport=storefront_transport()) as client:
             return client.get_health_body()
 
-    return endpoint_check(url, read_health, errors=(StorefrontClientError,))
+    return endpoint_check(read_health, named_by=named_by, errors=(StorefrontClientError,))
 
 
 def _unresolved_endpoint_check() -> CheckResult:
@@ -444,12 +444,16 @@ def check_operations(
     # The running storefront fills the token from ZeroTier; a read-only command
     # starts no program to learn the address.
     unresolved = not storefront_url and ZEROTIER_IP_TOKEN in url
+    named_by = "--storefront-url" if storefront_url else "base_url"
     return {
         "payments": _payments_check(source, account),
         "mediation": _mediation_check(source),
         "settlement": _settlement_check(source),
         "registry_write": _registry_write_check(source),
-        "endpoint": _unresolved_endpoint_check if unresolved else _endpoint_check(url),
+        "endpoint": (
+            _unresolved_endpoint_check if unresolved
+            else _endpoint_check(url, named_by=named_by)
+        ),
     }
 
 

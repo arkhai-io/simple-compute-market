@@ -788,7 +788,12 @@ at the moment of the read. A missing or stale proof is `failed` with its own cod
 `ok`, and so is a status read with no usable URL (`input_not_given`, D18), never `not_run`. The Payments check reads the balance of the payee account
 `--account` names, and is `not_run` without it. The Mediation check reads with each
 configured Mediation credential on its own, under its full binding. The endpoint check
-passes only on a health response stating its status and checks. These probes are
+passes only on a health response stating its status and checks. A configured URL may carry
+a credential, so an endpoint result names the input that gave the address and prints no URL,
+and a registry is named without its URL's user information, query or fragment; the accepted
+configurations are unchanged. Showing a cleaned storefront origin was rejected, the input's
+name being enough to find the address. Decided in the triage of implementation review 137
+(F1), by the owner's word. These probes are
 observational: none changes any authority's state, and a signed probe leaves only the
 replay entry every signed request leaves. `check` judges only the files `--config` and
 `--secrets-file` name, over the packaged defaults and the environment, and refuses before any

@@ -190,6 +190,12 @@ async def test_a_paid_schedule_that_can_renew_nothing_refuses_startup_naming_bot
 ):
     """Spec scenario "A schedule that can renew nothing": nothing is opened before
     the refusal."""
+
+    def reached(*_args, **_kwargs):
+        raise AssertionError("startup reached a boundary past its refusal")
+
+    monkeypatch.setattr(server, "require_compatible_storefront_database", reached)
+    monkeypatch.setattr(server, "get_sqlite_client", reached)
     monkeypatch.setattr(sqlite_module, "_sqlite_client", None)
     db_path = tmp_path / "storefront.db"
     app = _app()

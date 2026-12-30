@@ -410,7 +410,7 @@ def test_a_payments_check_without_its_account_is_not_run(monkeypatch, configured
     ],
     ids=["no-answer", "error-answer", "not-json", "not-an-object", "not-the-shape"],
 )
-def test_an_endpoint_that_does_not_answer_healthy_fails_naming_its_url(
+def test_an_endpoint_that_does_not_answer_healthy_fails_naming_the_input(
     monkeypatch, configured, status, content, code
 ):
     operator = configured(payments=False, case=None)
@@ -423,7 +423,8 @@ def test_an_endpoint_that_does_not_answer_healthy_fails_naming_its_url(
     checks = _checks(result)
     assert _outcome(checks["endpoint"]) == ("failed", code)
     assert [name for name, entry in checks.items() if entry["status"] == "failed"] == ["endpoint"]
-    assert STOREFRONT_URL in checks["endpoint"]["action"]
+    assert "--storefront-url" in checks["endpoint"]["action"]
+    assert STOREFRONT_URL not in checks["endpoint"]["action"]
     assert world.sent == _sent()
     _secrets_absent(result.output)
     assert _tree(operator.root) == before
@@ -440,6 +441,30 @@ def test_without_the_storefront_url_flag_the_configured_base_url_is_checked(monk
     assert world.sent == _sent(storefront=[("GET", f"{BASE_URL}/health")])
     _secrets_absent(result.output)
     assert _tree(operator.root) == before
+
+
+@pytest.mark.parametrize(
+    "status, content",
+    [(None, None), (503, None), (200, b"<html>not the storefront</html>")],
+    ids=["no-answer", "error-answer", "not-json"],
+)
+def test_a_failed_endpoint_check_prints_no_credential_from_its_url(
+    monkeypatch, configured, status, content
+):
+    operator = configured(payments=False, case=None)
+    world = _World()
+    url = "http://placeholder-user:placeholder-password@seller.test:9000/?token=placeholder-token"
+
+    result = _invoke(
+        monkeypatch, world, operator, storefront=world.storefront(status, content),
+        storefront_url=url,
+    )
+
+    assert result.exit_code == 1, result.output
+    endpoint = _checks(result)["endpoint"]
+    assert endpoint["status"] == "failed"
+    assert "--storefront-url" in endpoint["action"]
+    assert "placeholder" not in result.output
 
 
 def test_a_malformed_account_is_refused_before_anything_is_sent(monkeypatch, configured):

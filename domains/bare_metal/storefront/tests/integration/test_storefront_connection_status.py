@@ -24,6 +24,8 @@ from market_identity.credential_file import RETIRED_CREDENTIAL_VARIABLE
 from storefront_client import StorefrontClient, StorefrontClientError
 from storefront_client.fixtures.system_status import validate_storefront_connection
 
+import arkhai_bare_metal_storefront.runtime as runtime_module
+import arkhai_bare_metal_storefront.server as server_module
 from arkhai_bare_metal_storefront.config import BareMetalConfigurationError
 from arkhai_bare_metal_storefront.domain_runtime import get_market_domain_contract
 from arkhai_bare_metal_storefront.migrations import migrate_storefront_database
@@ -153,6 +155,13 @@ async def test_a_paid_schedule_that_can_renew_nothing_refuses_startup_naming_bot
 ):
     """Spec scenario "A schedule that can renew nothing": no database is opened or
     created, no loop registered and no runtime built."""
+
+    def reached(*_args, **_kwargs):
+        raise AssertionError("startup reached a boundary past its refusal")
+
+    monkeypatch.setattr(runtime_module, "require_compatible_storefront_database", reached)
+    monkeypatch.setattr(runtime_module, "SQLiteClient", reached)
+    monkeypatch.setattr(server_module, "register_bare_metal_loops", reached)
     monkeypatch.delenv(RETIRED_CREDENTIAL_VARIABLE, raising=False)
     database = tmp_path / "storefront.db"
     write_configuration(

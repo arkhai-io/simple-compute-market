@@ -356,6 +356,46 @@ def test_a_key_for_a_registry_no_pin_names_fails_as_configuration_unsent():
     assert seen == []
 
 
+@pytest.mark.parametrize(
+    "configured, shown",
+    [
+        (
+            "https://placeholder-user:placeholder-password@registry.example.test:8443/api",
+            "https://registry.example.test:8443/api",
+        ),
+        (
+            "https://registry.example.test?token=placeholder-token#placeholder-fragment",
+            "https://registry.example.test",
+        ),
+        # Separators left unencoded in a password move it out of the authority.
+        ("https://placeholder-user:placeholder/password@registry.example.test", None),
+        ("https://placeholder-user:1234?placeholder@registry.example.test", None),
+        ("placeholder-user:placeholder-password@registry.example.test", None),
+    ],
+    ids=["userinfo", "query-and-fragment", "slash-in-password", "question-in-password", "no-scheme"],
+)
+def test_a_registry_is_named_without_any_credential_its_url_carries(configured, shown):
+    build, _ = _clients({})
+
+    result = check_registry_write({configured: SENTINEL}, {}, client=build)
+
+    (entry,) = result.registries
+    assert entry.registry == (shown or "(a registry URL that cannot be shown)")
+    assert entry.registry in entry.action
+    assert "placeholder" not in json.dumps(result.to_json()) + repr(result)
+
+
+def test_a_key_is_still_presented_to_the_url_as_configured():
+    configured = "https://placeholder-user:placeholder-password@registry.example.test"
+    build, seen = _clients({configured: _granted()})
+
+    result = check_registry_write({configured: SENTINEL}, {configured: TRUST}, client=build)
+
+    assert [url for url, _, _ in seen] == [configured]
+    (entry,) = result.registries
+    assert (entry.status, entry.registry) == ("ok", "https://registry.example.test")
+
+
 def test_each_key_is_presented_to_its_own_pinned_registry():
     build, seen = _clients({REGISTRY: _granted(), OTHER_REGISTRY: _granted()})
 
@@ -474,9 +514,6 @@ def _reading(error: Exception | None = None, health: object = None):
     return read
 
 
-STOREFRONT_URL = "http://storefront.example.test:8001"
-
-
 @pytest.mark.parametrize(
     "error, status, code",
     [
@@ -488,13 +525,13 @@ STOREFRONT_URL = "http://storefront.example.test:8001"
     ids=["answered", "refused-connection", "timed-out", "error-answer"],
 )
 def test_the_endpoint_check_reports_how_the_health_reading_ended(error, status, code):
-    result = endpoint_check(STOREFRONT_URL, _reading(error), errors=(_Refused,))()
+    result = endpoint_check(_reading(error), named_by="base_url", errors=(_Refused,))()
 
     assert (result.name, result.status, result.code, result.definitive) == (
         "endpoint", status, code, False,
     )
     if status == "failed":
-        assert STOREFRONT_URL in result.action
+        assert "base_url" in result.action
     assert SENTINEL not in json.dumps(result.to_json())
 
 
@@ -512,15 +549,15 @@ def test_the_endpoint_check_reports_how_the_health_reading_ended(error, status, 
          "no-checks"],
 )
 def test_an_answer_that_is_not_the_health_response_is_a_service_error(reading):
-    result = endpoint_check(STOREFRONT_URL, reading, errors=(_Refused,))()
+    result = endpoint_check(reading, named_by="base_url", errors=(_Refused,))()
 
     assert (result.status, result.code) == ("failed", SERVICE_ERROR)
-    assert STOREFRONT_URL in result.action
+    assert "base_url" in result.action
 
 
 def test_an_endpoint_reading_raising_outside_its_errors_is_the_runs_check_error():
     run = run_checks(
-        {"endpoint": endpoint_check(STOREFRONT_URL, _reading(RuntimeError(SENTINEL)), errors=(_Refused,))}
+        {"endpoint": endpoint_check(_reading(RuntimeError(SENTINEL)), named_by="base_url", errors=(_Refused,))}
     )
 
     assert (run.result("endpoint").status, run.result("endpoint").code) == ("failed", CHECK_ERROR)

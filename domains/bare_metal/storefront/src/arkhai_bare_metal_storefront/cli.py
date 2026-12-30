@@ -313,12 +313,12 @@ def _registry_write_check(settings: BareMetalStorefrontSettings) -> CheckOperati
     return run
 
 
-def _endpoint_check(url: str) -> CheckOperation:
+def _endpoint_check(url: str, *, named_by: str) -> CheckOperation:
     def read_health() -> Any:
         with SyncStorefrontClient(url, transport=storefront_transport()) as client:
             return client.get_health_body()
 
-    return endpoint_check(url, read_health, errors=(StorefrontClientError,))
+    return endpoint_check(read_health, named_by=named_by, errors=(StorefrontClientError,))
 
 
 def _settlement_check(settings: BareMetalStorefrontSettings) -> CheckOperation:
@@ -353,12 +353,15 @@ def check_operations(
     settings: BareMetalStorefrontSettings, *, account: str | None, storefront_url_option: str | None
 ) -> dict[CheckName, CheckOperation]:
     """The checks this storefront's ``check`` supplies."""
+    named_by = "--storefront-url" if storefront_url_option else "base_url"
     return {
         "payments": _payments_check(settings, account),
         "mediation": _mediation_check(settings),
         "settlement": _settlement_check(settings),
         "registry_write": _registry_write_check(settings),
-        "endpoint": _endpoint_check(storefront_url(storefront_url_option, settings.base_url)),
+        "endpoint": _endpoint_check(
+            storefront_url(storefront_url_option, settings.base_url), named_by=named_by
+        ),
     }
 
 

@@ -44,6 +44,7 @@ from core_storefront.administrator_signing import (
     refuse_seller_command,
     seller_signer,
 )
+from core_storefront.connection.registry_write import registry_identifier
 from core_storefront.connection_config import StorefrontConnectionConfig
 from core_storefront.identity_config import (
     AdministratorConfigurationError,
@@ -610,7 +611,11 @@ def packaged_settings() -> BareMetalStorefrontSettings:
 
 
 def _error_location(location: tuple[Any, ...]) -> str:
-    return ".".join(str(part) for part in location) or "configuration"
+    parts = [str(part) for part in location]
+    # These two tables are keyed by registry URL, which may carry a credential.
+    if len(parts) > 2 and parts[:2] in (["registry", "authorities"], ["registry", "auth"]):
+        parts[2] = registry_identifier(parts[2])
+    return ".".join(parts) or "configuration"
 
 
 def load_storefront_settings(source: Dynaconf | None = None) -> BareMetalStorefrontSettings:
