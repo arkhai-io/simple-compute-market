@@ -99,6 +99,19 @@ wheels = [
 ]
 
 [[package]]
+name = "arkhai-kit-signed-http"
+version = "0.1.0"
+source = { registry = "../../.dist" }
+dependencies = [
+    { name = "arkhai-injected-time" },
+    { name = "arkhai-kit-identity" },
+    { name = "httpx" },
+]
+wheels = [
+    { path = "arkhai_kit_signed_http-0.1.0-py3-none-any.whl" },
+]
+
+[[package]]
 name = "arkhai-kit-site"
 version = "0.16.0"
 source = { editable = "." }
@@ -116,7 +129,7 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "arkhai-kit-site-client" },
+    { name = "arkhai-kit-signed-http" },
     { name = "httpx2" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -137,24 +150,10 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "arkhai-kit-site-client" },
+    { name = "arkhai-kit-signed-http", specifier = ">=0.1.0" },
     { name = "httpx2" },
     { name = "pytest", specifier = ">=8.3.4,<9.0.0" },
     { name = "pytest-asyncio", specifier = ">=0.23.8,<1.0.0" },
-]
-
-[[package]]
-name = "arkhai-kit-site-client"
-version = "0.15.0"
-source = { registry = "../../.dist" }
-dependencies = [
-    { name = "arkhai-injected-time" },
-    { name = "arkhai-kit-identity" },
-    { name = "httpx" },
-    { name = "pydantic" },
-]
-wheels = [
-    { path = "arkhai_kit_site_client-0.15.0-py3-none-any.whl" },
 ]
 
 [[package]]

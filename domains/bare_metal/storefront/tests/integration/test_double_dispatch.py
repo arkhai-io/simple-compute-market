@@ -26,7 +26,7 @@ from typing import Any
 
 import injected_time
 import pytest
-from compute_provisioning_contracts.lease_ends import LEASE_ENDED_CALLBACK, LeaseEndedEvent, sign_lease_end
+from compute_provisioning_contracts.lease_ends import LeaseEndedEvent, sign_lease_end
 from core_storefront.identity_authority import SERVICE_PEER_AUTHORITY
 from market_authenticated_requests import REPLAY_TABLE, Access
 from market_deal_servicing import LIFECYCLE_OPERATIONS
@@ -284,7 +284,7 @@ async def test_an_interrupt_retried_after_a_later_interrupt_is_answered_from_its
         )
 
 
-@proves(LEASE_ENDED_CALLBACK["operation"])
+@proves("lease_ended")
 @pytest.mark.asyncio
 async def test_a_lease_end_retried_after_a_later_report_records_nothing_again(harness) -> None:
     h = harness
@@ -321,7 +321,7 @@ async def test_a_lease_end_retried_after_a_later_report_records_nothing_again(ha
 
         await run_double_dispatch(
             DoubleDispatchCase(
-                operation=LEASE_ENDED_CALLBACK["operation"],
+                operation="lease_ended",
                 request=lambda: push(first_report, "lease-ended-1"),
                 later_write=lambda: push(later_report, "lease-ended-later"),
                 exact_retry=lambda: push(first_report, "lease-ended-1"),

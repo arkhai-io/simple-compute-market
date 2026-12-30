@@ -95,7 +95,6 @@ uninstallable. Each package's version is the one its `pyproject.toml` declares.
 | `arkhai-kit-signed-http` | `kit/signed-http/` | `arkhai-injected-time`, `arkhai-kit-identity` |
 | `arkhai-kit-deal-lifecycle-contracts` | `kit/deal-lifecycle-contracts/` | `arkhai-kit-identity` |
 | `arkhai-kit-deal-lifecycle` | `kit/deal-lifecycle/` | `arkhai-kit-deal-lifecycle-contracts`, `arkhai-kit-identity` |
-| `arkhai-kit-deal-lifecycle-client` | `kit/deal-lifecycle-client/` | `arkhai-injected-time`, `arkhai-kit-deal-lifecycle-contracts`, `arkhai-kit-identity` |
 | `arkhai-kit-arkhai-mediation` | `kit/arkhai-mediation/` | `arkhai-injected-time`, `arkhai-kit-deal-lifecycle`, `arkhai-kit-deal-lifecycle-contracts`, `arkhai-kit-identity` |
 | `arkhai-kit-deal-lifecycle-buyer` | `kit/deal-lifecycle-buyer/` | `arkhai-injected-time`, `arkhai-kit-deal-lifecycle`, `arkhai-kit-deal-lifecycle-contracts`, `arkhai-kit-identity` |
 | `arkhai-kit-arkhai-payments` | `kit/arkhai-payments/` | `arkhai-core`, `arkhai-injected-time`, `arkhai-kit-deal-lifecycle`, `arkhai-kit-deal-lifecycle-contracts`, `arkhai-kit-identity`, `arkhai-kit-settlement-runtime` |
@@ -106,10 +105,8 @@ uninstallable. Each package's version is the one its `pyproject.toml` declares.
 | `arkhai-core` | `core/` | none |
 | `arkhai-core-buyer` | `core/buyer/` | `arkhai-core`, `arkhai-core-registry-client`, `arkhai-injected-time`, `arkhai-kit-config`, `arkhai-kit-delivery`, `arkhai-kit-identity`, `arkhai-kit-policy`, `arkhai-kit-settlement-runtime`, `arkhai-kit-signed-http` |
 | `arkhai-core-storefront` | `core/storefront/` | `arkhai-core`, `arkhai-core-registry-client`, `arkhai-injected-time`, `arkhai-kit-authenticated-requests`, `arkhai-kit-config`, `arkhai-kit-identity`, `arkhai-kit-resource-pools-contracts`, `arkhai-kit-schema-migrations` |
-| `arkhai-core-storefront-client` | `core/storefront-client/` | `arkhai-injected-time`, `arkhai-kit-identity` |
 | `arkhai-core-registry-client` | `core/registry-client/` | `arkhai-core`, `arkhai-injected-time`, `arkhai-kit-identity`, `arkhai-kit-signed-http` |
 | `arkhai-kit-site` | `kit/site/` | `arkhai-eventing`, `arkhai-injected-time`, `arkhai-kit-authenticated-requests`, `arkhai-kit-identity`, `arkhai-kit-schema-migrations` |
-| `arkhai-kit-site-client` | `kit/site-client/` | `arkhai-injected-time`, `arkhai-kit-identity` |
 | `arkhai-kit-capability-shape` | `kit/capability-shape/` | none |
 | `arkhai-kit-capability-admissibility` | `kit/capability-admissibility/` | `arkhai-kit-capability-shape` |
 | `arkhai-kit-capability-pricing` | `kit/capability-pricing/` | `arkhai-kit-capability-shape` |
@@ -126,7 +123,6 @@ uninstallable. Each package's version is the one its `pyproject.toml` declares.
 | `arkhai-kit-pool-overrides` | `kit/pool-overrides/` | `arkhai-injected-time`, `arkhai-kit-schema-migrations`, `arkhai-kit-signed-http` |
 | `arkhai-kit-resource-pools` | `kit/resource-pools/` | `arkhai-injected-time`, `arkhai-kit-resource-pools-contracts`, `arkhai-kit-schema-migrations` |
 | `arkhai-kit-resource-pools-contracts` | `kit/resource-pools-contracts/` | `arkhai-kit-capability-admissibility`, `arkhai-kit-capability-shape` |
-| `arkhai-kit-resource-pools-client` | `kit/resource-pools-client/` | `arkhai-kit-resource-pools-contracts` |
 | `arkhai-kit-storefront` | `kit/storefront/` | `arkhai-core`, `arkhai-core-storefront`, `arkhai-injected-time`, `arkhai-kit-alkahest`, `arkhai-kit-authenticated-requests`, `arkhai-kit-deal-lifecycle`, `arkhai-kit-identity`, `arkhai-kit-negotiation-runtime` |
 | `arkhai-compute` | `domains/compute/` | `arkhai-kit-capability-shape` |
 | `arkhai-bare-metal` | `domains/bare_metal/` | `arkhai-compute`, `arkhai-core`, `arkhai-kit-capability-shape`, `arkhai-kit-resource-pools-contracts` (`storefront` extra: `arkhai-core-storefront`) |
@@ -139,7 +135,6 @@ uninstallable. Each package's version is the one its `pyproject.toml` declares.
 | `arkhai-vms-negotiation` | `domains/vms/negotiation/` | `arkhai-core`, `arkhai-injected-time`, `arkhai-kit-alkahest`, `arkhai-kit-identity`, `arkhai-kit-policy`, `arkhai-vms`, `arkhai-vms-listings` |
 | `arkhai-vms-settlement` | `domains/vms/settlement/` | `arkhai-kit-alkahest`, `arkhai-vms-listings` |
 | `arkhai-vms-buyer` | `domains/vms/buyer/` | `arkhai-compute`, `arkhai-core`, `arkhai-core-buyer`, `arkhai-injected-time`, `arkhai-kit-alkahest`, `arkhai-kit-arkhai-mediation`, `arkhai-kit-arkhai-payments`, `arkhai-kit-config`, `arkhai-kit-contact-exchange`, `arkhai-kit-deal-lifecycle`, `arkhai-kit-deal-lifecycle-buyer`, `arkhai-kit-deal-lifecycle-contracts`, `arkhai-kit-identity`, `arkhai-kit-policy`, `arkhai-kit-settlement-runtime`, `arkhai-kit-signed-http`, `arkhai-vms`, `arkhai-vms-listings`, `arkhai-vms-negotiation`, `arkhai-vms-storefront-client` |
-| `arkhai-vms-provisioning-operator-client` | `domains/vms/provisioning/client/` | `arkhai-compute-provisioning-contracts` |
 | `arkhai-vms-provisioning-adapter` | `domains/vms/provisioning/adapter/` | `arkhai-compute-provisioning`, `arkhai-compute-provisioning-ansible`, `arkhai-compute-provisioning-contracts`, `arkhai-core`, `arkhai-injected-time`, `arkhai-kit-authenticated-requests`, `arkhai-kit-fulfillment`, `arkhai-kit-resource-pools`, `arkhai-kit-schema-migrations`, `arkhai-vms` |
 | `arkhai-compute-provisioning` | `provisioning/compute/` | `arkhai-compute-provisioning-contracts`, `arkhai-core`, `arkhai-eventing`, `arkhai-injected-time`, `arkhai-kit-config`, `arkhai-kit-fulfillment`, `arkhai-kit-resource-pools`, `arkhai-kit-resource-pools-contracts`, `arkhai-kit-schema-migrations`, `arkhai-kit-site` |
 | `arkhai-compute-provisioning-contracts` | `provisioning/compute/contracts/` | `arkhai-core`, `arkhai-kit-identity` |

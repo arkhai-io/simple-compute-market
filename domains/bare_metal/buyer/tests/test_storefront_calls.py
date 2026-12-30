@@ -5,13 +5,17 @@ from __future__ import annotations
 
 import inspect
 
+import core_buyer
 import httpx
 import injected_time
 import pytest
+from bare_metal_storefront_client import specification
 from core_buyer.storefront_calls import StorefrontCalls
 from market_contact_exchange import BuyerIntroductionCalls
 from market_deal_lifecycle_buyer import LifecycleCallError, LifecycleCalls
+from market_signed_http.fixtures.hand_made_calls import hand_made_calls
 
+import arkhai_bare_metal_buyer
 from arkhai_bare_metal_buyer.storefront_calls import (
     BareMetalDeliveryCalls,
     BareMetalIntroductionCalls,
@@ -162,3 +166,8 @@ async def test_a_lifecycle_call_with_no_answer_leaves_its_outcome_unknown() -> N
 
     with pytest.raises(LifecycleCallError, match="outcome is unknown"):
         await _read(httpx.MockTransport(down))
+
+
+@pytest.mark.parametrize("package", [core_buyer, arkhai_bare_metal_buyer], ids=lambda package: package.__name__)
+def test_every_request_to_a_storefront_is_its_client_s(package) -> None:
+    assert hand_made_calls(package, specification()) == []

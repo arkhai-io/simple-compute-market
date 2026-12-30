@@ -41,8 +41,8 @@ it counts the holds that overlap it; with none it counts every hold, whenever it
 (`_held_dimensions`). A claim that names no offering mode is refused. The
 operation admits the seller role
 (`provisioning/compute/service/src/compute_provisioning_service/openapi.json`), and the
-client method is `SiteCapacityClient.probe`
-(`kit/site-client/src/market_site_client/client.py`).
+client method is `ProvisioningSite.probe`
+(`provisioning/compute/client/src/compute_provisioning_client/site.py`).
 
 **The storefront's capacity path.** Every capacity effect a storefront makes passes one
 guard, which acts only at the listing's bound site and only after the backing delegate

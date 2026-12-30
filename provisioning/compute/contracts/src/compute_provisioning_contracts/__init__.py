@@ -1,7 +1,6 @@
 """The compute provisioning family's wire contract.
 
-Versioned contract models, the host, job, relay, system, and mock-rule models, and the
-mock mechanism's route contracts, as a template each compute domain mounts. A
+Versioned contract models, and the host, job, relay, system, and mock-rule models. A
 thin distribution: it carries no service code, so the family kit, the service,
 its adapters, and its clients all depend on it without depending on each other.
 """
@@ -30,7 +29,7 @@ from .contracts import (
     lease_state_for_reservation_state,
 )
 from .lease_ends import (
-    LEASE_ENDED_CALLBACK, LeaseEndedEvent, SignedLeaseEndedReport, sign_lease_end, verify_lease_end,
+    LeaseEndedEvent, SignedLeaseEndedReport, sign_lease_end, verify_lease_end,
 )
 from .delivery import (
     ACCESS_DELIVERY_KIND,
@@ -84,7 +83,6 @@ from .jobs import (
 )
 from .mock_rules import (
     MockJobEvaluation,
-    MockRouteMount,
     MockRuleAdded,
     MockRuleCreate,
     MockRuleDeleted,
@@ -156,7 +154,7 @@ __all__ = [
     "LeaseTermination",
     "LeaseView",
     "LifecycleEvent",
-    "LEASE_ENDED_CALLBACK", "LeaseEndedEvent", "SignedLeaseEndedReport", "sign_lease_end", "verify_lease_end",
+    "LeaseEndedEvent", "SignedLeaseEndedReport", "sign_lease_end", "verify_lease_end",
     "ResultEnvelope",
     "SUPPORTED_COMPUTE_PROVISIONING_MAJOR_VERSIONS",
     "VersionedContractModel",
@@ -188,7 +186,6 @@ __all__ = [
     "JobSubmitResponse",
     "ProvisioningErrorEnvelope",
     "MockJobEvaluation",
-    "MockRouteMount",
     "MockRuleAdded",
     "MockRuleCreate",
     "MockRuleDeleted",

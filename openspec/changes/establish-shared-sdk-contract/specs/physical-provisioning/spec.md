@@ -140,3 +140,17 @@ composed MUST answer 503.
   adapter's collaborators
 - **THEN** the handlers resolve them through the accessors at request time, and a request
   arriving before composition answers 503
+
+### Requirement: Provisioning adapters import neither each other nor the deployed service
+
+A compute provisioning adapter MUST NOT depend on or import another provisioning
+adapter or the deployed provisioning service, including under `TYPE_CHECKING`. It
+receives its collaborators from composition. No neutral provisioning module MAY import a
+domain's package; compatibility flows from a domain to the neutral contract.
+
+#### Scenario: Package boundaries are checked
+
+- **WHEN** the import-boundary check runs
+- **THEN** neither the VM nor the bare-metal provisioning adapter imports
+  `compute_provisioning_service` or the other adapter, and no `compute_provisioning`
+  module imports an adapter or a domain's vocabulary

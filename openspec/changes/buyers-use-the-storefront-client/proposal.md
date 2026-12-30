@@ -14,7 +14,7 @@
 ## Why
 
 A storefront's routes have a typed client, `StorefrontClient` and
-`SyncStorefrontClient` in `core/storefront-client`, and every integration and system
+`SyncStorefrontClient` in `arkhai-core-storefront-client`, and every integration and system
 test of a storefront is required to call a route through it. A production buyer calls
 most routes another way: `core_buyer` signs, sends and verifies storefront requests
 with a transport of its own, and each buyer domain builds route strings and bodies on
@@ -162,7 +162,7 @@ None.
   half the roadmap still records as unowned.
 - `discover-open-ended-compute-listings` edits the same buyer packages. Whichever
   lands second reverifies against the other.
-- `align-package-paths-with-layers` moves `core/storefront-client` to the path its
+- `align-package-paths-with-layers` moves `arkhai-core-storefront-client` to the path its
   layer gives it; nothing here depends on the path.
 - **Builds on**, all archived: `settle-through-arkhai-payments` (the typed settle
   calls, and the first finding that the typed client could not express a request
@@ -174,14 +174,14 @@ None.
 
 ## Impact
 
-`core/storefront-client`; `core/buyer` (`negotiation_client.py`, `orchestration.py`
+`arkhai-core-storefront-client`; `core/buyer` (`negotiation_client.py`, `orchestration.py`
 and the package's exports), which gains the storefront client as a dependency; the VM
 buyer (`settlement_stages.py`, `arkhai_payments.py`, `buy_orchestrator.py`,
 `service_cli.py`, `common.py`, `escrow_client.py`); the API-credit buyer
 (`payments.py`, `settle_cli.py`, `escrow_client.py`), which gains the storefront
 client as a dependency; the bare-metal buyer (`storefront_calls.py`, `cli.py`) and the
 package that comes to hold its fulfillment client and response models (Q6);
-`kit/deal-lifecycle-client` (`seller.py`); the buyers' tests, the storefronts'
+`arkhai-kit-deal-lifecycle-client` (`seller.py`); the buyers' tests, the storefronts'
 heartbeat and fulfillment-read tests and `kit/deal-servicing`'s route tests. Under
 Q3's recommendation, the API-credit storefront's settle request model.
 

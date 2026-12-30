@@ -60,12 +60,6 @@ PROJECTS: dict[str, Project] = {
     "kit/site": Project(
         "kit/site", "arkhai-kit-site", ("kit/site/tests",), ("dist-kits",)
     ),
-    "kit/site-client": Project(
-        "kit/site-client",
-        "arkhai-kit-site-client",
-        ("kit/site-client/tests",),
-        ("dist-kits",),
-    ),
     "kit/resource-pools": Project(
         "kit/resource-pools",
         "arkhai-kit-resource-pools",
@@ -95,12 +89,6 @@ PROJECTS: dict[str, Project] = {
         "arkhai-core-registry",
         ("core/registry/tests",),
         ("dist-arkhai-core-registry",),
-    ),
-    "core/storefront-client": Project(
-        "core/storefront-client",
-        "arkhai-core-storefront-client",
-        ("core/storefront-client/tests",),
-        ("dist-storefront-client",),
     ),
     "core/buyer": Project(
         "core/buyer",
@@ -240,11 +228,9 @@ IMPACT_EXPANSION: dict[str, tuple[str, ...]] = {
         "core/registry",
         "core/buyer",
         "core/storefront",
-        "core/storefront-client",
         "kit/settlement-runtime",
         "kit/config",
         "kit/policy",
-        "kit/site-client",
         "domains/vms/buyer",
         "domains/apicredits/buyer",
         "domains/vms/domain",
@@ -271,12 +257,6 @@ IMPACT_EXPANSION: dict[str, tuple[str, ...]] = {
         "domains/vms/storefront",
         "e2e-tests",
     ),
-    "core/storefront-client": (
-        "domains/vms/storefront",
-        "domains/vms/provisioning/adapter",
-        "domains/bare_metal/provisioning/adapter",
-        "e2e-tests",
-    ),
     "domains/vms/storefront-client": (
         "domains/vms/buyer",
         "domains/vms/storefront",
@@ -285,13 +265,6 @@ IMPACT_EXPANSION: dict[str, tuple[str, ...]] = {
     ),
     "domains/bare_metal/storefront-client": (
         "domains/bare_metal/storefront",
-        "provisioning/compute/service",
-        "e2e-tests",
-    ),
-    "kit/site-client": (
-        "domains/apicredits/storefront",
-        "domains/vms/storefront",
-        "domains/bare_metal/provisioning/adapter",
         "provisioning/compute/service",
         "e2e-tests",
     ),

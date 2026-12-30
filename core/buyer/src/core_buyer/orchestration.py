@@ -25,11 +25,10 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
-import injected_time
 from market_core import SettlementStageTable
 
 from market_core.schemas import SettlementOption, SettlementPlan, SettlementSelection
-from market_identity import EnvelopeCapture, Identity, Signer, TrustedIdentitySet
+from market_identity import Identity, TrustedIdentitySet
 from market_policy.scalar_policies import selected_settlement_artifact
 
 from core_buyer.orchestrator import (
@@ -48,7 +47,6 @@ from .deal_helpers import settlement_acceptance_fields
 from .negotiation_client import (
     NegotiationAmountCodec,
     NegotiationOutcome,
-    _authenticated_json,
     negotiate_with_seller,
 )
 from .storefront_calls import (
@@ -240,76 +238,6 @@ def submit_settlement_request(
                 raise
             sleep(retry_backoff)
     return calls.settle_escrow(escrow_uid, body, request_id=request_id)
-
-
-def _signed_json(
-    url: str,
-    body: dict[str, Any] | None,
-    *,
-    signer: Signer,
-    principal: Identity,
-    method: str,
-    operation: str,
-    resource: str | None,
-    timeout: float,
-    request_id: str | None = None,
-    origin: int | None = None,
-    resolve_response_principals: Callable[[], TrustedIdentitySet],
-    capture: EnvelopeCapture | None = None,
-) -> dict[str, Any]:
-    return _authenticated_json(
-        url,
-        body,
-        signer=signer,
-        principal=principal,
-        method=method,
-        operation=operation,
-        resource=resource,
-        timeout=timeout,
-        request_id=request_id,
-        origin=origin,
-        expected_response_principals=resolve_response_principals(),
-        capture=capture,
-    )
-
-
-def signed_storefront_json(
-    url: str,
-    body: dict[str, Any] | None,
-    *,
-    signer: Signer,
-    principal: Identity,
-    method: str,
-    operation: str,
-    resource: str | None,
-    timeout: float,
-    resolve_response_principals: Callable[[], TrustedIdentitySet],
-    capture: EnvelopeCapture | None = None,
-    request_id: str | None = None,
-    origin: int | None = None,
-) -> dict[str, Any]:
-    """Call one signed storefront route and verify its signed JSON response.
-
-    Each call mints a fresh request identity unless ``request_id`` names one.
-    An exact retry repeats the ``request_id`` and ``origin`` of the request it
-    repeats, re-signed; the storefront resolves it as the route declares, and a
-    request ID reused with another origin is changed reuse it refuses.
-    """
-
-    return _signed_json(
-        url,
-        body,
-        signer=signer,
-        principal=principal,
-        method=method,
-        operation=operation,
-        resource=resource,
-        timeout=timeout,
-        request_id=request_id,
-        origin=origin,
-        resolve_response_principals=resolve_response_principals,
-        capture=capture,
-    )
 
 
 def wait_for_settlement(

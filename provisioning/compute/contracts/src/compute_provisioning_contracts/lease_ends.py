@@ -72,11 +72,3 @@ def verify_lease_end(
     if event.capacity_reservation_id != capacity_reservation_id or event.site_id != site_id:
         raise ValueError("lease-ended report names another reservation or site")
     return event
-
-
-LEASE_ENDED_CALLBACK = {
-    "method": "POST",
-    "path": "/api/v1/capacity/reservations/{capacity_reservation_id}/lease-ended",
-    "operation": "lease_ended",
-    "roles": ("service",),
-}

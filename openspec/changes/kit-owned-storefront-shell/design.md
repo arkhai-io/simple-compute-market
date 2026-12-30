@@ -20,7 +20,7 @@ route contribution of routers, an admission core and extra unauthenticated paths
 (`kit/storefront/src/market_storefront_kit/composition.py`). Its lifespan calls the
 service hooks and holds what `build` returns on the application's state, and
 `build_composed_storefront_app` wraps the application in the admission core
-(`install` in `kit/authenticated-requests/src/market_authenticated_requests/inventory.py`).
+(`install_service` in `kit/authenticated-requests/src/market_authenticated_requests/service_routes.py`).
 The kit also owns the loop controller (`lifecycle.py`, `StorefrontLoopController`) and
 framework-free route services for the lifecycle controls, time, the trading pause,
 the stage-event read and the negotiation controls (`lifecycle_routes.py`,
@@ -206,7 +206,7 @@ deleted only when every import it excuses is gone. What they import:
 The modules those imports reach are about 3,700 of the package's 12,283 lines:
 `publication_sources.py`, `capacity.py`, `aggregation.py`, `site_projections.py`,
 `publication_runner.py`, `registry_publication.py`, `domain_registry.py`,
-`app_startup.py`, `app_composition.py`, `openapi.py`, `admission.py` and `models/`.
+`app_startup.py`, `app_composition.py`, `admission.py` and `models/`.
 Beyond the standard library and pydantic, none imports more than core, the identity
 kit, the admission core kit, the process time source and, for the registry,
 `market_resource_pools_contracts`. About 150 files across the tree import
@@ -686,7 +686,7 @@ kits, and its family's vocabulary (`docs/development/ARCHITECTURE.toml`,
   |---|---|
   | `models/`, `publication_sources.py`, `capacity.py`'s shapes and protocols, the placement protocol, `SellerClosedListingError`, the role names | a storefront contracts kit |
   | `aggregation.py`'s client, `site_projections.py`, `publication_runner.py`, `registry_publication.py` | `kit/capacity-publication` |
-  | `app_composition.py`, `openapi.py`, `app_startup.py`, `domain_registry.py`, `domain_plugins.py`, the rest of `admission.py` | `kit/storefront` |
+  | `app_composition.py`, `app_startup.py`, `domain_registry.py`, `domain_plugins.py`, the rest of `admission.py` | `kit/storefront` |
 
   The registry lands in a library kit, so its import of the resource-pool contracts
   breaks no allowlist. `kit/storefront` gains FastAPI as a declared runtime dependency,

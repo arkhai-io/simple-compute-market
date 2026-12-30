@@ -7,7 +7,7 @@ from types import ModuleType
 from typing import Any
 
 import pytest
-from fastapi import FastAPI
+from fastapi import APIRouter, FastAPI
 
 from market_authenticated_requests import (
     MatchedRequest,
@@ -192,6 +192,16 @@ def test_a_route_the_specification_does_not_declare_is_refused() -> None:
         install_service(app, build(ShelfService().handlers()), admission=None)
 
 
+def test_an_undeclared_route_of_an_included_router_is_refused_by_its_whole_path() -> None:
+    router = APIRouter()
+    router.add_api_route("/extra", lambda: None, methods=["POST"])
+    app = FastAPI()
+    app.include_router(router, prefix="/api")
+
+    with pytest.raises(ServiceRoutesError, match="does not declare: POST /api/extra"):
+        install_service(app, build(ShelfService().handlers()), admission=None)
+
+
 def test_unsigned_routes_are_named_by_method_and_path() -> None:
     routes = build(ShelfService().handlers())
 
@@ -203,7 +213,7 @@ def test_a_matched_request_is_bound_by_its_operations_declaration() -> None:
     routes = build(ShelfService().handlers())
 
     binding = routes.bind(
-        MatchedRequest("GET", "/shelves/entry", {}, "/x/shelves/entry", "?shelf=s&item=gpu%20%28east%29", b"")
+        MatchedRequest("GET", "/shelves/entry", {}, "?shelf=s&item=gpu%20%28east%29", b"")
     )
 
     assert (binding.operation, binding.resource) == ("shelf.entry.read", "s/gpu%20%28east%29")  # type: ignore[union-attr]

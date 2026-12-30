@@ -83,7 +83,7 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "arkhai-core-storefront-client" },
+    { name = "arkhai-kit-signed-http" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
 ]
@@ -106,22 +106,9 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "arkhai-core-storefront-client", specifier = ">=0.32.0" },
+    { name = "arkhai-kit-signed-http", specifier = ">=0.1.0" },
     { name = "pytest", specifier = ">=8.3.4,<9.0.0" },
     { name = "pytest-asyncio", specifier = ">=0.25,<2.0" },
-]
-
-[[package]]
-name = "arkhai-core-storefront-client"
-version = "0.32.1"
-source = { registry = "../../.dist" }
-dependencies = [
-    { name = "arkhai-injected-time" },
-    { name = "arkhai-kit-identity" },
-    { name = "httpx" },
-]
-wheels = [
-    { path = "arkhai_core_storefront_client-0.32.1-py3-none-any.whl" },
 ]
 
 [[package]]

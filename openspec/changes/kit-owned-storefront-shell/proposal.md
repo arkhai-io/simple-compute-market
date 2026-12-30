@@ -225,7 +225,7 @@ The paths this change creates, each marked possible where its design decides whe
 ## Impact
 
 `core/storefront`, `kit/storefront`, `kit/capacity-publication`, the storefront
-contracts' new package, `core/storefront-client`, both compute vocabulary packages,
+contracts' new package, both compute vocabulary packages,
 the VM storefront (`domains/vms/storefront`), the API-credit storefront
 (`domains/apicredits/storefront`), bare metal's storefront where a kit signature
 changes, their tests, `docs/development/ARCHITECTURE.toml`,

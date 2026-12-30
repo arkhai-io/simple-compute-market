@@ -10,8 +10,8 @@ companion explains its shape, the reasons for its boundaries, and its current li
 beside `provisioning/compute`, which is the family's physical provisioning. It depends
 on the provisioning family's wire contracts, the neutral lifecycle kits
 (`kit/deal-lifecycle` and its contracts, `kit/deal-servicing`),
-`kit/capacity-publication`'s guarded `CapacityEffects`, the site client (for the
-refusal and unsigned-answer errors it classifies), core's result envelope and the
+`kit/capacity-publication`'s guarded `CapacityEffects`, the signed transport,
+`kit/signed-http` (for the refusals and unverified answers it classifies), core's result envelope and the
 identity kit. It imports no storefront, no settlement mechanism, nothing from
 `arkhai-compute` and nothing from `kit/fulfillment`, whose surface it reaches through
 the provisioning contracts' wire models.

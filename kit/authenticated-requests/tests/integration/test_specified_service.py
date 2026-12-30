@@ -236,6 +236,18 @@ def test_an_operation_whose_condition_holds_is_served(compose: Callable[..., She
     shelf.run(scenario)
 
 
+def test_a_method_a_path_is_not_served_under_is_answered_with_every_one_it_is(compose: Callable[..., Shelf]) -> None:
+    shelf = compose()
+
+    async def scenario(caller: Caller) -> None:
+        response = await caller.send("PUT", "/items", operation="item.create", resource="a")
+
+        assert response.status_code == 405 and response.headers["allow"] == "GET, POST"
+        assert caller.verified(response, method="PUT", operation="item.create", resource="a")
+
+    shelf.run(scenario)
+
+
 def test_a_path_with_a_trailing_slash_is_answered_as_unserved(compose: Callable[..., Shelf]) -> None:
     shelf = compose()
 

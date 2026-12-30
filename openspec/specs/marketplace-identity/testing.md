@@ -98,9 +98,9 @@ and a recorded retry older than the retention (a signed 410).
 - The replay component's tests (`tools/request-replay/tests`) run every
   admission rule — exact retry, changed reuse, leasing, expiry, the sweep — on
   both stores over real SQLite files; the admission core's
-  (`kit/authenticated-requests/tests`) cover each refusal row, the
-  unmatched-request fallback, the public operation, the route inventory, and
-  the lifespan sweep, in both forms.
+  (`kit/authenticated-requests/tests`) cover each refusal row, a request no
+  operation matches, the public operation, the routes a service refuses to build
+  from its specification, and the lifespan sweep.
 - Authority integration tests use canonical typed clients against real
   applications and databases. They prove replay reservation precedes handler
   dispatch, exact principals and roles authorize, configured service-peer and

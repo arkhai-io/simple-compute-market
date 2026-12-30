@@ -1,19 +1,13 @@
-.PHONY: test test-alkahest test-capability-shape test-capability-pricing test-capability-admissibility test-capacity-publication test-pool-overrides test-config test-contact-exchange test-contact-exchange-storefront test-introduction-custody test-introduction-custody-contracts test-delivery test-delivery-apprise test-identity test-policy test-site test-site-client test-resource-pools-contracts test-resource-pools test-resource-pools-client test-fulfillment test-settlement-runtime test-negotiation-runtime test-storefront dist dist-ci dist-capability-shape dist-capability-pricing dist-capability-admissibility dist-capacity-publication dist-pool-overrides dist-contact-exchange dist-contact-exchange-storefront dist-introduction-custody dist-introduction-custody-contracts dist-delivery dist-delivery-apprise dist-site dist-site-client dist-resource-pools-contracts dist-resource-pools dist-resource-pools-client dist-fulfillment dist-settlement-runtime dist-negotiation-runtime dist-storefront test-arkhai-payments test-schema-migrations dist-schema-migrations test-authenticated-requests dist-authenticated-requests test-signed-http dist-signed-http
+.PHONY: test test-alkahest test-capability-shape test-capability-pricing test-capability-admissibility test-capacity-publication test-pool-overrides test-config test-contact-exchange test-contact-exchange-storefront test-introduction-custody test-introduction-custody-contracts test-delivery test-delivery-apprise test-identity test-policy test-site test-resource-pools-contracts test-resource-pools test-fulfillment test-settlement-runtime test-negotiation-runtime test-storefront dist dist-ci dist-capability-shape dist-capability-pricing dist-capability-admissibility dist-capacity-publication dist-pool-overrides dist-contact-exchange dist-contact-exchange-storefront dist-introduction-custody dist-introduction-custody-contracts dist-delivery dist-delivery-apprise dist-site dist-resource-pools-contracts dist-resource-pools dist-fulfillment dist-settlement-runtime dist-negotiation-runtime dist-storefront test-arkhai-payments test-schema-migrations dist-schema-migrations test-authenticated-requests dist-authenticated-requests test-signed-http dist-signed-http
 
 DIST_DIR ?= ../.dist
 
-test: dist test-deal-servicing test-deal-lifecycle-client test-deal-lifecycle-buyer test-arkhai-mediation test-deal-lifecycle test-deal-lifecycle-contracts test-alkahest test-capability-shape test-capability-pricing test-capability-admissibility test-capacity-publication test-pool-overrides test-config test-contact-exchange test-contact-exchange-storefront test-introduction-custody test-introduction-custody-contracts test-delivery test-delivery-apprise test-identity test-policy test-site test-site-client test-resource-pools-contracts test-resource-pools test-resource-pools-client test-fulfillment test-settlement-runtime test-negotiation-runtime test-storefront test-arkhai-payments test-schema-migrations test-authenticated-requests test-signed-http
+test: dist test-deal-servicing test-deal-lifecycle-buyer test-arkhai-mediation test-deal-lifecycle test-deal-lifecycle-contracts test-alkahest test-capability-shape test-capability-pricing test-capability-admissibility test-capacity-publication test-pool-overrides test-config test-contact-exchange test-contact-exchange-storefront test-introduction-custody test-introduction-custody-contracts test-delivery test-delivery-apprise test-identity test-policy test-site test-resource-pools-contracts test-resource-pools test-fulfillment test-settlement-runtime test-negotiation-runtime test-storefront test-arkhai-payments test-schema-migrations test-authenticated-requests test-signed-http
 
-.PHONY: test-deal-servicing test-deal-lifecycle-client test-deal-lifecycle-buyer dist-deal-lifecycle-buyer
+.PHONY: test-deal-servicing test-deal-lifecycle-buyer dist-deal-lifecycle-buyer
 
 test-deal-servicing:
 	cd deal-servicing && $(MAKE) test
-
-test-deal-lifecycle-client:
-	cd deal-lifecycle-client && $(MAKE) test
-
-dist-deal-lifecycle-client: dist-deal-lifecycle-contracts
-	cd deal-lifecycle-client && $(MAKE) build DIST_DIR=$(abspath $(DIST_DIR))
 
 test-deal-lifecycle-buyer:
 	cd deal-lifecycle-buyer && $(MAKE) test
@@ -100,17 +94,11 @@ test-policy:
 test-site:
 	cd site && $(MAKE) test
 
-test-site-client:
-	cd site-client && $(MAKE) test
-
 test-resource-pools-contracts:
 	cd resource-pools-contracts && $(MAKE) test
 
 test-resource-pools:
 	cd resource-pools && $(MAKE) test
-
-test-resource-pools-client:
-	cd resource-pools-client && $(MAKE) test
 
 test-fulfillment:
 	cd fulfillment && $(MAKE) test
@@ -135,7 +123,7 @@ test-signed-http:
 
 dist: dist-ci
 
-dist-ci: dist-deal-lifecycle-client dist-deal-lifecycle-buyer dist-deal-servicing dist-arkhai-mediation dist-deal-lifecycle dist-deal-lifecycle-contracts dist-capability-shape dist-capability-pricing dist-capability-admissibility dist-capacity-publication dist-pool-overrides dist-contact-exchange dist-contact-exchange-storefront dist-introduction-custody dist-introduction-custody-contracts dist-delivery dist-delivery-apprise dist-site dist-site-client dist-resource-pools-contracts dist-resource-pools dist-resource-pools-client dist-fulfillment dist-settlement-runtime dist-negotiation-runtime dist-storefront dist-arkhai-payments dist-schema-migrations dist-authenticated-requests dist-signed-http
+dist-ci: dist-deal-lifecycle-buyer dist-deal-servicing dist-arkhai-mediation dist-deal-lifecycle dist-deal-lifecycle-contracts dist-capability-shape dist-capability-pricing dist-capability-admissibility dist-capacity-publication dist-pool-overrides dist-contact-exchange dist-contact-exchange-storefront dist-introduction-custody dist-introduction-custody-contracts dist-delivery dist-delivery-apprise dist-site dist-resource-pools-contracts dist-resource-pools dist-fulfillment dist-settlement-runtime dist-negotiation-runtime dist-storefront dist-arkhai-payments dist-schema-migrations dist-authenticated-requests dist-signed-http
 
 dist-schema-migrations:
 	-mkdir -p $(DIST_DIR)
@@ -215,7 +203,7 @@ dist-delivery-apprise: dist-delivery
 	@ls $(DIST_DIR)/arkhai_kit_delivery_apprise-*-none-any.whl > /dev/null 2>&1 || \
 		(echo "ERROR: arkhai-kit-delivery-apprise produced a platform-specific wheel" && exit 1)
 
-dist-capacity-publication: dist-site-client
+dist-capacity-publication:
 	-mkdir -p $(DIST_DIR)
 	cd capacity-publication && $(MAKE) build
 	@ls $(DIST_DIR)/arkhai_kit_capacity_publication-*-none-any.whl > /dev/null 2>&1 || \
@@ -226,12 +214,6 @@ dist-site:
 	cd site && $(MAKE) build
 	@ls $(DIST_DIR)/arkhai_kit_site-*-none-any.whl > /dev/null 2>&1 || \
 		(echo "ERROR: arkhai-kit-site produced a platform-specific wheel — must build inside Docker" && exit 1)
-
-dist-site-client:
-	-mkdir -p $(DIST_DIR)
-	cd site-client && $(MAKE) build
-	@ls $(DIST_DIR)/arkhai_kit_site_client-*-none-any.whl > /dev/null 2>&1 || \
-		(echo "ERROR: arkhai-kit-site-client produced a platform-specific wheel — must build inside Docker" && exit 1)
 
 dist-resource-pools-contracts: dist-capability-admissibility
 	-mkdir -p $(DIST_DIR)
@@ -244,12 +226,6 @@ dist-resource-pools: dist-resource-pools-contracts
 	cd resource-pools && $(MAKE) build
 	@ls $(DIST_DIR)/arkhai_kit_resource_pools-*-none-any.whl > /dev/null 2>&1 || \
 		(echo "ERROR: arkhai-kit-resource-pools produced a platform-specific wheel — must build inside Docker" && exit 1)
-
-dist-resource-pools-client: dist-resource-pools-contracts
-	-mkdir -p $(DIST_DIR)
-	cd resource-pools-client && $(MAKE) build
-	@ls $(DIST_DIR)/arkhai_kit_resource_pools_client-*-none-any.whl > /dev/null 2>&1 || \
-		(echo "ERROR: arkhai-kit-resource-pools-client produced a platform-specific wheel" && exit 1)
 
 dist-fulfillment: dist-site dist-resource-pools
 	-mkdir -p $(DIST_DIR)

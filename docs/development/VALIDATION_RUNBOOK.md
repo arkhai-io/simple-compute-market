@@ -150,15 +150,6 @@ make smoke-test
 cd ../../..
 ```
 
-Storefront client package:
-
-```bash
-cd core/storefront-client
-uv sync --dev
-uv run pytest tests/ -v
-cd ../..
-```
-
 Registry client package:
 
 ```bash

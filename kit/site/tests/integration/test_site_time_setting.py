@@ -5,10 +5,9 @@ routes and names its operation to the core, which exempts that operation alone
 from both freshness bounds, and only while the installed time source is settable.
 Library integration over a real ledger and a real SQLite replay store.
 
-The time route is the hosting service's own, which the site's typed client does
-not serve, so its requests are signed here; the refused capacity read is a
-rejection path the typed client does not construct, since it signs at the
-current instant.
+The time route is the hosting service's own, so its requests are signed here; the
+refused capacity read is a rejection path the authority's caller does not construct,
+since it signs at the current instant.
 """
 
 from __future__ import annotations

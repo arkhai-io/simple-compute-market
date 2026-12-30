@@ -2,7 +2,7 @@
 
 ## Context
 
-See `proposal.md` for the ten nonconforming paths and why the move is mechanical.
+See `proposal.md` for the nine nonconforming paths and why the move is mechanical.
 This document records the decisions taken about where things go and the two naming
 questions still open.
 
@@ -16,7 +16,7 @@ trees to save a label, and because "everything about VMs is one directory" is ho
 the repository is navigated and how its documentation contexts
 (the domain docs, since removed) are drawn. The tree stays scope-first — `core/`, `kit/`,
 `domains/<scope>/`, plus one directory for repository-wide compositions — and the
-kind rides in the project name, which is the convention `kit/site-client`,
+kind rides in the project name, which is the convention `kit/deal-lifecycle-contracts`,
 `kit/resource-pools-contracts`, and `domains/vms/storefront` already follow.
 
 ### The family kit lives under its family

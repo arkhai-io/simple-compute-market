@@ -1,6 +1,6 @@
 """The admission core: version 3 verification, admission, and every signed answer.
 
-One core serves an authority in both forms. It verifies a request under
+It verifies a request under
 ``kit/identity``'s version 3 profile, checks the route's operation and resource
 against what the request states, the audience against the authority's own signing
 principal, freshness, and the caller's role and principal against the authority's
@@ -17,7 +17,7 @@ failure: a route raising after the request was admitted, or the request failing
 before its admission outside the replay store.
 
 A request's ``@query`` is verified against the raw query string the authority
-received, which the wrapper and a route's admission hand the core as it arrived.
+received, which the wrapper hands the core as it arrived.
 
 Who signed is authenticated here, apart from what a signer may do, which each route
 decides. A request carrying ``Market-Account`` has its certificate verified at the
@@ -338,17 +338,17 @@ class AdmissionCore:
             verified=verified,
         )
 
-    def refuse_unbound(
-        self, verified: Verified, unbound: ResourceUnbound, *, operation: str | None = None
-    ) -> Answer:
+    def refuse_unbound(self, verified: Verified, unbound: ResourceUnbound) -> Answer:
         """A request whose route could derive no resource from it: a signed 400, bound
-        over the route's ``operation`` where it is known."""
+        over the route's operation."""
 
-        binding = verified.request.binding
-        if operation is not None:
-            binding = RequestBinding.model_construct(
-                method=binding.method, operation=operation, resource=binding.resource, request_id=binding.request_id
-            )
+        stated = verified.request.binding
+        binding = RequestBinding.model_construct(
+            method=stated.method,
+            operation=unbound.operation,
+            resource=stated.resource,
+            request_id=stated.request_id,
+        )
         return self.answer(binding, 400, {"detail": unbound.detail}, verified=verified)
 
     def fail_unadmitted(self, method: str, headers: Mapping[str, str], error: BaseException) -> Answer:
@@ -360,8 +360,8 @@ class AdmissionCore:
             method,
             exc_info=(type(error), error, error.__traceback__),
         )
-        status, headers_out, body = _json(500, {"detail": ROUTE_FAILURE_DETAIL})
-        return self.sign_stated(method, headers, status, headers_out, body)
+        stated = stated_request_binding(method=method, headers=headers)
+        return self.answer(stated, 500, {"detail": ROUTE_FAILURE_DETAIL})
 
     def admit(self, verified: Verified, binding: RouteBinding) -> Admitted | Answer:
         """Check a verified request against its route and the authority, then reserve it.
@@ -580,15 +580,6 @@ class AdmissionCore:
                 admitted.binding.operation,
             )
         return self._signed(admitted.request.binding, status, headers, body, verified=admitted.verified)
-
-    def sign_stated(self, method: str, headers: Mapping[str, str], status: int, response_headers: Headers, body: bytes) -> Answer:
-        """An answer the application gave a request no admission reached, signed over
-        the request identity it states, or unsigned when it states none."""
-
-        stated = stated_request_binding(method=method, headers=headers)
-        if stated is None:
-            return Answer(status, response_headers, body)
-        return self._signed(stated, status, response_headers, body, verified=None)
 
     async def fail(self, admitted: Admitted, error: BaseException) -> Answer:
         """Complete an admitted request whose handler raised: a signed 500.

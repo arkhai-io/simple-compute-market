@@ -4,8 +4,8 @@ version = "0.20.0"
 license = "MIT"
 description = "Wire models of the compute provisioning family, without its service code."
 requires-python = ">=3.12"
-# Models, and the mock routes' template, only. The service never depends on its own
-# callers' packages, and a caller never installs the service's persistence.
+# Models only. The service never depends on its own callers' packages, and a caller
+# never installs the service's persistence.
 dependencies = [
     # VersionedEnvelope.
     "arkhai-core>=0.4.0",

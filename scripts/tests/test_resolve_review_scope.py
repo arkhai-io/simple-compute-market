@@ -77,12 +77,10 @@ def test_identity_change_expands_to_every_runtime_and_deployment_consumer() -> N
         "kit/settlement-runtime",
         "kit/config",
         "kit/policy",
-        "kit/site-client",
         "core/registry-client",
         "core/registry",
         "core/buyer",
         "core/storefront",
-        "core/storefront-client",
         "domains/vms/domain",
         "domains/vms/buyer",
         "domains/vms/storefront",
@@ -101,7 +99,6 @@ def test_identity_change_expands_to_every_runtime_and_deployment_consumer() -> N
     }
     assert "dist-identity" in payload["dist_targets"]
     assert "dist-kits" in payload["dist_targets"]
-    assert "dist-storefront-client" in payload["dist_targets"]
     assert "dist-arkhai-core-registry" in payload["dist_targets"]
 
 

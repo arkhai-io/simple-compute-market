@@ -1,9 +1,8 @@
 """The admission core authenticates the signer's account from a ``Market-Account``
 certificate, on every route alike, before it reserves the request.
 
-Library integration: the toy authority's real application, in the middleware and the
-dependency form, over a real SQLite database its chain migrated, reached through
-httpx's in-process transport with requests signed under the version 3 profile and
+Library integration: the toy authority's real application over a real SQLite
+database its chain migrated, reached through httpx's in-process transport with requests signed under the version 3 profile and
 certificates from the identity kit's contract fixture. The clock is injected time.
 """
 
@@ -35,9 +34,9 @@ OTHER_SEED = bytes(range(4, 36))
 PUBLISH = {"method": "POST", "path": "/items", "operation": "item_publish"}
 
 
-def _world(tmp_path: Path, form: str, signer: Signer, *, trusting: bool = True) -> World:
+def _world(tmp_path: Path, signer: Signer, *, trusting: bool = True) -> World:
     issuers = (development_account_issuer(),) if trusting else ()
-    return make_world(tmp_path, form, signer, account_issuers=issuers)
+    return make_world(tmp_path, signer, account_issuers=issuers)
 
 
 @pytest.fixture
@@ -46,8 +45,8 @@ def caller_key() -> Ed25519Signer:
 
 
 @pytest.fixture
-def world(tmp_path: Path, form: str, caller_key: Ed25519Signer) -> World:
-    return _world(tmp_path, form, caller_key)
+def world(tmp_path: Path, caller_key: Ed25519Signer) -> World:
+    return _world(tmp_path, caller_key)
 
 
 def _replay_rows(world: World) -> int:
@@ -125,9 +124,9 @@ def test_each_failed_check_is_refused_signed_before_any_replay_row(
     assert _replay_rows(world) == 0
 
 
-def test_a_certificate_presented_by_an_eip191_signer_is_refused(tmp_path: Path, form: str) -> None:
+def test_a_certificate_presented_by_an_eip191_signer_is_refused(tmp_path: Path) -> None:
     signer = Eip191Signer(CALLER_EIP191_KEY)
-    world = _world(tmp_path, form, signer)
+    world = _world(tmp_path, signer)
     certificate = build_account_certificate(Ed25519Signer(CALLER_ED25519_SEED).identity, now=START)
 
     async def scenario(caller: Caller) -> None:
@@ -143,9 +142,9 @@ def test_a_certificate_presented_by_an_eip191_signer_is_refused(tmp_path: Path, 
 
 
 def test_an_authority_trusting_no_issuer_refuses_a_valid_certificate(
-    tmp_path: Path, form: str, caller_key: Ed25519Signer
+    tmp_path: Path, caller_key: Ed25519Signer
 ) -> None:
-    world = _world(tmp_path, form, caller_key, trusting=False)
+    world = _world(tmp_path, caller_key, trusting=False)
     certificate = build_account_certificate(caller_key.identity, now=START)
 
     async def scenario(caller: Caller) -> None:
@@ -162,12 +161,12 @@ def test_an_authority_trusting_no_issuer_refuses_a_valid_certificate(
 
 
 def test_issuers_given_as_a_callable_are_read_at_each_admission(
-    tmp_path: Path, form: str, caller_key: Ed25519Signer
+    tmp_path: Path, caller_key: Ed25519Signer
 ) -> None:
     # An authority binding its issuers at startup, after its core is built, passes
     # a callable: what it gives when a request arrives is what the core trusts.
     bound: list[AccountIssuer] = []
-    world = make_world(tmp_path, form, caller_key, account_issuers=lambda: tuple(bound))
+    world = make_world(tmp_path, caller_key, account_issuers=lambda: tuple(bound))
     certificate = build_account_certificate(caller_key.identity, now=START)
 
     async def scenario(caller: Caller) -> None:

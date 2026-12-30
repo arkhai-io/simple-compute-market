@@ -1,8 +1,8 @@
-"""Contact exchange's introduction route contract: paths, operations and wire models.
+"""Contact exchange's introduction route contract: its operations and wire models.
 
 One module holds what a storefront composing contact exchange binds and what
 every typed client of its routes sends and reads, so the two sides cannot name
-a route, an operation or a field differently. A storefront binds these models
+an operation or a field differently. A storefront binds these models
 and refuses on its own whatever sent the request; each client builds the same
 models before signing, so a request the route would refuse for its own content
 is refused before it is sent. See
@@ -39,25 +39,14 @@ def validate_obligation_ref(value: str) -> str:
     return _OBLIGATION_REF.validate_python(value)
 
 
-#: The route, under ``POST``, a buyer starts an introduction on; its body is an
-#: :class:`IntroductionStart`.
-INTRODUCTION_START_ROUTE = "/api/v1/introductions"
 #: The signed operation a buyer starts an introduction under; the resource is
 #: the obligation ref.
 INTRODUCTION_START_OPERATION = "introduction_start"
-#: The route, under ``GET``, a party re-reads a revealed introduction on.
-INTRODUCTION_ROUTE = "/api/v1/introductions/{obligation_ref}"
 #: The semantic operation the read authenticates; the resource is the obligation ref.
 INTRODUCTION_READ_OPERATION = "introduction_read"
-#: The route, under ``POST``, a party ends an introduction on; its body is an
-#: :class:`IntroductionEnd`.
-INTRODUCTION_END_ROUTE = "/api/v1/introductions/{obligation_ref}/end"
 #: The signed operation a party ends an introduction's contact access by; the
 #: resource is the obligation ref.
 INTRODUCTION_END_OPERATION = "introduction_end"
-#: The route, under ``DELETE``, an operator deletes one introduction's contact
-#: payloads on.
-INTRODUCTION_PAYLOADS_ROUTE = "/api/v1/admin/introductions/{obligation_ref}/payloads"
 #: The semantic operation the operator's deletion authenticates; the resource
 #: is the obligation ref.
 DELETE_INTRODUCTION_PAYLOADS_OPERATION = "admin_delete_introduction_payloads"
@@ -141,12 +130,8 @@ __all__ = [
     "DELETE_INTRODUCTION_PAYLOADS_OPERATION",
     "INTRODUCTION_PAYLOADS_DELETED",
     "INTRODUCTION_END_OPERATION",
-    "INTRODUCTION_END_ROUTE",
-    "INTRODUCTION_PAYLOADS_ROUTE",
     "INTRODUCTION_READ_OPERATION",
-    "INTRODUCTION_ROUTE",
     "INTRODUCTION_START_OPERATION",
-    "INTRODUCTION_START_ROUTE",
     "IntroductionDeletedOutcome",
     "IntroductionEnd",
     "IntroductionPayloadsDeletion",

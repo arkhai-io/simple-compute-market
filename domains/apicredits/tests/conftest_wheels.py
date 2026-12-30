@@ -54,10 +54,6 @@ def wheels(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
             REPO / "core" / "storefront",
             "arkhai_core_storefront-*.whl",
         ),
-        "core_storefront_client": (
-            REPO / "core" / "storefront-client",
-            "arkhai_core_storefront_client-*.whl",
-        ),
         "core_registry_client": (
             REPO / "core" / "registry-client",
             "arkhai_core_registry_client-*.whl",
@@ -80,7 +76,6 @@ def wheels(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
         ),
         "config": (REPO / "kit" / "config", "arkhai_kit_config-*.whl"),
         "site": (REPO / "kit" / "site", "arkhai_kit_site-*.whl"),
-        "site_client": (REPO / "kit" / "site-client", "arkhai_kit_site_client-*.whl"),
         "settlement_runtime": (
             REPO / "kit" / "settlement-runtime",
             "arkhai_kit_settlement_runtime-*.whl",

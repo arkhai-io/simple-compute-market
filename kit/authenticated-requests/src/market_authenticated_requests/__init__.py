@@ -4,13 +4,10 @@ An authority builds one :class:`AdmissionCore` over its signer, its trust, the
 account issuers it authenticates accounts from (none by default), and a replay
 store bound to its own database (:func:`sqlite_replay_store`, or
 ``market_authenticated_requests.sqlalchemy_support.sqlalchemy_replay_store`` with
-the ``sqlalchemy`` extra). A service whose package ships its specification reads it with
+the ``sqlalchemy`` extra). It reads the specification its package ships with
 :func:`load_specification`, gives its handlers, which :func:`handlers_named` finds, and
 its conditions to :class:`ServiceRoutes`, and wraps its application with
-:func:`install_service`. Another wraps its application with :func:`install`. In the
-middleware form it passes its route table; in the dependency form each route takes
-a :class:`RouteAdmission`, a route serving several operations a
-:class:`ContractAdmission`, and a public operation's route a :class:`PublicAdmission`.
+:func:`install_service`.
 Its migration chain composes the replay table's migration, and its lifespan
 :meth:`AdmissionCore.sweeping`. Its settings compose
 :class:`AuthenticatedRequestsSettings` as ``authenticated_requests``.
@@ -32,8 +29,6 @@ from market_authenticated_requests.core import (
     Trust,
     Verified,
 )
-from market_authenticated_requests.dependency import BoundRequest, ContractAdmission, PublicAdmission, RouteAdmission
-from market_authenticated_requests.inventory import RouteInventoryError, install, undeclared_routes
 from market_authenticated_requests.migrations import (
     REPLAY_TABLE,
     REPLAY_TABLE_MIGRATION_ID,
@@ -48,11 +43,6 @@ from market_authenticated_requests.routes import (
     ResourceUnbound,
     RouteBinding,
     RouteNotServed,
-    RouteTable,
-    Unauthenticated,
-    body_resource,
-    fixed_resource,
-    path_resource,
 )
 from market_authenticated_requests.service_routes import (
     ServiceRoutes,
@@ -85,38 +75,26 @@ __all__ = [
     "Answer",
     "AuthenticatedApplication",
     "AuthenticatedRequestsSettings",
-    "BoundRequest",
-    "ContractAdmission",
     "MatchedRequest",
     "Operation",
-    "PublicAdmission",
     "PublicAdmitted",
     "PublicBinding",
     "ResourceUnbound",
-    "RouteAdmission",
     "RouteBinding",
-    "RouteInventoryError",
     "RouteNotServed",
-    "RouteTable",
     "ServiceRoutes",
     "ServiceRoutesError",
     "SignedOutcome",
     "Specification",
     "SpecificationError",
     "Trust",
-    "Unauthenticated",
     "Verified",
     "answer",
     "body_as",
-    "body_resource",
-    "fixed_resource",
     "handlers_named",
-    "install",
     "install_service",
     "load_specification",
-    "path_resource",
     "read_specification",
     "replay_table_statements",
     "sqlite_replay_store",
-    "undeclared_routes",
 ]

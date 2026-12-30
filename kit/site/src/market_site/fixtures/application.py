@@ -79,7 +79,10 @@ def stated_operation(operation_id: str, declaration: Mapping[str, Any]) -> dict[
     }
 
 
-def _document(more: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+def site_document(more: Mapping[str, Mapping[str, Any]] | None = None) -> dict[str, Any]:
+    """The specification :func:`site_application` serves, for a client that calls it.
+    ``more`` is a hosting service's own paths."""
+
     paths: dict[str, dict[str, Any]] = {}
     for operation_id, (method, path, signed, resource, retry) in _OPERATIONS.items():
         paths.setdefault(path, {})[method] = stated_operation(
@@ -100,7 +103,7 @@ def _document(more: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
             "request_profile": REQUEST_PROFILE,
             "response_profile": RESPONSE_PROFILE,
         },
-        "paths": {**paths, **more},
+        "paths": {**paths, **(more or {})},
     }
 
 
@@ -120,7 +123,7 @@ def site_application(
     """
 
     routes = ServiceRoutes(
-        read_specification(_document(more_paths or {})),
+        read_specification(site_document(more_paths)),
         capacity_handlers(get_ledger, **options),
         more_handlers or {},
         conditions={},

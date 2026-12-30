@@ -141,22 +141,6 @@ phases:
         workdir: buyer
         timeout_seconds: 120
 
-  - id: storefront_client_tests
-    name: Storefront client tests
-    category: code_test
-    blocking: false
-    requires:
-      - build
-    commands:
-      - id: storefront_client_sync
-        run: uv sync --dev
-        workdir: core/storefront-client
-        timeout_seconds: 600
-      - id: storefront_client_pytest
-        run: uv run pytest tests/ -v
-        workdir: core/storefront-client
-        timeout_seconds: 600
-
   - id: iac_contract_tests
     name: Compute provisioning IAC contract tests
     category: code_test

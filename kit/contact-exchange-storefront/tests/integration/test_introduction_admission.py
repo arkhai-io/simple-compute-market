@@ -1,10 +1,10 @@
 """The introduction routes under the admission core, over real SQLite tables.
 
-The kit's handlers are mounted as a storefront mounts them: each route admits
-through the admission core under the kit's declaration, and the composition reveals
-from introduction custody in a migrated storefront database, so an exact replay
-reaches the route service as the core dispatches it. Requests are signed with ``kit/identity``'s version 3
-profile; the storefront clients are the storefronts' to exercise.
+The kit's handlers are served from a small specification that declares the operations as
+the storefronts' do, and the composition reveals from introduction custody in a migrated
+storefront database, so an exact replay reaches the route service as the core dispatches
+it. Requests are signed with ``kit/identity``'s version 3 profile; the storefront clients
+are the storefronts' to exercise.
 """
 
 from __future__ import annotations
@@ -19,15 +19,16 @@ from typing import Any
 import httpx
 import injected_time
 import pytest
-from fastapi import Depends, FastAPI
+from fastapi import FastAPI
 from market_authenticated_requests import (
     SQLITE_REPLAY_TABLE_MIGRATION,
     AdmissionCore,
-    RouteAdmission,
-    install,
-    path_resource,
+    ServiceRoutes,
+    install_service,
+    read_specification,
     sqlite_replay_store,
 )
+from market_authenticated_requests.fixtures.small_specification import signed, small_specification
 from market_contact_exchange import (
     DELETE_INTRODUCTION_PAYLOADS_OPERATION,
     INTRODUCTION_END_OPERATION,
@@ -37,11 +38,9 @@ from market_contact_exchange import (
     contact_accepted_obligation_builder,
 )
 from market_contact_exchange_storefront import (
-    INTRODUCTION_ROUTES,
     ContactExchangeComposition,
     CustodyIntroductionStore,
     IntroductionAgreement,
-    IntroductionRoute,
     SQLiteSellerDispatchClaims,
 )
 from market_contact_exchange_storefront.handlers import introduction_handlers
@@ -67,6 +66,27 @@ STRANGER = Ed25519Signer(bytes(range(2, 34)))
 SELLER = STOREFRONT.identity
 NEGOTIATION = "neg-1"
 NOW = 1_800_000_000
+
+
+START = ("post", "/api/v1/introductions")
+READ = ("get", "/api/v1/introductions/{obligation_ref}")
+END = ("post", "/api/v1/introductions/{obligation_ref}/end")
+DELETE = ("delete", "/api/v1/admin/introductions/{obligation_ref}/payloads")
+_NAMED = "{$request.path.obligation_ref}"
+
+#: Each operation, as the storefronts' specifications declare it.
+OPERATIONS = {
+    START: (
+        "start_introduction",
+        signed(INTRODUCTION_START_OPERATION, roles=["buyer"], resource="{$request.body#/obligation_ref}"),
+    ),
+    READ: ("read_introduction", signed(INTRODUCTION_READ_OPERATION, roles=["buyer", "seller"], resource=_NAMED)),
+    END: ("end_introduction", signed(INTRODUCTION_END_OPERATION, roles=["buyer", "seller"], resource=_NAMED)),
+    DELETE: (
+        "delete_introduction_payloads",
+        signed(DELETE_INTRODUCTION_PAYLOADS_OPERATION, roles=["admin"], recorded=True, resource=_NAMED),
+    ),
+}
 
 
 class AnyVerifiedPrincipal:
@@ -152,21 +172,6 @@ class Runtime:
             raise RuntimeError("settlement store unavailable")
 
 
-def _obligation_in_body(path_params: dict[str, str], body: bytes) -> str:
-    return str(json.loads(body)["obligation_ref"])
-
-
-def _mounted(handlers: Mapping[str, Any]) -> list[tuple[IntroductionRoute, Any]]:
-    """Each operation's declaration beside the kit's handler of it."""
-
-    return [
-        (INTRODUCTION_ROUTES[INTRODUCTION_START_OPERATION], handlers["start_introduction"]),
-        (INTRODUCTION_ROUTES[INTRODUCTION_READ_OPERATION], handlers["read_introduction"]),
-        (INTRODUCTION_ROUTES[INTRODUCTION_END_OPERATION], handlers["end_introduction"]),
-        (INTRODUCTION_ROUTES[DELETE_INTRODUCTION_PAYLOADS_OPERATION], handlers["delete_introduction_payloads"]),
-    ]
-
-
 def _app(world: World) -> tuple[Any, str]:
     plan, ref = _plan(world)
 
@@ -212,15 +217,10 @@ def _app(world: World) -> tuple[Any, str]:
         clock=lambda: NOW,
     )
 
-    app = FastAPI()
-    for route, handler in _mounted(introduction_handlers(lambda: composition)):
-        resource = _obligation_in_body if route.resource_in_body else path_resource(route.resource_field)
-        admission = RouteAdmission(
-            core, operation=route.operation, roles=route.roles, exact_retry=route.exact_retry, resource=resource
-        )
-        app.add_api_route(route.path, handler, methods=[route.method], dependencies=[Depends(admission)])
-
-    return install(app, core), ref
+    routes = ServiceRoutes(
+        read_specification(small_specification(OPERATIONS)), introduction_handlers(lambda: composition), conditions={}
+    )
+    return install_service(FastAPI(), routes, admission=core), ref
 
 
 @pytest.fixture
@@ -250,7 +250,7 @@ def frozen_time() -> Iterator[None]:
 async def _send(
     app: Any,
     ref: str,
-    route: IntroductionRoute,
+    route: tuple[str, str],
     *,
     request_id: str,
     signer: Ed25519Signer = BUYER,
@@ -260,16 +260,17 @@ async def _send(
     """Send one request under ``request_id``, signed now, and verify its answer's
     signature; an exact replay reuses the request ID and origin, re-signed."""
 
+    method, path = route
     content = json.dumps(body).encode() if body is not None else b""
     request = MarketRequest(
-        method=route.method,
+        method=method.upper(),
         role=role,
-        operation=route.operation,
+        operation=OPERATIONS[route][1]["signed_operation"],
         resource=ref,
         request_id=request_id,
         origin=NOW,
     )
-    signed = sign_market_request(
+    proof = sign_market_request(
         signer=signer,
         request=request,
         body=content,
@@ -278,10 +279,10 @@ async def _send(
     )
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://storefront") as http:
         response = await http.request(
-            route.method,
-            route.path.format(obligation_ref=ref),
+            method,
+            path.format(obligation_ref=ref),
             content=content,
-            headers={**signed.headers, "Content-Type": "application/json"},
+            headers={**proof.headers, "Content-Type": "application/json"},
         )
     verification = verify_market_response(
         status=response.status_code,
@@ -302,7 +303,7 @@ async def _start(app: Any, ref: str, *, request_id: str) -> httpx.Response:
     return await _send(
         app,
         ref,
-        INTRODUCTION_ROUTES[INTRODUCTION_START_OPERATION],
+        START,
         request_id=request_id,
         body={"negotiation_id": NEGOTIATION, "obligation_ref": ref, "contact_payload": {"email": "buyer@example.com"}},
     )
@@ -361,22 +362,19 @@ async def test_a_completed_start_replayed_after_the_contact_changed_is_answered_
 
 
 async def _read(app: Any, ref: str, *, signer: Ed25519Signer = BUYER, role: str = "buyer") -> httpx.Response:
-    route = INTRODUCTION_ROUTES[INTRODUCTION_READ_OPERATION]
-    return await _send(app, ref, route, request_id=uuid.uuid4().hex, signer=signer, role=role)
+    return await _send(app, ref, READ, request_id=uuid.uuid4().hex, signer=signer, role=role)
 
 
 async def _end(app: Any, ref: str, *, request_id: str) -> httpx.Response:
     """The buyer's end of the introduction."""
 
-    route = INTRODUCTION_ROUTES[INTRODUCTION_END_OPERATION]
-    return await _send(app, ref, route, request_id=request_id, body={"negotiation_id": NEGOTIATION})
+    return await _send(app, ref, END, request_id=request_id, body={"negotiation_id": NEGOTIATION})
 
 
 async def _delete(app: Any, ref: str) -> httpx.Response:
     """An operator's deletion of the introduction's contacts."""
 
-    route = INTRODUCTION_ROUTES[DELETE_INTRODUCTION_PAYLOADS_OPERATION]
-    return await _send(app, ref, route, request_id=uuid.uuid4().hex, signer=STRANGER, role="admin")
+    return await _send(app, ref, DELETE, request_id=uuid.uuid4().hex, signer=STRANGER, role="admin")
 
 
 async def test_each_party_reads_the_others_contact_and_a_stranger_neither(world) -> None:

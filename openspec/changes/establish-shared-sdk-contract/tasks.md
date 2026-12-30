@@ -947,7 +947,7 @@ Files:
 - [x] 7.3 Raise one refusal error (D20): status, verified body and code, or, for an answer it
   cannot verify, the status and whether the answer was unauthenticated or its proof failed,
   with no body, header value or credential. Carry over the cases
-  `core/buyer/tests/unit/test_identity_http.py` holds for `core_buyer`'s transport, whose own
+  `test_identity_http.py`, among `core/buyer`'s unit tests, holds for `core_buyer`'s transport, whose own
   copies go with it in 10l. Verify: unit tests, the 502 page and the signed 409 of the
   requirement among them.
   Done: `RefusalError`, raised for every answer that is not a verified success, an unsigned
@@ -1174,7 +1174,7 @@ Files:
 Handoff:
 
 - `compare-service-routes` takes a service whose name is in both `SERVICES`
-  (`scripts/api_specifications.py`) and `APPLICATIONS` (`scripts/compare_service_routes.py`),
+  (`scripts/api_specifications.py`) and `APPLICATIONS` (`compare_service_routes.py`),
   and a specification's condition holds in the configuration of the same name: `rfqs`,
   `injected-time`, `mock-profile`. A condition by another name is reported.
 - It asks both sides for the declaration of the same requests. Where an application's own
@@ -2165,7 +2165,7 @@ What a caller of the service can see change:
 
 Outside the plan:
 
-- `scripts/compare_service_routes.py` loses its reading of a service's contracts by import path,
+- `compare_service_routes.py` loses its reading of a service's contracts by import path,
   which this service alone used.
 - `sign-multi-language-credits-middleware` and `test-affected-suite-selection` cited the deleted
   table and suites; they cite what replaces them.
@@ -2264,7 +2264,7 @@ Files:
   - `make compare-service-routes` finds no difference still.
 - [x] 10e.3 Generate `domains/apicredits/storefront-client` with `settle_agreement` and
   `settle_evm` over the one settle operation (D12). Move the operator commands and the
-  storefront's own suites onto it. The helpers of `core/storefront-client` that call no
+  storefront's own suites onto it. The helpers of `arkhai-core-storefront-client` that call no
   route and that these callers use move to the packages owning their subjects. Verify: a unit
   test holds that an Agreement settle carries the negotiation ID and the principal and no EVM
   field.
@@ -2274,7 +2274,7 @@ Files:
   its types check. The operator commands and the storefront's suites call it, with the answer
   check beneath each client that calls the application in process; the operator commands' tests
   reach a loopback server or a stand-in transport, with none.
-  No helper moved: `core/storefront-client`'s helpers that call no route are private to its own
+  No helper moved: `arkhai-core-storefront-client`'s helpers that call no route are private to its own
   methods, or fixtures that other storefronts' tests alone use. Nothing under
   `domains/apicredits` imports that package now.
 - [x] 10e.4 Call the credits service through its client (D12). `credits_client.py` keeps its
@@ -2301,13 +2301,13 @@ Files:
   passes, and a unit test in this storefront holds that its client answers every call the
   Protocol states, with the parameters it states.
   Done. `SiteCapacityCalls` in `site_calls.py`, and `CapacityRuntime` requires the factory that
-  supplies them; `kit/capacity-publication` (0.15.0) no longer depends on `kit/site-client`.
+  supplies them; `kit/capacity-publication` (0.15.0) no longer depends on `arkhai-kit-site-client`.
   `services/quota_site.py` implements it over the credits service's client; the VM
-  storefront supplies `kit/site-client`'s, and bare metal composes no `CapacityRuntime`. `make -C
+  storefront supplies `arkhai-kit-site-client`'s, and bare metal composes no `CapacityRuntime`. `make -C
   kit test-capacity-publication` passes. Unit,
   `test_quota_site.py`: this storefront's client answers every stated call with its stated
   parameters; and in the VM storefront, `test_remote_capacity_client.py`, the same of
-  `kit/site-client`'s.
+  `arkhai-kit-site-client`'s.
 - [x] 10e.6 State `StorefrontCalls` in `core_buyer` and give the shared loop its four calls
   (D19). The credits buyer supplies them from its storefront's client, with a function
   returning its seller's principals, a caller's request ID and origin for each repeat, and a
@@ -2394,7 +2394,7 @@ Outside the plan:
 
 A fresh-context check of the diff found one defect, a line in `scripts/resolve-review-scope.py`
 that gave the service client's review the wrong package. Fixed with it: three claims in these notes
-that overstated their tests; the missing test that `kit/site-client`'s client fits the kit's
+that overstated their tests; the missing test that `arkhai-kit-site-client`'s client fits the kit's
 Protocol; a skew behind and the verification of a refusal's signature, which two converted tests had
 lost; two comments; two integration tests that were unit tests; and a patched module global.
 Declined:
@@ -2792,7 +2792,7 @@ as its suite is, against the rebuilt contracts wheel. Neither shows more than th
 
 Handoff:
 
-- 10l: `kit/site-client`, `kit/resource-pools-client` and `domains/vms/provisioning/client` have
+- 10l: `arkhai-kit-site-client`, `arkhai-kit-resource-pools-client` and `arkhai-vms-provisioning-operator-client` have
   no importer in production code. `MockRouteMount` and `resource_pools_contracts`' rows go with
   them. `kit/site`'s development group and its tests use `market_site_client` still, and these
   name the package: `domains/apicredits/tests/conftest_wheels.py`, `kit/Makefile`'s
@@ -2909,7 +2909,7 @@ Files:
   itself. Application integration: `test_spot_notice.py`, the preempt command over the real client.
   The storefront's integration suite calls it through this client; some requests are still sent raw
   or signed by hand, most of them refused. `examples/payment_smoke.py` uses it too, and was run
-  once. The three parity tests are deleted here. That of `core/storefront-client`'s pair, which
+  once. The three parity tests are deleted here. That of `arkhai-core-storefront-client`'s pair, which
   ships until 10l, is the bare-metal storefront's `tests/unit/test_storefront_client_parity.py`.
 - [x] 10h.5 Move the VM lane's storefront calls onto it, with the answer check beneath (D16).
   Verify: `make test-e2e-unit` passes.
@@ -3288,7 +3288,7 @@ Files:
   of `kit/contact-exchange`; the lease-ready evidence's clients and route contract in
   `domains/bare_metal`, whose check of an answer stays as `signed_lease_ready_evidence`; the
   routers form of `kit/storefront`'s composition. The parity test of the old client's pair moved
-  to `core/storefront-client`'s own tests, which go with that package.
+  to `arkhai-core-storefront-client`'s own tests, which go with that package.
   `ContactExchangeClient` stays, the buyer's commands' own, and `DirectIntroductionCalls` until
   10k.
 - [x] 10j.4 Move the bare-metal lane's storefront calls onto it, with the answer check beneath
@@ -3404,9 +3404,9 @@ Handoff:
 - 10l: the declarations that remain for the per-route form: `INTRODUCTION_ROUTES`, which the
   kit's own tests alone read, and `RouteAdmission` in the route kits' tests; the `routers`
   argument of `core/storefront`'s `build_storefront_app`; and
-  `core/storefront-client`'s `unmounted_settlement_routes`, which its own test alone calls.
-- 10l: `kit/deal-servicing` depends on neither `kit/deal-lifecycle-client` nor
-  `core/storefront-client` any more, and nor does either compute storefront outside its tests.
+  `arkhai-core-storefront-client`'s `unmounted_settlement_routes`, which its own test alone calls.
+- 10l: `kit/deal-servicing` depends on neither `arkhai-kit-deal-lifecycle-client` nor
+  `arkhai-core-storefront-client` any more, and nor does either compute storefront outside its tests.
 - Closeout: as 10h lists, with `production-code.md`'s reference instance, `kit/pool-overrides`,
   which has neither a contract nor a client now, and the "signed-resource contract" that
   `storefront-publication`'s requirement on bare metal's pool overrides still names.
@@ -3576,11 +3576,11 @@ Handoff:
   `core_buyer.direct_calls`, have no production caller. `kit/deal-lifecycle-buyer`'s
   `tests/integration/test_negotiation_capture.py` still uses the last, beside `core/buyer`'s own
   tests.
-- 10l: outside its own package, `core/storefront-client` is used by `core/storefront`'s
-  `test_admission.py` and `test_system_models.py` alone, `kit/site-client` by `kit/site`'s tests
-  alone, and `kit/deal-lifecycle-client` and `kit/resource-pools-client` by no package. Three
+- 10l: outside its own package, `arkhai-core-storefront-client` is used by `core/storefront`'s
+  `test_admission.py` and `test_system_models.py` alone, `arkhai-kit-site-client` by `kit/site`'s tests
+  alone, and `arkhai-kit-deal-lifecycle-client` and `arkhai-kit-resource-pools-client` by no package. Three
   examples under `docs/attachments/` import `storefront_client` or `market_deal_lifecycle_client`.
-  `test-placement.md`'s contract-fixture example cites `core/storefront-client`.
+  `test-placement.md`'s contract-fixture example cites `arkhai-core-storefront-client`.
 - 10l: `LEASE_ENDED_CALLBACK` in the provisioning contracts is read by tests and
   `examples/README.md` alone.
 - In the bare-metal buyer's and the provisioning service's suites a test stands in for a storefront
@@ -3597,30 +3597,61 @@ production buyer reaches a storefront only through its client".
 
 Files:
 
-- deleted: `core/storefront-client/`, `kit/site-client/`, `kit/resource-pools-client/`,
-  `kit/deal-lifecycle-client/` and `domains/vms/provisioning/client/`;
+- deleted: `arkhai-core-storefront-client`, `arkhai-kit-site-client`, `arkhai-kit-resource-pools-client`,
+  `arkhai-kit-deal-lifecycle-client` and `arkhai-vms-provisioning-operator-client`;
 - `core/buyer/src/core_buyer/negotiation_client.py` and `orchestration.py` beside it;
 - `kit/authenticated-requests/`, `core/storefront/src/core_storefront/` and the route kits;
 - `manifests/release-components.json`, the Makefiles, `docs/development/ARCHITECTURE.toml`,
   and the documents citing what goes.
 
-- [ ] 10l.1 Delete the five client packages (D12), once a search finds no importer: their
+- [x] 10l.1 Delete the five client packages (D12), once a search finds no importer: their
   release entries, table rows, Make targets, locks' references and the storefront client's
   override row. Any helper still used is in the package owning its subject, and the shared
   test fixtures they shipped are with their producers. Correct each document that cites them.
   Verify: `make check-packaging` and `make test-release-tooling` pass.
-- [ ] 10l.2 Delete `core_buyer`'s transport, its request signing and answer verification, and
+  Done. A search finds no import, dependency, lock or Make target naming any of the five. Their
+  last users were tests: `core/storefront`'s `test_admission.py` and `test_system_models.py`, and
+  `kit/site`'s suite, which now calls its authority through a signed caller of its own
+  (`kit/site/tests/integration/site_authority.py`). None of the fixtures they shipped had another
+  user: the identity report's shape is asserted in `core/storefront`'s own test, and the escrow
+  builders were used nowhere, so both went. `make check-packaging` passes and `make
+  test-release-tooling` passes with 2006 tests.
+- [x] 10l.2 Delete `core_buyer`'s transport, its request signing and answer verification, and
   the tests of 7.3's cases that repeat `kit/signed-http`'s (D15, D20). Verify: `make
   test-core` passes, and a test in each buyer's package holds that no production module there
   or in `core_buyer` names a storefront route or signs a storefront request.
-- [ ] 10l.3 Delete the per-route admission form, the unmatched-request fallback, the startup
+  Done. `direct_calls.py`, `negotiation_client.py`'s request and answer functions and
+  `orchestration.py`'s signed calls are deleted, with `test_identity_http.py`, whose cases
+  `kit/signed-http` holds, and `test_direct_calls.py`, of whose two one, each call a signed operation
+  of its own, is the generated clients' and the other, that a repeated request states the time it was
+  first sent, is each buyer's: unit, `test_a_repeated_request_states_the_time_it_was_first_sent` in
+  each buyer's `test_storefront_calls.py`, which only the bare-metal buyer had.
+  `test_every_request_to_a_storefront_is_its_client_s`, in the same three files, is a compliance
+  check with no test level: it reads the source of `core_buyer` and of that buyer's package for a
+  string holding a path of its storefront's specification, up to the path's first parameter, or for
+  a name that signs a request (`sign_market_request`, `SigningTransport`). So it does not find a help
+  text saying `/settle` alone, nor a path built from pieces. The reader is `kit/signed-http`'s
+  shipped fixture `hand_made_calls`, with a test of its own. `kit/deal-lifecycle-buyer`'s `test_negotiation_capture.py`, library integration
+  with the real evidence store, runs the round loop over `SigningTransport` and a seller that
+  answers in process.
+- [x] 10l.3 Delete the per-route admission form, the unmatched-request fallback, the startup
   inventory, the path-pattern route table, the routers the route kits still carry and
   `core/storefront`'s OpenAPI assembly (D9). Verify: `make -C kit test-authenticated-requests`
   passes, and every service starts.
-- [ ] 10l.4 Delete `compare_service_routes.py`, its target and its tests, since every service's
+  Done. `kit/authenticated-requests` keeps one form: `ServiceRoutes` and `install_service`. No
+  package builds an `APIRouter` or includes one. Unit and library integration, `make -C kit
+  test-authenticated-requests`: 347 pass. That every service starts is shown in process, by the six
+  services' application integration suites, which build each application and, where a test needs it,
+  run its lifespan; no service was started as a process of its own here. Two things the plan does
+  not name stay: `served_routes` still walks a router the framework includes lazily, since
+  `ServiceRoutes` refuses an undeclared route found there; and `LIFECYCLE_ROUTES` in
+  `kit/deal-lifecycle-contracts` stays, since `kit/deal-lifecycle` and `kit/deal-servicing` read its
+  operation names, though only tests read its paths and roles.
+- [x] 10l.4 Delete `compare_service_routes.py`, its target and its tests, since every service's
   routes now come from its specification and the comparison would be circular (D14, D18).
   Verify: `make test-release-tooling` passes.
-- [ ] 10l.5 Verification. All levels below system:
+  Done. Nothing names the script or its target any more, and the suite passes as 10l.1 gives it.
+- [x] 10l.5 Verification. All levels below system:
   - `make test` and `make check-packaging` pass;
   - `make check-api-specifications`, `make compare-api-specifications CHANGE_BASE=dev` and
     `make check-typescript-clients` pass over six specifications;
@@ -3630,6 +3661,74 @@ Files:
   End-to-end: every default scenario of the three lanes, since each now runs with none of
   the deleted code installed.
   Owed by validation (ci tests.yml): job `check · api specifications` — six specifications are checked, compared with `dev`, and compiled in TypeScript.
+  Done. The three specification checks pass over six specifications: `dev` and the newest release
+  hold none of them, so the comparison has nothing to compare any with yet. `make
+  check-architecture-change` passes. `change-workflow run pre-commit establish-shared-sdk-contract`
+  passes, with `make check-packaging` and `make test` within it; after that run only this sentence
+  and the wording of these notes changed.
+
+  The end-to-end scenarios and the line owed by validation stand as the plan has them; no scenario
+  was run here.
+
+What a buyer can see change:
+
+- Two errors of a negotiation that opens badly no longer name the route: "Unexpected seller action
+  on opening a negotiation", and "The seller countered an opening and named no negotiation_id".
+
+What an operator or a caller can see change:
+
+- Nothing in what the services answer. `make compare-service-routes` is gone.
+
+Outside the plan:
+
+- The delta of `physical-provisioning` modifies "Provisioning adapters import neither each other nor
+  the deployed service", whose permanent text names a deleted package.
+- Two diagrams showed a deleted package and are redrawn: `kit-areas` and compute delivery's
+  `delivery-path`.
+- Ten other active changes' documents, and the changes index, cited deleted paths, and those
+  citations name what is there now; none of their decisions changed. The designs of
+  `kit-owned-storefront-shell` and `buyers-use-the-storefront-client` still weigh the deleted
+  admission form and transport as they stood: each opens by saying it is owed a reverification
+  against this change. Earlier notes in this file name the five packages by distribution rather than
+  by a path that no longer exists.
+- `site-capacity`'s architecture, "Typed site clients", describes the client that is there now, which
+  11.9 had left to closeout.
+- Three examples under `docs/attachments/` import the deleted clients. They are dated records and
+  stay as they are.
+
+A fresh-context check of the diff found a false comment on what signs a request; three development
+dependencies with no lower bound; a stale client name in `site-capacity`'s evidence and one in
+`ARCHITECTURE.md`; an emptied table left in the changes index and a count in
+`align-package-paths-with-layers`; two behaviours left with no test, `Allow` naming several
+methods in order and the VM and credits buyers' repeated request keeping its first origin; and five
+statements in these notes that were wrong or loose. All are fixed, each behaviour has a test, and the
+fixes were not checked again. It read the touched capabilities' documents by excerpt, and left out
+six files of the repository guidance: `helm-charts.md`, `local-clusters.md`,
+`migration-chain-tests.md`, `migrations-at-startup.md`, `operator-events.md` and
+`service-configuration.md`. Declined:
+
+- Sending `kit/site`'s rejection paths through its tests' own caller: that caller is a test's, not a
+  service's typed client, and a rejection path may be a raw request. Its docstring no longer says
+  the caller could not make them.
+- Rewriting the analysis in the two designs named above, which their reverification does.
+
+`change-workflow run test-before` at bd534ecc5, with `core_buyer`'s wheel rebuilt from there: each
+buyer's `test_storefront_calls.py` fails in one test, `core_buyer`'s case of the new one, which
+finds the paths in `direct_calls.py` and `negotiation_client.py`. The case over each buyer's own
+package passes there, since 10e, 10i and 10k had already moved it.
+
+Handoff:
+
+- 11.9: `physical-provisioning`'s architecture, "Canonical requests, durable replay, and signed
+  responses", still describes the middleware form over one route table, the errors its resolution
+  raised, two client errors for an unsigned answer that nothing raises now, and `ProvisioningRouteTable` with
+  its path patterns. 11.9 names that document for D19 alone, so this passage is in no task. The other
+  permanent documents describing the deleted form are ones 11.9 lists: `production-code.md`,
+  `marketplace-identity`'s architecture, "The admission core", and `buyer-compute-rfqs`'s, "Current
+  limits".
+- 11.5: the roadmap's citations of the deleted clients are corrected.
+- `make compare-api-specifications` takes the branch without its remote, `CHANGE_BASE=dev`; it
+  refuses `origin/dev`.
 
 ## 11. Closeout
 

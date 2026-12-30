@@ -5,9 +5,8 @@
 **The resource type today.** `resource_type` is a free string on a capacity declaration
 (`kit/site/src/market_site/declarations.py`). The site stores it on the declaration's row
 with the column default `compute.gpu` (`kit/site/src/market_site/db.py`); the registration
-request, the ledger and the administration client default it to `compute.gpu`
-(`kit/site/src/market_site/http_models.py`;
-`kit/site-client/src/market_site_client/client.py`); and a capacity-definitions document
+request and the ledger default it to `compute.gpu`
+(`kit/site/src/market_site/http_models.py`); and a capacity-definitions document
 requires every entry to write it (`kit/site/src/market_site/capacity_definitions.py`).
 Three things read it:
 

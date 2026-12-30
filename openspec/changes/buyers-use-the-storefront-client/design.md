@@ -13,8 +13,8 @@
 
 ## Context
 
-**The typed client.** `core/storefront-client` holds `StorefrontClient` and
-`SyncStorefrontClient` (`core/storefront-client/src/storefront_client/client.py`).
+**The typed client.** `arkhai-core-storefront-client` holds `StorefrontClient` and
+`SyncStorefrontClient` (its `client.py`).
 Each signs a request under the version 3 profile, addresses it to the publisher set it
 was constructed with (`expected_publishers`), verifies the signed response against the
 same set, and hands both signed messages to a `capture` its caller supplies. It
@@ -140,7 +140,7 @@ bare-metal storefront's tests install the buyer package to drive the fulfillment
 reads (`domains/bare_metal/storefront/pyproject.toml`).
 
 **The seller's lifecycle clients.** `SellerLifecycleClient` and
-`SyncSellerLifecycleClient` (`kit/deal-lifecycle-client`, `seller.py`) are typed
+`SyncSellerLifecycleClient` (`arkhai-kit-deal-lifecycle-client`, `seller.py`) are typed
 methods over a storefront client's `authenticated_request`: `notice`, `read` and
 `list`, none taking a request ID. A lifecycle command has seven kinds (`CommandKind`
 in `kit/deal-lifecycle-contracts`). The tests of every other kind, and every

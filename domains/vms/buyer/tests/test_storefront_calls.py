@@ -4,13 +4,18 @@ from __future__ import annotations
 
 import inspect
 
+import core_buyer
 import httpx
+import injected_time
 import pytest
 from core_buyer.storefront_calls import StorefrontCalls
 from market_contact_exchange import BuyerIntroductionCalls
 from market_deal_lifecycle_buyer import LifecycleCallError, LifecycleCalls
 from market_signed_http import RefusalError
+from market_signed_http.fixtures.hand_made_calls import hand_made_calls
+from vm_storefront_client import specification
 
+import arkhai_vms_buyer
 from arkhai_vms_buyer.escrow_client import looks_like_propagation_lag
 from arkhai_vms_buyer.storefront_calls import (
     VmIntroductionCalls,
@@ -74,6 +79,25 @@ def test_an_answer_is_the_members_the_seller_sent(seller) -> None:
     }
 
 
+def test_a_repeated_request_states_the_time_it_was_first_sent(seller) -> None:
+    seller.answer = lambda _request: {"status": "provisioning"}
+    calls = VmStorefrontCalls("http://seller:8001", signer=BUYER_SIGNER, trusted=seller_principals)
+    body = {"negotiation_id": "neg-1", "buyer_principal": BUYER_SIGNER.identity.model_dump(mode="json")}
+    before = injected_time.installed()
+    source = injected_time.install(injected_time.InjectedTime(1_800_000_000))
+    try:
+        for request_id in ("settle-1", "settle-1", "settle-2"):
+            calls.settle_escrow("0xescrow", body, request_id=request_id)
+            source.set(1_800_000_060)
+    finally:
+        injected_time.install(before)
+
+    assert [
+        (request.headers["market-request-id"], request.headers["market-request-origin"])
+        for request in seller.received
+    ] == [("settle-1", "1800000000"), ("settle-1", "1800000000"), ("settle-2", "1800000060")]
+
+
 _REF = "ab" * 32
 
 
@@ -130,3 +154,8 @@ async def test_a_lifecycle_call_with_no_answer_leaves_its_outcome_unknown() -> N
 
     with pytest.raises(LifecycleCallError, match="outcome is unknown"):
         await _read(httpx.MockTransport(down))
+
+
+@pytest.mark.parametrize("package", [core_buyer, arkhai_vms_buyer], ids=lambda package: package.__name__)
+def test_every_request_to_a_storefront_is_its_client_s(package) -> None:
+    assert hand_made_calls(package, specification()) == []

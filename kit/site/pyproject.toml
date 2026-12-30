@@ -39,10 +39,9 @@ testpaths = ["tests/unit", "tests/integration"]
 
 [dependency-groups]
 dev = [
-    # Test-only: the typed client the integration tests drive the site through
-    # under the admission core, and its copies of the import models. The client is
-    # the site's caller, so this must never become a runtime dependency.
-    "arkhai-kit-site-client",
+    # Test-only: the transport the integration tests sign the site's operations with,
+    # as a hosting service's generated client does.
+    "arkhai-kit-signed-http>=0.1.0",
     "httpx2",
     "pytest>=8.3.4,<9.0.0",
     "pytest-asyncio>=0.23.8,<1.0.0",

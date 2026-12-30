@@ -1,7 +1,7 @@
 """What the site's answers carry, and leave out, of its inventory.
 
 Library integration: the site's handlers over a real ledger, served from a small
-specification through the admission core, and read through the typed client. A raw
+specification through the admission core, and read through the authority's caller. A raw
 request appears only on a rejection path, and asserts its status alone.
 """
 
@@ -38,17 +38,20 @@ def _authority(tmp_path: Path, **options: Any) -> SiteAuthority:
 async def test_a_reservation_hides_the_site_s_accounting_and_placement(tmp_path: Path):
     """`site-capacity`'s opaque reservation: neither the ledger's own identities nor the
     host it placed the reservation on crosses the boundary."""
-    reservation = await _authority(tmp_path).client().reserve(placement_key="neg-1:settlement", claim=CLAIM)
+    answer = await _authority(tmp_path).caller().call(
+        "reserve", placement_key="neg-1:settlement", claim=CLAIM
+    )
+    reservation = answer["reservation"]
 
     assert reservation["capacity_reservation_id"]
     assert not {"resource_id", "capacity_bucket_id", "backing_resource_id", "host_id"} & set(reservation)
 
 
 async def test_the_two_projections_are_versioned_apart_and_name_the_inventory(tmp_path: Path):
-    client = _authority(tmp_path).client()
+    caller = _authority(tmp_path).caller()
 
-    pools = await client.resource_pool_projection()
-    buckets = await client.capacity_bucket_projection()
+    pools = await caller.call("resource_pool_projection")
+    buckets = await caller.call("capacity_bucket_projection")
 
     assert (pools["revision"], buckets["revision"]) == (1, 1)
     assert pools["resource_pools"][0]["resources"][0]["physical_resource_id"] == HOST_ID
@@ -68,7 +71,7 @@ async def test_the_pool_projection_holds_the_inventory_its_host_supplies(tmp_pat
 
     projection = await _authority(
         tmp_path, get_resource_inventory=lambda: inventory
-    ).client().resource_pool_projection()
+    ).caller().call("resource_pool_projection")
 
     resources = projection["resource_pools"][0]["resources"]
     assert [row["physical_resource_id"] for row in resources] == ["host-from-repository"]
@@ -81,8 +84,8 @@ async def test_the_pool_projection_carries_the_directory_s_metadata_only_where_o
 
     supplied = await _authority(
         tmp_path / "with", get_pool_directory=lambda: {POOL_ID: metadata}
-    ).client().resource_pool_projection()
-    none = await _authority(tmp_path / "without").client().resource_pool_projection()
+    ).caller().call("resource_pool_projection")
+    none = await _authority(tmp_path / "without").caller().call("resource_pool_projection")
 
     assert supplied["resource_pools"][0]["pool_metadata"] == metadata
     assert "pool_metadata" not in none["resource_pools"][0]

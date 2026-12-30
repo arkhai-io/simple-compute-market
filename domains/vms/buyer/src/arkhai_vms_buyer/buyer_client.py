@@ -22,7 +22,6 @@ from typing import Any, Callable, Optional
 
 from core_buyer.negotiation_client import (  # noqa: F401 — re-exports
     DEFAULT_MAX_ROUNDS,
-    DEFAULT_TIMEOUT_SECONDS,
     NegotiationOutcome as CoreNegotiationOutcome,
     ResumeState,
     set_rl_middleware_registrar,

@@ -9,7 +9,6 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from market_site import capacity_definitions
 from market_site import (
     CapacityDeclaration,
     CapacityDefinitionsOutcome,
@@ -23,7 +22,6 @@ from market_site.capacity_definitions import (
 )
 from market_site.db import Base
 from market_site.ledger import CapacityLedgerService
-from market_site_client import models as client_models
 from pool_facts_double import PoolFactsDouble
 
 DEFAULT_POOL_ID = "default"
@@ -347,21 +345,3 @@ def test_a_structurally_invalid_document_touches_no_stored_state():
     assert not outcome.valid
     assert outcome.diff.created == []
     assert ledger.list_resources() == []
-
-
-@pytest.mark.parametrize(
-    "name",
-    [
-        "CapacityDefinitionProblem",
-        "CapacityDefinitionsDiff",
-        "CapacityDefinitionsImportRequest",
-        "CapacityDefinitionsImportResponse",
-    ],
-)
-def test_the_client_s_copies_of_the_import_models_agree(name: str) -> None:
-    """The client keeps its own copies of the import models; their schemas match."""
-
-    assert (
-        getattr(capacity_definitions, name).model_json_schema()
-        == getattr(client_models, name).model_json_schema()
-    )

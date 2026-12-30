@@ -111,17 +111,11 @@
 <text x="1118.0" y="529.0" font-size="13" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">kit/arkhai-payments</text>
 <rect x="978.0" y="550.0" width="280.0" height="36.0" rx="3" fill="#ffffff" stroke="#2f3350" stroke-width="1.4"/>
 <text x="1118.0" y="573.0" font-size="13" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">kit/contact-exchange</text>
-<rect x="968.0" y="606.0" width="300.0" height="220.0" rx="4" fill="#f6f5fb" stroke="#a8a4c8" stroke-width="1.4"/>
-<text x="978.0" y="624.0" font-size="12" font-weight="bold" text-anchor="start" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Thin clients: contracts and identity only</text>
+<rect x="968.0" y="606.0" width="300.0" height="88.0" rx="4" fill="#f6f5fb" stroke="#a8a4c8" stroke-width="1.4"/>
+<text x="978.0" y="624.0" font-size="12" font-weight="bold" text-anchor="start" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Thin clients: core and foundation only</text>
 <text x="978.0" y="640.0" font-size="11" text-anchor="start" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Scope: nothing</text>
 <rect x="978.0" y="648.0" width="280.0" height="36.0" rx="3" fill="#dff3dc" stroke="#2f3350" stroke-width="1.4"/>
-<text x="1118.0" y="671.0" font-size="13" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">kit/site-client</text>
-<rect x="978.0" y="692.0" width="280.0" height="36.0" rx="3" fill="#dff3dc" stroke="#2f3350" stroke-width="1.4"/>
-<text x="1118.0" y="715.0" font-size="13" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">kit/resource-pools-client</text>
-<rect x="978.0" y="736.0" width="280.0" height="36.0" rx="3" fill="#dff3dc" stroke="#2f3350" stroke-width="1.4"/>
-<text x="1118.0" y="759.0" font-size="13" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">core/registry-client</text>
-<rect x="978.0" y="780.0" width="280.0" height="36.0" rx="3" fill="#dff3dc" stroke="#2f3350" stroke-width="1.4"/>
-<text x="1118.0" y="803.0" font-size="13" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">core/storefront-client</text>
+<text x="1118.0" y="671.0" font-size="13" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">core/registry-client</text>
 <polyline points="650.0,898.0 650.0,919.0" fill="none" stroke="#2f3350" stroke-width="1.6"/><polygon points="650.0,928.0 645.0,919.0 655.0,919.0" fill="#2f3350"/>
 <rect x="20.0" y="928.0" width="1260.0" height="98.0" rx="4" fill="#f3faea" stroke="#9fbf6a" stroke-width="1.4"/>
 <text x="650.0" y="947.0" font-size="14" font-weight="bold" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Core layer: carriers with no internal dependencies</text>

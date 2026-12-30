@@ -1,8 +1,7 @@
-"""Admission in each form: one case per refusal row, and the checks before dispatch.
+"""Admission: one case per refusal row, and the checks before dispatch.
 
-Library integration: the toy authority's real application, in the middleware and
-the dependency form, over a real SQLite database its chain migrated, reached
-through httpx's in-process transport with requests signed under the version 3
+Library integration: the toy authority's real application over a real SQLite database
+its chain migrated, reached through httpx's in-process transport with requests signed under the version 3
 profile. Raw requests are this library's contract: it has no typed client.
 """
 
@@ -15,7 +14,6 @@ import httpx
 
 from market_identity import (
     REQUEST_PROTOCOL,
-    ExactRetry,
     MarketRequest,
     TrustedIdentitySet,
     principal_text,
@@ -23,22 +21,16 @@ from market_identity import (
     verify_request_evidence,
 )
 from market_identity.fixtures.messages import build_v2_request
-from fastapi import Depends, FastAPI
 from market_identity import Ed25519Signer, Signer
-from starlette.exceptions import HTTPException
 
-from market_authenticated_requests import ROUTE_FAILURE_DETAIL, RouteAdmission, install
 from tests.integration.support import (
     ROTATED_AUTHORITY_SEED,
     SKEW,
     START,
     Caller,
-    Toy,
     World,
     authority_signer,
-    make_core,
     make_world,
-    migrated_database,
 )
 
 
@@ -188,10 +180,10 @@ def test_an_unauthenticated_route_is_served_as_it_is(world: World) -> None:
 
 
 def test_a_rotated_authority_accepts_an_audience_holding_both_principals(
-    tmp_path: Path, form: str, caller_signer: Signer
+    tmp_path: Path, caller_signer: Signer
 ) -> None:
     old, new = authority_signer(), Ed25519Signer(ROTATED_AUTHORITY_SEED)
-    world = make_world(tmp_path, form, caller_signer, authority=new)
+    world = make_world(tmp_path, caller_signer, authority=new)
     overlap = TrustedIdentitySet(identities=(old.identity, new.identity))
 
     async def scenario(caller: Caller) -> None:
@@ -309,7 +301,7 @@ def test_a_route_whose_body_holds_no_resource_is_a_signed_400(world: World) -> N
     async def scenario(caller: Caller) -> None:
         response = await caller.send("POST", "/claims", operation="item_claim", body={})
 
-        assert response.status_code == 400 and response.json() == {"detail": "item is required"}
+        assert response.status_code == 400 and response.json() == {"detail": "the request body names no item"}
         assert caller.verified(response, method="POST", operation="item_claim")
 
     world.run(scenario)
@@ -341,43 +333,6 @@ def test_a_proof_that_fails_on_a_route_is_a_signed_401_bound_over_the_route(worl
 
         assert response.status_code == 401
         assert caller.verified(response, method="POST", operation="item_set", resource="a")
-
-    world.run(scenario)
-    assert world.toy.dispatches == {}
-
-
-def test_a_declared_route_refused_by_an_earlier_dependency_answers_signed(
-    tmp_path: Path, caller_signer: Signer
-) -> None:
-    toy = Toy(migrated_database(tmp_path / "toy.sqlite3"))
-    core = make_core(toy, caller=caller_signer, authority=authority_signer())
-    app = FastAPI()
-
-    async def closed() -> None:
-        raise HTTPException(status_code=503)
-
-    admission = RouteAdmission(core, operation="item_set", roles={"seller"}, exact_retry=ExactRetry.RECORDED)
-
-    @app.post("/closed")
-    async def closed_route(_: None = Depends(closed), admitted: object = Depends(admission)) -> None: ...
-
-    world = World(toy=toy, core=core, app=install(app, core), caller_signer=caller_signer, authority=authority_signer())
-
-    async def scenario(caller: Caller) -> None:
-        response = await caller.send("POST", "/closed", operation="item_set")
-
-        assert response.status_code == 503
-        assert caller.verified(response, method="POST", operation="item_set")
-
-    world.run(scenario)
-
-
-def test_a_request_failing_before_its_admission_is_a_500_signed_over_its_stated_fields(world: World) -> None:
-    async def scenario(caller: Caller) -> None:
-        response = await caller.send("POST", "/claims", operation="item_claim", resource="a", raw_body=b"not json")
-
-        assert response.status_code == 500 and response.json() == {"detail": ROUTE_FAILURE_DETAIL}
-        assert caller.verified(response, method="POST", operation="item_claim", resource="a")
 
     world.run(scenario)
     assert world.toy.dispatches == {}
@@ -586,9 +541,9 @@ class _AnyVerifiedPrincipal:
 
 
 def test_a_trust_rule_admits_a_principal_no_configured_set_lists(
-    tmp_path: Path, form: str, caller_signer: Signer, stranger: Signer
+    tmp_path: Path, caller_signer: Signer, stranger: Signer
 ) -> None:
-    world = make_world(tmp_path, form, caller_signer, trust=lambda role: _AnyVerifiedPrincipal())
+    world = make_world(tmp_path, caller_signer, trust=lambda role: _AnyVerifiedPrincipal())
 
     async def scenario(caller: Caller) -> None:
         answer = await caller.send(
@@ -600,20 +555,3 @@ def test_a_trust_rule_admits_a_principal_no_configured_set_lists(
 
     world.run(scenario)
     assert world.toy.items() == {"a": 4}
-
-
-def test_a_route_admitting_for_itself_is_found_under_the_applications_root_path(
-    tmp_path: Path, caller_signer: Signer
-) -> None:
-    # The framework dispatches by the application's root path, so the wrapper judges
-    # whether a route serves the request by it too.
-    world = make_world(tmp_path, "dependency", caller_signer)
-    world.app.wrapped.root_path = "/x"
-
-    async def scenario(caller: Caller) -> None:
-        response = await caller.send("POST", "/x/items/a/set", operation="item_set", resource="a", body={"value": 1})
-
-        assert response.status_code == 200
-        assert caller.verified(response, method="POST", operation="item_set", resource="a")
-
-    world.run(scenario)

@@ -165,10 +165,8 @@ def build_composed_storefront_app(
 
     The application is wrapped whole in the composition's admission core, which
     signs every answer naming a request -- a path no route serves included.
-    Building refuses a route its specification does not declare, or, for a
-    storefront whose routes are routers, one that neither admits through the core
-    nor is served unauthenticated. The wrapper reads every other attribute through
-    to the application it wraps.
+    Building refuses a route its specification does not declare. The wrapper reads
+    every other attribute through to the application it wraps.
     """
 
     contributed = composition.routes

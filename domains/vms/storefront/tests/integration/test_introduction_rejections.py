@@ -15,10 +15,7 @@ import pytest
 from market_contact_exchange import (
     DELETE_INTRODUCTION_PAYLOADS_OPERATION,
     INTRODUCTION_END_OPERATION,
-    INTRODUCTION_END_ROUTE,
-    INTRODUCTION_PAYLOADS_ROUTE,
     INTRODUCTION_READ_OPERATION,
-    INTRODUCTION_ROUTE,
 )
 from vm_storefront_client import RefusalError, VmStorefrontClient
 
@@ -80,14 +77,14 @@ async def test_a_malformed_reference_is_refused_before_any_lookup(world, referen
 
     seller = {"signer": TEST_MARKETPLACE_SIGNER, "role": "seller"}
     read = await status(
-        "GET", INTRODUCTION_ROUTE.format(obligation_ref=reference), operation=INTRODUCTION_READ_OPERATION, **seller,
+        "GET", f"/api/v1/introductions/{reference}", operation=INTRODUCTION_READ_OPERATION, **seller,
     )
     end = await status(
-        "POST", INTRODUCTION_END_ROUTE.format(obligation_ref=reference), operation=INTRODUCTION_END_OPERATION,
+        "POST", f"/api/v1/introductions/{reference}/end", operation=INTRODUCTION_END_OPERATION,
         body={"negotiation_id": "neg-1"}, **seller,
     )
     deletion = await status(
-        "DELETE", INTRODUCTION_PAYLOADS_ROUTE.format(obligation_ref=reference),
+        "DELETE", f"/api/v1/admin/introductions/{reference}/payloads",
         operation=DELETE_INTRODUCTION_PAYLOADS_OPERATION, signer=ADMIN_SIGNER, role="admin",
     )
 

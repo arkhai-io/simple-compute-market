@@ -11,7 +11,7 @@ Core and registry-client markers/config exist, but core typecheck fails and mark
 ## Decisions
 
 - A package receives `py.typed` only when its intended public modules pass its documented check and wheel tests confirm marker inclusion.
-- Ratchet in order: restore core/registry-client; storefront client; buyer/core storefront public contracts; registry shell last.
+- Ratchet in order: restore core/registry-client; the storefronts' generated clients; buyer/core storefront public contracts; registry shell last.
 - Centralize pragmatic defaults while allowing package-specific stricter overrides and narrow documented third-party exclusions.
 - Treat exported carriers/protocols/client responses as higher priority than CLI/FastAPI composition internals.
 - Add aggregate CI after included package checks are green; package checks remain independently runnable.
@@ -28,7 +28,7 @@ Core and registry-client markers/config exist, but core typecheck fails and mark
 - **Typecheck ratchet versus undeclared imports.** *Gates the `core/storefront`
   step.* `core_storefront` lazily imports three packages its `pyproject.toml` does
   not declare: `market_alkahest.schemas` in `refund.py`, `web3` in
-  `token_transfer.py`, and `fastapi` in `app_composition.py` and `openapi.py`. A
+  `token_transfer.py`, and `fastapi` in `app_composition.py`. A
   per-package ratchet either fails on these, because the project's own environment
   does not install them, or hides them behind ignores that erase the architectural
   fact. The architecture check, `make check-architecture`, holds the internal one:

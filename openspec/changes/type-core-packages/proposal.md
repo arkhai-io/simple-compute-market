@@ -5,7 +5,7 @@
 ## What Changes
 
 - Restore the existing core and registry-client typecheck baseline and verify `py.typed` in built wheels.
-- Type and mark public packages incrementally: storefront client, buyer/core storefront contracts, then the FastAPI registry shell.
+- Type and mark public packages incrementally: buyer/core storefront contracts, then the FastAPI registry shell.
 - Decide separately whether `kit/site` belongs in this core campaign or a later kit ratchet.
 - Add one aggregate CI check only after every included package passes its declared level.
 - Keep runtime behavioral contracts and domain conformance as separate evidence.

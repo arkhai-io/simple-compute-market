@@ -58,9 +58,9 @@ Contract fixtures follow [`contract-fixtures.md`](../engineering/contract-fixtur
 placed as [`testing-python.md`, "Contract fixture modules"](../engineering/testing-python.md#contract-fixture-modules)
 says. A same-package fixture here is
 `domains/vms/storefront/tests/fixtures/publication_cycle.py`; a cross-package one
-is `core/storefront-client/src/storefront_client/fixtures/escrow.py`, imported as
-`from storefront_client.fixtures.escrow import build_claim_response` alongside
-`from storefront_client import SyncStorefrontClient`.
+is `provisioning/compute/client/src/compute_provisioning_client/fixtures/service.py`,
+imported as `from compute_provisioning_client.fixtures.service import build_answer`
+alongside `from compute_provisioning_client import ProvisioningSite`.
 
 ## Test file layout
 

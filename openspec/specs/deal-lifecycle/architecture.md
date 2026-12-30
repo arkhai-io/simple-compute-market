@@ -76,7 +76,6 @@ of the rule.
 |---|---|
 | `kit/deal-lifecycle-contracts` | Commands/outcomes, per-part payment and per-agreement dispute events, peer messages, routes and evidence carriers |
 | `kit/deal-lifecycle` | Terms, adapter protocols/tables, evidence interface, neutral response acknowledgement binding/verifier |
-| `kit/deal-lifecycle-client` | Typed signed storefront lifecycle transport |
 | `kit/deal-lifecycle-buyer` | Buyer dispatch, file-backed evidence, end retry plans, prune/export; client and Agreement projection injected by the domain |
 | `kit/deal-servicing` | Seller dispatch/read/list, the servicing cycle's step order and page position, observation cursors, end/admission journal, the terminal-settlement step, evidence/retention and respondent discovery and answers |
 | `kit/arkhai-payments` | Stateless payment adapter composing once and rate parts, published resources/models/vectors and shared clock-injected fixture engine |

@@ -51,7 +51,7 @@ DIST_DIR := ${CURDIR}/.dist
 	dist-compute-provisioning-service dist-config dist-core dist-domains dist-eventing \
 	dist-identity dist-injected-time dist-keyset-aead dist-kits dist-lane-double-controls \
 	dist-policy dist-registry dist-registry-client dist-release dist-release-set \
-	dist-request-replay dist-specification-reader dist-storefront-client
+	dist-request-replay dist-specification-reader
 .PHONY: build build-anvil-state build-apicredits-sample-app build-apicredits-service \
 	build-apicredits-storefront build-bare-metal-storefront build-declared build-dev \
 	build-dev-env build-e2e-apicredits build-e2e-bare-metal build-e2e-base \
@@ -80,7 +80,7 @@ DIST_DIR := ${CURDIR}/.dist
 	check-release-record check-release-versions check-repository check-secrets \
 	check-time-reads check-typescript-clients check-uv-setup check-uv-version \
 	check-version-bumps check-workflow-credentials compare-api-specifications \
-	compare-service-routes pre-push
+	pre-push
 .PHONY: record-capacity validate-ci validate-helm validate-local validate-parallel
 .PHONY: fetch-e2e-logs run-ci run-e2e
 .PHONY: deploy deploy-dev-env deploy-docker deploy-helm deploy-provisioning deploy-registry \
@@ -107,7 +107,7 @@ dist-release: ## Build the wheel set a release carries.
 
 # Every internal wheel but the lane doubles' control contract and the API-credit
 # sample app.
-dist-release-set:dist-injected-time dist-keyset-aead dist-request-replay dist-eventing dist-storefront-client dist-identity dist-core dist-arkhai-core-buyer dist-arkhai-core-storefront dist-arkhai-core-registry dist-kits dist-alkahest dist-config dist-policy dist-compute-provisioning-contracts dist-compute-provisioning-client dist-compute-provisioning dist-compute-provisioning-ansible dist-domains dist-compute-provisioning-service dist-registry-client
+dist-release-set:dist-injected-time dist-keyset-aead dist-request-replay dist-eventing dist-identity dist-core dist-arkhai-core-buyer dist-arkhai-core-storefront dist-arkhai-core-registry dist-kits dist-alkahest dist-config dist-policy dist-compute-provisioning-contracts dist-compute-provisioning-client dist-compute-provisioning dist-compute-provisioning-ansible dist-domains dist-compute-provisioning-service dist-registry-client
 
 # The release set and the wheels only tests depend on: the lane doubles' control
 # contract, which the lanes' images install from .dist, for the e2e runner image,
@@ -128,19 +128,13 @@ OPENAPI_BUILD = PYTHONPATH=tools/openapi-build/src python3 -m openapi_build
 generate-api-code: ## Make each service's classes and client current with its specification: generated, or taken from the user's cache, only where an input or a file changed
 	@$(OPENAPI_BUILD) generate
 
-dist-ci: dist-injected-time dist-keyset-aead dist-request-replay dist-eventing dist-storefront-client dist-identity dist-core dist-arkhai-core-buyer dist-arkhai-core-storefront dist-arkhai-core-registry dist-ci-kits dist-alkahest dist-config dist-policy dist-compute-provisioning-contracts dist-compute-provisioning-client dist-compute-provisioning dist-compute-provisioning-ansible dist-domains dist-compute-provisioning-service dist-registry-client dist-lane-double-controls dist-account-lane-double dist-apicredits-sample-app ## Build repository-owned Python wheels without fetching separately released artifacts.
+dist-ci: dist-injected-time dist-keyset-aead dist-request-replay dist-eventing dist-identity dist-core dist-arkhai-core-buyer dist-arkhai-core-storefront dist-arkhai-core-registry dist-ci-kits dist-alkahest dist-config dist-policy dist-compute-provisioning-contracts dist-compute-provisioning-client dist-compute-provisioning dist-compute-provisioning-ansible dist-domains dist-compute-provisioning-service dist-registry-client dist-lane-double-controls dist-account-lane-double dist-apicredits-sample-app ## Build repository-owned Python wheels without fetching separately released artifacts.
 
-dist-domains: dist-core dist-arkhai-core-buyer dist-arkhai-core-storefront dist-storefront-client dist-registry-client dist-ci-kits dist-compute-provisioning dist-compute-provisioning-ansible ## Build every domains-scoped wheel the release set carries through the domain aggregate
+dist-domains: dist-core dist-arkhai-core-buyer dist-arkhai-core-storefront dist-registry-client dist-ci-kits dist-compute-provisioning dist-compute-provisioning-ansible ## Build every domains-scoped wheel the release set carries through the domain aggregate
 	cd domains && $(MAKE) dist-release DIST_DIR=$(DIST_DIR)
 
 dist-apicredits-sample-app: ## Build the API-credit sample app's wheel into .dist/
 	cd domains && $(MAKE) dist-apicredits-sample-app DIST_DIR=$(DIST_DIR)
-
-dist-storefront-client: ## Build arkhai-core-storefront-client wheel into .dist/
-	-mkdir -p $(DIST_DIR)
-	cd core/storefront-client && $(MAKE) build DIST_DIR=$(DIST_DIR)
-	@ls $(DIST_DIR)/arkhai_core_storefront_client-*-none-any.whl > /dev/null 2>&1 || \
-		(echo "ERROR: arkhai-core-storefront-client produced a platform-specific wheel -- must build inside Docker" && exit 1)
 
 dist-policy: ## Build arkhai-kit-policy wheel into .dist/
 	-mkdir -p $(DIST_DIR)
@@ -1010,9 +1004,6 @@ check-api-specifications: dist-specification-reader ## Refuse a service's specif
 
 compare-api-specifications: dist-specification-reader ## Refuse a service's specification that differs incompatibly from itself on the branch the change lands on, or in the newest release holding it, without the version that takes, naming the operation ([CHANGE_BASE=dev])
 	$(OPENAPI_BUILD_WITH_RULES) compare$(if $(strip $(CHANGE_BASE)), --base "$(CHANGE_BASE)")
-
-compare-service-routes: dist-specification-reader ## Refuse a service's specification that the routes its application declares in code disagree with, in any configuration, naming the operation and the field (SERVICE=<name>); needs the wheels `make dist` builds
-	uv run --no-project $(SPECIFICATION_READER) python3 scripts/compare_service_routes.py compare "$(SERVICE)"
 
 check-typescript-clients: ## Refuse a service's specification whose generated TypeScript client does not compile under --strict; needs node
 	@$(OPENAPI_BUILD) compile-typescript

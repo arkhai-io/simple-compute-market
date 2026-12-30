@@ -70,8 +70,8 @@ held storefront judges Alkahest by the probe a stage last stepped.
 a dependency it needs cannot be reached.
 
 Every storefront composes its loops onto the one kit loop controller in
-`kit/storefront`, so the routes, response shapes, and the canonical
-`StorefrontClient` methods are the same for every storefront. The storefront
+`kit/storefront`, so the routes, response shapes, and the methods of each
+storefront's generated client are the same for every storefront. The storefront
 loops hold no claim between cycles, so their `run-cycle` is a step: it runs
 exactly the cycle the timer runs, through the same locked operation, whether or
 not the loops are held, and records its outcome as the timer's cycle does.
