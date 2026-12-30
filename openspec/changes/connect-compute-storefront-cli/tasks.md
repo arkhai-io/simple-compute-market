@@ -1376,6 +1376,12 @@ section 9.
   `20261230T095631`, Helm); the same tree passed once they were on it. The seller-stack
   evidence for the fixes follows their commit.
 
+  Seller-stack evidence for the fixes of review 137's triage, from their commit 262b4b378
+  (tree fdca162c2): `make dist-release-set`, `make build-storefront
+  IMAGE_SUFFIX=-connect-compute-storefront-cli-262b4b3`, image id
+  `sha256:fc52d8ff47e7cd52780548a9380337f6dc60ed898ef0aedbca5517de7e670f59`, and `make
+  test-seller-stack` against it (external-process integration): 3 passed, none skipped.
+
 ## 6b. The host clock proof's qualification
 
 Delivers the record of whether an existing tool gives the clock proof D17 needs, read from
