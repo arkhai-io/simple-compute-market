@@ -50,8 +50,8 @@ DIST_DIR := ${CURDIR}/.dist
 	dist-compute-provisioning-client dist-compute-provisioning-contracts \
 	dist-compute-provisioning-service dist-config dist-core dist-domains dist-eventing \
 	dist-identity dist-injected-time dist-keyset-aead dist-kits dist-lane-double-controls \
-	dist-policy dist-registry dist-registry-client dist-release dist-release-set \
-	dist-request-replay dist-specification-reader
+	dist-policy dist-registry-client dist-release dist-release-set dist-request-replay \
+	dist-specification-reader
 .PHONY: build build-anvil-state build-apicredits-sample-app build-apicredits-service \
 	build-apicredits-storefront build-bare-metal-storefront build-declared build-dev \
 	build-dev-env build-e2e-apicredits build-e2e-bare-metal build-e2e-base \
@@ -183,8 +183,6 @@ dist-arkhai-core-registry: dist-registry-client ## Build arkhai-core-registry wh
 	cd core/registry && uv build --wheel --out-dir $(DIST_DIR)
 	@ls $(DIST_DIR)/arkhai_core_registry-*-none-any.whl > /dev/null 2>&1 || \
 		(echo "ERROR: arkhai-core-registry produced a platform-specific wheel — must build inside Docker" && exit 1)
-
-dist-registry: dist-registry-client ## Compatibility alias for dist-registry-client.
 
 dist-identity: ## Build arkhai-kit-identity wheel into .dist/
 	-mkdir -p $(DIST_DIR)

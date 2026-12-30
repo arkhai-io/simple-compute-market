@@ -1,4 +1,7 @@
-"""The registry's client, generated from its API specification.
+"""The registry's client.
+
+The build writes its methods and classes into ``generated/`` from the registry's API
+specification, and Git ignores that folder. The rest of the package is written by hand.
 
 ``signed_client`` builds a :class:`RegistryClient`, whose methods are the specification's
 operations and whose answers are the classes of ``registry_client.generated.models``. An

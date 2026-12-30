@@ -1,7 +1,6 @@
 """Drive shipped receipts with both published claim signature schemes.
 
-Run by ``make -C kit/deal-servicing first-use``, which puts the kit's tests, whose
-``lifecycle_app`` is the storefront here, on the path.
+``lifecycle_app``, beside this file, is the storefront it calls.
 """
 
 import asyncio

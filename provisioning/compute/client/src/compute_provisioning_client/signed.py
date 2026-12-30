@@ -1,4 +1,4 @@
-"""The provisioning service's generated client, signing its requests and verifying their answers."""
+"""Adds signing and verified answers to the client in ``generated/``."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from compute_provisioning_client.generated.sync_helper import run_sync
 
 
 def specification() -> Mapping[str, Any]:
-    """The API specification this client was generated from, read only."""
+    """The API specification ``generated/`` was built from, read only."""
 
     return packaged_specification("compute_provisioning_client.generated")
 

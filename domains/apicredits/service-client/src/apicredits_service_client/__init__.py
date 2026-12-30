@@ -1,4 +1,7 @@
-"""The API-credit service's client, generated from its API specification.
+"""The API-credit service's client.
+
+The build writes its methods and classes into ``generated/`` from the service's API
+specification, and Git ignores that folder. The rest of the package is written by hand.
 
 ``signed_client`` builds a :class:`CreditsServiceClient`, whose methods are the
 specification's operations and whose answers are the classes of

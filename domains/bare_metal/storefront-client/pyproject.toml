@@ -2,7 +2,7 @@
 name = "arkhai-bare-metal-storefront-client"
 version = "0.1.0"
 license = "MIT"
-description = "The bare-metal storefront's client, generated from its API specification, with signing attached"
+description = "The bare-metal storefront's client: a method for each operation of its API specification, with signing attached"
 requires-python = ">=3.12"
 dependencies = [
     "httpx>=0.27",

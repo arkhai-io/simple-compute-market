@@ -1,5 +1,5 @@
-"""The VM storefront's generated client, signing its requests and verifying their
-answers, with the two forms of a settle and the messages of a lease."""
+"""Adds signing and verified answers to the client in ``generated/``, with the two forms of
+a settle and the messages of a lease."""
 
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ from vm_storefront_client.generated.sync_helper import run_sync
 
 
 def specification() -> Mapping[str, Any]:
-    """The API specification this client was generated from, read only."""
+    """The API specification ``generated/`` was built from, read only."""
 
     return packaged_specification("vm_storefront_client.generated")
 

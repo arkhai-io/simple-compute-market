@@ -3280,7 +3280,7 @@ Files:
   Deviation: `kit/deal-servicing` is market-neutral, and an example of its own over the
   bare-metal client would make it depend on a domain. Its three route examples and its route tests
   run over the kit's handlers, mounted from a specification of the five lifecycle operations in
-  `tests/integration/lifecycle_app.py`, called through `kit/deal-lifecycle-buyer`'s
+  `examples/lifecycle_app.py`, called through `kit/deal-lifecycle-buyer`'s
   `StorefrontPeer` over `kit/signed-http`. `make -C kit/deal-servicing first-use` ran all ten
   examples to the end. The kit's router is deleted.
 
@@ -3730,6 +3730,34 @@ Handoff:
 - `make compare-api-specifications` takes the branch without its remote, `CHANGE_BASE=dev`; it
   refuses `origin/dev`.
 
+Fixed at round 3's triage (`reviews/104-implementation-owner.triage.md`):
+
+- O4, of 10j.3: `lifecycle_app.py`, the storefront three examples of `kit/deal-servicing` call, was
+  among the kit's integration tests, so those examples ran only with that folder on `PYTHONPATH`.
+  It is in `examples/`, where a script finds it, and the kit's pytest settings name that folder for
+  the four test modules that import it or run an example that does. The kit's README no longer
+  describes the deleted typed client and router.
+  Library integration and unit, `make -C kit/deal-servicing test`: 242 pass; its `first-use` runs all
+  ten examples with no prefix.
+- O2, of the six client packages: `pyproject.toml`, `__init__.py` and `signed.py` said that the
+  package is generated. `__init__.py` says that `generated/` alone is, and the other two no longer
+  call the package generated. The suites pass: registry 54, provisioning 64, VM storefront 17,
+  bare-metal storefront 17, API-credit storefront 12, API-credit service 9.
+- O3, outside the plan: `make dist-registry`, an alias nothing called, is deleted.
+- Review 102's readiness note: 11.9 names the stale passage of `physical-provisioning`'s
+  architecture that the handoff above gives.
+
+A fresh-context check of the fixes found the README's line on the deleted router, one docstring in
+each client's `signed.py` that still called the client generated, and three loose statements in the
+moved module and these notes. All are fixed, and the fixes were not checked again. Declined: moving
+`verified_by` out of `lifecycle_app.py`, which a route test alone calls, since it goes with the
+module's other calls. The bare-metal storefront's own example still runs with its tests on
+`PYTHONPATH`; it predates the change, and the owner was told that it stays.
+
+`change-workflow run test-before` was not run: no fix adds a test. `change-workflow run pre-commit
+establish-shared-sdk-contract` passes, with `make check-packaging` and `make test` within it; only
+this sentence was written before it ended.
+
 ## 11. Closeout
 
 The workflow's parts, in order, with this repository's own after "Campaign index
@@ -3791,7 +3819,10 @@ returns the change to implementation.
     declared one by one: `openspec/specs/registry-discovery/architecture.md`, "Write
     admission"; `openspec/specs/buyer-compute-rfqs/architecture.md`, where RFQs are switched
     off and "Current limits"; and `openspec/specs/buyer-compute-rfqs/testing.md`, on
-    `rfqs_offered`.
+    `rfqs_offered`. And `openspec/specs/physical-provisioning/architecture.md`, "Canonical
+    requests, durable replay, and signed responses", which describes admission as a middleware
+    over one assembled route table, with route errors, client errors and path patterns that are
+    gone.
   - **D10** to the merge of "Each service has one complete API specification";
     `docs/development/ARCHITECTURE.md`, a new subsection "Service API specifications" under
     "Package and dependency layers", after "Registry self-description"; and

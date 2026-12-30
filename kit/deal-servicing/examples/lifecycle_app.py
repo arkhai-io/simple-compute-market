@@ -7,7 +7,8 @@ verified principal admitted under ``buyer`` (each handler checks the Agreement's
 replay store on the servicing database, and the handlers' signed-outcome capture. The replay
 table is created as a storefront chain's migration creates it. A party signs and verifies
 beneath an HTTP client as the generated clients do, and never imports one, which belongs to
-the market whose storefront it calls. The kit's examples run over this module too.
+the market whose storefront it calls. Three of the kit's examples and its route tests run
+over this module.
 """
 
 from __future__ import annotations

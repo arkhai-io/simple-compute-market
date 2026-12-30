@@ -1,5 +1,5 @@
-"""The API-credit storefront's generated client, signing its requests and verifying their
-answers, with the two forms of a settle."""
+"""Adds signing and verified answers to the client in ``generated/``, with the two forms of
+a settle."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from apicredits_storefront_client.generated.sync_helper import run_sync
 
 
 def specification() -> Mapping[str, Any]:
-    """The API specification this client was generated from, read only."""
+    """The API specification ``generated/`` was built from, read only."""
 
     return packaged_specification("apicredits_storefront_client.generated")
 

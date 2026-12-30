@@ -4,8 +4,7 @@ The handlers are mounted as a storefront mounts them, from a specification of th
 operations, under an admission core over the storefront's database, which verifies every
 request, reserves it and signs every answer.
 
-Run by ``make -C kit/deal-servicing first-use``, which puts the kit's tests, whose
-``lifecycle_app`` is the storefront here, on the path.
+``lifecycle_app``, beside this file, is the storefront it calls.
 """
 
 import asyncio

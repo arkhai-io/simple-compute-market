@@ -220,8 +220,8 @@ is pruned only under the Agreement's evidence-retention rule, not a fixed timer.
 Constructors do not open databases. Async public operations run bounded database
 units in worker threads and never keep a SQLite transaction across authority or
 physical I/O. The explicit synchronous sessions and `DeliveryIngress` methods
-are composition seams: async callers must use `asyncio.to_thread` (as the router
-does), or an existing database worker.
+are composition seams: async callers must use `asyncio.to_thread` (as the lifecycle
+handlers do), or an existing database worker.
 
 ## Schema
 
@@ -258,21 +258,23 @@ retention, held-money protection, post-window pruning
 and restart recovery. It needs no service, credentials, deployment selector or
 resident server. It is a library demonstration, not deployed-domain acceptance.
 
-`examples/preempt_first_use.py` sends the seller's notice through the typed seller
-lifecycle client, which both compute storefronts' `deals preempt` verb delegates
-to, over signed lifecycle routes backed by the payments kit's vendored authority
-and the mediation fixture. Its options are the shipped spot and on-demand presets
-under the lane-only servicing declaration in `examples/preempt.lane.toml`,
-approved by a default buyer; a charged variant is refused by a default buyer and
-approved only through per-term waivers. It shows a lost notice response read back
-as a pending stop, its same-key retry, the on-demand refusal naming
-`delivery_end`, a changed retry refused, a buyer refused as administrator, and an
-earlier payer stop kept as the winner. No rate delivery is installed. Its JSON is
-labelled lane-double evidence, never live evidence, with the installed payments
-contract's identity and hashes, the in-process target's mode, the control trace of
-each funding and lost response the fixture applied, and each observation's buyer
-waivers: none for the default buyer, each charged term by name for the charged
-variant. Its fixture asset is `USD/6`.
+`examples/lifecycle_app.py` is the storefront that three of the examples and the
+kit's route tests call: the kit's lifecycle handlers under a real admission core.
+
+`examples/preempt_first_use.py` sends the seller's notice, as both compute
+storefronts' `deals preempt` verb does, to signed lifecycle operations backed by
+the payments kit's vendored authority and the mediation fixture. Its options are
+the shipped spot and on-demand presets under the lane-only servicing declaration
+in `examples/preempt.lane.toml`, approved by a default buyer; a charged variant is
+refused by a default buyer and approved only through per-term waivers. It shows a
+lost notice response read back as a pending stop, its same-key retry, the
+on-demand refusal naming `delivery_end`, a changed retry refused, a buyer refused
+as administrator, and an earlier payer stop kept as the winner. No rate delivery
+is installed. Its JSON is labelled lane-double evidence, never live evidence, with
+the installed payments contract's identity and hashes, the in-process target's
+mode, the control trace of each funding and lost response the fixture applied, and
+each observation's buyer waivers: none for the default buyer, each charged term by
+name for the charged variant. Its fixture asset is `USD/6`.
 `tests/integration/test_preempt_first_use.py` runs it with the kit's suite;
 `tests/integration/test_first_use_examples.py` runs the other examples the
 `first-use` target runs that hold a database, and `tests/unit/test_budget_first_use.py`

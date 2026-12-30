@@ -7,8 +7,7 @@ a lane-only servicing declaration. Every identity and credential below is a
 public deterministic development fixture, never usable on a public network. All
 state belongs to this invocation and is removed on exit.
 
-Run by ``make -C kit/deal-servicing first-use``, which puts the kit's tests, whose
-``lifecycle_app`` is the storefront here, on the path.
+``lifecycle_app``, beside this file, is the storefront it calls.
 """
 
 from __future__ import annotations
