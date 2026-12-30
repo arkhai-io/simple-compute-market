@@ -1299,7 +1299,10 @@ listing is not open or its key is marked closed for having no settlement option,
 what it would commit no longer matches what the stored listing offers, or when the
 storefront's current judgement would close the listing or withdraw that option or escrow
 whether or not a publication cycle has applied it. A settlement selection MUST match by
-its option ID and mechanism, so that a repriced option is refused. An escrow proposal
+its option ID and mechanism where the acceptance is of the opening itself, and otherwise
+MUST match an option the stored listing offers that differs from the opening's in the
+numbers of its rates alone; whether that option is ruled out MUST be judged of the option
+as the listing now offers it. An escrow proposal
 MUST match a stored accepted escrow by chain and contract, with that entry's literal
 fields, and name a release condition the listing authorizes on that chain; a change to
 the entry's rate alone MUST NOT refuse it. The judgement MUST close or withdraw only for
@@ -1319,17 +1322,21 @@ A seller's resume or reopen MUST first apply any close or withdrawal that judgem
 due, raising the key's withdrawal epoch as a cycle would, and MUST send no withdrawn
 term; a listing so closed MUST be refused as one reconciliation closed.
 
-In either mode, a change to the rates of a listing's accepted escrows or settlement
-options MUST NOT reprice a negotiation that is open on it and can still be accepted: a
-later round MUST be priced on the basis the negotiation opened on, or refused where the
-option it selected is no longer offered. A bare-metal negotiation with no recorded opening
-listing continues from the current one. A negotiation opened after the change MUST be
-priced at the listing's current rates. An amount a party names in a counter that the other
-accepts, or that an administrator force-accepts, MUST be the amount agreed, whatever the
-listing's rate has become.
+In either mode, and alike on VM and bare metal, when a published listing changes only in
+the numbers of its rates, a negotiation open on it MUST continue, each later round priced
+at the rates it opened on. A negotiation opened after the change MUST be priced at the
+listing's current rates. An amount a party names in a counter that the other accepts, or
+that an administrator force-accepts, MUST be the amount agreed, whatever the listing's
+rate has become. A change is of the numbers alone when the opening's option and the
+current one, or a family-priced listing's rate structures, are equal once each rate's
+number is set aside; a changed mechanism, asset, release condition, payee, setup amount,
+period or lifecycle term is not. A VM or bare-metal storefront MUST record with each
+opening the listing it was priced against. A negotiation with no such record MUST be
+priced from the current listing on bare metal, and on VM MUST be refused once its
+option's rate, or its listing's rate structure, has changed.
 
-In `automatic` mode, and for API credits, acceptance and resume MUST behave as without
-publication approval.
+In `automatic` mode, and for API credits, acceptance and resume MUST otherwise behave as
+without publication approval.
 
 #### Scenario: A negotiation in flight meets a close
 
@@ -1343,8 +1350,23 @@ publication approval.
 
 #### Scenario: An option is repriced during a negotiation
 
-- **WHEN** an approved change reprices the settlement option a negotiation selected, and the thread is accepted
-- **THEN** the acceptance is refused and the buyer negotiates again on the current terms
+- **WHEN** an approved change alters only the rate of the settlement option a negotiation selected, and the thread is accepted
+- **THEN** the acceptance is not refused for it, and the agreement records the option as the buyer selected it at the amount the parties reached
+
+#### Scenario: An option is repriced and then ruled out
+
+- **WHEN** the option a negotiation selected is repriced, the storefront's configuration then rules the repriced option out, and the thread is accepted before the next cycle
+- **THEN** the acceptance is refused and no agreement is recorded
+
+#### Scenario: An option changes in more than its rate
+
+- **WHEN** an approved change alters the payee, asset or lifecycle terms of the option a negotiation selected, with or without its rate, and the buyer continues or accepts
+- **THEN** the round or acceptance is refused as `pinned_option_withdrawn`, or by the existing check's own reason, and the buyer negotiates again
+
+#### Scenario: An option is repriced while its opening is decided
+
+- **WHEN** an opening selects an option, and the option is repriced before the seller's outright acceptance of that opening is recorded
+- **THEN** the opening is refused and no agreement is recorded
 
 #### Scenario: An escrow's rate changes during a negotiation
 
@@ -1353,9 +1375,9 @@ publication approval.
 
 #### Scenario: A buyer counters again after a rate change
 
-- **GIVEN** an open negotiation whose selected option, where it selected one, the listing still offers
-- **WHEN** the rate of the listing's accepted escrow changes and the buyer sends another counter below the seller's price
-- **THEN** the seller's next counter is priced on the rate the negotiation opened on, not the new one
+- **GIVEN** an open negotiation on a VM listing, flat or family-priced, or on a bare-metal listing
+- **WHEN** only the listing's rates change in number and the buyer sends another counter below the seller's price
+- **THEN** on each the seller's next counter is priced on the rate the negotiation opened on, not the new one
 
 #### Scenario: A negotiation opens after a rate change
 
@@ -1364,8 +1386,18 @@ publication approval.
 
 #### Scenario: A named amount is accepted after a rate change
 
-- **WHEN** a listing's rate has changed since a negotiation opened, its selected option, where it selected one, is still offered, and the seller accepts an amount the buyer's counter names or an administrator force-accepts one
-- **THEN** the agreement records the named amount
+- **WHEN** only a listing's rates have changed in number since a negotiation opened, and the seller accepts an amount the buyer's counter names, the new rate's among them, or an administrator force-accepts one
+- **THEN** on VM and bare metal alike the agreement records the named amount
+
+#### Scenario: Another option is withdrawn during a negotiation
+
+- **WHEN** a listing's rate changes and an option the negotiation did not select is withdrawn
+- **THEN** the negotiation continues at the rates it opened on
+
+#### Scenario: A VM negotiation opened before openings were recorded
+
+- **WHEN** a VM storefront upgrades with a negotiation open that has no recorded opening listing, and its option's rate then changes
+- **THEN** its next round or acceptance is refused as `pinned_option_withdrawn` or `rate_structure_changed_reopen`, and the buyer may exit and open again
 
 #### Scenario: An escrow's token or release condition changes during a negotiation
 

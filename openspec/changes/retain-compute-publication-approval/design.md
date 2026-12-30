@@ -187,11 +187,13 @@ by the coordinator (workflow log seq 209–225):
   storefront's current permissions (D15) and that a wrong-shaped `pricing` container
   proves no removal (D4).
 
-The second implementation round's sections 6a–6j returned the change to design for one
-statement, that a later round is priced from the current escrow entry, which neither
-storefront does. The owner keeps the price basis the storefronts have, and confirmed the
-return, relayed by the coordinator (workflow log seq 270–273). D15's "The price of an open
-negotiation" and D14's proof of it state that basis; no behaviour changes.
+The second implementation round's sections 6a–6j returned the change to design to state
+what prices an open negotiation after its listing's rate changes. The owner first kept
+the basis each storefront had (workflow log seq 270–273), then decided that VM and bare
+metal behave alike on a rate-only change (seq 277–279), family-priced VM listings
+included, with refusals kept for removed options and other substantive changes (the
+answer to seq 281), each relayed by the coordinator. D16 is that decision. It changes
+VM's behaviour, and D14 gives it a session of round 2.
 
 ### D1 — Publication approval is a storefront setting, automatic by default
 
@@ -1135,7 +1137,8 @@ Three rounds:
   retention limit set, an earlier epoch's approval is pruned once its key's latest
   withdrawal is past the limit, an old earlier-epoch approval behind a recent
   withdrawal is kept, and a current-epoch one is always kept (26 F5; 36 F3).
-- **Round 2, two sessions: the corrections the first round's triage accepted.** Session
+- **Round 2, three sessions: the corrections the first round's triage accepted, then
+  D16.** Session
   one: the kit — the epoch in the contract, routes, client and store, the lock, the
   recording and the payload comparison, the removal's proof and the hold's precedence —
   and the VM side with its CLI, its withheld listings, its per-listing readiness and its
@@ -1172,6 +1175,9 @@ Three rounds:
     the other option works, and ending the deal on its terms (59 F11); a VM start refused
     on a database lacking the approval migration, then started once migrated (59 F12);
     and the typed mode in both storefronts and both modes (59 F13).
+  Session three, after those two and before the round's validation and review: VM's
+  opening record and its migration, the rate-only comparison, the guard's match, and the
+  matching tests in both storefronts (D16).
 - **Round 3, one session.** The charts' seller examples, the operator handbook, the
   configuration and companion text, then, after merging the landing branch once #427
   has landed, the seller quickstarts (D5).
@@ -1208,21 +1214,43 @@ It proves what `90-design` settled too, in both domains:
 - the stored-listing removal proof and a cycle agreeing over the same held state on an
   emptied, a deleted, a wrong-shaped and an unreadable source, the proof making no site
   or registry call (90 F1);
-- on each of the four acceptance paths, a repriced option refused; a changed token or
-  release condition refused; and an escrow entry's rate change alone accepting at the
-  countered amount and pinned rate; each refusal final, and an existing check's refusal
-  reason unchanged (90 F2);
-- after a listing's settlement rate changes, a later round of an open negotiation priced on
-  the basis it opened on, a new negotiation priced at the newly approved rate, and an
-  amount above that basis agreed as named, whether the buyer counters with it and the
-  seller takes it or an administrator force-accepts it (D15);
+- on each of the four acceptance paths, a changed token or release condition refused, and
+  an escrow entry's rate change alone accepting at the countered amount and pinned rate;
+  an option repriced while its opening is decided refused; each refusal final, and an
+  existing check's refusal reason unchanged (90 F2);
 - a stop after the mark and before the close, completed by the next cycle, and the mark
   cleared by each reopen, a local reopen of a withheld listing included (90 F3).
+
+It proves D16 last, with the same named cases in both storefronts, in both modes, each
+listing's rate changed by its ordinary publication (application integration):
+- an open negotiation's later round priced at its opening rate; a new negotiation priced
+  at the new one; the new rate's amount, named by the buyer and taken by the seller, and
+  an amount an administrator force-accepts, each the amount agreed; and the buyer's
+  accept of the seller's last counter agreed at that counter;
+- the rate changed twice, and changed with a restart between, still priced at the
+  opening's;
+- beside a rate change, each refused: the option removed, ruled out, or, with another
+  option left, withdrawn; its token or release condition changed, in `operator` mode; and
+  the listing closed, in `operator` mode. An unrelated option's withdrawal refuses
+  nothing;
+- an accepted rental unchanged by a later rate change, and an option repriced while its
+  opening is decided refused.
+
+VM proves besides: the same over a family-priced listing, a shape revised after the
+change being priced at the opening's rates, and a family added or removed refused; a rate
+option's setup amount, payee, asset, unit or lifecycle change refused; a repriced option
+then ruled out refused at acceptance; two registries whose rates differ in number alone,
+and in structure; the accepted reply verified by the buyer against its opening's
+publication; a negotiation opened before the migration refused after a rate change and
+continued without one; and the migration through the VM chain's tests. Which changes are
+rate-only is covered exhaustively by unit tests of the two comparisons. The committed
+tests that assert VM's refusal of a repriced option are replaced, not kept beside these.
 
 The risk-bearing gate and its proof come before any documentation, so the reviews of
 rounds 1 and 2 judge the behaviour alone. The corrections are a round of their own, with
 their own review and full validation, because they change the approval's contract and
-how every compute publication is sent; its split into sessions follows round 1's.
+how every compute publication is sent; its first two sessions follow round 1's split, and
+the third is D16's.
 
 ### D15 — Acceptance and resume respect what the storefront permits now
 
@@ -1265,10 +1293,8 @@ acceptance hold at the site is placed after the lock is released. It refuses whe
   option or escrow the acceptance would commit, though no cycle has applied it yet.
 
 **What a proposal matches (90 F2).** The match is the one the released checks make:
-- a settlement selection, by its option ID and mechanism. The ID digests the option's
-  price and terms, so a repriced option is no longer offered, and the buyer negotiates
-  again (`negotiation-protocol`, "The seller's reference amount is the selected option's
-  rate");
+- a settlement selection, by its option ID and mechanism when the acceptance is of the
+  opening itself, and otherwise by D16's match, which looks past a rate's number alone;
 - an escrow proposal, by what a round's escrow-shape check holds it to: a stored
   accepted escrow on its chain at its contract, with that entry's literal fields, the
   token included, and a release condition the listing authorizes on that chain.
@@ -1286,32 +1312,7 @@ negotiate from. Planning chose `kit/policy` as the home of one public form of th
 escrow-shape comparison, which the round's own guard calls too, so neither storefront
 judges a proposal by a comparison of its own.
 
-**The price of an open negotiation.** The guard sets no price, and publishing a new rate
-reprices no open negotiation. In both modes, as released:
-- *An open negotiation keeps the price basis it opened on.* Bare metal prices every later
-  round from the listing record its opening recorded; a thread with none, opened before
-  the storefront kept them, continues from the current record. VM prices from the option
-  the thread selected, whose ID digests its rate, so the option either still carries the
-  opening's rate or is no longer offered.
-- *VM refuses a thread whose selected option is no longer offered*, a repriced one
-  included, and the buyer negotiates again. A shape-priced VM listing whose published rate
-  structure changed is refused by its own check, `rate_structure_changed_reopen`. A
-  bare-metal thread carried across a change is over an escrow entry and names no option,
-  so this arises there only for a selection repriced before its opening records.
-- *A new negotiation is priced at the listing's current rates*, which in `operator` mode
-  are the approved ones.
-- *A deliberate counter keeps its amount.* The amount agreed is the one the seller takes
-  from a buyer's counter, the one the buyer accepts from the seller's, or the one an
-  administrator force-accepts, whatever the listing's rate has become. A counter below
-  what the seller's policy takes is countered or refused as before.
-
-These are the rates of a listing's escrow entries and settlement options. Its `asking_rate`
-prices no negotiation (`storefront-publication`'s companion, "Asking rates").
-
-One VM thread is priced from the current entry at each round: one opened with an escrow
-proposal and no settlement selection. It can reach no agreement, since every acceptance of
-it, force-accept included, is refused `settlement_mechanism_required`. It stays as
-released, because no agreed price can come of it.
+The guard sets no price. What prices a negotiation open across a rate change is D16's.
 
 Every refusal of the guard is final: it refuses only on something the storefront read,
 and a hold refuses nothing. The guard runs after the acceptance's existing checks,
@@ -1343,9 +1344,124 @@ would close, which misses a change made since (90 F1); matching an escrow by cha
 contract alone, which admits a changed token or release condition (90 F2); keeping a
 copy of the priced entry on each thread, so a rate change ends an open escrow thread,
 which adds a column and a migration in core storefront for no recorded obligation
-(90 F2); and pricing an open negotiation's later rounds from the current entry, which
-would change what a buyer already negotiating is offered because the seller republished,
-where a seller who wants another price can name it in the negotiation.
+(90 F2).
+
+### D16 — A rate-only change leaves an open negotiation on its opening rates, in both storefronts
+
+Decided by the owner, relayed by the coordinator (workflow log seq 277–279, and the
+answer to seq 281). When a published listing changes only in the numbers of its rates:
+
+- a negotiation already open continues, each round priced at the rates it opened on;
+- a negotiation opened afterwards is priced at the listing's current rates, which in
+  `operator` mode are the approved ones;
+- an amount deliberately named in a counter, the new rate's among them, is the amount
+  agreed once the other party takes it or an administrator force-accepts it. A counter
+  below what the seller's policy takes is countered or refused as before.
+
+VM and bare metal do this alike, in `automatic` mode as in `operator` mode, for flat and
+family-priced listings. Bare metal already does. VM refuses today, a flat option as
+`pinned_option_withdrawn`, since an option's ID digests its rate, and a family-priced
+listing as `rate_structure_changed_reopen`. A listing's `asking_rate` prices no
+negotiation, so its change never mattered here.
+
+**What is rate-only.** The opening's terms and the current ones are equal once each
+rate's number is set aside:
+
+| Compared | Set aside | Everything else must be equal, for example |
+|---|---|---|
+| The selected settlement option | `price.rates[].value`, and the same rates' `value` where the option repeats them in its `accepted_escrow` | mechanism, asset, each rate's field and unit, the release condition, the payee, a setup amount, the period, lifecycle terms |
+| A family-priced listing's rate structure | each entry's `rate` | the families, and each entry's asset and unit |
+
+```json
+{"opened": {"price": {"asset": "USD/6", "rates": [{"field": "amount", "per": "hour", "value": "2400000"}]}, "settlement": {"schema": "arkhai.payments.v1", "payee_account": "acct_1", "window": "PT15M"}},
+ "rate_only": {"price": {"asset": "USD/6", "rates": [{"field": "amount", "per": "hour", "value": "3000000"}]}, "settlement": {"schema": "arkhai.payments.v1", "payee_account": "acct_1", "window": "PT15M"}},
+ "refused": {"price": {"asset": "USD/6", "rates": [{"field": "amount", "per": "hour", "value": "3000000"}]}, "settlement": {"schema": "arkhai.payments.v1", "payee_account": "acct_2", "window": "PT15M"}}}
+```
+
+A setup amount is a charge of its own and no rate, so changing it refuses. So does adding
+or removing a rate, a family or an entry, and moving a listing between flat and family
+prices. A listing changed several times is compared with the opening each time, never
+with the change before.
+
+**What stays refused.** An option with no such counterpart in the current listing is
+refused as today, `pinned_option_withdrawn`, and a structure changed beyond its numbers
+as `rate_structure_changed_reopen`. A closed listing, a ruled-out option, a proven
+removal, a changed token or release condition, the source check and payment readiness are
+judged as before, against the listing as it now stands.
+
+**How VM does it.** VM records the listing its opening was priced against, with the rate
+structure its registries had accepted, as bare metal records its own, in a table of the
+VM storefront's written once with the opening's other records. A migration appended to
+the VM chain creates it empty. A continuation then resolves the current listing, finds
+the opening option's counterpart in it, and puts the opening's rates back: the option as
+opened, and the opening's rate structure. For an escrow proposal naming no selection, it
+puts back the matched entry's rates. Every other term is the current listing's, so VM
+relaxes nothing but the price. All of a continuation's readers, force-accept included,
+take that one resolved listing.
+
+- The accepted Agreement therefore names the option the buyer selected, and the seller's
+  replies carry the opening's rate-structure digest. Both are what a buyer checks against
+  the signed publication it opened on, so the wire and the buyer are unchanged.
+- *A negotiation with no such record*, opened before the upgrade, has no opening rates to
+  put back. It is refused after a rate change as released, and the buyer opens again.
+  `marketplace-v0.5.0`, the latest release tag, records none, so nothing can be
+  backfilled. An unchanged listing's negotiation continues.
+- *Registries holding different structures.* An opening is still refused until they
+  converge. An open negotiation continues where each registry's accepted structure
+  differs from the opening's in its numbers alone, since no registry's rate prices it. A
+  registry whose accepted structure is not known still refuses it, as today.
+- *One comparison.* The option comparison is one public function of `kit/policy`, beside
+  the escrow-shape match (D15); the rate-structure comparison is the VM negotiation
+  package's, which alone knows families.
+
+**At acceptance, in `operator` mode.** The guard matches the opening's option to its
+counterpart in the listing as then stored, and the judgement asks whether *that*
+counterpart is ruled out. The ruled-out answer names options by current ID, so asking it
+about the opening's ID would let a repriced and then ruled-out option through. The
+judgement therefore takes what the acceptance commits as a function of the stored
+listing, read under the state lock, and not as a name fixed before it.
+
+An opening is not yet an open negotiation. One accepted outright must still match its
+selection by ID, so an option repriced while its opening is being decided is refused in
+both storefronts, as today. The negotiation runtime tells the guard whether an acceptance
+is its thread's opening. An escrow opening names its amount and no option, and is judged
+as D15 says.
+
+**Callers.** The option comparison is called by VM's continuation and both storefronts'
+guards. The opening record is written by VM's opening and read by its continuation. The
+judgement's changed argument has the two guards as its callers, and no release carries
+it. API credits supplies no guard and compares nothing.
+
+**The limit.** A seller who raises a rate can be held to the old one by a buyer already
+negotiating, until that negotiation ends. Closing the listing ends it in `operator` mode.
+Bare metal carries this today.
+
+A change of a rate's *unit* is not rate-only. VM refuses it. Bare metal, whose escrow
+match reads no rate, continues on the opening's rate and unit as released; no refusal is
+added there.
+
+Rationale. A seller's price edit should not mean one thing for a virtual machine and
+another for a whole one, nor depend on how a VM listing is priced (`family-kits.md`,
+"Sibling domains behave alike"). Continuing is the outcome that keeps a deliberate
+counter possible, and neither party's price moves without its naming one. It binds a
+seller to withdrawn rates only within negotiations it had already opened.
+
+Alternatives rejected:
+
+- *Refuse in both.* It matches, but a refused negotiation can take no counter, and it
+  takes from bare-metal buyers what they have.
+- *Price later rounds at the new rate in both.* A buyer already negotiating would be
+  repriced because the seller republished.
+- *Flat VM listings only, or family-priced ones in a later change.* One price edit would
+  end some VM negotiations and not others.
+- *Continue on the whole opening listing in VM.* It is what bare metal does, but in VM it
+  would also set aside changes of duration, availability and release condition that refuse
+  or bind a negotiation today.
+- *Take the rate out of an option's ID.* It changes a published identity every buyer
+  checks.
+- *Store only the opening's option, or its structure's digest.* A digest cannot say
+  whether only numbers changed, and a second shape of opening record would diverge from
+  bare metal's.
 
 ## Settled at the implementation triage
 
@@ -1390,7 +1506,7 @@ The triage's own additions are D15 and D4's container rule. No finding was waive
 | Finding | Settled as | Carried by |
 |---|---|---|
 | 90 F1 | A domain operation proving removal for one stored listing from held state | D15, D6 |
-| 90 F2 | A selection matched by option ID, an escrow by the round's shape check; every guard refusal final; an open negotiation keeps its price basis | D15 |
+| 90 F2 | A selection matched by option ID, an escrow by the round's shape check; every guard refusal final; D16 later has a selection's match look past a rate's number | D15, D16 |
 | 90 F3 | The delta states that a cycle completes an interrupted close and a reopen clears the mark | delta; the plan supersedes task 2.4's kept mark |
 
 No finding was waived.

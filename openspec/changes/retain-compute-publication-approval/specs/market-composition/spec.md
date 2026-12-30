@@ -60,7 +60,8 @@ pause and a listing's pause MUST NOT carry approval.
 The negotiation runtime MUST accept an optional domain guard and, when one is supplied,
 MUST hold it around every acceptance it records, from before the first durable write of
 the acceptance until the agreed terms are recorded, and MUST NOT place a hold or call
-any service while holding it. A refusal by the guard MUST record nothing of the
+any service while holding it. It MUST tell the guard whether the acceptance is of the
+thread's opening. A refusal by the guard MUST record nothing of the
 acceptance. The kit MUST NOT require a domain to supply one.
 
 #### Scenario: Every acceptance passes the guard

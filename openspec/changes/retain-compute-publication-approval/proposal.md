@@ -51,10 +51,14 @@ existing deals serviced.
   converge as released (D7, D9).
 - **Acceptance and resume respect current permissions.** In operator mode no
   negotiation, one already open included, is accepted on a closed listing or withdrawn
-  terms, and a resume sends none; accepted rentals continue. Automatic mode is unchanged.
-  In either mode, as released, a listing's new rate prices new negotiations and never
-  reprices an open one, a deliberately named amount is agreed as named, and VM refuses a
-  thread whose selected option was repriced (D15).
+  terms, and a resume sends none; accepted rentals continue. Automatic mode's acceptance
+  gains no such check (D15).
+- **A rate-only change treats an open negotiation alike on VM and bare metal.** In either
+  mode, when only the numbers of a published listing's rates change, an open negotiation
+  continues at the rates it opened on, a new one is priced at the new rates, and an amount
+  deliberately named is agreed as named. VM, which refuses such a negotiation today,
+  records the listing each opens on, and family-priced listings are included. A removed or
+  ruled-out option and every other change of terms refuse as before (D16).
 - **Approved listings keep serving.** While changed terms await approval, a listing
   keeps its approved terms and reopens at them on availability. A settlement option
   the storefront's configuration or a mechanism's readiness rules out is withdrawn
@@ -97,6 +101,8 @@ existing deals serviced.
 - `market-composition`: the kit owns publication approval, and the order and repair of a
   listing's registry sends, beside the capacity and publication lifecycle; the
   negotiation runtime gains an optional acceptance guard.
+- `negotiation-protocol`: a rate-only change no longer refuses an open VM negotiation, over
+  a flat or a family-priced listing.
 
 ### New Capabilities
 
@@ -132,6 +138,9 @@ the normal CLI path, for both VM and bare-metal storefronts in operator mode:
   malformed declaration or a disabled mechanism closes nothing on that ground.
 - A negotiation open before a close or withdrawal is not accepted on what was withdrawn,
   and a resume sends no withdrawn term.
+- After a rate-only change, the same cases end the same way on VM and bare metal: an open
+  negotiation is priced at its opening rate, a new one at the new rate, and a deliberate
+  counter at the new amount is agreed at it; a removed option still refuses.
 - A withdrawn option whose mechanism returns, and a listing closed for having no option,
   publish again only on a fresh approval, while an availability close reopens without
   one.
@@ -212,7 +221,8 @@ The paths this change creates, as its plan names them:
 
 - [ ] The repository's architecture document
 - [x] Existing subsystem specification: `storefront-publication` (spec, companion and
-  `configuration.md`) and `market-composition` (spec and companion).
+  `configuration.md`), `market-composition` (spec and companion) and
+  `negotiation-protocol` (spec and companion).
 - [ ] New subsystem specification
 - [ ] No permanent documentation change
 
@@ -265,10 +275,17 @@ retirements.
 - D11: the `awaiting_approval` entries, to
   `openspec/specs/storefront-publication/spec.md` and the companion's "Autonomous
   publication".
-- D15: what acceptance and resume recheck, and what prices a negotiation open across a
-  rate change, to `openspec/specs/storefront-publication/spec.md` and the companion's
+- D15: what acceptance and resume recheck, to `openspec/specs/storefront-publication/spec.md` and the companion's
   "Publication approval"; the runtime's guard to `openspec/specs/market-composition/spec.md` and its
   architecture's "Negotiation runtime composition".
+- D16: what a rate-only change does to an open negotiation, to
+  `openspec/specs/negotiation-protocol/spec.md` and its companion's "The rates a
+  negotiation is held to" and "Current limits", and to
+  `openspec/specs/storefront-publication/spec.md`; the VM opening record's migration to
+  `docs/development/DEPLOYMENT_AND_CONFIG.md`, "Migrations at startup"; that a VM
+  negotiation open across the upgrade is still refused after a rate change to
+  `docs/operator-handbook.md`; and the gap it closes, removed from
+  `docs/development/ROADMAP.md`.
 - D12: "publication approval" named in the storefront-publication companion's new
   section; no shared-vocabulary row, since the term is one capability's.
 - D13: no permanent destination — the requirements name the VM and bare-metal
