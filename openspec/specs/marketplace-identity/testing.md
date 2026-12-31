@@ -54,15 +54,14 @@ cases; `test_double_dispatch.py` in the provisioning service's, the API-credits
 service's and the bare-metal storefront's integration suites;
 `test_exact_retries.py` in the API-credit storefront's; and `kit/deal-servicing`'s
 `test_route_double_dispatch.py` for the lifecycle route services. The VM
-storefront reads its `RERUN` mutations from its application's route table and
-maps each to the integration test running its case
+storefront reads its `RERUN` mutations from its API specification and maps each to the integration test running its case
 (`domains/vms/storefront/tests/unit/test_double_dispatch_completeness.py`), the
 kits' route services' cases held by their kits' suites.
 
 The crash boundary of a `RECORDED` route is proven through the real core and
 application on the API-credits service's `credits_key_adjust`
 (`domains/apicredits/service/tests/integration/test_adjust_retries.py`), and
-in both forms on the admission core's toy authority
+on the admission core's toy authority
 (`kit/authenticated-requests/tests/integration/test_answers.py`):
 
 - a crash after the domain write commits and before the outcome is recorded:

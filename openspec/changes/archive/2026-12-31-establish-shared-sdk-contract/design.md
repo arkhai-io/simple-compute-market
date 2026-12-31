@@ -96,7 +96,7 @@ were not written.
   service's application, so each refusal is met there first.
 - **Every service uses the route-table form.** The per-route form, the unmatched-request
   fallback and the startup inventory retire. A request no operation matches is answered as
-  [marketplace-identity](../../specs/marketplace-identity/spec.md) requires. The API-credit
+  [marketplace-identity](../../../specs/marketplace-identity/spec.md) requires. The API-credit
   service without an identity is the one exception (D23).
 - **One match decides the route and its admission.** The core binds a request by the route
   the application matched, and does not match the path again. Today's table matches the raw
@@ -362,7 +362,7 @@ request names; and a buyer whose policy rejects sends `exit`, since the route ad
   package's version would change with every internal fix and regenerate the clients for
   nothing. Before 1.0.0 an incompatible revision takes a minor version and no
   compatibility path
-  ([`versioning.md`](../../../docs/guidance/engineering/versioning.md#before-100)).
+  ([`versioning.md`](../../../../docs/guidance/engineering/versioning.md#before-100)).
 - **Digest.** Computed from the document when wanted. It is recorded in no manifest.
 - **Comparison.** CI compares each specification with the same one on `dev` and at the last
   release's tag, read from Git, and refuses a break with no minor version. A change of any
@@ -459,7 +459,7 @@ class StorefrontCalls(Protocol):          # in core_buyer
 |---|---|---|
 | `core_buyer` | open, continue, settle, settle status | each market's buyer |
 | `kit/capacity-publication` | reserve, commit, release, truncate and activate a lease, subscribe, snapshot | each storefront, from the provisioning client or the API-credit service's |
-| `kit/contact-exchange` | start, read and end an introduction | the VM and bare-metal buyers and storefront commands |
+| `kit/contact-exchange` | start, read and end an introduction | the VM and bare-metal buyers |
 | `kit/deal-lifecycle-buyer` | commit, hint, end delivery, read | the VM and bare-metal buyers |
 
 `kit/pool-overrides` and `domains/compute/delivery` use a client only through objects they
@@ -561,8 +561,8 @@ Thirty-three operations are served in some configurations alone:
 
 | Operations | Condition | Required when it does not hold |
 |---|---|---|
-| The registry's 14 under `/rfqs` | `REGISTRY_RFQS_ENABLED` is on | A signed 404 `operation_not_served` ([buyer-compute-rfqs](../../specs/buyer-compute-rfqs/spec.md)) |
-| Each service's setting of its time, 6 in all | The process runs on injected time | No such route ([injected-time](../../specs/injected-time/spec.md#requirement-an-instances-time-is-changed-only-under-injected-time)) |
+| The registry's 14 under `/rfqs` | `REGISTRY_RFQS_ENABLED` is on | A signed 404 `operation_not_served` ([buyer-compute-rfqs](../../../specs/buyer-compute-rfqs/spec.md)) |
+| Each service's setting of its time, 6 in all | The process runs on injected time | No such route ([injected-time](../../../specs/injected-time/spec.md#requirement-an-instances-time-is-changed-only-under-injected-time)) |
 | Provisioning's 13 under `/test` | Its mock profile is active | No such route |
 
 Each specification declares its own conditions, and an operation names the one it is served
@@ -863,7 +863,7 @@ Its distribution is `arkhai-openapi-build` and its import `openapi_build`.
 
 Each reads `openapi-build.toml` in the working directory, or the file `--settings` names. They
 are an interface other repositories run
-([`cross-repository.md`](../../../docs/guidance/engineering/cross-repository.md#a-repository-offers-its-consumers-commands-not-internals)):
+([`cross-repository.md`](../../../../docs/guidance/engineering/cross-repository.md#a-repository-offers-its-consumers-commands-not-internals)):
 on success one line beginning `OK:` on standard output, and everything else on standard error.
 
 An `operationId` is in snake case, and the tool refuses any other: its check that two
@@ -903,7 +903,7 @@ untried.
   has no target that pushes it. The owner publishes the wheel to a public store, outside this
   repository, whenever a version is ready.
 - **Another repository takes the published wheel, pinned by version and SHA-256**
-  ([`cross-repository.md`](../../../docs/guidance/engineering/cross-repository.md#another-repositorys-artifacts-are-vendored-by-one-target)),
+  ([`cross-repository.md`](../../../../docs/guidance/engineering/cross-repository.md#another-repositorys-artifacts-are-vendored-by-one-target)),
   so its CI needs no checkout of this one. One with rules of its own installs their package
   beside the tool, in an environment its own lock fixes:
 
@@ -996,3 +996,113 @@ Met in round 3, as each service converts: the handlers of the other five service
   credentials. Triggered by
   the first publication outside this repository's own release, which
   `generate-typescript-clients` meets first.
+
+## What the implementation found
+
+What the sections found that a decision above does not say, beside the decision it belongs to.
+
+- **D8.** The agreement check writes its own instances of a schema, because a library that makes
+  instances makes none just outside the schema, nor any at the class's own bounds.
+- **D8.** A schema is left unmapped where its contract's class disagrees with it on some bodies, as
+  the pools' three writes and the fulfillment body do. The operation takes the generated class, and
+  the handler reads the contract's class from it (`body_as` in `kit/authenticated-requests`).
+- **D8.** Each compute storefront reads four bodies raw, and no agreement test holds them to their
+  schemas: a lease's end, the lifecycle's command and message, and the time. Their handlers need the
+  bytes, and an encoded or signed member has no instance the agreement helper can make.
+- **D9.** `served_routes` still walks a router the framework includes lazily, although no package
+  builds one any more, since `ServiceRoutes` refuses an undeclared route found there.
+- **D10.** The API-credit specification's site answers are not mapped to `kit/site`'s classes, which
+  say only that each is an object. Their schemas state every member, and the answer check holds
+  them.
+- **D11.** The registry's key gates run on the event loop and not on threads, because the sessions
+  of an application on SQLite share one connection, and a thread's read would fall inside another
+  request's transaction.
+- **D12.** The build drops `const` and `enum` from a boolean schema it gives OpenAPI Generator,
+  whose client compared a boolean with the text `'true'` and refused every value.
+- **D12.** A generated client silently drops a body member its specification does not name, as it
+  did a credits counter's amount while `RoundProposal` named no members. An answer's `to_dict()`
+  states null for each nullable member absent from it, so an answer that a stricter contract parses
+  is read from its raw body.
+- **D12.** The hand-written halves of the two compute storefronts' clients match but for their names
+  and are not shared. Each package subclasses its own generated classes, and the shared part of
+  signing is already in `kit/signed-http`.
+- **D16.** Oasdiff was chosen by trial over openapi-changes 0.6.0 and openapi-diff 2.1.8 on 37 edits
+  of an OpenAPI 3.1 specification: it alone judged both ways of writing a nullable answer rightly,
+  and what it misjudged could be corrected by its change identifiers. The others passed breaks
+  outright, such as a query parameter made required (openapi-changes) and a field's type changed
+  (openapi-diff).
+- **D16.** What the branch or a release holds that is no specification `check` accepts is said, and
+  not compared with. A repository that starts to use the tool could not mend it.
+- **D19.** A lease-ended report states as its origin the instant its event was recorded, not the
+  time of the send. A report repeated after the service restarts is then an exact retry, where it
+  was a changed reuse of its request ID.
+- **D19.** No storefront command makes an introduction call, since `contact redeliver` reads the
+  storefront's own database: `kit/contact-exchange`'s calls are supplied by the two compute buyers,
+  and the seller's and the operator's Protocols by tests alone.
+- **D20.** The transport attaches the account certificate, through a function its caller supplies,
+  because only what signs a request can cover the certificate it carries.
+- **D20.** A client refuses a path value that is not one segment before the request reaches `httpx`,
+  because `httpx` resolves `..` before any transport sees the path, so such an ID would sign and
+  call another operation.
+- **D20.** The refusal error has a status also when the answer could not be verified. Code that
+  reads a 404 as absence must look at `unverified` first, or it takes an unproven answer for proof.
+- **D20.** Four operations hold a request until something happens or a wait ends, and a flat
+  30-second client timeout could end before the service answers. A client waits its own timeout past
+  the hold, and reaching the service still takes the client's timeout alone.
+- **D22 (with D9).** Startup refuses a conditional path whose requests a less literal path would
+  answer while the condition does not hold, unless one condition governs both. Served as declared,
+  such a request would reach the other operation in place of the 404 the requirement gives it.
+- **D24.** The kit's `/openapi.json` answer was run once under each FastAPI and Starlette pair the
+  six services locked, and no target repeats it. A kept list of releases would be a copy of the
+  services' locks, and `make test` must run from its own lock offline.
+- **D27.** `--strict-nullable` stays beside the sentinel. Without it a member with a default admits
+  null: the same schema's `n: StrictInt = 3` became `n: StrictInt | None = 3`.
+- **D31.** The tool declares Python 3.11.4, the first 3.11 whose `tarfile` takes an extraction
+  filter.
+
+## Design promotion record
+
+`SAC` is `openspec/specs/service-api-contracts`, `OB` is `openspec/specs/openapi-build`, `ENG` is
+`docs/guidance/engineering` and `REPO` is `docs/guidance/repository`, each written from the
+repository's root. A `spec.md` is written by the archive from this change's deltas.
+
+| Accepted decision | Permanent location |
+|---|---|
+| D8 — classes generated, a hand-written one standing in | `SAC/spec.md`, "A service's classes agree with its specification"; `SAC/architecture.md#classes` |
+| D9 — routes built from the packaged specification | `SAC/spec.md`, "A service serves exactly the operations its specification declares"; `SAC/architecture.md#from-specification-to-routes`; `openspec/specs/marketplace-identity/architecture.md#the-admission-core`; `openspec/specs/registry-discovery/architecture.md#write-admission`; `openspec/specs/buyer-compute-rfqs/architecture.md` and its `testing.md`, on `rfqs_offered`; `openspec/specs/physical-provisioning/architecture.md`, "Canonical requests, durable replay, and signed responses" |
+| D10 — one complete specification for each service | `SAC/spec.md`, "Each service has one complete API specification"; `SAC/architecture.md#one-specification-for-each-service`; `docs/development/ARCHITECTURE.md#service-api-specifications`; `REPO/production-code.md#a-services-api-specification-and-its-handlers` |
+| D11 — two extensions | `SAC/spec.md`, "A specification declares how each operation is admitted" and "A signed operation states its resource as a template"; `SAC/architecture.md#the-two-extensions`; `openspec/specs/storefront-publication/spec.md`, "One pool override is read by an operation of its own", and its `architecture.md`, "Storefront pool overrides" |
+| D12 — generated clients replace the client packages | `SAC/spec.md`, "Each service has one generated client"; `SAC/architecture.md#clients-and-signing`; `docs/development/ARCHITECTURE.md#kit-areas`; `openspec/specs/site-capacity/architecture.md`, "Typed site clients" |
+| D13 — generated code built, never committed, reused by digest | `ENG/generated-code.md`; `ENG/packaging-hatchling.md`, "The wheel target names the one package"; `REPO/project-layout.md`, `REPO/packaging-checks.md` and `REPO/project-environments.md`; `OB/spec.md`, "Generated folders are made current by digest"; `SAC/spec.md`, "Generated code is built, never committed, and reused by digest" and "No service image holds a code generator" |
+| D14 — one change converts all six services | None: how the services were converted ended with the conversion |
+| D15 — what is taken from the neighbours | `openspec/specs/buyer-orchestration/spec.md`, "A production buyer reaches a storefront only through its client", and its `architecture.md`, "Identity-first execution"; the rest in the rows of `openspec/changes/README.md` |
+| D16 — versions, comparison, and answers held to the specification | `OB/spec.md`, "An incompatible difference without its version is refused"; `SAC/spec.md`, "A specification's version says when it breaks" and "Answers are held to the specification"; `SAC/architecture.md#versions-and-breaks`; `openspec/specs/registry-discovery/spec.md`, "The key issuance contract is recorded in versioned artifacts"; `REPO/package-versions.md#versioning-policy`; `docs/development/TESTING.md`, "2. Integration Tests"; `docs/development/VALIDATION_RUNBOOK.md#4-code-level-tests` |
+| D17 — rules and examples live in the specification | `SAC/architecture.md#one-specification-for-each-service`, `#the-order-in-which-a-request-is-checked` and `#what-identifies-a-publication`; `openspec/specs/registry-discovery/spec.md`, "Discovery's behaviour is recorded in examples" |
+| D18 — implementation cadence | None: specific to this change |
+| D19 — shared code states the calls it needs | `REPO/production-code.md#shared-code-states-the-calls-it-needs`; `openspec/specs/physical-provisioning/spec.md`, "The provisioning service's storefront calls fit both compute storefronts", and its `architecture.md`, "Scheme, credential, and package boundaries"; `openspec/specs/contact-exchange-settlement/spec.md`, "The mechanism owns the buyer's introduction commands" |
+| D20 — where the code lives, and the signing kit | `SAC/spec.md`, "Generated clients sign and verify through one transport" and "A client reports a refusal in one form"; `SAC/architecture.md#clients-and-signing`, its table; `REPO/package-layers.md`, "Kind", with the allowlist in `docs/development/ARCHITECTURE.toml`; `docs/development/ARCHITECTURE.md#kit-areas` and its diagram |
+| D21 — the guidance rewritten around specifications | `ENG/implementation.md#a-services-specification-is-its-api-contract` and its diagram; `ENG/generated-code.md`; `ENG/integration-tests.md`; `ENG/contract-fixtures.md`; `REPO/production-code.md`; `REPO/contract-conformance.md`; `REPO/python-version.md#a-build-may-assume-python`. `REPO/test-placement.md`, "Contract fixtures", already said what holds |
+| D22 — a condition the specification declares | `SAC/spec.md`, the requirements of D9 and D11; `SAC/architecture.md#the-two-extensions` |
+| D23 — the API-credit service without an identity | `openspec/specs/api-credits/spec.md`, "The credits service without an identity admits by its shared key" and "The API-credit storefront signs every request to its credits service"; the exceptions in `SAC/spec.md` and `SAC/architecture.md#from-specification-to-routes`; `openspec/specs/api-credits/configuration.md#the-shared-admin-key`; `docs/cookbooks/vllm-apicredits-seller.md` |
+| D24 — a gateway's prefix, and no address in a specification | `SAC/spec.md`, "Each service has one complete API specification"; `SAC/architecture.md#one-specification-for-each-service` |
+| D25 — one settings file, and a repository's rules | `OB/spec.md`, "A settings file supplies the services" and "A repository's own rules are a module it names"; `tools/openapi-build/README.md`; `docs/development/ARCHITECTURE.md#service-api-specifications`; `SAC/architecture.md#versions-and-breaks` |
+| D26 — a service depends on the tool nowhere | `ENG/generated-code.md`; `SAC/spec.md`, "No service image holds a code generator"; `REPO/packaging-checks.md` |
+| D27 — closed and null rules, and `MISSING` | `OB/spec.md`, "A generated class keeps its schema's closed and null rules"; `SAC/spec.md`, "A service's classes agree with its specification"; `SAC/architecture.md#classes` |
+| D28 — the tool's round | None: specific to this change |
+| D29 — one command with five subcommands | `OB/spec.md`, "The tool's commands report in one form", "A specification no client can be made from is refused" and "A specification's TypeScript client compiles"; `tools/openapi-build/README.md` |
+| D30 — pinned programs | `OB/spec.md`, "The programs the tool runs are pinned with it"; `tools/openapi-build/README.md` |
+| D31 — run from source here, from its wheel elsewhere | `OB/spec.md`, "The build tool stands alone"; `tools/openapi-build/README.md`; `tools/README.md`; `REPO/package-layers.md`, "Kind" |
+| D32 — what leaves `scripts/` | `REPO/package-layers.md`, "Layers"; `docs/development/TESTING.md`, "2. Integration Tests"; `tools/README.md` |
+
+Dispositions beside the decisions:
+
+- **Roadmap.** No goal is affected: the change belongs to the change index's lesser goal "Package
+  and release readiness", and `docs/development/ROADMAP.md` names no gap it closes. Two sentences of
+  a completed goal's current state, on how the provisioning service composes its routes and who
+  calls the mock mechanism's, follow the code.
+- **Open Questions.** The first two are in `openspec/changes/README.md`, beneath the package
+  campaign, as an unowned item; the third is `generate-typescript-clients`'.
+- **Compatibility.** `core/buyer`'s reading of a run log whose messages hold the selection inside
+  the proposal is a row of `docs/release-handbook.md`, "Compatibility to retire".
+- **A guidance heading kept.** `ENG/integration-tests.md`, "No raw calls: the typed client is the
+  contract", keeps its title, which two tests' docstrings cite.

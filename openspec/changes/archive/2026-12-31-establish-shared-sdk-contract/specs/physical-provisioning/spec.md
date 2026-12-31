@@ -85,7 +85,7 @@ The provisioning service MUST answer a request that matches no operation it serv
 another method, and 400 naming the field when its operation's resource cannot be bound from
 the body. The answer is signed over the request identity the request states, and unsigned
 when it states none, as
-[marketplace-identity](../../../../specs/marketplace-identity/spec.md#requirement-a-public-operation-is-answered-signed-without-request-authentication)
+[marketplace-identity](../../../../../specs/marketplace-identity/spec.md#requirement-a-public-operation-is-answered-signed-without-request-authentication)
 requires of every authority. How paths are written, ordered and refused at startup is
 [service-api-contracts](../service-api-contracts/spec.md).
 

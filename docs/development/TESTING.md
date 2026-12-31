@@ -42,6 +42,22 @@ The `e2e-tests` package's own helpers have an integration level too,
 account browser's exchanges with real loopback HTTP and TLS servers, with no stack
 ([`test-placement.md`, "Test file layout"](../guidance/repository/test-placement.md#test-file-layout)).
 
+A suite calls its service through the client generated from the service's API
+specification, and every answer it receives, to that client or to a raw request, is held to
+the specification by one check beneath both, `AnswerCheck` in `kit/signed-http`'s fixtures
+([`integration-tests.md`](../guidance/engineering/integration-tests.md#every-answer-is-held-to-the-specification)).
+A test in each service's unit suite holds the classes it maps by hand to their schemas, and
+the generated clients' asynchronous and synchronous forms are compared once, in the build
+tool's own suite.
+
+The build tool, `tools/openapi-build`, has its unit tests and, against the real pinned
+generators, oasdiff and the TypeScript compiler, its external-process integration tests;
+`make test-openapi-build` runs both, and `make test` runs it. A test that needs one of
+those programs skips where it cannot be had, and fails under `API_GENERATORS_REQUIRED=1`,
+which `tests.yml` sets for that target. The specifications themselves are judged by the
+`check · api specifications` job
+([the runbook, "Code-Level Tests"](VALIDATION_RUNBOOK.md#4-code-level-tests)).
+
 The registry's integration suite and introduction custody's store tests run on SQLite and
 on PostgreSQL: each test reaching a database is parametrized over both, its PostgreSQL
 variant marked `postgresql` and run against the server `ARKHAI_TEST_POSTGRES_URL` names,

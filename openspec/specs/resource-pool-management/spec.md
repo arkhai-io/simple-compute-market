@@ -335,9 +335,9 @@ they are not optional.
 The shape of `deliverable_modes`, the presence and shape of both new
 declarations, the backed subset rule, and the unbacked empty-deliverable rule
 MUST be applied by one shared validation, identically for the typed
-administration models, the service, and authoritative document validation and
-import, so a typed client cannot construct a write the service would refuse for
-its declarations. Backing immutability is evaluated against stored state and MUST be reported
+administration models the service reads a write with, the service, and authoritative
+document validation and import, so no path stores a declaration another would refuse.
+Backing immutability is evaluated against stored state and MUST be reported
 as a structured problem on the validate-only path as well as refusing an import.
 
 A service that seeds Resource Pools at startup, whether from a definition document
@@ -548,27 +548,24 @@ projected verbatim. Values of `pricing` other than rate lists are unaffected.
 
 ### Requirement: The pool wire contract and client are thin distributions
 
-The resource-pool capability MUST own its pool wire models and pool route contracts in a
-contracts distribution that depends on no persistence or web-framework package, and its
-typed client in a separate client distribution depending only on those contracts. The
-client MUST offer async and sync variants with identical operations over any transport
-that provides authenticated requests, so it depends on no compute-provisioning package. The
-pool authority imports its models from the contracts distribution, and the provisioning
-service that hosts the pool routes assembles the capability's route contracts into its
-table without owning them. The reader of a site's projected pool declarations and the
+The resource-pool capability MUST own its pool wire models in a contracts distribution
+that depends on no persistence or web-framework package. The provisioning service, which
+hosts the pool routes, MUST declare them in its specification with their schemas mapped to
+those models, and its generated client MUST offer them, installing no pool authority. The
+pool authority imports its models from the contracts distribution. The reader of a site's projected pool declarations and the
 asking-rate resolution MUST live in the contracts distribution, so a consumer that only
 reads a site's pools installs no pool authority.
 
 #### Scenario: An operator administers pools
 
-- **WHEN** an operator creates or updates a pool through the resource-pool client
-- **THEN** the client signs the request from the resource-pool route contracts, and the
+- **WHEN** an operator creates or updates a pool through the provisioning client
+- **THEN** the request is signed as the service's specification declares it, and the
   operator's environment installs neither SQLAlchemy nor the compute provisioning kit
 
 #### Scenario: A compute domain hosts no pool model
 
 - **WHEN** the compute provisioning contracts distribution is inspected
-- **THEN** it declares no resource-pool model or pool route contract
+- **THEN** it declares no resource-pool model
 
 #### Scenario: A storefront reads a site's pool declarations
 

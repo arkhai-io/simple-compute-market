@@ -42,7 +42,7 @@ The diagram's source is [`delivery-path.drawio`](delivery-path.drawio), beside i
 export. The wheel's runtime dependencies are the ones above. Its `dev` dependency group
 adds, beside the once-only adapters the path is proven against, a site rig for
 `tests/integration/test_commit_clocks.py`, which runs the path against a real site in
-process on a clock of the site's own: `kit/site`'s router and ledger, the admission core,
+process on a clock of the site's own: `kit/site`'s handlers and ledger, the admission core,
 schema migrations, core's `AggregateCapacityClient`, the injected-time component,
 FastAPI, httpx and SQLAlchemy. None of them is a dependency of the wheel, and
 `domains/compute/delivery/pyproject.toml` names what the test uses each for.
@@ -166,7 +166,7 @@ bound of the deadline, on a lease whose start follows its commit, is the seller'
 ([operator handbook, "Leases the storefront has not delivered"](../../../docs/operator-handbook.md#leases-the-storefront-has-not-delivered)).
 `tests/integration/test_commit_clocks.py` proves both properties: the path commits
 through the production aggregate and site clients, in memory, to `kit/site`'s capacity
-router over a real ledger under the admission core, the site reading a process clock set
+handlers over a real ledger under the admission core, the site reading a process clock set
 apart from the storefront's by offsets ahead and behind.
 
 A live hold is adopted, never duplicated:

@@ -42,8 +42,8 @@ proving that no execution layer relies on another layer's earlier decision:
   needed to prove it. Its library integration suite owns preserved state on
   refused replace, patch and import, and the no-write equal-provider patch, using
   real persistence and a recording handler. Provisioning integration tests own
-  the HTTP 400 and HTTP 422 statuses through the typed client — rejection-path
-  bodies for malformed hints — and, against file-backed SQLite with the real
+  the HTTP 400 and HTTP 422 statuses through the typed client, malformed hints
+  sent raw as rejection-path tests, and, against file-backed SQLite with the real
   importer, a refused startup document leaving its digest unchanged and the
   document-created default. No deployed scenario is owed for these single-authority
   transactions.

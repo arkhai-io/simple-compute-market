@@ -169,7 +169,7 @@ default. The layers above prove only what they add.
 - The delivery path's library integration tests own the two anchors under clock
   doubles (`domains/compute/delivery/tests/integration/test_commit_clocks.py`): the
   path commits through the production aggregate and site clients over an in-memory
-  transport to `kit/site`'s capacity router over a real ledger, the storefront and the
+  transport to `kit/site`'s capacity handlers over a real ledger, the storefront and the
   site reading clocks set apart by offsets either way. With the start passed at
   commit, the site's deadline falls after the delivery record's in real time for every
   offset; with a future start, it falls before the record's by exactly the site's

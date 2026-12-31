@@ -163,8 +163,10 @@ rule in code, `admit_write` (`core_registry.api.admission`), decides every signe
 write over the write key and that account
 ([Registry writes are admitted by a fixed rule over write keys and authenticated accounts](spec.md#requirement-registry-writes-are-admitted-by-a-fixed-rule-over-write-keys-and-authenticated-accounts)).
 The registry has no admission mode: `REGISTRY_REQUIRE_WRITE_API_KEY` keeps its
-meaning, and each write route declares whether it grants to accounts, as its
-`accounts` argument. The five listing and publisher write routes — publication,
+meaning, and each write route's handler states whether the write is granted to accounts, by
+which of two dependencies stands before it, `require_write_access` or
+`require_account_write_access`; the registry's specification says the same to a caller,
+naming `account_certificate` among the security schemes of those that are. The five listing and publisher write routes — publication,
 update and deletion, rotation and retirement — never do, so a registry that vets its
 sellers can trust an issuer for its buyers without opening publication to everyone
 who signs up. A key is `Authorization: Bearer`; a header of another scheme sends no

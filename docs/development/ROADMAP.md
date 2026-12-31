@@ -449,9 +449,9 @@ site remain outside its scope.
 The provisioning service and the site authorities answer a request that matches
 no route by what failed to match — 404 for an unknown path, 405 naming the
 allowed methods, 400 for an unbindable body resource — and the provisioning
-service refuses overlapping route contributions when it composes its table. The
-compute family owns its mock mechanism's routes whole, with typed answers and one
-typed client, and the worker controls answer typed models. The compute
+service refuses to start on a specification with two paths one request could match alike. The
+compute family owns its mock mechanism's routes whole, with typed answers and their
+calls in the service's generated client, and the worker controls answer typed models. The compute
 provisioning contract is major 3: the schedule response names the scheduled
 resource's host, bare-metal begin reads the scheduled identity, and a provisioning
 service and the storefronts calling it upgrade together.

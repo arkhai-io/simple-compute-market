@@ -84,7 +84,7 @@ A change to an internal package reaches a consumer's tests, and then its image, 
 ```text
 make dist                      build every internal wheel
         ↓
-make reinit (in the project)   sync, upgrading and reinstalling the lock's internal packages
+make reinit (in the project)   make generated code current, then sync, upgrading and reinstalling the lock's internal packages
         ↓
 run focused tests
         ↓

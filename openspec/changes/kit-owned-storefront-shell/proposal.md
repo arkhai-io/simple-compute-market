@@ -253,8 +253,8 @@ D13 describes them today, so its three changed answers are an incompatible chang
 - [x] Existing subsystem specification: the capabilities above, with
   `openspec/specs/market-composition/architecture.md` and
   `openspec/specs/market-composition/testing.md`.
-- [x] `docs/guidance/repository/production-code.md`: "Route contracts and their HTTP
-  binding".
+- [x] `docs/guidance/repository/production-code.md`: "A service's API specification
+  and its handlers".
 - [ ] New subsystem specification
 - [ ] No permanent documentation change
 
@@ -264,8 +264,8 @@ D13 describes them today, so its three changed answers are an incompatible chang
   domain-local implementation"; `docs/development/ROADMAP.md`, Goal 4.
 - D2: `openspec/specs/market-composition/spec.md` and
   `openspec/specs/market-composition/architecture.md`, "Storefront composition kit";
-  `docs/guidance/repository/production-code.md`, "Route contracts and their HTTP
-  binding"; `openspec/specs/marketplace-identity/architecture.md`, "The admission
+  `docs/guidance/repository/production-code.md`, "A service's API specification
+  and its handlers"; `openspec/specs/marketplace-identity/architecture.md`, "The admission
   core"; `docs/development/ARCHITECTURE.md`, "Kit areas".
 - D3: `openspec/specs/settlement-servicing/spec.md`, "The settle wait resolves a
   settlement by its reference or its negotiation"; `docs/development/ROADMAP.md`,

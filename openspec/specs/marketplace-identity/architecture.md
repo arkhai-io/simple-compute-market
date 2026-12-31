@@ -204,32 +204,26 @@ resolution and in-flight leasing over an opaque key and request hash, its `sqlit
 and SQLAlchemy stores and their DDL, ASGI helpers, and the double-dispatch harness.
 The core is the market layer over it: version 3 verification through `kit/identity`,
 the audience, freshness, roles and trust, the binding of the `Market-*` fields to the
-route, every signed answer, the signed-outcome hook, the unmatched-request fallback,
-the route inventory, and the sweep. Each authority — the registry, the provisioning
+route, every signed answer, the signed-outcome hook, the refusal of a request no route
+serves, and the sweep. Each authority — the registry, the provisioning
 service, the API-credits service, and the VM, bare-metal and API-credit storefronts
 with the kits' route services they compose — builds one `AdmissionCore` over its
 signer, its trust in each role, a replay store bound to its own database, and its
-settings, and wraps its application with `install`. Each keeps its own wiring: which
-roles and principals each route admits, and where its trust comes from. On a
+settings, and wraps its application with `install_service`. Which operation, resource and
+roles each route admits, and how its exact retry is resolved, come from the authority's API
+specification
+([service API contracts, "From specification to routes"](../service-api-contracts/architecture.md#from-specification-to-routes)).
+Each authority keeps its own trust: which principals hold a role, and where they come from. On a
 service-to-service call the keys a verifier trusts are the public service principals
 and roles its operator configured for that connection, and the authority bindings an
 owning authority keeps.
 
-The core has two forms over one implementation:
-
-- **The middleware form**, for authorities that route by a contract table — the
-  provisioning service through its own, the API-credits service through the site
-  kit's — binds a request through the table and admits it before the application
-  runs.
-- **The request-dependency form**, for authorities that authenticate inside the route
-  — the registry and the storefronts — admits a request through the route's
-  dependency (`RouteAdmission`, `ContractAdmission` for a route serving several
-  operations, `PublicAdmission` for a public operation), and the wrapper finishes what
-  the route admitted.
-
-In both, the wrapper reads the request's whole body, which the digest covers, hands
-the application the same bytes, and holds the handler's response until it is recorded
-and signed.
+A request is admitted before the application runs. The wrapper reads the request's whole
+body, which the digest covers, and hands the application the same bytes. It asks the
+application, by the application's own matching, which route it will dispatch the request
+to, and admits the request by that route's declaration, so no request can be admitted
+under one route and served by another. It holds the handler's response until it is recorded
+and signed, and a handler reads its admitted request from the request's state.
 
 The core authenticates the signer's account on every route alike
 ([Every authority authenticates the signer's account in its admission core](spec.md#requirement-every-authority-authenticates-the-signers-account-in-its-admission-core)).
@@ -253,8 +247,7 @@ registry's write rule decides it
 ([`messaging.md`, "Who signed is authenticated apart from what a signer may do"](../../../docs/guidance/engineering/messaging.md#who-signed-is-authenticated-apart-from-what-a-signer-may-do);
 [registry discovery, "Write admission"](../registry-discovery/architecture.md#write-admission)).
 
-Whichever form an authority uses, the wrapper is installed around the whole
-application, because in the dependency form no route's admission ever runs for a
+The wrapper stands around the whole application, so it answers for a
 request no route serves. A request carrying a request identity that reaches a path or
 method no route serves is answered with a signed 404, or 405 with `Allow`, whose body
 code is `operation_not_served`, bound over the operation, resource and request ID it
@@ -262,7 +255,7 @@ states. One carrying signature fields is verified first, so a later profile's ta
 still `unsupported_protocol` and a forged signature still a 401; one stating a
 request identity and carrying no signature field — a public request's shape — is
 answered with that refusal over its stated identity without verification, at every
-authority, since the fallback cannot know which authority the caller meant. A request
+authority, since the core cannot know which authority the caller meant. A request
 carrying no request identity reaches the application and is answered unsigned.
 
 | Refusal | Status | Body code |
@@ -282,18 +275,15 @@ A changed reuse of a request ID is a signed 409, a proof outside the skew a sign
 names what the caller sent and the authority's expectation, and never lists the
 operations an authority serves.
 
-The route inventory is checked when `install` wraps the application: it reads the
-application's own route table, through any lazily included router, and the authority
-refuses to start, naming each route, unless every route carries an exact-retry
-declaration — its own, or its contract's for each request — the public mark, or the
-unauthenticated mark
+The routes are checked as `install_service` gives them to the application, and the
+authority refuses to start, naming the operation or the route, unless each operation of its
+specification states how it is admitted and each route of the application is one of them
 ([Each route declares how an exact retry is resolved](spec.md#requirement-each-route-declares-how-an-exact-retry-is-resolved)).
-In the middleware form every unmarked route must be bound by the table, and a route
-that also admits through a dependency is refused, since it would be admitted twice.
-The unauthenticated mark carries these routes, and no others:
+A route is served without authentication only where its operation's `access` is `unsigned`,
+named by its method and path, so an open read opens nothing else on the same path. The
+documentation pages, `/docs`, `/docs/oauth2-redirect`, `/openapi.json` and `/redoc`, are open
+at every authority and are no operations. The unsigned operations are these:
 
-- the OpenAPI pages, `/docs`, `/docs/oauth2-redirect`, `/openapi.json` and `/redoc`,
-  at every authority, which the core marks by default;
 - health: `/health` at every authority, and `/api/v1/system/health` at the API-credits
   service and the three storefronts;
 - the API-credits service's version probe, `/api/v1/system/version`, so that an
@@ -309,11 +299,11 @@ The unauthenticated mark carries these routes, and no others:
   signature, guards.
 
 A time-setting route its authority signs — a storefront's `POST /api/v1/admin/time`,
-the API-credits service's `POST /api/v1/system/time` — carries a `RERUN` declaration,
+the API-credits service's `POST /api/v1/system/time` — is declared to run again,
 since a time-set only moves forward, and the core exempts its operation from both
 freshness bounds only while the installed time source is settable.
 
-The public mark carries the one public operation, the registry's descriptor read,
+One operation is `public`, the registry's descriptor read,
 `GET /.well-known/arkhai/registry-descriptor.json`
 ([A public operation is answered signed without request authentication](spec.md#requirement-a-public-operation-is-answered-signed-without-request-authentication)).
 Its request carries a request identity — `Market-Operation: registry.descriptor.read`

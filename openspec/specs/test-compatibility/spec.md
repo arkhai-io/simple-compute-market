@@ -10,7 +10,7 @@ Define test-level ownership, shared contract fixtures, deterministic e2e staging
 Unit, integration, smoke, and end-to-end tests MUST each defend the narrowest observable contract appropriate to their level and MUST NOT rely on e2e alone for component behavior.
 
 #### Scenario: Service API behavior changes
-- **WHEN** a route contract changes
+- **WHEN** an operation of a service's specification changes
 - **THEN** focused unit/integration coverage pins the route behavior and e2e verifies only the cross-service flow
 
 ### Requirement: Shared contract fixtures

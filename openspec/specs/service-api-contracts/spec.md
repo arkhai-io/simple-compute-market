@@ -1,4 +1,10 @@
-## ADDED Requirements
+# Service API Contracts
+
+## Purpose
+
+This specification defines what each of this market's six services states of its API, and what is held to the statement: the one OpenAPI document a service ships, the two extensions saying how each operation is admitted and what its signature covers, the routes and classes a service takes from it, the generated clients and the one transport they sign and verify through, and the versions and checks that keep the document true. The tool that checks, generates and compares is [`openapi-build`](../openapi-build/spec.md); how a request is authenticated is [marketplace identity](../marketplace-identity/spec.md); the [architecture companion](architecture.md) explains why.
+
+## Requirements
 
 ### Requirement: Each service has one complete API specification
 
@@ -57,7 +63,7 @@ A signed operation that acts on one object MUST state its resource as a template
 - Percent-encoding MUST encode the UTF-8 bytes of the value, every one but the ASCII letters and digits and `-`, `.`, `_` and `~`.
 - The resource MUST be printable ASCII with no surrounding whitespace, of at most 1,024 characters.
 
-A client MUST refuse a request that breaks a rule before signing it. A service MUST refuse one whose template cannot be filled, naming the field, as [marketplace-identity](../../../../specs/marketplace-identity/spec.md) refuses a request that cannot be bound. The rules MUST be recorded as shared examples covering each boundary, which the services and each language's client that signs reproduce.
+A client MUST refuse a request that breaks a rule before signing it. A service MUST refuse one whose template cannot be filled, naming the field, as [marketplace-identity](../marketplace-identity/spec.md) refuses a request that cannot be bound. The rules MUST be recorded as shared examples covering each boundary, which the services and each language's client that signs reproduce.
 
 #### Scenario: A resource is composed of two path values
 
@@ -91,7 +97,7 @@ A client MUST refuse a request that breaks a rule before signing it. A service M
 
 ### Requirement: A service serves exactly the operations its specification declares
 
-A service MUST build its routes from its specification when it starts, giving each operation the one handler named for its `operationId`. It MUST state whether each condition the specification declares holds, and MUST NOT serve an operation whose condition does not: a request for one MUST be answered as a request no operation serves. It MUST refuse to start, naming the operation, condition or path, over an operation with no handler, whether or not its condition holds, a handler with no operation, a declared condition it does not state, a condition it states and the specification does not declare, or two paths one request could match of which neither is the more literal. A literal segment MUST decide before a parameter. Each segment of a path MUST be literal text or one parameter. A path MUST be declared without a trailing slash and served in that form alone. Every operation MUST be admitted by the admission core before its handler runs, from the one route table built from the specification, under the declaration of the route that serves the request, whatever root path the request arrived under. The API-credit service without an identity is the one exception, which [api-credits](../api-credits/spec.md) governs.
+A service MUST build its routes from its specification when it starts, giving each operation the one handler named for its `operationId`. It MUST state whether each condition the specification declares holds, and MUST NOT serve an operation whose condition does not: a request for one MUST be answered as a request no operation serves. It MUST refuse to start, naming the operation, condition or path, over an operation with no handler, whether or not its condition holds, an operation given two handlers, a handler with no operation, a declared condition it does not state, a condition it states and the specification does not declare, two paths one request could match of which neither is the more literal, an operation served under a condition whose requests a less literal path would answer while the condition does not hold, or a route of its application the specification does not declare, the pages that only document the API excepted. A literal segment MUST decide before a parameter. Each segment of a path MUST be literal text or one parameter. A path MUST be declared without a trailing slash and served in that form alone. Every operation MUST be admitted by the admission core before its handler runs, from the one route table built from the specification, under the declaration of the route that serves the request, whatever root path the request arrived under. The API-credit service without an identity is the one exception, which [api-credits](../api-credits/spec.md) governs.
 
 #### Scenario: A handler is left out
 
@@ -122,6 +128,16 @@ A service MUST build its routes from its specification when it starts, giving ea
 
 - **WHEN** a specification declares `/a/{x}/c` and `/a/b/{y}` under one method
 - **THEN** the service refuses to start, naming both paths
+
+#### Scenario: A conditional path has a less literal neighbour
+
+- **WHEN** a specification declares `/listings/recent` served when `recent` holds and `/listings/{listing_id}` under the same method and always served
+- **THEN** the service refuses to start whether or not `recent` holds, naming both paths, since the second would answer the first's requests in place of a 404
+
+#### Scenario: A route is added in code alone
+
+- **WHEN** a service's application is given a route its specification does not declare
+- **THEN** the service refuses to start, naming the route
 
 #### Scenario: An open read and a signed write share a path
 
@@ -211,7 +227,7 @@ Each service MUST have one Python client class generated from its specification,
 
 ### Requirement: Generated clients sign and verify through one transport
 
-A generated Python client MUST send a signed operation through the shared signing transport, which signs the operation and resource its specification declares and verifies the answer's status, headers and body under the marketplace profile before any class is built from it. The transport MUST take the principals it trusts as a set or as a function called for each request, MUST accept a request ID and origin from its caller for an exact retry, and MUST hand the signed request and the verified answer to a capture its caller supplies. The transport MUST reproduce the shared signed examples.
+A generated Python client MUST send a signed operation through the shared signing transport, which signs the operation and resource its specification declares and verifies the answer's status, headers and body under the marketplace profile before any class is built from it. The transport MUST take the principals it trusts as a set or as a function called for each request, MUST accept a request ID and origin from its caller for an exact retry, and MUST hand the signed request and the verified answer to a capture its caller supplies. The transport MUST reproduce the shared signed examples. For a request that asks the service to hold its answer for a stated time, a client MUST wait for the answer its usual time past the end of that hold, taking the specification's default where the request states none.
 
 #### Scenario: An answer is altered on the way
 
@@ -227,6 +243,11 @@ A generated Python client MUST send a signed operation through the shared signin
 
 - **WHEN** a buyer's client is given a function that returns the seller's current principals, and they change between two requests
 - **THEN** the second request is addressed to, and its answer verified against, the current ones
+
+#### Scenario: A service answers as a hold ends
+
+- **WHEN** a client reads a storefront's events asking it to wait 45 seconds, and its own timeout is 30
+- **THEN** the client still reads an answer given at the end of the 45 seconds
 
 ### Requirement: A client reports a refusal in one form
 

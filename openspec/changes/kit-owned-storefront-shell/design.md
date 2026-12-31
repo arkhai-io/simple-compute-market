@@ -799,8 +799,8 @@ for capacity or pool overrides or core's identity authority.
 
 Under (a) a table assembled from the kit's rows and a contribution's is held to what
 the provisioning service's table of contributions is held to
-(`docs/guidance/repository/production-code.md`, "Route contracts and their HTTP
-binding"): every mounted route resolves to exactly one row and every row to a mounted
+(`docs/guidance/repository/production-code.md`, "A service's API
+specification and its handlers"): every mounted route resolves to exactly one row and every row to a mounted
 route, two rows of different owners that one method and path could both match are
 refused when the table is composed, and a row's path pattern keeps to the restricted
 grammar that makes that overlap decidable.
@@ -852,8 +852,8 @@ row has one model.
 ### Q6 — How a route service reaches a storefront's services
 
 A route service the kit owns cannot read a storefront's module-level variables
-(`docs/guidance/repository/production-code.md`, "Route contracts and their HTTP
-binding"). The kit's lifespan already holds whatever a composition's `build` hook
+(`docs/guidance/repository/production-code.md`, "A service's API
+specification and its handlers"). The kit's lifespan already holds whatever a composition's `build` hook
 returns.
 
 - (a) **The binder takes accessors over what the lifespan holds, and a storefront's
@@ -1127,7 +1127,7 @@ proven on a real host (D11), and bare metal's program is proven only to keep run
 | Accepted decision | Permanent location |
 |---|---|
 | D1 the change covers the two storefronts that remain | `openspec/specs/market-composition/spec.md`, "An extracted concern leaves no domain-local implementation"; `docs/development/ROADMAP.md`, Goal 4 |
-| D2 one route contract table, kit route services and one binder | `openspec/specs/market-composition/spec.md` and `openspec/specs/market-composition/architecture.md`, "Storefront composition kit"; `docs/guidance/repository/production-code.md`, "Route contracts and their HTTP binding"; `openspec/specs/marketplace-identity/architecture.md`, "The admission core"; `docs/development/ARCHITECTURE.md`, "Kit areas" |
+| D2 one route contract table, kit route services and one binder | `openspec/specs/market-composition/spec.md` and `openspec/specs/market-composition/architecture.md`, "Storefront composition kit"; `docs/guidance/repository/production-code.md`, "A service's API specification and its handlers"; `openspec/specs/marketplace-identity/architecture.md`, "The admission core"; `docs/development/ARCHITECTURE.md`, "Kit areas" |
 | D3 the settlement routes are extracted, and settle status resolves through the settlement kit | `openspec/specs/settlement-servicing/spec.md`, "The settle wait resolves a settlement by its reference or its negotiation"; `docs/development/ROADMAP.md`, Goal 4 |
 | D4 the storefront contracts carve-out is this change's first section | `docs/development/ARCHITECTURE.md`, "Repository layers" and "Kit areas"; `openspec/specs/market-composition/architecture.md`, "Package ownership" and "Storefront composition kit"; `docs/development/ARCHITECTURE.toml` |
 | D5 the compute storefront is extracted where it stands | None: the change index and `docs/development/ARCHITECTURE.toml`'s owner fields record which change owns the move |

@@ -18,7 +18,7 @@ A service hosting the site authority MUST answer a request that matches no opera
 serves with 404 when none names its path, 405 naming the allowed methods
 when one names its path under another method, and 400 naming the field when its
 operation's resource cannot be bound from the body, signed or unsigned as
-[marketplace-identity](../../../../specs/marketplace-identity/spec.md#requirement-a-public-operation-is-answered-signed-without-request-authentication)
+[marketplace-identity](../../../../../specs/marketplace-identity/spec.md#requirement-a-public-operation-is-answered-signed-without-request-authentication)
 requires. The client of a service hosting it MUST report an answer carrying no
 response authentication as unauthenticated, with its status, and the report MUST contain
 no part of the response body, no header value, and no credential.

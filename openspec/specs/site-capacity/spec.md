@@ -284,7 +284,7 @@ Capacity projection events MUST remain anonymous and versioned, while deal-scope
 - Claim identity precedence and fail-closed construction: `domains/vms/storefront/tests/integration/test_vm_delivery_path.py`, `domains/vms/storefront/tests/unit/test_vm_fulfillment_planner.py`, and `domains/compute/delivery/tests/integration/test_drive_entry.py`.
 - Listing publication and legacy-invalid remediation: `domains/vms/storefront/tests/integration/test_listings_api.py`.
 - Per-site/family projection load-state reporting, including partial multi-site failure isolation, never-loaded retry, and `fetched_at` tracking: `core/storefront/tests/unit/test_site_projections.py`, `kit/capacity-publication/tests/unit/test_site_projection_state.py`, and `domains/vms/storefront/tests/unit/services/test_system_service.py`. A genuinely-loaded-empty site is distinguished from a never-loaded one, at both the producer and consumer level, rather than the empty case silently falling back to a different source: `domains/vms/storefront/tests/unit/test_remote_capacity_client.py`. A projected resource's own `available` field is used even when a separately-sourced fallback value is present: `domains/vms/storefront/tests/unit/test_reconciler.py`.
-- Resource-pool projection metadata: allowlisting/redaction, deep-copy isolation, digest advancement, and old-shape preservation: `kit/site/tests/unit/test_projections.py` and `kit/site/tests/integration/test_capacity_projections.py`. Composition (`ResourcePool`/`AnsiblePoolConfig` -> allowlisted metadata): `provisioning/compute/service/tests/unit/services/test_capacity_inventory.py`; the provider/mechanism gate on a pool's views: `provisioning/compute/service/tests/unit/services/test_vm_inventory_views.py`. VM size defaults reachable through the real pool admin API end to end (`ProvisioningClient.create_pool` -> `AnsiblePoolConfigHandler` -> DB -> read-back): `provisioning/compute/service/tests/integration/test_pools_api.py`. The same defaults surfacing through the real projection consumer (`ProvisioningSite.resource_pool_projection()` over the real in-process app): `provisioning/compute/service/tests/integration/test_capacity_api.py`. The chain's schema holding every mapped column, and an idempotent rerun: `provisioning/compute/service/tests/integration/test_migration_chain.py` and `test_database.py`. A declaration's GPU model reaching the projected resource's `attributes`, omitted rather than null when the declaration does not declare one, including when only the host record holds one: `provisioning/compute/service/tests/unit/services/test_capacity_inventory.py` and `provisioning/compute/service/tests/integration/test_capacity_api.py`.
+- Resource-pool projection metadata: allowlisting/redaction, deep-copy isolation, digest advancement, and old-shape preservation: `kit/site/tests/unit/test_projections.py` and `kit/site/tests/integration/test_capacity_projections.py`. Composition (`ResourcePool`/`AnsiblePoolConfig` -> allowlisted metadata): `provisioning/compute/service/tests/unit/services/test_capacity_inventory.py`; the provider/mechanism gate on a pool's views: `provisioning/compute/service/tests/unit/services/test_vm_inventory_views.py`. VM size defaults reachable through the real pool admin API end to end (`ComputeProvisioningClient.create_pool` -> `AnsiblePoolConfigHandler` -> DB -> read-back): `provisioning/compute/service/tests/integration/test_pools_api.py`. The same defaults surfacing through the real projection consumer (`ProvisioningSite.resource_pool_projection()` over the real in-process app): `provisioning/compute/service/tests/integration/test_capacity_api.py`. The chain's schema holding every mapped column, and an idempotent rerun: `provisioning/compute/service/tests/integration/test_migration_chain.py` and `test_database.py`. A declaration's GPU model reaching the projected resource's `attributes`, omitted rather than null when the declaration does not declare one, including when only the host record holds one: `provisioning/compute/service/tests/unit/services/test_capacity_inventory.py` and `provisioning/compute/service/tests/integration/test_capacity_api.py`.
 - The real HTTP contract (the `/api/v1/system/status` operation through the storefront's application to its client) surfacing this state intact: `domains/vms/storefront/tests/integration/test_admin_api.py`.
 
 Job-kind dispatch and deal-event routing across multiple storefront domains are not established by this capacity baseline.
@@ -852,15 +852,14 @@ truncation is the only operation that moves its end.
 ### Requirement: Capacity-definition import has a thin typed client
 
 The capacity-definition import the provisioning service hosts MUST be callable through the
-site capability's thin client, which carries its own request and response models and its
-own route contract, held in step with the server's by the server-and-client parity test,
+provisioning service's generated client, from the operation its specification declares,
 so a caller installs no persistence package to import definitions.
 
 #### Scenario: An operator imports capacity definitions
 
-- **WHEN** an operator imports a capacity-definition document through the site client
-- **THEN** the request is signed from the site client's own contract, and the parity test
-  fails if the server's contract for that route differs
+- **WHEN** an operator imports a capacity-definition document through the provisioning client
+- **THEN** the request is signed as the service's specification declares it, and the
+  caller's environment holds no persistence package
 
 ### Requirement: Reservation supersede and the release guard
 
@@ -920,23 +919,24 @@ eligibility MUST use the same shared feasibility predicate.
 
 ### Requirement: A site authority answers an unroutable request by what failed to match
 
-The site kit's authentication middleware MUST answer a request that resolves to no route
-contract, without signing it, with 404 when no contract names its path, 405 naming the
-allowed methods when a contract names its path under another method, and 400 naming the
-field when its route's body resource cannot be bound. The middleware MUST resolve a request
-against the one ordered table it is given, the first matching contract deciding, so no
-request is claimed by two contracts. The site client MUST report an answer carrying no
+A service hosting the site authority MUST answer a request that matches no operation it
+serves with 404 when none names its path, 405 naming the allowed methods
+when one names its path under another method, and 400 naming the field when its
+operation's resource cannot be bound from the body, signed or unsigned as
+[marketplace-identity](../marketplace-identity/spec.md#requirement-a-public-operation-is-answered-signed-without-request-authentication)
+requires. The client of a service hosting it MUST report an answer carrying no
 response authentication as unauthenticated, with its status, and the report MUST contain
 no part of the response body, no header value, and no credential.
 
 #### Scenario: A known path is requested with another method
 
-- **WHEN** a signed request uses a method no contract binds to a path a contract names
-- **THEN** the authority answers an unsigned 405 whose `Allow` names the contract's method
+- **WHEN** a signed request uses a method no operation declares on a path the
+  specification names
+- **THEN** the authority answers 405 whose `Allow` names the declared methods
 
 #### Scenario: The site client receives an unauthenticated answer
 
-- **WHEN** the site client receives an answer with no response authentication
+- **WHEN** the client of a service hosting the site authority receives an answer with no response authentication
 - **THEN** it fails closed and reports the status and that the answer was unauthenticated
 
 ### Requirement: Lease end intent is recorded with its transition
@@ -1253,16 +1253,16 @@ The site MUST read every instant it records or compares — hold expiry, lease d
 
 ### Requirement: A site authority admits the administrator on every route
 
-A site authority MUST admit the `admin` role on every route contract it serves, beside the roles the contract names, without each contract enumerating it, since every reservation, declaration and ledger entry it holds is its operator's. A contract MUST name at least one caller role, or none for a route the administrator alone may call. The administrator's role MUST be held by the operator's own principals; a service component calls under its own role.
+A site authority MUST admit the `admin` role on every signed operation it serves, beside any other role the operation admits, since every reservation, declaration and ledger entry it holds is its operator's. Each operation's declaration MUST state the role, alone where the administrator alone may call it. The administrator's role MUST be held by the operator's own principals; a service component calls under its own role.
 
 #### Scenario: The administrator calls a seller route
 
-- **WHEN** a request signed under the `admin` role by an active administrator principal calls a capacity route whose contract names only `seller`
+- **WHEN** a request signed under the `admin` role by an active administrator principal calls a capacity route that admits `seller` and `admin`
 - **THEN** it is authorized
 
 #### Scenario: A route the administrator alone may call
 
-- **WHEN** a request signed under the `seller` role calls the capacity definitions import, whose contract names no caller role
+- **WHEN** a request signed under the `seller` role calls the capacity definitions import, which admits `admin` alone
 - **THEN** it is refused, and the same request under the `admin` role is authorized
 
 ### Requirement: The site authority reads pool facts through an injected port

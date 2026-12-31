@@ -324,7 +324,7 @@ A storefront MUST resolve each site authority's site identifier, URL, and scheme
 
 ### Requirement: Storefront clients verify signed authority responses
 
-A storefront client MUST verify the shared version 2 response signature, configured authority principal, request identity, status, timestamp, and body before accepting a mutation acknowledgement. Unsigned responses, signatures from another principal, body mutations, stale responses, and request-ID mismatches MUST fail closed.
+A storefront client MUST verify the marketplace profile's response signature, configured authority principal, request identity, status, timestamp, and body before accepting a mutation acknowledgement. Unsigned responses, signatures from another principal, body mutations, stale responses, and request-ID mismatches MUST fail closed.
 
 #### Scenario: An authority acknowledges a mutation
 
@@ -2241,8 +2241,8 @@ A rate change MUST NOT close a listing and publish it under a new identity.
 
 A bare-metal storefront MUST contribute a market vocabulary for the `bare_metal` offering
 mode to the site-scoped pool-override store, and MUST serve the same authenticated
-administrator operations, through the same signed-resource contract, as every storefront
-that serves overrides.
+administrator operations, under the same signed operations and resources, as every
+storefront that serves overrides.
 
 The bare-metal vocabulary is:
 
@@ -3170,9 +3170,11 @@ retained verified digest under existing submission rules.
 
 The route MUST authorize through validated party facts and existing roles, sign
 retained canonical evidence bytes, and emit the original evidence object inside
-the existing signed envelope. Both typed clients MUST compare the received
-evidence's canonical digest with the requested digest before returning its
-validated document. Existing kinds, fields, routes, proof protocol, and
+the existing signed envelope. A reader MUST take the evidence from an answer through
+the bare-metal vocabulary's one check, `signed_lease_ready_evidence`, which MUST compare
+the received evidence's canonical digest with the requested digest before returning its
+validated document; the storefront's client gives the answer as it was signed, and does
+not compare the two. Existing kinds, fields, routes, proof protocol, and
 authorization MUST remain unchanged.
 
 #### Scenario: A party resolves historical evidence
@@ -3183,9 +3185,9 @@ authorization MUST remain unchanged.
 
 #### Scenario: A client receives another valid document
 
-- **WHEN** an async or sync client requests one digest and receives otherwise
+- **WHEN** a reader requested one digest and gives the check an answer holding otherwise
   valid evidence with another digest
-- **THEN** the client refuses the mismatch before returning its view
+- **THEN** the check refuses the mismatch before returning its view
 
 #### Scenario: An unrelated principal requests evidence
 
@@ -3194,8 +3196,8 @@ authorization MUST remain unchanged.
 
 ### Requirement: Evidence clients retain field-style Python usability
 
-Both clients MUST retain their method signatures and named signed-response
-carrier. Its evidence document MUST expose read-only properties for existing
+The check a reader takes the evidence through MUST return it in the named
+signed-response carrier. Its evidence document MUST expose read-only properties for existing
 evidence and nested result fields, with digest and canonical JSON operations from
 retained content. The nominal type change MUST take a minor domain-distribution
 release under the pre-1.0 policy; consumers requiring the document API MUST
@@ -3645,7 +3647,7 @@ A storefront — VM, bare metal, or API credits — MUST refuse a request signed
 
 #### Scenario: The administrator reads a listing's negotiations
 
-- **WHEN** the administrator reads a listing's negotiations on any storefront through the canonical storefront client
+- **WHEN** the administrator reads a listing's negotiations on any storefront through that storefront's client
 - **THEN** the signed response lists them
 
 ### Requirement: A storefront publishes only asking-rate assets the registry admits
@@ -3764,6 +3766,20 @@ The VM and bare-metal storefront CLIs MUST resolve their administrator commands'
 
 - **WHEN** an operator runs `status` against a storefront whose signed status carries `identity` as `null`, or as a value that is not an object holding a valid `inactive_configured` list
 - **THEN** the command exits with an error naming the malformed `identity` field, and does not print that the storefront does not report inactive principals
+
+### Requirement: One pool override is read by an operation of its own
+
+A storefront that serves pool overrides MUST serve the read of one override as `GET /api/v1/admin/pool-overrides/entry`, taking `site_id`, `pool_id` and `offering_mode` in the query and binding all three into the signed resource, apart from the list at `GET /api/v1/admin/pool-overrides`. An override that does not exist MUST be answered 404.
+
+#### Scenario: An administrator reads one override
+
+- **WHEN** the administrator requests the entry for one site, pool and offering mode
+- **THEN** the storefront answers that override alone, under a signed resource naming the three
+
+#### Scenario: The list is given an override's identifiers
+
+- **WHEN** the administrator requests the list with `site_id`, `pool_id` and `offering_mode` in its query
+- **THEN** it is not answered as the read of one override
 
 ## Evidence
 

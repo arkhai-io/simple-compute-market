@@ -178,8 +178,8 @@ path and operation written out, or sign it raw
 
 **The rules.** A capability that serves routes is five pieces, one of them its typed
 client, and a route's client is owned with its contract
-(`docs/guidance/engineering/implementation.md`, "Route contracts and their HTTP
-binding"; `docs/guidance/repository/production-code.md`). A typed client outside the
+(`docs/guidance/engineering/implementation.md`, "A service's specification is its API
+contract"; `docs/guidance/repository/production-code.md`). A typed client outside the
 storefront client's package is typed methods over `authenticated_request`, as contact
 exchange's and the seller's lifecycle clients are.
 
@@ -808,7 +808,7 @@ built. Nothing here is proven on a real host (D11).
 |---|---|
 | D1 a production buyer reaches a storefront through typed clients alone | `openspec/specs/buyer-orchestration/spec.md`, the added requirement; `openspec/specs/buyer-orchestration/architecture.md`, "Identity-first execution" |
 | D2 the settle routes migrate here | `openspec/specs/buyer-orchestration/spec.md`, "An approved payment deal is handed off by its domain's route", "EVM settlement is the typed client's separate call", "The typed client settles Agreement deals apart from EVM deals" |
-| D3 the calling side of one contract per route | None: the change index's campaign records the filing, and `docs/guidance/engineering/implementation.md`, "Route contracts and their HTTP binding", states the rule |
+| D3 the calling side of one contract per route | None: the change index's campaign records the filing, and `docs/guidance/engineering/implementation.md`, "A service's specification is its API contract", states the rule |
 | D4 no change gates this one | None: the change index's "Depends on" records it |
 | D5 what is already delivered is not this change's | None: `contact-exchange-settlement`, `buyer-orchestration` and `marketplace-identity` already hold each item |
 | D6 buyer commands use the synchronous client | None: a convention of the buyer commands' code |

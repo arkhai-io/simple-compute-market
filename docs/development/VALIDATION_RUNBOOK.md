@@ -156,6 +156,29 @@ Registry client package:
 make test-registry-client
 ```
 
+The services' API specifications, `openapi.json` in each service's package. After editing
+one, make its classes and client current, then check it, compare it with the branch the
+work lands on, and compile a TypeScript client of it:
+
+```bash
+make generate-api-code
+make check-api-specifications
+make compare-api-specifications CHANGE_BASE=dev
+make check-typescript-clients
+```
+
+The first run downloads the pinned generator, its Java runtime and oasdiff into the user's
+cache; `make install-openapi-generator` fetches the generator and its runtime alone. The
+TypeScript check needs Node. An incompatible difference is refused until the
+specification's `info.version` says so
+([`package-versions.md`, "Versioning policy"](../guidance/repository/package-versions.md#versioning-policy)).
+
+The tool that does this:
+
+```bash
+make test-openapi-build
+```
+
 Compute provisioning IAC contract tests:
 
 ```bash

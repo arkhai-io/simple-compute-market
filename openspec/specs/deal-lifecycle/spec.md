@@ -1352,7 +1352,7 @@ The seller half MUST admit a negotiation-keyed notice command only under the acc
 - **AND** the response identifies delivery_end as the dispute-filing path for a seller-caused failure
 
 ### Requirement: Compute operator preemption delegates through the typed lifecycle client
-Both compute storefront operator CLIs MUST provide deals preempt by negotiation ID, using the lifecycle client's notice method and seller authentication. The command MUST preserve its operation key and optional at and display the authority's status and effective time without claiming a local timestamp is authoritative.
+Both compute storefront operator CLIs MUST provide deals preempt by negotiation ID, using the storefront client's lifecycle submission of a notice, with seller authentication. The command MUST preserve its operation key and optional at and display the authority's status and effective time without claiming a local timestamp is authoritative.
 
 #### Scenario: An operator requests a future stop
 - **WHEN** the operator invokes deals preempt with negotiation ID, operation key and at
