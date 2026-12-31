@@ -14,8 +14,11 @@ decision accepts it.
 
 Where the option an open negotiation selected has changed since its opening only in the numbers of
 its rates, the seller MUST continue the negotiation and derive its reference amount from the option
-as it stood at the opening. Where it has changed otherwise, or the listing offers no such option, a
-VM seller MUST refuse the round before any decision.
+as it stood at the opening. An option of the opening's ID is the same option. Otherwise it
+has changed in its numbers alone only where, ID and rate numbers set aside, exactly one
+option of the opening listing and exactly one of the current listing have its terms. Where
+it has changed otherwise, or the listing offers no such option or more than one, a VM
+seller MUST refuse the round before any decision.
 
 #### Scenario: A second mechanism's option is selected on a two-mechanism listing
 
@@ -96,8 +99,7 @@ rates, every later round and acceptance MUST be priced at the opening's structur
 carry its digest, a shape revised after the change included. Where it has changed in its
 families, or in an entry's asset or unit, a later round or acceptance MUST be refused
 with the distinct reason `rate_structure_changed_reopen`; so MUST one of a thread with no
-pin, and one of a thread with a pin and no persisted structure once the published
-structure has changed at all. A republication no registry accepted changes nothing a
+pin or no recorded opening. A republication no registry accepted changes nothing a
 negotiation reads. Where the seller's registries last accepted different rate structures,
 the seller MUST refuse openings distinctly until they converge, and MUST refuse rounds
 and acceptances the same way unless each registry's structure differs from the opening's

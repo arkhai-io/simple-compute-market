@@ -1300,8 +1300,10 @@ what it would commit no longer matches what the stored listing offers, or when t
 storefront's current judgement would close the listing or withdraw that option or escrow
 whether or not a publication cycle has applied it. A settlement selection MUST match by
 its option ID and mechanism where the acceptance is of the opening itself, and otherwise
-MUST match an option the stored listing offers that differs from the opening's in the
-numbers of its rates alone; whether that option is ruled out MUST be judged of the option
+MUST match the opening option's counterpart: the stored listing's option of the same ID,
+or, where it offers none, the one option that differs from the opening's in ID and the
+numbers of its rates alone, and only where the opening listing and the stored listing
+each have exactly one option of those terms; whether that option is ruled out MUST be judged of the option
 as the listing now offers it. An escrow proposal
 MUST match a stored accepted escrow by chain and contract, with that entry's literal
 fields, and name a release condition the listing authorizes on that chain; a change to
@@ -1322,18 +1324,26 @@ A seller's resume or reopen MUST first apply any close or withdrawal that judgem
 due, raising the key's withdrawal epoch as a cycle would, and MUST send no withdrawn
 term; a listing so closed MUST be refused as one reconciliation closed.
 
+In either mode, a bare-metal round, buyer's accept or force-accept on an open escrow
+negotiation MUST be refused as `pinned_option_withdrawn` when the stored listing has no
+accepted escrow of the pinned chain and contract with that entry's literal fields, as VM
+refuses a removed option. That refusal MUST NOT read the rate, the release condition or
+the listing's status, and MUST NOT recheck a recorded agreement.
+
 In either mode, and alike on VM and bare metal, when a published listing changes only in
 the numbers of its rates, a negotiation open on it MUST continue, each later round priced
 at the rates it opened on. A negotiation opened after the change MUST be priced at the
-listing's current rates. An amount a party names in a counter that the other accepts, or
-that an administrator force-accepts, MUST be the amount agreed, whatever the listing's
-rate has become. A change is of the numbers alone when the opening's option and the
+listing's current rates. What a party names in a counter that the other accepts, or that an
+administrator force-accepts, MUST be agreed as named, whatever the listing's rate has
+become: on a flat price the amount; on a family-priced VM listing the multiplier, the
+agreement recording the payment derived from it, the opening's rates and the agreed
+shape. A change is of the numbers alone when the opening's option and the
 current one, or a family-priced listing's rate structures, are equal once each rate's
 number is set aside; a changed mechanism, asset, release condition, payee, setup amount,
 period or lifecycle term is not. A VM or bare-metal storefront MUST record with each
-opening the listing it was priced against. A negotiation with no such record MUST be
-priced from the current listing on bare metal, and on VM MUST be refused once its
-option's rate, or its listing's rate structure, has changed.
+opening the listing it was priced against. A negotiation with no such record MUST be priced from the current listing on bare metal,
+and on VM MUST be refused. A VM storefront MUST be upgraded to record openings only with
+no unfinished negotiation.
 
 In `automatic` mode, and for API credits, acceptance and resume MUST otherwise behave as
 without publication approval.
@@ -1387,16 +1397,31 @@ without publication approval.
 #### Scenario: A named amount is accepted after a rate change
 
 - **WHEN** only a listing's rates have changed in number since a negotiation opened, and the seller accepts an amount the buyer's counter names, the new rate's among them, or an administrator force-accepts one
-- **THEN** on VM and bare metal alike the agreement records the named amount
+- **THEN** on VM and bare metal alike a flat-priced agreement records the named amount
+
+#### Scenario: A family-priced counter is accepted after a rate change
+
+- **WHEN** only a family-priced listing's rates have changed in number since a negotiation opened, and the seller accepts the buyer's counter or an administrator force-accepts one
+- **THEN** the named multiplier is recorded, and the agreement's payment is derived from it at the opening's rates and the agreed shape
+
+#### Scenario: A bare-metal accepted escrow is removed during a negotiation
+
+- **WHEN** the accepted escrow a bare-metal negotiation pinned is removed from the stored listing, in either mode, and the buyer counters or accepts or an administrator force-accepts
+- **THEN** it is refused as `pinned_option_withdrawn` and no agreement is recorded
+
+#### Scenario: A repriced option has no certain counterpart
+
+- **WHEN** a negotiation selected one of two options differing only in rate, and that option is removed, or both are repriced
+- **THEN** its next round or acceptance is refused as `pinned_option_withdrawn`
 
 #### Scenario: Another option is withdrawn during a negotiation
 
 - **WHEN** a listing's rate changes and an option the negotiation did not select is withdrawn
 - **THEN** the negotiation continues at the rates it opened on
 
-#### Scenario: A VM negotiation opened before openings were recorded
+#### Scenario: A VM negotiation has no recorded opening
 
-- **WHEN** a VM storefront upgrades with a negotiation open that has no recorded opening listing, and its option's rate then changes
+- **WHEN** a VM negotiation has no recorded opening listing and is continued or accepted
 - **THEN** its next round or acceptance is refused as `pinned_option_withdrawn` or `rate_structure_changed_reopen`, and the buyer may exit and open again
 
 #### Scenario: An escrow's token or release condition changes during a negotiation
