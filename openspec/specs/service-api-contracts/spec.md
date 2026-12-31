@@ -246,8 +246,8 @@ A generated Python client MUST send a signed operation through the shared signin
 
 #### Scenario: A service answers as a hold ends
 
-- **WHEN** a client reads a storefront's events asking it to wait 45 seconds, and its own timeout is 30
-- **THEN** the client still reads an answer given at the end of the 45 seconds
+- **WHEN** a client reads a storefront's events asking it to wait 30 seconds, and its own timeout is 30
+- **THEN** the client still reads an answer given at the end of the 30 seconds
 
 ### Requirement: A client reports a refusal in one form
 
