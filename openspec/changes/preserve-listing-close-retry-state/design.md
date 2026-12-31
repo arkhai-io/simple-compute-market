@@ -240,8 +240,9 @@ listing write, such as the VM escrow claim's, sends nothing, as today.
   there too, over the real `SQLiteClient` and real database locks: another connection's
   write lock fails the write before its commit, raised as `ListingWriteNotCommitted`, and
   another connection's open read, under the rollback journal these databases use, fails
-  the commit itself, raised as a plain `sqlite3.OperationalError`. Each waits out SQLite's
-  own busy timeout; the test sleeps nowhere.
+  the commit itself, raised as a plain `sqlite3.OperationalError`. The client opens the
+  listing write's connection through one private method, which these tests override to
+  connect with no busy timeout, so none waits out a lock.
 - D2's selection and answers, by library integration in `kit/capacity-publication`,
   over the real `SQLiteClient` and a registry double: two registries with mixed records;
   one `unpublished` and one with no record, where a seller's repeat probes it, a failed
@@ -252,7 +253,8 @@ listing write, such as the VM escrow claim's, sends nothing, as today.
   commit, raised as D7's type from the kit close's binding check, through a hooks double,
   and from the listing write; and the convergence pass that repairs a missed close. The
   kit has only unit tests today, so it gains an integration directory beside them,
-  which its test configuration takes in. Its unit doubles give D3's answer.
+  which its test configuration takes in. Its unit doubles answer every listing
+  write `True` and hold no repeat rule of their own.
 - The route, by application integration through the canonical client:
   `domains/apicredits/storefront/tests/integration/test_exact_retries.py`. The close
   leaves the double-dispatch cases, which prove `RERUN` routes. Injected time moves
@@ -376,8 +378,14 @@ a hint that fits a recorded answer: the 503 is the request's outcome, so an exac
 replays it, possibly after later writes, and the hint therefore speaks of the attempt
 and never says the listing is unchanged.
 
-A failure at the commit or after it, fan-out included, is not proven: its effect is
-unknown, and the seller reads the listing before sending a new request. So is a failure
+A failure the publication lifecycle handles during fan-out, a registry client that cannot
+be opened among them, is not the route's to raise: the close answers from what the
+lifecycle knows, `error` where no registry took it and none is recorded as having taken
+it (D2). That answer is recorded and replayed like any result and carries none of the
+failure's text, and a later pass or a new close repairs the registry.
+
+A failure that does reach the route, at the commit or after it, is not proven: its effect
+is unknown, and the seller reads the listing before sending a new request. So is a failure
 of any other kind. The route's catch-all, which answers with the error's text, is removed
 from this route alone, so the admission core answers these with its signed 500 and fixed
 detail, logs the error, and records that answer

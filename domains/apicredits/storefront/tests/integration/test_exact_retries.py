@@ -436,6 +436,46 @@ async def test_a_close_that_cannot_read_its_binding_answers_incomplete(storefron
     ) == [("open",)]
 
 
+async def test_a_close_whose_registry_client_cannot_open_is_answered_recorded(storefront):
+    """The publication lifecycle handles the failure after the local close, so
+    the route raises nothing and the answer carries none of the error."""
+    registries = _Registries()
+    detail = "synthetic registry client failure"
+    opened: list[None] = []
+    failing = False
+
+    def factory() -> _Registries:
+        opened.append(None)
+        if failing:
+            raise RuntimeError(detail)
+        return registries
+
+    seams = server.ApiCreditCompositionSeams(
+        alkahest_json_rpc=_deployed_chain, registry_client_factory=factory
+    )
+    with _registries_enabled():
+        async with _composed(seams=seams) as (seller, _admin):
+            created = await ApiCreditListingClient(seller).publish_from_quota(_supplied_escrows())
+            close = lambda: seller.close_listing(created.listing_id, request_id="close-1")  # noqa: E731
+            failing = True
+            before = len(opened)
+
+            first = await close()
+            after_first = len(opened)
+            retried = await close()
+
+    assert first.status == "error"
+    assert retried == first
+    assert detail not in repr(first)
+    assert after_first == before + 1
+    assert len(opened) == after_first
+    ((_, _, status, body),) = [row for row in _replay_rows(_db()) if row[0] == "close-1"]
+    assert status == 200 and detail not in str(body)
+    assert _execute(
+        "SELECT status FROM listings WHERE listing_id = ?", created.listing_id
+    ) == [("closed",)]
+
+
 @pytest.mark.parametrize(
     ("error", "status", "body"),
     [

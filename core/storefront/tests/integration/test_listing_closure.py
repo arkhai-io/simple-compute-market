@@ -288,6 +288,16 @@ def source() -> Iterator[InjectedTime]:
     injected_time.install(before)
 
 
+class _NoBusyWait(SQLiteClient):
+    """Core's client whose listing write meets a held lock with no busy timeout."""
+
+    writes = 0
+
+    def _connect_listing_write(self) -> sqlite3.Connection:
+        self.writes += 1
+        return sqlite3.connect(self.db_path, timeout=0)
+
+
 def _stored_row(client: SQLiteClient, listing_id: str = "listing-a") -> dict:
     conn = sqlite3.connect(client.db_path)
     try:
@@ -385,20 +395,20 @@ async def test_closing_a_listing_the_database_does_not_hold_is_not_a_repeat(clie
 
 
 async def test_a_close_locked_out_of_writing_is_not_committed(client):
-    """Waits out SQLite's own busy timeout behind another connection's write lock."""
-
     await _persist(client)
     before = _stored_row(client)
+    locked_out = _NoBusyWait(client.db_path)
     holder = sqlite3.connect(client.db_path, isolation_level=None)
     try:
         holder.execute("BEGIN IMMEDIATE")
         with pytest.raises(ListingWriteNotCommitted):
-            await client.update_listing(
+            await locked_out.update_listing(
                 listing_id="listing-a", status="closed", closed_by="seller"
             )
     finally:
         holder.close()
 
+    assert locked_out.writes == 1
     assert _stored_row(client) == before
 
 
@@ -408,17 +418,19 @@ async def test_a_failed_commit_is_not_reported_as_uncommitted(client):
 
     await _persist(client)
     before = _stored_row(client)
+    locked_out = _NoBusyWait(client.db_path)
     holder = sqlite3.connect(client.db_path, isolation_level=None)
     try:
         assert holder.execute("PRAGMA journal_mode").fetchone() == ("delete",)
         holder.execute("BEGIN")
         holder.execute("SELECT listing_id FROM listings").fetchall()
         with pytest.raises(sqlite3.OperationalError) as refused:
-            await client.update_listing(
+            await locked_out.update_listing(
                 listing_id="listing-a", status="closed", closed_by="seller"
             )
     finally:
         holder.close()
 
+    assert locked_out.writes == 1
     assert not isinstance(refused.value, ListingWriteNotCommitted)
     assert _stored_row(client) == before

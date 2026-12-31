@@ -239,7 +239,8 @@ class RequestReplay:
             after = self._step(self._store.conclude, entry, now=now)
             if after is None or not same_request(after, entry):
                 return Expired()
-            return OutcomeUnknown()
+            # A re-run retry may have reclaimed the row since the read.
+            return InProgress() if after.lease_held(now) else OutcomeUnknown()
         owner = self._new_owner()
         lease_until = now + self._policy.lease_seconds
         reclaimed = self._step(

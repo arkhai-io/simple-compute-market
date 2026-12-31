@@ -384,6 +384,10 @@ class SQLiteClient:
         self.db_path = db_path
         self._ensure_parent_dir()
 
+    def _connect_listing_write(self) -> sqlite3.Connection:
+        """The connection a listing update writes through."""
+        return sqlite3.connect(self.db_path)
+
     def _ensure_parent_dir(self) -> None:
         # Resolve to absolute so log messages name the actual on-disk location,
         # not something relative to a cwd the caller may not have set.
@@ -947,7 +951,7 @@ class SQLiteClient:
             conn: sqlite3.Connection | None = None
             try:
                 try:
-                    conn = sqlite3.connect(self.db_path)
+                    conn = self._connect_listing_write()
                     wrote = _write(conn)
                 except sqlite3.OperationalError as error:
                     if status != "closed":

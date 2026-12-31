@@ -95,6 +95,16 @@ class _UnreadableRecords(SQLiteClient):
         raise sqlite3.OperationalError("disk I/O error")
 
 
+class _NoBusyWait(SQLiteClient):
+    """Core's client whose listing write meets a held lock with no busy timeout."""
+
+    writes = 0
+
+    def _connect_listing_write(self) -> sqlite3.Connection:
+        self.writes += 1
+        return sqlite3.connect(self.db_path, timeout=0)
+
+
 class _World:
     def __init__(self, path: str, source: InjectedTime) -> None:
         self.source = source
@@ -363,16 +373,16 @@ async def test_an_operational_error_reading_the_binding_is_not_committed(world):
 
 
 async def test_a_listing_write_locked_out_is_not_committed(world):
-    """Waits out SQLite's own busy timeout behind another connection's write lock."""
-
+    locked_out = _NoBusyWait(world.client.db_path)
     holder = sqlite3.connect(world.client.db_path, isolation_level=None)
     try:
         holder.execute("BEGIN IMMEDIATE")
         with pytest.raises(ListingWriteNotCommitted):
-            await world.close()
+            await world.close(client=locked_out)
     finally:
         holder.close()
 
+    assert locked_out.writes == 1
     assert world.registries.opened == 0
     listing = await world.client.load_listing(listing_id=_LISTING)
     assert listing["status"] == "open"

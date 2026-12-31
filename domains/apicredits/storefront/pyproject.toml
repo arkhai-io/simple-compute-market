@@ -37,7 +37,7 @@ dependencies = [
     "dynaconf>=3.0.0",
     "arkhai-core-storefront-client>=0.32.0",
     # The replay guard under admission must never dispatch a recorded request
-    # over a row admitted as re-run, as a retained close may be.
+    # over a row admitted under another resolution.
     "arkhai-request-replay>=0.1.1",
 ]
 

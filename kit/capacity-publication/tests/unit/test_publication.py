@@ -37,14 +37,6 @@ class Repository:
             and reopened_by != "seller"
         ):
             raise SellerClosedListingError(listing_id)
-        if (
-            status == "closed"
-            and self.statuses.get(listing_id) == "closed"
-            and self.closed_by.get(listing_id) in (closed_by, "seller")
-        ):
-            return False
-        if status == "closed" and self.closed_by.get(listing_id) == "seller":
-            closed_by = "seller"
         self.statuses[listing_id] = status
         self.closed_by[listing_id] = closed_by
         if reopened_by is not None:

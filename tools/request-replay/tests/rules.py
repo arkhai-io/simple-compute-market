@@ -391,6 +391,17 @@ def test_a_recorded_retry_of_a_running_rerun_row_is_in_progress(store) -> None:
     assert store.get("scheme:caller-1", "request-1", now=clock()) == before
 
 
+def test_a_recorded_retry_of_a_rerun_row_reclaimed_since_its_read_is_in_progress(store) -> None:
+    clock, replay, _ = _rerun_row_left_by_a_crash(store)
+
+    def reclaim() -> None:
+        reclaimed = replay.admit(entry(RERUN))
+        assert isinstance(reclaimed, Dispatch) and reclaimed.exact_retry is True
+
+    assert guard(TakenFirst(store, reclaim), clock).admit(entry(RECORDED)) == InProgress()
+    assert store.get("scheme:caller-1", "request-1", now=clock()).lease_held(clock())
+
+
 def test_a_recorded_retry_of_a_rerun_row_with_another_hash_is_changed_reuse(store) -> None:
     clock, replay, before = _rerun_row_left_by_a_crash(store)
 

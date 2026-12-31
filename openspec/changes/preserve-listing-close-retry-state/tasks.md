@@ -29,6 +29,11 @@ Evidence. `make -C tools/request-replay test`: type check, 84 unit and 111 libra
 integration passed. Run against the previous guard, four of the new unit cases failed. The
 functional checks passed (note under 4.7).
 
+Triage fix (36 F2). A `RECORDED` retry whose `RERUN` row is reclaimed between its read and
+its concluding write is answered `InProgress`. The new interleaving in
+`tools/request-replay/tests/rules.py` fails against `9ce8700d2` (1 failed, 33 passed over
+the in-memory store) and passes with the fix.
+
 ## 2. The listing write recognises a repeated close and names a failure before its commit
 
 Delivers the listing write's answer and its failure type, with the version and pin moves
@@ -53,6 +58,10 @@ application integration). `make check-version-bumps CHANGE_BASE=dev`, `make chec
 `make check-packaging` passed; `origin/dev` at 366cce5dc moves none of these versions. The
 end-to-end line above holds: no scenario repeats a close.
 
+Triage fix (27 F2 / 36 F5). The listing write opens its connection through the private
+`SQLiteClient._connect_listing_write`; the three real-lock tests, two here and one in
+section 3's suite, override it with no busy timeout and assert it was used (D4).
+
 ## 3. A repeated close repairs only what is missing
 
 Delivers the shared close's registry selection, recording and answer on a repeat, and its
@@ -74,6 +83,9 @@ integration), the 25 repeated-close cases among them. `make -C domains test-stor
 new tests import. Three lock tests (two in `core/storefront`, one in the kit) wait out
 SQLite's own busy timeout, as D4 asks, although the testing guidance allows real time only to
 prove a timeout; the round's review weighs it. The end-to-end line above holds.
+
+Triage fix (27 F3 / 36 F7). The kit's two unit doubles answer every listing write `True`
+and hold no repeat rule (D4).
 
 ## 4. The API-credit close answers an exact retry from its recorded outcome
 
@@ -109,6 +121,12 @@ repository checks). It needs the pinned tools selected: `mise x bun@1.4.4 rust@1
 helm@4.3.0 conda:make@4.4.1 --`. Without them it failed on a missing Rust toolchain, then on
 release-tooling tests that need that `make` and Helm. An earlier attempt also reported a
 docstring's history wording, since reworded.
+
+Triage fixes (36 F1, 27 F4 / 36 F8). A typed-client test in `test_exact_retries.py`: a
+registry client that cannot be opened after the local close answers `error` without the
+failure's text, and the exact retry replays it without calling the factory; D7 says so.
+The behaviour is unchanged, so the test is no fail-before proof. The dependency comment
+states the guard's rule.
 
 ## 4a. The provisioning image installs its Ansible collections offline
 
@@ -147,6 +165,18 @@ Validation of the resulting commit gathers `local`, `helm` and `pipeline` anew, 
 independent implementation review reads it. The results recorded for `0386056ba`, failed
 ones included, stay as they are and stand for no later commit. The full merge of `dev`
 remains owed after the triage.
+
+Triage of the round at `9ce8700d2`, evidence for its fixes in every section above.
+Focused suites: `make -C tools/request-replay test`, type check, 85 unit and 113
+library-integration passed; `make -C core/storefront test`, 319 passed (unit and library
+integration); `make -C kit/capacity-publication test`, 166 passed (unit and library
+integration); `make -C domains/apicredits/storefront test`, 336 passed (unit and
+application integration). Hooks, on the tree of the fixes before these notes:
+`after-functional-change` passed; `pre-commit-functional` passed (`local` evidence
+attempt `20261231T090111.577932Z`); `pre-commit` passed. Three earlier attempts failed on
+this machine's tools, not the change: no Cargo on `PATH`, GNU Make 4.3 (the three
+parent-make output tests), and no Helm. The fresh-context check found one overstatement in
+D7, that every handled fan-out failure answers `error`, which was corrected.
 
 ## 5. Closeout
 
