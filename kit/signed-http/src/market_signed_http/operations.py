@@ -45,6 +45,8 @@ class Operation:
 
     ``signed_operation`` is ``None`` for an unsigned operation, whose answer is unsigned
     too. ``signs_request`` is false for a public one, whose answer alone is signed.
+    ``query_defaults`` holds each query parameter the operation declares, with its default,
+    ``None`` where the specification gives none.
     """
 
     operation_id: str
@@ -54,6 +56,7 @@ class Operation:
     signed_operation: str | None
     signs_request: bool
     resource: ResourceTemplate | None
+    query_defaults: Mapping[str, Any]
 
     def path_values(self, segments: list[str]) -> dict[str, str] | None:
         """The decoded values of the path's parameters, or ``None`` for another path."""
@@ -75,7 +78,7 @@ class Operations:
     def __init__(self, document: Mapping[str, Any], base_url: str) -> None:
         self._root = _raw_path(httpx.URL(base_url)).rstrip("/")
         self._operations = [
-            _operation(method.upper(), path, stated[method])
+            _operation(document, method.upper(), path, stated)
             for path, stated in document["paths"].items()
             for method in _METHODS
             if method in stated
@@ -107,7 +110,8 @@ def _raw_path(url: httpx.URL) -> str:
     return url.raw_path.partition(b"?")[0].decode("ascii")
 
 
-def _operation(method: str, path: str, stated: Mapping[str, Any]) -> Operation:
+def _operation(document: Mapping[str, Any], method: str, path: str, path_item: Mapping[str, Any]) -> Operation:
+    stated = path_item[method.lower()]
     declared = stated["x-scm-operation"]
     resource = declared.get("resource")
     return Operation(
@@ -118,4 +122,18 @@ def _operation(method: str, path: str, stated: Mapping[str, Any]) -> Operation:
         signed_operation=declared.get("signed_operation"),
         signs_request=declared["access"] == "signed",
         resource=resource and ResourceTemplate(resource["value"], percent_encode=resource.get("percent_encode", False)),
+        query_defaults=_query_defaults(document, [*path_item.get("parameters", []), *stated.get("parameters", [])]),
     )
+
+
+def _query_defaults(document: Mapping[str, Any], parameters: list[Mapping[str, Any]]) -> dict[str, Any]:
+    components = document.get("components", {}).get("parameters", {})
+    declared = [
+        components[parameter["$ref"].rpartition("/")[2]] if "$ref" in parameter else parameter
+        for parameter in parameters
+    ]
+    return {
+        parameter["name"]: parameter.get("schema", {}).get("default")
+        for parameter in declared
+        if parameter["in"] == "query"
+    }

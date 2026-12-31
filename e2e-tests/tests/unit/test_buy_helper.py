@@ -95,7 +95,7 @@ class FakeStorefrontAdmin:
         self.logged = logged
 
     def get_events_sync(self, *, stage, negotiation_id, since_id, listing_id, limit,
-                        wait_seconds, _request_timeout):
+                        wait_seconds):
         self.calls.append(("events", stage, negotiation_id))
         logged = SimpleNamespace(id=1, stage=stage, event="job_submitted")
         return SimpleNamespace(events=[logged] if self.logged else [])

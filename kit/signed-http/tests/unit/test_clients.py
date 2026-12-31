@@ -12,6 +12,7 @@ import pytest
 from market_signed_http import CheckedRequests, ClosingClient, PathValueRefused, packaged_specification
 from tests.shelf_client.generated import ApiClient, Configuration, DefaultApi
 from tests.shelf_client.generated.sync_helper import run_sync
+from tests.unit.support import operation
 
 
 class _Requests(CheckedRequests, ApiClient):
@@ -57,6 +58,54 @@ def test_a_call_waits_as_long_as_its_client_is_told_or_as_it_says_itself() -> No
         client.read_item_sync("item-1", _request_timeout=1.0)
 
     assert _waited(shelf) == [30.0, 2.5, 1.0]
+
+
+#: One operation declares ``wait`` with no default, one shares its path's, with a default,
+#: and one has a path value of that name, which holds nothing.
+HELD = {
+    "components": {
+        "parameters": {"Wait": {"name": "wait", "in": "query", "schema": {"type": "number", "default": 60}}}
+    },
+    "paths": {
+        "/events": {
+            "get": operation("read_events", "unsigned")
+            | {"parameters": [{"name": "wait", "in": "query", "schema": {"type": "number"}}]}
+        },
+        "/jobs": {
+            "parameters": [{"$ref": "#/components/parameters/Wait"}],
+            "get": operation("await_jobs", "unsigned"),
+        },
+        "/waits/{wait}": {
+            "get": operation("read_wait", "unsigned")
+            | {"parameters": [{"name": "wait", "in": "path", "required": True, "schema": {"type": "string"}}]}
+        },
+    },
+}
+
+
+@pytest.mark.parametrize(
+    ("path", "waited"),
+    [
+        ("/events?wait=4", 6.5),
+        ("/events", 2.5),
+        ("/jobs?wait=4", 6.5),
+        ("/jobs", 62.5),
+        ("/waits/4", 2.5),
+    ],
+)
+def test_a_held_calls_answer_is_waited_for_its_clients_time_past_the_hold(path: str, waited: float) -> None:
+    """Only the answer is: reaching the service takes the client's time alone, and a time the
+    call gives itself is kept."""
+
+    shelf = Shelf()
+    address = "http://shelf.test/gateway"
+    with shelf.client(timeout=2.5) as client:
+        client.api_client.held_by("wait", document=HELD, base_url=address)
+        run_sync(client.api_client.call_api("GET", address + path))
+        run_sync(client.api_client.call_api("GET", address + path, _request_timeout=1.0))
+
+    assert _waited(shelf) == [waited, 1.0]
+    assert [request.extensions["timeout"]["connect"] for request in shelf.sent] == [2.5, 1.0]
 
 
 def test_a_path_value_that_is_not_one_segment_is_refused_and_nothing_is_sent() -> None:

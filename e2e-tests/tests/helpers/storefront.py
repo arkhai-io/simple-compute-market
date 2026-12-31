@@ -16,9 +16,6 @@ from vm_storefront_client import VmStorefrontClient
 
 from tests.helpers.network import kept_transport
 
-#: How long past the storefront's own bound a caller waits for a long-poll's answer.
-_ANSWER_SECONDS = 10.0
-
 
 def checked_storefront_client(url: str, **options: Any) -> VmStorefrontClient:
     """A client of the VM storefront at ``url`` that holds every whole answer to the
@@ -89,9 +86,7 @@ def wait_for_settlement(administrator: Any, settlement_ref: str, *, timeout: flo
     """What the settlement came to, once it ended or ``timeout`` seconds passed; the
     storefront holds the request open until then."""
 
-    return administrator.wait_for_settlement_sync(
-        settlement_ref, timeout=timeout, _request_timeout=timeout + _ANSWER_SECONDS
-    )
+    return administrator.wait_for_settlement_sync(settlement_ref, timeout=timeout)
 
 
 # The lifecycle's contract types refuse a member they do not state, and a generated answer

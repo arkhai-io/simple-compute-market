@@ -110,6 +110,31 @@ def test_a_call_waits_as_long_as_its_client_is_told() -> None:
     assert [request.extensions["timeout"]["read"] for request in storefront.sent] == [2.5]
 
 
+# An answer to either held operation: a client keeps the members its class does not name.
+HELD = {
+    "events": [], "count": 0, "truncated": False,
+    "ready": False, "status": "provisioning", "elapsed_ms": 0, "last_error": None,
+}
+
+
+@pytest.mark.parametrize(
+    ("operation", "asked", "waited"),
+    [
+        ("get_events", {"wait_seconds": 30}, 32.5),
+        ("get_events", {}, 2.5),
+        ("wait_for_settlement", {"escrow_uid": "negotiation-1", "timeout": 120}, 122.5),
+    ],
+)
+def test_a_held_request_waits_its_clients_timeout_past_the_hold(
+    operation: str, asked: dict[str, Any], waited: float
+) -> None:
+    storefront = Storefront(HELD)
+    with storefront.client(role="admin", timeout=2.5) as client:
+        getattr(client, f"{operation}_sync")(**asked)
+
+    assert [request.extensions["timeout"]["read"] for request in storefront.sent] == [waited]
+
+
 @pytest.mark.parametrize("negotiation_id", ["", ".", "..", "a/b"])
 def test_an_id_that_is_not_one_path_segment_signs_and_sends_nothing(negotiation_id: str) -> None:
     storefront = Storefront(SETTLED)

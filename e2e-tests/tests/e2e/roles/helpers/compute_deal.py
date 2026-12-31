@@ -335,8 +335,6 @@ def registry_loops_held(registry) -> Iterator[dict]:
 #: The longest the storefront holds one read of its event feed open, which is
 #: the most its specification lets a read ask for.
 _HELD_READ_SECONDS = 30.0
-#: How long past the hold it asked for a held read waits for its answer.
-_ANSWER_SECONDS = 10.0
 
 
 def find_stage_event(
@@ -364,7 +362,7 @@ def find_stage_event(
         held = min(max(deadline - time.monotonic(), 0.0), _HELD_READ_SECONDS)
         page = client.get_events_sync(since_id=cursor, limit=100, stage=stage,
                                       listing_id=listing_id, negotiation_id=negotiation_id,
-                                      wait_seconds=held, _request_timeout=held + _ANSWER_SECONDS)
+                                      wait_seconds=held)
         for found in page.events:
             cursor = max(cursor, found.id)
             if (found.stage, found.event) == (stage, event):

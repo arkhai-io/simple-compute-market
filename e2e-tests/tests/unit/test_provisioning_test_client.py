@@ -1,5 +1,5 @@
 """The provisioning test client reaches each domain's mock rules through that domain's
-operations, and gives the wait for the service's jobs longer than it asks the service for."""
+operations, and asks the service for the wait for its jobs that a scenario gives."""
 
 from __future__ import annotations
 
@@ -99,11 +99,10 @@ def test_each_domain_s_rules_are_its_own_operations(
     ]
 
 
-def test_the_wait_for_the_jobs_outlasts_the_service_s_own() -> None:
+def test_the_wait_for_the_jobs_is_the_one_asked_for() -> None:
     service = _Service({"provisioning_test_jobs_drain": {"drained": True, "counts": {}}})
     with service.client() as client:
         ProvisioningTestClient(client).drain(timeout=60)
 
     (request,) = service.requests
     assert request.url.params["timeout"] == "60"
-    assert request.extensions["timeout"]["read"] == 65

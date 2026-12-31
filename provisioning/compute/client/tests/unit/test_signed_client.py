@@ -130,6 +130,22 @@ def test_a_call_waits_as_long_as_its_client_is_told_or_as_it_says_itself() -> No
     assert [request.extensions["timeout"]["read"] for request in service.sent] == [2.5, 1.0]
 
 
+def test_a_held_request_waits_its_clients_timeout_past_the_hold() -> None:
+    service = ProvisioningDouble(
+        {
+            "provisioning_test_jobs_drain": {"drained": True, "counts": {}},
+            "provisioning_test_job_wait": {"job_id": "job-1", "status": "succeeded", "result": None, "error": None},
+        }
+    )
+    with service.client(timeout=2.5) as client:
+        client.drain_jobs_sync(timeout=60)
+        client.drain_jobs_sync()
+        client.wait_for_job_sync("job-1", timeout=5)
+        client.wait_for_job_sync("job-1")
+
+    assert [request.extensions["timeout"]["read"] for request in service.sent] == [62.5, 32.5, 7.5, 12.5]
+
+
 @pytest.mark.parametrize("vm_name", ["", ".", "..", "a/b"])
 def test_a_name_that_is_not_one_path_segment_signs_and_sends_nothing(vm_name: str) -> None:
     service = ProvisioningDouble({})

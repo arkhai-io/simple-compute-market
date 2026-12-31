@@ -12,10 +12,6 @@ from typing import Any
 from compute_provisioning_client import ComputeProvisioningClient
 from compute_provisioning_contracts import MockJobEvaluation, MockRuleCreate, MockRuleView
 
-#: What a long poll's request is given beyond the wait it asks the service for, so the
-#: service answers that its wait ran out before the request itself times out.
-_LONG_POLL_ALLOWANCE_SECONDS = 5.0
-
 
 class MockRules:
     """One domain's mock rules: its operations of the client, under one name in each domain."""
@@ -75,6 +71,4 @@ class ProvisioningTestClient:
     def drain(self, *, timeout: float = 60.0) -> None:
         """Wait, up to ``timeout`` seconds, until every job has ended."""
 
-        self._client.drain_jobs_sync(
-            timeout=timeout, _request_timeout=timeout + _LONG_POLL_ALLOWANCE_SECONDS
-        )
+        self._client.drain_jobs_sync(timeout=timeout)

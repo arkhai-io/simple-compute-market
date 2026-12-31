@@ -60,13 +60,15 @@ def signed_client(
     ``role``.
 
     ``trusted`` is the principals the service answers with, or a function giving them.
-    ``transport`` sends in place of the network, ``timeout`` is in seconds, and
-    ``capture`` is given each verified answer and its request.
+    ``transport`` sends in place of the network. ``timeout`` is in seconds, beyond any wait
+    a request asks the service for. ``capture`` is given each verified answer and its
+    request.
     """
 
     address = base_url.rstrip("/")
     requests = _Requests(Configuration(host=address))
     requests.timeout = timeout
+    requests.held_by("timeout", document=specification(), base_url=address)
     requests.rest_client.pool_manager = httpx.AsyncClient(
         transport=SigningTransport(
             transport or NetworkTransport(),

@@ -3758,6 +3758,42 @@ module's other calls. The bare-metal storefront's own example still runs with it
 establish-shared-sdk-contract` passes, with `make check-packaging` and `make test` within it; only
 this sentence was written before it ended.
 
+Fixed at the triage of the pre-closeout review of `dev`'s merge
+(`reviews/119-pre-closeout.triage.md`):
+
+- F1, of 7, 10e, 10g, 10h and 10j: four operations hold a request until something
+  happens or a wait ends, and the generated clients gave up on them after 30 seconds, which can be
+  before the service answers. They are the storefronts' `get_events` (`wait_seconds`) and
+  `wait_for_settlement` (`timeout`), and provisioning's `drain_jobs` and `wait_for_job`
+  (`timeout`). The storefront client this change deletes had allowed the first two their wait and
+  ten seconds more. An answer is now waited for until the client's own timeout past the hold, by
+  the value the call gives or the specification's default; reaching the service still takes the
+  client's timeout alone, and a time the call gives itself is kept. `CheckedRequests.held_by` in
+  `kit/signed-http` does it, and each of the four clients names its parameters there. No
+  specification changes. The review found the first operation; the rest were found as the fix began,
+  and the owner accepted the wider fix.
+- The end-to-end harness's own three allowances for the same calls are gone, so the lanes wait as
+  the clients do.
+
+Checks of that fix:
+
+- Unit, over an in-memory transport: `kit/signed-http` 311 pass, its library integration tests among
+  them; the VM storefront's client 21, the bare-metal storefront's 21, the API-credit storefront's
+  15, provisioning's 65; and, unchanged, the registry's 54 and the API-credit service's 9. Each
+  client type-checks. The harness's unit tests: 2014 pass, 1 skipped. No scenario ran.
+- `change-workflow run test-before` at d9b4416ab: the new cases that hold a request fail in each of
+  the four client suites, on the timeout sent. The kit's fail for want of `held_by`, which shows
+  less.
+- A fresh-context check of the diff found that the hold also lengthened the time allowed to connect;
+  a stale module docstring in the harness's tests; a harness test that restated the kit's arithmetic;
+  and one case tested in three clients that belongs to the kit. All are fixed, and the fixes were not
+  checked again. Declined: renaming `held_by`.
+- `change-workflow run pre-commit establish-shared-sdk-contract` passes, with `make check-packaging`
+  and `make test` within it; only this sentence was written before it ended.
+
+Handoff to 11.9: the companion's "Clients and signing" says how long a client waits for an operation
+that holds its request, and that a new one's parameter is named in its client by hand.
+
 ## 11. Closeout
 
 The workflow's parts, in order, with this repository's own after "Campaign index

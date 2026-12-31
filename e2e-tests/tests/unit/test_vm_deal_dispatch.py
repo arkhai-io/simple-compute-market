@@ -49,7 +49,7 @@ class FakeEventLog:
 
     def get_events_sync(
         self, *, since_id=0, limit=100, stage=None, listing_id=None, negotiation_id=None,
-        wait_seconds=0, _request_timeout=None,
+        wait_seconds=0,
     ) -> StageEventPage:
         self.calls.append(("read", {
             "stage": stage, "listing_id": listing_id, "negotiation_id": negotiation_id,
