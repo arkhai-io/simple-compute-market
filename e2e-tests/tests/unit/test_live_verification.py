@@ -43,14 +43,14 @@ from unittest.mock import MagicMock
 
 import httpx
 import pytest
-from compute_provisioning_client import ComputeProvisioningError, SyncComputeProvisioningClient
+from compute_provisioning_client import ComputeProvisioningClient, RefusalError
 from market_arkhai_mediation.client import MediationError
 from market_arkhai_mediation.contract import vectors
 from market_arkhai_mediation.fixtures.authority import MediationContractFake
 from market_deal_lifecycle.terms import DisputeAuthority
 from market_deal_lifecycle_contracts.models import LifecycleRead
-from registry_client import SyncRegistryClient
-from storefront_client import StorefrontClientError, SyncStorefrontClient
+from registry_client import RegistryClient
+from vm_storefront_client import VmStorefrontClient
 
 from e2e_harness.provisioning_test_client import ProvisioningTestClient
 from tests.e2e.roles.helpers.compute_deal_stages import DURATION_HOURS
@@ -656,8 +656,8 @@ def test_any_other_failure_of_the_read_is_raised_rather_than_unproven(descriptio
 
 def _recommending(*entries: dict[str, Any]) -> MagicMock:
     """The buyer's registry, its descriptor recommending ``entries``."""
-    registry = MagicMock(spec=SyncRegistryClient)
-    registry.get_registry_descriptor.return_value = MagicMock(
+    registry = MagicMock(spec=RegistryClient)
+    registry.read_descriptor_sync.return_value = MagicMock(
         spec=["recommended_dispute_authorities"], recommended_dispute_authorities=list(entries))
     return registry
 
@@ -915,8 +915,8 @@ def test_a_filing_still_pending_at_the_bound_fails_naming_it() -> None:
 def test_the_storefronts_refusal_for_want_of_a_credential_is_not_sent_again() -> None:
     """Only a pending filing is repeated: the refusal naming the storefront's
     missing credential is a blocked skip on its first answer."""
-    client = MagicMock(spec=SyncStorefrontClient)
-    client.admin_interrupt_deal.return_value = {
+    client = MagicMock(spec=VmStorefrontClient)
+    client.interrupt_deal_sync.return_value.to_dict.return_value = {
         "lifecycle_outcome": {"status": "rejected", "reason": MISSING_CREDENTIAL_REPAIR}}
     state = LiveRateState(domain_identity="vms.compute")
     state._ready_to_file = True
@@ -928,7 +928,7 @@ def test_the_storefronts_refusal_for_want_of_a_credential_is_not_sent_again() ->
             storefront_admin_client=client, live_settings=live_settings(setting=_reader()),
             deal_state=state)
 
-    client.admin_interrupt_deal.assert_called_once()
+    client.interrupt_deal_sync.assert_called_once()
 
 
 # ---------------------------------------------------------------------------
@@ -1171,12 +1171,12 @@ def test_a_live_purchase_asks_for_the_runs_term_in_seconds() -> None:
 
 
 def _vm_creating(error: Exception | None = None) -> MagicMock:
-    """The seller's client, its ``create_listing`` refusing with ``error``."""
+    """The seller's client, its ``create_listing_sync`` refusing with ``error``."""
     seller = MagicMock()
     if error is not None:
-        seller.create_listing.side_effect = error
+        seller.create_listing_sync.side_effect = error
     else:
-        seller.create_listing.return_value = MagicMock(listing_id="listing-run")
+        seller.create_listing_sync.return_value = MagicMock(listing_id="listing-run")
     return seller
 
 
@@ -1196,21 +1196,20 @@ def test_a_vm_storefront_creating_the_live_modules_listing_returns_it() -> None:
     created = driver.create_listing(seller, listing_resource={"resource_id": "r"})
 
     assert created.listing_id == "listing-run"
-    seller.create_listing.assert_called_once_with(listing_resource={"resource_id": "r"})
+    seller.create_listing_sync.assert_called_once_with({"listing_resource": {"resource_id": "r"}})
 
 
-@pytest.mark.parametrize("signed", [True, False], ids=["signed detail", "message only"])
-def test_a_vm_storefront_refusing_the_option_as_undeclared_is_a_blocked_skip_naming_it(
-    signed: bool,
-) -> None:
+def _refused(status: int, detail: str, *, operation_id: str) -> RefusalError:
+    """The error a client raises for a verified refusal whose body states ``detail``."""
+    return RefusalError(f"{operation_id} was refused with HTTP {status}",
+                        operation_id=operation_id, status=status, body={"detail": detail})
+
+
+def test_a_vm_storefront_refusing_the_option_as_undeclared_is_a_blocked_skip_naming_it() -> None:
     """The storefront's refusal names ``rate_servicing_undeclared``: the
-    README's VM requirement is named in a blocked skip, with the refusal — the
-    signed detail whole, or the message as the client cuts its body text."""
-    text = json.dumps({"detail": UNDECLARED_REFUSAL})
-    error = StorefrontClientError(
-        f"POST /api/v1/listings/create returned 400: {text[:200]}",
-        status_code=400, body={"detail": UNDECLARED_REFUSAL} if signed else None,
-    )
+    README's VM requirement is named in a blocked skip, with the refusal's
+    detail whole."""
+    error = _refused(400, UNDECLARED_REFUSAL, operation_id="create_listing")
     driver = VmLiveRatePurchaseDriver.__new__(VmLiveRatePurchaseDriver)
 
     with pytest.raises(Skipped) as skipped:
@@ -1220,8 +1219,7 @@ def test_a_vm_storefront_refusing_the_option_as_undeclared_is_a_blocked_skip_nam
     assert message.startswith("blocked: the topology's VM storefront declares rate "
                               "servicing"), message
     assert "setup = true" in message and "Live verification" in message, message
-    assert "rate_servicing_undeclared" in message, message
-    assert ("does not declare a setup charge" in message) is signed, message
+    assert UNDECLARED_REFUSAL in message, message
 
 
 @pytest.mark.parametrize("status, detail", [
@@ -1229,11 +1227,10 @@ def test_a_vm_storefront_refusing_the_option_as_undeclared_is_a_blocked_skip_nam
     (500, UNDECLARED_REFUSAL),
 ], ids=["another refusal", "not a refusal of the request"])
 def test_any_other_vm_listing_refusal_fails_the_stage(status: int, detail: str) -> None:
-    error = StorefrontClientError(f"returned {status}", status_code=status,
-                                  body={"detail": detail})
+    error = _refused(status, detail, operation_id="create_listing")
     driver = VmLiveRatePurchaseDriver.__new__(VmLiveRatePurchaseDriver)
 
-    with pytest.raises(StorefrontClientError):
+    with pytest.raises(RefusalError):
         driver.create_listing(_vm_creating(error))
 
 
@@ -1246,15 +1243,14 @@ def _bare_metal_live_driver(
     return BareMetalLiveRatePurchaseDriver(
         site_operator=MagicMock(),
         site_capacity_admin=MagicMock(),
-        provisioning_client=provisioning_client or MagicMock(spec=SyncComputeProvisioningClient),
+        provisioning_client=provisioning_client or MagicMock(spec=ComputeProvisioningClient),
         provisioning_test_client=MagicMock(spec=ProvisioningTestClient),
         storefront_admin_client=storefront_admin_client or MagicMock(),
-        fulfillment=MagicMock(),
+        storefront_client=MagicMock(),
         site_capacity=MagicMock(),
         buyer_config={"ssh_public_key": "ssh-ed25519 AAAA test@e2e"},
         site_id="site-run",
         purchase_registry=MagicMock(),
-        pool_overrides=MagicMock(),
         storefront_pins=MagicMock(),
         config_path="buyer.toml",
         seller_account="00000000-0000-4000-8000-0000000000b2",
@@ -1287,8 +1283,8 @@ def test_a_bare_metal_purchase_names_a_fresh_ed25519_ssh_public_key() -> None:
 def _site_hosts(error: Exception | None = None) -> MagicMock:
     """The site's provisioning client, refusing to disable a host with
     ``error``."""
-    client = MagicMock(spec=SyncComputeProvisioningClient)
-    client.disable_host.side_effect = error
+    client = MagicMock(spec=ComputeProvisioningClient)
+    client.disable_host_sync.side_effect = error
     return client
 
 
@@ -1297,26 +1293,27 @@ def test_a_bare_metal_live_module_withdraws_its_machine_by_disabling_its_host() 
 
     _bare_metal_live_driver(hosts).withdraw_machine()
 
-    hosts.disable_host.assert_called_once_with("machine-bm-deal-host-run")
+    hosts.disable_host_sync.assert_called_once_with("machine-bm-deal-host-run")
 
 
 def test_a_host_the_run_never_registered_leaves_nothing_to_withdraw() -> None:
-    missing = ComputeProvisioningError("no such host", status_code=404)
+    missing = _refused(404, "no such host", operation_id="disable_host")
 
     _bare_metal_live_driver(_site_hosts(missing)).withdraw_machine()
 
 
 def test_any_other_refusal_to_disable_the_host_fails_the_withdrawal() -> None:
-    refused = ComputeProvisioningError("unavailable", status_code=503)
+    refused = _refused(503, "unavailable", operation_id="disable_host")
 
-    with pytest.raises(ComputeProvisioningError):
+    with pytest.raises(RefusalError):
         _bare_metal_live_driver(_site_hosts(refused)).withdraw_machine()
 
 
 def _previewing(*actions: dict[str, Any]) -> MagicMock:
     """The storefront's administrator, its publication preview ``actions``."""
     admin = MagicMock()
-    admin.admin_dry_run_lifecycle_cycle.return_value = {"dry_run": True, "actions": list(actions)}
+    admin.admin_dry_run_lifecycle_cycle_sync.return_value.to_dict.return_value = {
+        "dry_run": True, "actions": list(actions)}
     return admin
 
 
@@ -1335,7 +1332,7 @@ def test_a_storefront_publishing_the_live_modules_option_leaves_it_to_publicatio
 
     _bare_metal_live_driver(storefront_admin_client=admin).require_servicing_declared()
 
-    admin.admin_dry_run_lifecycle_cycle.assert_called_once_with("publication")
+    admin.admin_dry_run_lifecycle_cycle_sync.assert_called_once_with("publication")
 
 
 def test_a_storefront_not_declaring_the_options_servicing_is_a_blocked_skip_naming_it() -> None:

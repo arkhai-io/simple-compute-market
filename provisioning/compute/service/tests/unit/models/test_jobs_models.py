@@ -1,8 +1,7 @@
 """
 Unit tests for typed VM request model validation.
 
-The VM operator request models in ``vm_provisioning_operator.models`` carry
-the validation:
+The bodies of VM's action routes carry the validation:
 
   - ``vm_target`` is not a model field: it is a required URL path parameter
     enforced by FastAPI routing.
@@ -10,17 +9,20 @@ the validation:
   - Field-level constraints (ram, vcpus, disk_size, max_retries, gpu_count)
     live on ``CreateVmRequest``.
 
-The server-side ``build_create_params()`` / ``build_simple_params()`` adapters are also exercised
-here — those functions are the boundary between the HTTP layer and the internal
-``AnsibleJobParams`` DTO, so correctness matters.
+``build_create_params()`` and ``build_simple_params()``, which turn a body into the
+job's parameters, are exercised here too.
 """
 from __future__ import annotations
 
 import pytest
 from pydantic import ValidationError
 
-from vm_provisioning_operator.models import CreateVmRequest, VmActionRequest
-from vm_provisioning_adapter.models.vm_request_model import build_create_params, build_simple_params
+from vm_provisioning_adapter.models.vm_request_model import (
+    CreateVmRequest,
+    VmActionRequest,
+    build_create_params,
+    build_simple_params,
+)
 
 
 # ---------------------------------------------------------------------------

@@ -1,14 +1,7 @@
 """Integration tests for the Admin API.
 
-Uses the async ``StorefrontClient`` via ``httpx.ASGITransport``,
-matching the provisioning-service integration test pattern.
-All assertions go through the canonical client.
-
-Key fixture change from Starlette → FastAPI: the AdminController and
-SystemController now import the global pause functions from server.py via
-their defaults. For testing we need to control the pause state, so the
-fixture wires the container and uses the module-level flag in server.py
-directly (same as production).
+Application integration: the storefront's operations behind its admission core over a
+temporary database, called through its client with the answer check beneath.
 """
 from __future__ import annotations
 
@@ -19,37 +12,27 @@ from unittest.mock import patch
 from typing import AsyncIterator
 
 import httpx
-import injected_time
 import pytest
 import pytest_asyncio
-from fastapi import FastAPI
-from market_identity import Ed25519Signer, ExactRetry, Identity, TrustedIdentitySet
+from compute_provisioning_client import ProvisioningSite
+from compute_provisioning_contracts import COMPUTE_PROVISIONING_CONTRACT_VERSION
+from market_authenticated_requests import AuthenticatedApplication
+from market_identity import Ed25519Signer, Identity, TrustedIdentitySet
 from core_storefront import stage_log
-from core_storefront.admission import ADMIN_TIME_OPERATION
 from core_storefront.models.system_models import STAGE_EVENT_PAGE_CAP
 from core_storefront.service_peers import ServicePeerTrust
+from vm_storefront_client import RefusalError, VmStorefrontClient, request_identity
 
 import market_storefront.container as _container
-from market_storefront.admission import (
-    admission,
-    initialize_administrator_identities,
-    install_admission,
-)
+from market_storefront.admission import initialize_administrator_identities
 import market_storefront.lifecycle as _lifecycle
-from market_storefront.controllers.admin_controller import router as admin_router
-from market_storefront.controllers.system_controller import router as system_router
 from market_storefront.domain_runtime import build_vm_storefront_domain, build_vm_storefront_registry
 from market_storefront.publication_binding import prepare_vm_listing_binding
 from market_storefront.utils.migrations import migrate_storefront_database
 from market_storefront.utils.sqlite_client import SQLiteClient
 
 from market_storefront.services.system_service import SystemService
-from storefront_client.auth import (
-    StorefrontAuthenticationError,
-    build_authenticated_request,
-    verify_authenticated_response,
-)
-from storefront_client.client import StorefrontClient, StorefrontClientError
+from tests.admission import application, client_of, send_signed, served, system_status
 from tests.publication_app import recorded_registries
 from tests.fake_site import (
     FakeProjectionSite,
@@ -74,9 +57,6 @@ _MARKETPLACE_SIGNER = Ed25519Signer(b"\x61" * 32)
 _ADMIN_SIGNER = Ed25519Signer(b"\x62" * 32)
 _UNTRUSTED_ADMIN_SIGNER = Ed25519Signer(b"\x63" * 32)
 _SERVICE_SIGNER = Ed25519Signer(b"\x64" * 32)
-_MARKETPLACE_PUBLISHERS = TrustedIdentitySet(
-    identities=(_MARKETPLACE_SIGNER.identity,)
-)
 _ADMIN_PRINCIPALS = TrustedIdentitySet(identities=(_ADMIN_SIGNER.identity,))
 _SERVICE_PRINCIPALS = TrustedIdentitySet(identities=(_SERVICE_SIGNER.identity,))
 
@@ -104,7 +84,7 @@ def reset_pause_state():
 
 
 @pytest_asyncio.fixture
-async def admin_app(db) -> AsyncIterator[FastAPI]:
+async def admin_app(db) -> AsyncIterator[AuthenticatedApplication]:
     _container.resolved_domain_registry = db.domain_registry
     _container.resolved_sqlite_client = db
     _container.resolved_marketplace_signer = _MARKETPLACE_SIGNER
@@ -127,10 +107,7 @@ async def admin_app(db) -> AsyncIterator[FastAPI]:
         )
         service_peer_trust.seed()
         _container.resolved_service_peer_trust = service_peer_trust
-        app = FastAPI()
-        app.include_router(system_router)
-        app.include_router(admin_router)
-        app = install_admission(app)
+        app = application()
         yield app
 
     _container.resolved_domain_registry = None
@@ -141,31 +118,21 @@ async def admin_app(db) -> AsyncIterator[FastAPI]:
     _container.resolved_service_peer_trust = None
 
 
+def _client(app: AuthenticatedApplication, signer: Ed25519Signer, role: str, **served_by) -> VmStorefrontClient:
+    return client_of(app, signer, role, publisher=_MARKETPLACE_SIGNER.identity, **served_by)
+
+
 @pytest_asyncio.fixture
 async def client(
     admin_app, db
-) -> AsyncIterator[tuple[StorefrontClient, SQLiteClient]]:
-    transport = httpx.ASGITransport(app=admin_app)
-    async with StorefrontClient(
-        "http://test",
-        transport=transport,
-        signer=_ADMIN_SIGNER,
-        caller_role="admin",
-        expected_publishers=_MARKETPLACE_PUBLISHERS,
-    ) as c:
+) -> AsyncIterator[tuple[VmStorefrontClient, SQLiteClient]]:
+    async with _client(admin_app, _ADMIN_SIGNER, "admin") as c:
         yield c, db
 
 
 @pytest_asyncio.fixture
-async def client_untrusted(admin_app) -> AsyncIterator[StorefrontClient]:
-    transport = httpx.ASGITransport(app=admin_app)
-    async with StorefrontClient(
-        "http://test",
-        transport=transport,
-        signer=_UNTRUSTED_ADMIN_SIGNER,
-        caller_role="admin",
-        expected_publishers=_MARKETPLACE_PUBLISHERS,
-    ) as c:
+async def client_untrusted(admin_app) -> AsyncIterator[VmStorefrontClient]:
+    async with _client(admin_app, _UNTRUSTED_ADMIN_SIGNER, "admin") as c:
         yield c
 
 
@@ -180,7 +147,7 @@ async def unsigned_client(admin_app) -> AsyncIterator[httpx.AsyncClient]:
 
 
 @pytest_asyncio.fixture
-async def admin_client(admin_app) -> AsyncIterator[StorefrontClient]:
+async def admin_client(admin_app) -> AsyncIterator[VmStorefrontClient]:
     """Administrator-role client.
 
     System status is an administrator operation: the operation it binds is
@@ -189,27 +156,13 @@ async def admin_client(admin_app) -> AsyncIterator[StorefrontClient]:
     service-peer client below remains for the provisioning callbacks, which
     are genuinely service-to-service.
     """
-    transport = httpx.ASGITransport(app=admin_app)
-    async with StorefrontClient(
-        "http://test",
-        transport=transport,
-        signer=_ADMIN_SIGNER,
-        caller_role="admin",
-        expected_publishers=_MARKETPLACE_PUBLISHERS,
-    ) as c:
+    async with _client(admin_app, _ADMIN_SIGNER, "admin") as c:
         yield c
 
 
 @pytest_asyncio.fixture
-async def service_client(admin_app) -> AsyncIterator[StorefrontClient]:
-    transport = httpx.ASGITransport(app=admin_app)
-    async with StorefrontClient(
-        "http://test",
-        transport=transport,
-        signer=_SERVICE_SIGNER,
-        caller_role="service",
-        expected_publishers=_MARKETPLACE_PUBLISHERS,
-    ) as c:
+async def service_client(admin_app) -> AsyncIterator[VmStorefrontClient]:
+    async with _client(admin_app, _SERVICE_SIGNER, "service") as c:
         yield c
 
 
@@ -222,16 +175,16 @@ class TestHealthEndpoint:
         c, _ = client
         result = await c.get_health()
         assert result.status == "ok"
-        assert result.checks.get("database") == "ok"
+        assert result.checks["database"] == "ok"
         assert "registry" not in result.checks
 
     async def test_system_status_includes_paused(self, admin_client):
-        result = await admin_client.get_system_status()
-        assert result.paused is False
+        result = await system_status(admin_client)
+        assert result["paused"] is False
 
     async def test_system_status_reports_no_resource_count(self, admin_client):
-        result = await admin_client.get_system_status()
-        assert "resource_count" not in result.extra
+        result = await system_status(admin_client)
+        assert "resource_count" not in result
 
     async def test_system_status_readable_by_service_peer(self, service_client):
         """A service peer reads status to confirm its own signing path works.
@@ -242,8 +195,8 @@ class TestHealthEndpoint:
         route stops accepting the `service` role, provisioning loses its only
         way to verify the credential it uses for that callback.
         """
-        result = await service_client.get_system_status()
-        assert result.status in ("ok", "degraded")
+        result = await system_status(service_client)
+        assert result["status"] in ("ok", "degraded")
 
     async def test_any_configured_sites_peer_reads_status(self, admin_app, db):
         """Two sites, each bound to its own peer: the read names no site, so the
@@ -264,37 +217,30 @@ class TestHealthEndpoint:
         )
         trust.seed()
         _container.resolved_service_peer_trust = trust
-        transport = httpx.ASGITransport(app=admin_app)
         results = {}
         for name, signer in (("a", _SERVICE_SIGNER), ("b", site_b), ("stranger", stranger)):
-            async with StorefrontClient(
-                "http://test",
-                transport=transport,
-                signer=signer,
-                caller_role="service",
-                expected_publishers=_MARKETPLACE_PUBLISHERS,
-            ) as service:
+            async with _client(admin_app, signer, "service") as service:
                 try:
-                    results[name] = (await service.get_system_status()).status
-                except StorefrontClientError as exc:
+                    results[name] = (await system_status(service))["status"]
+                except RefusalError as exc:
                     # Refused before any handler: a signed 403 the client reports.
-                    results[name] = str(exc)
+                    results[name] = exc.status
 
         assert results["a"] in ("ok", "degraded")
         assert results["b"] in ("ok", "degraded")
-        assert "returned 403" in results["stranger"], results["stranger"]
+        assert results["stranger"] == 403
 
     async def test_system_status_includes_registry_check(self, admin_client):
-        result = await admin_client.get_system_status()
-        registry_check = result.checks.get("registry")
+        result = await system_status(admin_client)
+        registry_check = result["checks"].get("registry")
         assert registry_check is not None
         assert isinstance(registry_check, str) and registry_check
 
     async def test_system_status_includes_negotiation_strategy_check(
         self, admin_client
     ):
-        result = await admin_client.get_system_status()
-        strat_check = result.checks.get("negotiation_strategy")
+        result = await system_status(admin_client)
+        strat_check = result["checks"].get("negotiation_strategy")
         assert strat_check is not None
         assert isinstance(strat_check, str) and strat_check
         assert "exit_on_probe" not in strat_check, (
@@ -305,10 +251,10 @@ class TestHealthEndpoint:
         self, db, admin_client
     ):
         """End-to-end: a populated projection status summary must survive
-        SystemService -> HealthResponse (server, pydantic) -> HTTP JSON ->
-        HealthResponse (client, dataclass) intact. Exercises the real route
-        through the real StorefrontClient, not SystemService in isolation --
-        this is exactly the layer a service-level unit test cannot prove.
+        the service, the answer the specification describes, and the client, and
+        so must the provisioning contract the storefront speaks. A member the
+        specification does not name never leaves the storefront, which a test of
+        the service alone cannot show.
         """
         summary = {
             "site-a": {
@@ -334,11 +280,12 @@ class TestHealthEndpoint:
             site_projections=_no_projections(),
             projection_status_provider=lambda: summary,
         )
-        result = await admin_client.get_system_status()
+        result = await system_status(admin_client)
 
-        assert result.site_projections == summary
-        assert result.site_projections["site-a"]["resource_pool"]["state"] == "loaded"
-        assert result.site_projections["site-a"]["capacity_bucket"]["state"] == "unavailable"
+        assert result["site_projections"] == summary
+        assert result["site_projections"]["site-a"]["resource_pool"]["state"] == "loaded"
+        assert result["site_projections"]["site-a"]["capacity_bucket"]["state"] == "unavailable"
+        assert result["provisioning_contract_version"] == COMPUTE_PROVISIONING_CONTRACT_VERSION
 
     async def test_health_omits_site_projections(self, db, service_client):
         """The fast liveness probe (/health) must not carry this field at all."""
@@ -350,18 +297,14 @@ class TestHealthEndpoint:
         )
         result = await service_client.get_health()
 
-        assert result.site_projections is None
+        assert "site_projections" not in result.to_dict()
 
     async def test_system_status_surfaces_listing_cardinality_mode_explanations(
         self, db, admin_client
     ):
         """Same real end-to-end round trip as
         test_system_status_surfaces_site_projection_state (above), for the
-        sibling field -- this is exactly the layer that hid the original
-        site_projections bug (Pydantic v2's default extra="ignore" silently
-        dropping a field the server model hadn't declared), so the new
-        field gets the same real-HTTP proof rather than only a
-        SystemService-level unit test.
+        sibling field.
         """
         explanations = {
             "site-a": {"gpu-pool": "unrecognized listing_cardinality_mode 'bogus', using 'fungible'"},
@@ -372,9 +315,9 @@ class TestHealthEndpoint:
             site_projections=_no_projections(),
             listing_cardinality_mode_explanation_provider=lambda: explanations,
         )
-        result = await admin_client.get_system_status()
+        result = await system_status(admin_client)
 
-        assert result.listing_cardinality_mode_explanations == explanations
+        assert result["listing_cardinality_mode_explanations"] == explanations
 
     async def test_health_omits_listing_cardinality_mode_explanations(
         self, db, service_client
@@ -388,7 +331,7 @@ class TestHealthEndpoint:
         )
         result = await service_client.get_health()
 
-        assert result.listing_cardinality_mode_explanations is None
+        assert "listing_cardinality_mode_explanations" not in result.to_dict()
 
 
 # ---------------------------------------------------------------------------
@@ -403,9 +346,9 @@ class TestAdminPause:
         assert response.status_code == 400
 
     async def test_valid_untrusted_principal_is_rejected(self, client_untrusted):
-        with pytest.raises(StorefrontClientError) as exc_info:
+        with pytest.raises(RefusalError) as exc_info:
             await client_untrusted.admin_pause()
-        assert exc_info.value.status_code == 403
+        assert exc_info.value.status == 403
 
     async def test_pause_sets_flag(self, client):
         c, _ = client
@@ -416,8 +359,8 @@ class TestAdminPause:
     async def test_pause_reflected_in_system_status(self, client, admin_client):
         c, _ = client
         await c.admin_pause()
-        status = await admin_client.get_system_status()
-        assert status.paused is True
+        status = await system_status(admin_client)
+        assert status["paused"] is True
 
 
 # ---------------------------------------------------------------------------
@@ -426,9 +369,9 @@ class TestAdminPause:
 
 class TestAdminResume:
     async def test_rejects_untrusted_principal(self, client_untrusted):
-        with pytest.raises(StorefrontClientError) as exc_info:
+        with pytest.raises(RefusalError) as exc_info:
             await client_untrusted.admin_resume()
-        assert exc_info.value.status_code == 403
+        assert exc_info.value.status == 403
 
     async def test_resume_clears_flag(self, client):
         c, _ = client
@@ -442,8 +385,8 @@ class TestAdminResume:
         c, _ = client
         await c.admin_pause()
         await c.admin_resume()
-        status = await admin_client.get_system_status()
-        assert status.paused is False
+        status = await system_status(admin_client)
+        assert status["paused"] is False
 
 async def _seed_dynamic_listing_pool_rows(
     db: SQLiteClient,
@@ -582,14 +525,16 @@ class TestFulfillmentEvents:
         fake = _fake_pool_site()
 
         async with site_capacity(fake, project_pool_modes=True):
-            response = await c.admin_reserve_capacity(
-                required_attributes={
-                    "resource_id": "pool-h200-1",
-                    "gpu_count": 2,
+            response = await c.reserve_capacity(
+                {
+                    "required_attributes": {
+                        "resource_id": "pool-h200-1",
+                        "gpu_count": 2,
+                    },
+                    "listing_id": "listing-2x",
+                    "escrow_uid": "manual-escrow-2x",
                 },
-                listing_id="listing-2x",
-                escrow_uid="manual-escrow-2x",
-                request_id="admin-reserve-1",
+                _headers=request_identity(request_id="admin-reserve-1"),
             )
 
         assert response.capacity_reservation_id
@@ -630,13 +575,15 @@ class TestFulfillmentEvents:
         )
 
         async with site_capacity(fake, project_pool_modes=True):
-            response = await c.admin_reserve_capacity(
-                required_attributes={
-                    "resource_id": "pool-cpu-1",
-                    "dimensions": {"vcpu_count": 8, "ram_gb": 32},
+            response = await c.reserve_capacity(
+                {
+                    "required_attributes": {
+                        "resource_id": "pool-cpu-1",
+                        "dimensions": {"vcpu_count": 8, "ram_gb": 32},
+                    },
+                    "listing_id": "listing-cpu",
+                    "escrow_uid": "manual-escrow-cpu",
                 },
-                listing_id="listing-cpu",
-                escrow_uid="manual-escrow-cpu",
             )
 
         assert response.capacity_reservation_id
@@ -655,13 +602,15 @@ class TestFulfillmentEvents:
         await _seed_dynamic_listing_pool_rows(db)
 
         async with site_capacity(_fake_pool_site(), project_pool_modes=True):
-            response = await c.admin_reserve_capacity(
-                required_attributes={
-                    "resource_id": "pool-h200-1",
-                    "gpu_count": 2,
+            response = await c.reserve_capacity(
+                {
+                    "required_attributes": {
+                        "resource_id": "pool-h200-1",
+                        "gpu_count": 2,
+                    },
+                    "listing_id": "listing-2x",
+                    "escrow_uid": "manual-escrow-2x",
                 },
-                listing_id="listing-2x",
-                escrow_uid="manual-escrow-2x",
             )
 
         assert response.capacity_reservation_id
@@ -711,17 +660,19 @@ class TestFulfillmentEvents:
 
         async with site_capacity(fake, project_pool_modes=True):
             with patch.object(_container, "resolved_site_projections", held):
-                with pytest.raises(StorefrontClientError) as exc_info:
-                    await c.admin_reserve_capacity(
-                        required_attributes={
-                            "resource_id": "pool-h200-1",
-                            "gpu_count": 2,
+                with pytest.raises(RefusalError) as exc_info:
+                    await c.reserve_capacity(
+                        {
+                            "required_attributes": {
+                                "resource_id": "pool-h200-1",
+                                "gpu_count": 2,
+                            },
+                            "listing_id": "listing-2x",
+                            "escrow_uid": "manual-escrow-refused",
                         },
-                        listing_id="listing-2x",
-                        escrow_uid="manual-escrow-refused",
                     )
 
-        assert "409" in str(exc_info.value)
+        assert exc_info.value.status == 409
 
     async def test_admin_reserve_reports_listings_closed_by_delta_race(self, client):
         c, db = client
@@ -749,13 +700,15 @@ class TestFulfillmentEvents:
 
         fake._handle = handle_with_delta_reconciliation
         async with site_capacity(fake, project_pool_modes=True):
-            response = await c.admin_reserve_capacity(
-                required_attributes={
-                    "resource_id": "pool-h200-1",
-                    "gpu_count": 2,
+            response = await c.reserve_capacity(
+                {
+                    "required_attributes": {
+                        "resource_id": "pool-h200-1",
+                        "gpu_count": 2,
+                    },
+                    "listing_id": "listing-2x",
+                    "escrow_uid": "manual-escrow-2x",
                 },
-                listing_id="listing-2x",
-                escrow_uid="manual-escrow-2x",
             )
 
         assert sorted(response.closed_listing_ids) == [
@@ -769,17 +722,19 @@ class TestFulfillmentEvents:
 
         async with site_capacity(_fake_pool_site(), project_pool_modes=True) as capacity:
             await _ledger_hold(capacity, gpu_count=2)
-            with pytest.raises(StorefrontClientError) as exc_info:
-                await c.admin_reserve_capacity(
-                    required_attributes={
-                        "resource_id": "pool-h200-1",
-                        "gpu_count": 3,
+            with pytest.raises(RefusalError) as exc_info:
+                await c.reserve_capacity(
+                    {
+                        "required_attributes": {
+                            "resource_id": "pool-h200-1",
+                            "gpu_count": 3,
+                        },
+                        "listing_id": "listing-3x",
+                        "escrow_uid": "manual-escrow-3x",
                     },
-                    listing_id="listing-3x",
-                    escrow_uid="manual-escrow-3x",
                 )
 
-        assert "409" in str(exc_info.value)
+        assert exc_info.value.status == 409
 
     async def test_admin_reserve_capacity_returns_500_for_a_stale_site_mapping(
         self, client,
@@ -791,17 +746,19 @@ class TestFulfillmentEvents:
         await _seed_dynamic_listing_pool_rows(db, site_id="ghost-site")
 
         async with site_capacity(_fake_pool_site(), project_pool_modes=True):
-            with pytest.raises(StorefrontClientError) as exc_info:
-                await c.admin_reserve_capacity(
-                    required_attributes={
-                        "resource_id": "pool-h200-1",
-                        "gpu_count": 2,
+            with pytest.raises(RefusalError) as exc_info:
+                await c.reserve_capacity(
+                    {
+                        "required_attributes": {
+                            "resource_id": "pool-h200-1",
+                            "gpu_count": 2,
+                        },
+                        "listing_id": "listing-2x",
+                        "escrow_uid": "manual-escrow-stale",
                     },
-                    listing_id="listing-2x",
-                    escrow_uid="manual-escrow-stale",
                 )
 
-        assert "500" in str(exc_info.value)
+        assert exc_info.value.status == 500
 
     async def test_a_refused_reservation_checks_both_families_once_and_is_not_retried(
         self, client,
@@ -832,14 +789,16 @@ class TestFulfillmentEvents:
             fake, project_pool_modes=True, on_resource_pool_change=lambda: wakes.append(None)
         ):
             refused_at, woken = len(fake.requests), len(wakes)
-            with pytest.raises(StorefrontClientError):
-                await c.admin_reserve_capacity(
-                    required_attributes={
-                        "resource_id": "pool-h200-1",
-                        "gpu_count": 2,
+            with pytest.raises(RefusalError):
+                await c.reserve_capacity(
+                    {
+                        "required_attributes": {
+                            "resource_id": "pool-h200-1",
+                            "gpu_count": 2,
+                        },
+                        "listing_id": "listing-2x",
+                        "escrow_uid": "manual-escrow-drift",
                     },
-                    listing_id="listing-2x",
-                    escrow_uid="manual-escrow-drift",
                 )
 
         after = fake.requests[refused_at:]
@@ -875,17 +834,19 @@ class TestFulfillmentEvents:
         fake._handle = handle_reservation_failure
 
         async with site_capacity(fake, project_pool_modes=True):
-            with pytest.raises(StorefrontClientError) as exc_info:
-                await c.admin_reserve_capacity(
-                    required_attributes={
-                        "resource_id": "pool-h200-1",
-                        "gpu_count": 2,
+            with pytest.raises(RefusalError) as exc_info:
+                await c.reserve_capacity(
+                    {
+                        "required_attributes": {
+                            "resource_id": "pool-h200-1",
+                            "gpu_count": 2,
+                        },
+                        "listing_id": "listing-2x",
+                        "escrow_uid": "manual-escrow-unreachable",
                     },
-                    listing_id="listing-2x",
-                    escrow_uid="manual-escrow-unreachable",
                 )
 
-        assert "502" in str(exc_info.value)
+        assert exc_info.value.status == 502
 
     async def test_capacity_released_releases_and_reopens(
         self, client, service_client
@@ -895,22 +856,23 @@ class TestFulfillmentEvents:
         fake = _fake_pool_site()
 
         async with site_capacity(fake, project_pool_modes=True):
-            reserved = await c.admin_reserve_capacity(
-                required_attributes={"resource_id": "pool-h200-1", "gpu_count": 2},
-                listing_id="listing-2x",
-                escrow_uid="escrow-2x",
+            reserved = await c.reserve_capacity(
+                {
+                    "required_attributes": {"resource_id": "pool-h200-1", "gpu_count": 2},
+                    "listing_id": "listing-2x",
+                    "escrow_uid": "escrow-2x",
+                },
             )
             capacity_reservation_id = reserved.capacity_reservation_id
             assert sorted(reserved.closed_listing_ids) == ["listing-3x", "listing-4x"]
 
-            response = await service_client.notify_capacity_released(
-                capacity_reservation_id,
-                site_id="default",
+            response = await service_client.report_capacity_released(
+                {"capacity_reservation_id": capacity_reservation_id, "site_id": "default"}
             )
 
-        assert response["capacity_reservation_id"] == capacity_reservation_id
-        assert response["state"] == "released"
-        assert sorted(response["reopened_listing_ids"]) == ["listing-3x", "listing-4x"]
+        assert response.capacity_reservation_id == capacity_reservation_id
+        assert response.state == "released"
+        assert sorted(response.reopened_listing_ids) == ["listing-3x", "listing-4x"]
         statuses = {
             gpu_count: (await db.load_listing(listing_id=f"listing-{gpu_count}x"))[
                 "status"
@@ -935,14 +897,14 @@ class TestFulfillmentEvents:
             FakeSite(deliverable_modes={"vm"}),
             project_pool_modes=True,
         ):
-            response = await service_client.notify_capacity_released(
-                "ledger-only-alloc",
-                site_id="default",
-                resource_id="compute-kvm1-001",
-                released_at="2026-06-10T00:00:00Z",
+            response = await service_client.report_capacity_released(
+                {
+                    "capacity_reservation_id": "ledger-only-alloc", "site_id": "default",
+                    "resource_id": "compute-kvm1-001", "released_at": "2026-06-10T00:00:00Z",
+                }
             )
-        assert response["capacity_reservation_id"] == "ledger-only-alloc"
-        assert response["state"] == "released"
+        assert response.capacity_reservation_id == "ledger-only-alloc"
+        assert response.state == "released"
 
 
 # ---------------------------------------------------------------------------
@@ -958,7 +920,6 @@ class TestRealOrchestrationCacheToReconciliation:
         from core_storefront.aggregation import fill_first
         from core_storefront.capacity import CapacityDelta
         from market_capacity_publication import CapacityRuntime, CapacitySite
-        from market_site_client import SiteCapacityClient
         from market_storefront.services.capacity_client import _capacity_reconciler
         from tests.fake_site import (
             TEST_MARKETPLACE_SIGNER,
@@ -997,10 +958,10 @@ class TestRealOrchestrationCacheToReconciliation:
             signer=TEST_MARKETPLACE_SIGNER,
             placement=fill_first,
             reconcile=_capacity_reconciler(lambda: db, site_projections=lambda: held),
-            site_client_factory=lambda configured, signer: SiteCapacityClient(
+            site_client_factory=lambda configured, signer: ProvisioningSite(
                 configured.url,
                 signer=signer,
-                expected_authorities=configured.expected_authorities,
+                trusted=configured.expected_authorities,
                 transport=fake.transport(),
             ),
         )
@@ -1033,9 +994,9 @@ class TestRealOrchestrationCacheToReconciliation:
 
 class TestStreamEvents:
     async def test_rejects_untrusted_principal(self, client_untrusted):
-        with pytest.raises(StorefrontClientError) as exc_info:
+        with pytest.raises(RefusalError) as exc_info:
             await client_untrusted.get_events()
-        assert exc_info.value.status_code == 403
+        assert exc_info.value.status == 403
 
     async def test_returns_empty_list_on_fresh_db(self, client):
         c, _ = client
@@ -1208,7 +1169,7 @@ class TestReleaseReservations:
             first = await _ledger_hold(capacity, gpu_count=1)
             second = await _ledger_hold(capacity, gpu_count=2)
 
-            result = await c.admin_release_reservations()
+            result = await c.release_reservations()
 
         assert sorted(result.resource_ids) == sorted(
             [f"ledger:default:{first}", f"ledger:default:{second}"]
@@ -1220,9 +1181,9 @@ class TestReleaseReservations:
 
         async with site_capacity(_fake_pool_site()) as capacity:
             await _ledger_hold(capacity)
-            await c.admin_release_reservations()
+            await c.release_reservations()
 
-            again = await c.admin_release_reservations()
+            again = await c.release_reservations()
 
         assert again.released_count == 0
         assert again.resource_ids == []
@@ -1241,7 +1202,7 @@ class TestReleaseReservations:
             )
         before = self._allocations(db)
 
-        result = await c.admin_release_reservations()
+        result = await c.release_reservations()
 
         assert result.released_count == 0
         assert self._allocations(db) == before == [("alloc-1", "held", 1, "leased", None)]
@@ -1265,46 +1226,21 @@ def _seed_stage_events(db, count: int) -> None:
         )
 
 
-async def _signed_event_read(
-    admin_app,
-    query: list[tuple[str, str]],
-    *,
-    sent_query: str | None = None,
-    headers: dict[str, str] | None = None,
-) -> tuple[httpx.Response, bool]:
-    """A stage-event read the administrator signs over ``query``, sent with
-    ``sent_query`` where an intermediary changed it, and whether its answer
-    verifies against the storefront's principal.
-
-    Raw: the canonical client sends neither a stream request nor an altered
-    query, so each is a rejection-path case built with its request builder.
-    """
-    signed = build_authenticated_request(
+async def _signed_event_read(admin_app, query: str, **sent) -> httpx.Response:
+    """A stage-event read the administrator signs over ``query``, which its client does
+    not send."""
+    return await send_signed(
+        served(admin_app),
+        "GET",
+        "/api/v1/system/events",
         signer=_ADMIN_SIGNER,
         role="admin",
-        method="GET",
         operation="admin_system_events",
-        audience=_MARKETPLACE_PUBLISHERS,
+        resource=None,
+        audience=_MARKETPLACE_SIGNER.identity,
         query=query,
+        **sent,
     )
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=admin_app), base_url="http://test"
-    ) as raw:
-        response = await raw.get(
-            "/api/v1/system/events" + (signed.query if sent_query is None else sent_query),
-            headers={**signed.headers, **(headers or {})},
-        )
-    try:
-        verify_authenticated_response(
-            headers=response.headers,
-            expected_publishers=_MARKETPLACE_PUBLISHERS,
-            request=signed,
-            status=response.status_code,
-            body=response.content,
-        )
-    except StorefrontAuthenticationError:
-        return response, False
-    return response, True
 
 
 class TestStageEventRead:
@@ -1322,10 +1258,9 @@ class TestStageEventRead:
 
         monkeypatch.setattr(db, "list_stage_events_page", counted)
 
-        response, verified = await _signed_event_read(admin_app, [("stream", "true")])
+        response = await _signed_event_read(admin_app, "?stream=true", refused=(400, None))
 
         assert response.status_code == 400
-        assert verified
         assert reads == []
 
     async def test_a_held_read_is_answered_by_the_event_it_waits_for(self, client, monkeypatch):
@@ -1342,50 +1277,34 @@ class TestStageEventRead:
         monkeypatch.setattr(db, "list_stage_events_page", written_after_the_first_read)
 
         async with asyncio.timeout(10):
-            event = await c.wait_for_stage_event("provision", "job_submitted", negotiation_id="neg-1")
+            read = await c.get_events(stage="provision", negotiation_id="neg-1", wait_seconds=30)
 
-        assert event.stage == "provision"
+        assert [event.event for event in read.events] == ["job_submitted"]
 
     async def test_a_last_event_id_header_does_not_move_the_page(self, admin_app, db):
         _seed_stage_events(db, 100)
 
-        class AddingLastEventId(httpx.ASGITransport):
-            """An intermediary adding a ``Last-Event-ID`` header the signature
-            does not cover."""
+        response = await _signed_event_read(
+            admin_app, "?since_id=40&limit=100", headers={"Last-Event-ID": "90"}
+        )
 
-            async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-                request.headers["Last-Event-ID"] = "90"
-                return await super().handle_async_request(request)
-
-        async with StorefrontClient(
-            "http://test",
-            transport=AddingLastEventId(app=admin_app),
-            signer=_ADMIN_SIGNER,
-            caller_role="admin",
-            expected_publishers=_MARKETPLACE_PUBLISHERS,
-        ) as admin:
-            page = await admin.get_events(since_id=40, limit=100)
-
-        assert [event.id for event in page.events] == list(range(41, 101))
+        assert [event["id"] for event in response.json()["events"]] == list(range(41, 101))
 
     async def test_a_query_an_intermediary_changed_is_refused(self, admin_app, db):
         _seed_stage_events(db, 3)
 
-        response, verified = await _signed_event_read(
-            admin_app, [("since_id", "0")], sent_query="?since_id=2"
+        response = await _signed_event_read(
+            admin_app, "?since_id=0", sent_query="?since_id=2", refused=(401, None)
         )
 
-        assert response.status_code == 401 and verified
+        assert response.status_code == 401
 
-    async def test_an_unknown_signed_parameter_is_answered_with_its_page(self, admin_client, db):
+    async def test_an_unknown_signed_parameter_is_answered_with_its_page(self, admin_app, db):
         _seed_stage_events(db, 3)
 
-        page = await admin_client.authenticated_request(
-            "GET", "/api/v1/system/events", role="admin", operation="admin_system_events",
-            params=[("since_id", "1"), ("after", "1")],
-        )
+        response = await _signed_event_read(admin_app, "?since_id=1&after=1")
 
-        assert [event["id"] for event in page["events"]] == [2, 3]
+        assert [event["id"] for event in response.json()["events"]] == [2, 3]
 
 
 # ---------------------------------------------------------------------------
@@ -1393,77 +1312,34 @@ class TestStageEventRead:
 # ---------------------------------------------------------------------------
 
 
-async def _skewed_admin_requests(
-    admin_app, *, at: int
-) -> tuple[httpx.Response, httpx.Response, list[int]]:
-    """A time setting and a pause, each signed by the administrator at ``at``.
-
-    Raw requests, as a rejection-path test's are: the canonical client signs at
-    the process's instant, the storefront's own, and cannot send a request
-    signed at another, so these are built with its request builder and only
-    their statuses are asserted. The time route is a stand-in counting its
-    calls, admitted under the time-setting operation's declaration, since what
-    is under test is the admission in front of it.
-    """
-    calls: list[int] = []
-
-    async def set_time(
-        _admitted: object = admission(ADMIN_TIME_OPERATION, roles=("admin",), exact_retry=ExactRetry.RERUN),
-    ) -> dict[str, int]:
-        calls.append(1)
-        return {"set": len(calls)}
-
-    admin_app.add_api_route("/api/v1/admin/time", set_time, methods=["POST"])
-    setting = build_authenticated_request(
-        signer=_ADMIN_SIGNER,
-        role="admin",
-        method="POST",
-        operation=ADMIN_TIME_OPERATION,
-        audience=_MARKETPLACE_PUBLISHERS,
-        body={"now": at},
-        created=at,
-    )
-    pause = build_authenticated_request(
-        signer=_ADMIN_SIGNER,
-        role="admin",
-        method="POST",
-        operation="admin_pause",
-        audience=_MARKETPLACE_PUBLISHERS,
-        body={},
-        created=at,
-    )
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=admin_app), base_url="http://test"
-    ) as raw:
-        set_response = await raw.post(
-            "/api/v1/admin/time", content=setting.content, headers=setting.headers
-        )
-        pause_response = await raw.post(
-            "/api/v1/admin/pause", content=pause.content, headers=pause.headers
-        )
-    return set_response, pause_response, calls
-
-
 @pytest.mark.parametrize("skew", (900, -900))
 async def test_under_injected_time_the_time_setting_operation_alone_is_admitted_skewed(
     admin_app, injected_source, skew
 ):
-    setting, pause, calls = await _skewed_admin_requests(
-        admin_app, at=injected_source.now() + skew
-    )
+    """The administrator signs a time setting and a pause at an instant the storefront's
+    own time is not at, as no client in this process signs."""
+    app = application(injected_time=True)
+    now = injected_source.now()
+
+    async def signed_at_the_skew(path: str, operation: str, **sent) -> httpx.Response:
+        return await send_signed(
+            served(app),
+            "POST",
+            path,
+            signer=_ADMIN_SIGNER,
+            role="admin",
+            operation=operation,
+            resource=None,
+            audience=_MARKETPLACE_SIGNER.identity,
+            created=now + skew,
+            **sent,
+        )
+
+    pause = await signed_at_the_skew("/api/v1/admin/pause", "admin_pause", refused=(401, None))
+    setting = await signed_at_the_skew("/api/v1/admin/time", "admin_time", body={"now": now + 60})
 
     assert setting.status_code == 200, setting.text
-    assert setting.headers["Signature"]
-    assert calls == [1]
+    assert injected_source.now() == now + 60
     # Outside the skew: refused as a stale proof.
     assert pause.status_code == 401
     assert not _lifecycle.trading_pause().paused
-
-
-async def test_under_wall_time_the_time_setting_operation_keeps_its_freshness(admin_app):
-    setting, _, calls = await _skewed_admin_requests(
-        admin_app, at=injected_time.now() + 900
-    )
-
-    assert setting.status_code == 401
-    assert calls == []

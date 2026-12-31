@@ -430,7 +430,8 @@ names no change (`arkhai-change-workflow`'s guidance, "Change references") outsi
 `openspec/`: it fails on a change id, a section or task number, or a change
 document's name in a `.py`, `.yml`, or `.yaml` file, and on a change directory's name
 in those and `.toml` files outside `docs/`, which holds the roadmap, and `.claude/`.
-It exempts nothing. A comment's stable heading is in `openspec/specs` or
+It exempts nothing but the folders of generated code `openapi-build.toml` names, which Git
+ignores. A comment's stable heading is in `openspec/specs` or
 `ARCHITECTURE.md`, as in:
 
 ```python

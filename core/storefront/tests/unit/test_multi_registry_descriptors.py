@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import pytest
 from market_identity import Ed25519Signer, TrustedIdentitySet
-from registry_client import RegistryClientError
+from registry_client import RefusalError
 
 from core_storefront.multi_registry_client import (
     MultiRegistryClient,
@@ -44,10 +44,10 @@ class _DescriptorRegistry:
     async def __aexit__(self, *_exc):
         return None
 
-    async def get_registry_descriptor(self) -> object:
+    async def read_descriptor(self) -> object:
         self.reads += 1
         if self.fails:
-            raise RegistryClientError("GET", "/descriptor", 503, "unavailable")
+            raise RefusalError("unavailable", operation_id="get_registry_descriptor", status=503)
         return self.descriptor
 
 

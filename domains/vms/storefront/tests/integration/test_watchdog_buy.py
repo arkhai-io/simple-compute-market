@@ -30,7 +30,7 @@ seams (``docs/development/ROADMAP.md`` records that gap):
   ``resolve_registry_api_keys``; ``buy_cli.query_registry_for_matches_multi``),
   serving the listing the storefront published, with its storefront URL the
   served one, and the client reading each registry's recommendations
-  (``core_buyer.registry_config.SyncRegistryClient``);
+  (``core_buyer.registry_config.signed_client``);
 * the registry read behind the publisher-trust refresh (``fetch_listing_dict``
   in ``core_buyer.orchestrator`` and ``core_buyer.orchestration``), serving
   the same listing;
@@ -78,9 +78,9 @@ from typer.testing import CliRunner
 
 from tests.fake_site import TEST_MARKETPLACE_SIGNER
 from tests.loopback import served
-from tests.publication_app import REGISTRY_SIGNER
+from tests.publication_app import BUYER_SIGNER, REGISTRY_SIGNER
 from tests.recurring_world import (
-    BUYER_SIGNER, DISPUTE_ENTRY, MECHANISM, PAYMENTS_SERVICE, recurring_world, settlement,
+    DISPUTE_ENTRY, MECHANISM, PAYMENTS_SERVICE, recurring_world, settlement,
 )
 
 #: The buyer's payer account.
@@ -148,10 +148,10 @@ def _recommending(monkeypatch, *, source: str, other: str) -> None:
         def __exit__(self, *_exc) -> None:
             pass
 
-        def get_registry_descriptor(self):
+        def read_descriptor_sync(self):
             return SimpleNamespace(recommended_dispute_authorities=[self.entry])
 
-    monkeypatch.setattr(registry_config, "SyncRegistryClient", Registry)
+    monkeypatch.setattr(registry_config, "signed_client", Registry)
 
 
 def _buyer_config(tmp_path, monkeypatch, rule_system: str | None, *, recommended: bool) -> None:

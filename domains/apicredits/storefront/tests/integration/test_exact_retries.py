@@ -1,4 +1,4 @@
-"""Exact retries of the API-credit storefront's routes, through the canonical client.
+"""Exact retries of the API-credit storefront's routes, through its client.
 
 A recorded route's exact retry is answered with its recorded outcome and never
 dispatched again; a re-run route's runs again, and each re-run mutation is
@@ -15,19 +15,18 @@ import sqlite3
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager, closing
 
-import httpx
 import injected_time
 import pytest
+from apicredits_storefront_client import RefusalError, request_identity
 from injected_time import InjectedTime
-from market_identity import ExactRetry, TrustedIdentitySet
+from market_identity import ExactRetry
 from request_replay.harness import DoubleDispatchCase, assert_complete, run_double_dispatch, sqlite_snapshot
-from storefront_client import StorefrontClient, StorefrontClientError
 
 import apicredits_storefront.container as container
-from apicredits_storefront.admission import ROUTES
-from apicredits_storefront.listing_publication import ApiCreditListingClient
+from apicredits_storefront.routes import SPECIFICATION
 from apicredits_storefront.utils import config as storefront_config
 from apicredits_storefront.utils.migrations import migrate_storefront_database
+from tests.admission import client_of, served
 from tests.integration.test_alkahest_release_conditions import (
     ADMIN_SIGNER,
     SELLER_SIGNER,
@@ -72,8 +71,13 @@ async def _status(call: Callable[[], Awaitable[object]]) -> object:
     """A call's answer, or the status code of the signed refusal it raised."""
     try:
         return await call()
-    except StorefrontClientError as exc:
-        return exc.status_code
+    except RefusalError as exc:
+        return exc.status
+
+
+def _repeating(request_id: str) -> dict[str, dict[str, str]]:
+    """The keyword arguments of a call that is one request, sent once or again."""
+    return {"_headers": request_identity(request_id=request_id, origin=injected_time.now())}
 
 
 @asynccontextmanager
@@ -83,19 +87,16 @@ async def _composed(*, source=None):
         injected_time.install(source)
     migrate_storefront_database(storefront_config.settings.get("db_path"))
     app = _app()
-    transport = httpx.ASGITransport(app=app)
-    publishers = TrustedIdentitySet(identities=(SELLER_SIGNER.identity,))
+    transport = served(app)
+    publisher = SELLER_SIGNER.identity
     with _replaced(settlement=_settlement()):
         async with app.router.lifespan_context(app):
             # Reach the chain once, so a listing may advertise Alkahest.
             await container.resolved_alkahest_chain_probe.step()
-            async with StorefrontClient(
-                "http://seller", signer=SELLER_SIGNER, caller_role="seller",
-                expected_publishers=publishers, transport=transport,
-            ) as seller, StorefrontClient(
-                "http://seller", signer=ADMIN_SIGNER, caller_role="admin",
-                expected_publishers=publishers, transport=transport,
-            ) as admin:
+            async with (
+                client_of(app, SELLER_SIGNER, "seller", publisher=publisher, transport=transport) as seller,
+                client_of(app, ADMIN_SIGNER, "admin", publisher=publisher, transport=transport) as admin,
+            ):
                 yield seller, admin
 
 
@@ -112,10 +113,10 @@ def installed_source():
 
 async def test_a_publish_from_quota_retry_is_answered_recorded_and_publishes_once(storefront):
     async with _composed() as (seller, _admin):
-        listings = ApiCreditListingClient(seller)
-        first = await listings.publish_from_quota(_supplied_escrows(), request_id="publish-1")
-        retried = await listings.publish_from_quota(_supplied_escrows(), request_id="publish-1")
-        page = await listings.list_listings()
+        once = _repeating("publish-1")
+        first = await seller.publish_from_quota(_supplied_escrows(), **once)
+        retried = await seller.publish_from_quota(_supplied_escrows(), **once)
+        page = await seller.list_listings()
 
     assert retried == first
     assert [listing.listing_id for listing in page.listings] == [first.listing_id]
@@ -129,10 +130,11 @@ async def test_a_settle_answer_carrying_credentials_is_retried_from_the_settleme
     credentials from the settlement; the replay store keeps no body of it."""
     h = await harness()
     h.serve()
-    first = await h.buyer.settle_agreement(NEGOTIATION, request_id="settle-1")
-    retried = await h.buyer.settle_agreement(NEGOTIATION, request_id="settle-1")
+    once = _repeating("settle-1")
+    first = await h.buyer.settle_agreement(NEGOTIATION, **once)
+    retried = await h.buyer.settle_agreement(NEGOTIATION, **once)
 
-    assert first.status == "ready" and first.extra["tenant_credentials"]
+    assert first.status == "ready" and first.tenant_credentials
     assert retried == first
     assert h.issuer.issued == [NEGOTIATION]
     rows = [row for row in _replay_rows(h.db.db_path) if row[0] == "settle-1"]
@@ -143,7 +145,8 @@ async def test_a_settle_answer_carrying_credentials_is_retried_from_the_settleme
 
 
 def _settle_case(h) -> DoubleDispatchCase:
-    settle = lambda: h.buyer.settle_agreement(NEGOTIATION, request_id="settle-1")  # noqa: E731
+    once = _repeating("settle-1")
+    settle = lambda: h.buyer.settle_agreement(NEGOTIATION, **once)  # noqa: E731
     return DoubleDispatchCase(
         operation="settle_escrow",
         request=settle,
@@ -154,7 +157,8 @@ def _settle_case(h) -> DoubleDispatchCase:
 
 
 def _refund_case(h) -> DoubleDispatchCase:
-    refund = lambda: h.seller.refund_settlement(NEGOTIATION, request_id="refund-1")  # noqa: E731
+    once = _repeating("refund-1")
+    refund = lambda: h.seller.refund_settlement(NEGOTIATION, **once)  # noqa: E731
     return DoubleDispatchCase(
         operation="refund_settlement",
         request=refund,
@@ -165,7 +169,8 @@ def _refund_case(h) -> DoubleDispatchCase:
 
 
 def _close_case(seller, listing_id: str, admin, source) -> DoubleDispatchCase:
-    close = lambda: seller.close_listing(listing_id, request_id="close-1")  # noqa: E731
+    once = _repeating("close-1")
+    close = lambda: seller.close_listing(listing_id, **once)  # noqa: E731
 
     async def pause_and_let_a_second_pass() -> None:
         # The store's times are whole seconds: a retry in the pause's own second
@@ -183,13 +188,14 @@ def _close_case(seller, listing_id: str, admin, source) -> DoubleDispatchCase:
 
 
 def _time_case(admin) -> DoubleDispatchCase:
-    first = lambda: _status(lambda: admin.set_time(T + 900, request_id="time-1"))  # noqa: E731
+    once = _repeating("time-1")
+    first = lambda: _status(lambda: admin.set_time({"now": T + 900}, **once))  # noqa: E731
     return DoubleDispatchCase(
         operation="admin_time",
         request=first,
-        later_write=lambda: admin.set_time(T + 1800),
+        later_write=lambda: admin.set_time({"now": T + 1800}),
         exact_retry=first,
-        current_answer=lambda: _status(lambda: admin.set_time(T + 900)),
+        current_answer=lambda: _status(lambda: admin.set_time({"now": T + 900})),
     )
 
 
@@ -203,7 +209,7 @@ async def test_a_settlement_routes_exact_retry_after_a_later_write_changes_nothi
 async def test_a_close_retried_after_a_later_write_changes_nothing(storefront, installed_source):
     source = InjectedTime(start=T)
     async with _composed(source=source) as (seller, admin):
-        created = await ApiCreditListingClient(seller).publish_from_quota(_supplied_escrows())
+        created = await seller.publish_from_quota(_supplied_escrows())
         await run_double_dispatch(
             _close_case(seller, created.listing_id, admin, source),
             snapshot=_snapshot(storefront_config.settings.get("db_path")),
@@ -215,7 +221,7 @@ async def test_a_time_set_retried_after_a_later_set_changes_nothing(storefront, 
         await run_double_dispatch(
             _time_case(admin), snapshot=_snapshot(storefront_config.settings.get("db_path"))
         )
-        assert (await admin.get_system_status()).time == {"source": "injected", "now": T + 1800}
+        assert (await admin.get_system_status()).time.to_dict() == {"source": "injected", "now": T + 1800}
 
 
 def test_every_rerun_mutation_has_a_double_dispatch_case():
@@ -223,8 +229,8 @@ def test_every_rerun_mutation_has_a_double_dispatch_case():
         _settle_case(None), _refund_case(None), _close_case(None, "listing", None, None), _time_case(None),
     ]
     rerun_mutations = {
-        operation
-        for operation, declaration in ROUTES.items()
-        if declaration.exact_retry is ExactRetry.RERUN and operation not in _NOT_MUTATIONS
+        operation.signed_operation
+        for operation in SPECIFICATION.operations
+        if operation.exact_retry is ExactRetry.RERUN and operation.signed_operation not in _NOT_MUTATIONS
     }
     assert_complete(rerun_mutations, cases)

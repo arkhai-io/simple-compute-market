@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .asking_rates import validate_asking_rates
 from .capacity_bounds import validate_capacity_bounds
@@ -126,6 +126,8 @@ class PoolListResponse(BaseModel):
 
 
 class PoolImportRequest(BaseModel):
+    model_config = ConfigDict(strict=True)
+
     yaml_text: str = Field(
         description="Authoritative resource-pool YAML with a top-level 'pools' list."
     )

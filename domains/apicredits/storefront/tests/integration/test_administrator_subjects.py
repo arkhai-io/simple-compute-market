@@ -15,17 +15,15 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 
-import httpx
 import pytest
-from market_identity import Ed25519Signer, Signer, TrustedIdentitySet
-from storefront_client import StorefrontClient
-from storefront_client.client import StorefrontClientError
-from storefront_client.models import IdentityReport
+from apicredits_storefront_client import CreditsStorefrontClient, RefusalError
+from market_identity import Ed25519Signer, Signer
 
 from apicredits_storefront.startup_refusal import StorefrontStartupError
 from apicredits_storefront.utils import config as storefront_config
 from apicredits_storefront.utils import sqlite_client as sqlite_module
 from apicredits_storefront.utils.migrations import migrate_storefront_database
+from tests.admission import client_of
 from tests.integration.test_alkahest_release_conditions import (
     ADMIN_SIGNER,
     SELLER_SIGNER,
@@ -60,14 +58,8 @@ async def _serving(**identity):
             yield app
 
 
-def _admin(app, signer: Signer) -> StorefrontClient:
-    return StorefrontClient(
-        "http://seller",
-        signer=signer,
-        caller_role="admin",
-        expected_publishers=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
-        transport=httpx.ASGITransport(app=app),
-    )
+def _admin(app, signer: Signer) -> CreditsStorefrontClient:
+    return client_of(app, signer, "admin", publisher=SELLER_SIGNER.identity)
 
 
 async def test_a_second_operator_is_admitted_and_the_status_reports_none_inactive(
@@ -84,14 +76,11 @@ async def test_a_second_operator_is_admitted_and_the_status_reports_none_inactiv
             async with _admin(app, signer) as admin:
                 statuses.append(await admin.get_system_status())
         async with _admin(app, ADMIN_SIGNER) as unlisted:
-            with pytest.raises(StorefrontClientError) as refused:
+            with pytest.raises(RefusalError) as refused:
                 await unlisted.get_system_status()
 
-    assert [status.identity for status in statuses] == [
-        IdentityReport(inactive_configured=()),
-        IdentityReport(inactive_configured=()),
-    ]
-    assert refused.value.status_code == 403
+    assert [status.identity.inactive_configured for status in statuses] == [[], []]
+    assert refused.value.status == 403
 
 
 async def test_the_retired_administrator_list_refuses_startup_naming_its_replacement(

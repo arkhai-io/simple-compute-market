@@ -1,64 +1,53 @@
-"""The system routes' binding: what a request finds before composition.
+"""The system handlers before their workers are composed, and an advance that must wait.
 
-The integration suite composes every worker, so it cannot reach a control
-whose worker is missing; this binds the routers over accessors returning
-nothing and checks each answers 503, while an advance against a running
-convergence timer answers 409. Status codes only: the bodies are the
-integration suite's, through the typed client.
+Unit: the integration suite composes every worker, so it cannot reach a control whose
+worker is missing. A refusal is the error the application answers with its status.
 """
 
 from __future__ import annotations
 
-import httpx
+import inspect
+
 import pytest
-from fastapi import FastAPI
+from compute_provisioning.route_errors import ProvisioningRouteError
 
-from compute_provisioning_service.controllers.system_controller import make_system_routers
+from compute_provisioning_service import container
+from compute_provisioning_service.controllers import system_controller
+from compute_provisioning_service.routes import HANDLERS
 
-_UNCOMPOSED = [
-    ("GET", "/health"),
-    ("GET", "/api/v1/system/health"),
-    ("GET", "/api/v1/system/status"),
-    ("GET", "/api/v1/system/version"),
-    ("POST", "/api/v1/system/check-leases"),
-    ("POST", "/api/v1/system/fulfillment-convergence/run-cycle"),
-    ("POST", "/api/v1/system/fulfillment-convergence/advance-cycle"),
-    ("POST", "/api/v1/system/fulfillment-convergence/pause"),
-    ("POST", "/api/v1/system/fulfillment-convergence/resume"),
-    ("POST", "/api/v1/system/lease-watchdog/pause"),
-    ("POST", "/api/v1/system/lease-watchdog/resume"),
-    ("POST", "/api/v1/system/event-delivery/run-cycle"),
-    ("POST", "/api/v1/system/event-delivery/pause"),
-    ("POST", "/api/v1/system/event-delivery/resume"),
-    ("POST", "/api/v1/system/capacity-reservation-watchdog/run-cycle"),
-    ("POST", "/api/v1/system/capacity-reservation-watchdog/pause"),
-    ("POST", "/api/v1/system/capacity-reservation-watchdog/resume"),
-]
+_WORKERS = (
+    "resolved_system_status_service",
+    "resolved_lease_lifecycle_service",
+    "resolved_fulfillment_convergence_watchdog",
+    "resolved_event_delivery_worker",
+    "resolved_capacity_reservation_watchdog",
+)
+
+#: Every system operation but the time setting, which needs the process's time source alone.
+_OVER_A_WORKER = sorted(
+    name
+    for name, handler in HANDLERS.items()
+    if handler.__module__ == system_controller.__name__ and name != "set_time"
+)
 
 
-def _app(*, status_service=None, lease_lifecycle=None, convergence_watchdog=None):
-    health, system = make_system_routers(
-        status_service=lambda: status_service,
-        lease_lifecycle=lambda: lease_lifecycle,
-        convergence_watchdog=lambda: convergence_watchdog,
-        event_delivery=lambda: None,
-        capacity_reservation_watchdog=lambda: None,
-    )
-    app = FastAPI()
-    app.include_router(health)
-    app.include_router(system, prefix="/api/v1")
-    return app
+@pytest.fixture(autouse=True)
+def nothing_composed(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in _WORKERS:
+        monkeypatch.setattr(container, name, None)
 
 
-async def _status(app, method, path) -> int:
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-        return (await client.request(method, path)).status_code
+async def _refusal(operation: str) -> ProvisioningRouteError:
+    with pytest.raises(ProvisioningRouteError) as refused:
+        answer = HANDLERS[operation]()
+        if inspect.isawaitable(answer):
+            await answer
+    return refused.value
 
 
-@pytest.mark.parametrize(("method", "path"), _UNCOMPOSED)
-async def test_a_route_whose_collaborator_is_not_composed_answers_503(method, path):
-    assert await _status(_app(), method, path) == 503
+@pytest.mark.parametrize("operation", _OVER_A_WORKER)
+async def test_a_handler_whose_collaborator_is_not_composed_answers_503(operation: str) -> None:
+    assert (await _refusal(operation)).status_code == 503
 
 
 class _RunningWatchdog:
@@ -72,14 +61,13 @@ class _RunningWatchdog:
         return {}
 
 
-async def test_an_advance_while_convergence_runs_answers_409_and_advances_nothing():
+async def test_an_advance_while_convergence_runs_answers_409_and_advances_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     watchdog = _RunningWatchdog()
+    monkeypatch.setattr(container, "resolved_fulfillment_convergence_watchdog", watchdog)
 
-    status = await _status(
-        _app(convergence_watchdog=watchdog),
-        "POST",
-        "/api/v1/system/fulfillment-convergence/advance-cycle",
-    )
+    refused = await _refusal("advance_fulfillment_convergence_cycle")
 
-    assert status == 409
+    assert refused.status_code == 409
     assert watchdog.advanced is False

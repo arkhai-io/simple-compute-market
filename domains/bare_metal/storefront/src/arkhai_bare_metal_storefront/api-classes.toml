@@ -1,0 +1,8 @@
+# The classes written by hand that stand in for a schema of `openapi.json`, by import path.
+[classes]
+Principal = "market_identity.models.Identity"
+
+# Those the kits' handlers take.
+IntroductionEnd = "market_contact_exchange.routes.IntroductionEnd"
+IntroductionStart = "market_contact_exchange.routes.IntroductionStart"
+PoolOverrideRecord = "market_pool_overrides.records.PoolOverrideRecord"

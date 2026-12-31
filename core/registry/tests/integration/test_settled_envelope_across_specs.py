@@ -7,7 +7,7 @@ have their own schema identities and publish no offering mode at all, so the
 envelope has to hold for them independently.
 
 Each case runs the real registry app against the real specification file with
-its database, through the canonical `RegistryClient` over `ASGITransport`.
+its database, through the registry's client over an in-process transport.
 """
 
 from __future__ import annotations
@@ -16,9 +16,9 @@ from pathlib import Path
 
 import pytest
 
-from registry_client import ListingRequest
 from core_registry.api import filter_spec as filter_spec_module
 from core_registry.config import load_settings
+from tests.integration.conftest import publication, read_listing, search_listings
 
 pytestmark = pytest.mark.asyncio
 
@@ -84,20 +84,20 @@ class TestApiCreditsEnvelope:
         served_spec(_API_CREDITS_SPEC)
 
         await registry_client.publish_listing(
-            ListingRequest(
-                listing_id="credits-1",
+            publication(
+                "credits-1",
                 listing_resource={"service_name": "embeddings"},
                 accepted_escrows=[_ESCROW],
                 storefront_url="http://seller",
             )
         )
 
-        matched = await registry_client.list_listings(service_name="embeddings")
+        matched = await search_listings(registry_client, filters={"service_name": "embeddings"})
 
-        ids = {str(row.id) for row in matched.listings}
+        ids = {listing["listing_id"] for listing in matched}
         assert "credits-1" in ids
-        fetched = await registry_client.get_listing("credits-1")
-        assert fetched.listing_resource == {"service_name": "embeddings"}
+        fetched = await read_listing(registry_client, "credits-1")
+        assert fetched["listing_resource"] == {"service_name": "embeddings"}
 
     async def test_a_credits_listing_with_a_market_settlement_option_is_admitted(
         self, served_spec, registry_client
@@ -117,8 +117,8 @@ class TestApiCreditsEnvelope:
         }
 
         await registry_client.publish_listing(
-            ListingRequest(
-                listing_id="credits-option",
+            publication(
+                "credits-option",
                 listing_resource={"service_name": "completions"},
                 accepted_escrows=[],
                 settlement_options=[option],
@@ -126,12 +126,13 @@ class TestApiCreditsEnvelope:
             )
         )
 
-        matched = await registry_client.list_listings(
-            service_name="completions", settlement_mechanism="arkhai.payments.v1"
+        matched = await search_listings(
+            registry_client,
+            filters={"service_name": "completions", "settlement_mechanism": "arkhai.payments.v1"},
         )
-        assert {str(row.id) for row in matched.listings} == {"credits-option"}
-        fetched = await registry_client.get_listing("credits-option")
-        assert fetched.settlement_options == [option]
+        assert {listing["listing_id"] for listing in matched} == {"credits-option"}
+        fetched = await read_listing(registry_client, "credits-option")
+        assert fetched["settlement_options"] == [option]
 
     async def test_its_filter_reads_the_settled_path(self, served_spec):
         spec = served_spec(_API_CREDITS_SPEC)
@@ -166,8 +167,8 @@ class TestIntroductionsEnvelope:
         served_spec(_INTRODUCTIONS_SPEC)
 
         await registry_client.publish_listing(
-            ListingRequest(
-                listing_id="intro-1",
+            publication(
+                "intro-1",
                 listing_resource={"region": "us-west"},
                 accepted_escrows=[],
                 settlement_options=[_OPTION],
@@ -175,12 +176,12 @@ class TestIntroductionsEnvelope:
             )
         )
 
-        matched = await registry_client.list_listings(region="us-west")
+        matched = await search_listings(registry_client, filters={"region": "us-west"})
 
-        ids = {str(row.id) for row in matched.listings}
+        ids = {listing["listing_id"] for listing in matched}
         assert "intro-1" in ids
-        fetched = await registry_client.get_listing("intro-1")
-        assert fetched.listing_resource == {"region": "us-west"}
+        fetched = await read_listing(registry_client, "intro-1")
+        assert fetched["listing_resource"] == {"region": "us-west"}
 
     async def test_its_filter_reads_the_settled_path(self, served_spec):
         spec = served_spec(_INTRODUCTIONS_SPEC)

@@ -103,7 +103,7 @@ class CapacityEventBus:
 @runtime_checkable
 class SiteCapacityAuthority(Protocol):
     """What a storefront may ask of one site authority, over its own
-    per-site HTTP client (``kit/site-client``'s ``SiteCapacityClient``).
+    per-site HTTP client.
 
     Deliberately excludes ``subscribe()``: a per-site authority client
     has no local event bus of its own to subscribe against -- capacity

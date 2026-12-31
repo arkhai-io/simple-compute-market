@@ -6,7 +6,6 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
-from pathlib import Path
 
 import http_sf
 import httpx
@@ -44,6 +43,7 @@ from market_identity import (
     verify_market_request,
     verify_market_response,
 )
+from market_identity.fixtures.messages import load_signed_message_vectors
 from market_identity.wire import (
     CONTENT_DIGEST,
     MARKET_ACCOUNT,
@@ -59,7 +59,7 @@ from market_identity.wire import (
     SIGNATURE_INPUT,
 )
 
-VECTORS = json.loads((Path(__file__).parent / "vectors" / "market_v3.json").read_text())
+VECTORS = load_signed_message_vectors()
 
 # The authority the requests are addressed to, and another: deterministic
 # development keys, never for a public network.

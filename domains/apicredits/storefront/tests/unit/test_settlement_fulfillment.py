@@ -20,13 +20,12 @@ from apicredits_storefront.utils import config as config_module
 from apicredits_storefront.utils.migrations import migrate_storefront_database
 from market_core import SettlementEvidence
 from market_identity import Ed25519Signer
+from market_signed_http import RefusalError
 
 from arkhai_apicredits.settlement import fulfillment as fulfillment_module
 from arkhai_apicredits.settlement.credits_client import (
     CreditIssuanceRequest,
     CreditIssuanceResult,
-    CreditsServiceClient,
-    CreditsServiceError,
 )
 from arkhai_apicredits.settlement.fulfillment import fulfill_api_credits_obligation
 from tests._settings_overrides import replaced_setting
@@ -81,6 +80,15 @@ def _issuance_result(
     )
 
 
+def _refusal(status: int, code: str) -> RefusalError:
+    return RefusalError(f"refused: {code}", operation_id="submit_credit_issuance", status=status, code=code)
+
+
+def _credits(issue=None, **calls):
+    """A credits service answering an issuance as ``issue`` does."""
+    return SimpleNamespace(submit_credit_issuance=issue, **calls)
+
+
 def _settlement_request(negotiation_id: str) -> ApiCreditsSettleRequest:
     return ApiCreditsSettleRequest(
         negotiation_id=negotiation_id,
@@ -114,20 +122,18 @@ def _private_results(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-async def test_fulfillment_issues_and_returns_credentials_once(monkeypatch):
+async def test_fulfillment_issues_and_returns_credentials_once():
     issued = {}
 
-    async def fake_issue(self, request):
+    async def fake_issue(request):
         issued["request"] = request
         return _issuance_result(request)
 
-    monkeypatch.setattr(CreditsServiceClient, "submit_credit_issuance", fake_issue)
     events, stage_event = _events()
 
     result = await fulfill_api_credits_obligation(
         evidence=_evidence("neg-first"),
-        service_url="http://tokens:8082",
-        admin_key="k",
+        credits_client=_credits(fake_issue),
         stage_event=stage_event,
         held_reservation={
             "capacity_reservation_id": "alloc-7",
@@ -150,19 +156,17 @@ async def test_fulfillment_issues_and_returns_credentials_once(monkeypatch):
     assert [e[1] for e in events] == ["credits_issued", "fulfilled"]
 
 
-async def test_payment_receipt_gate_issues_without_chain_fulfillment(monkeypatch):
+async def test_payment_receipt_gate_issues_without_chain_fulfillment():
     issued = {}
 
-    async def fake_issue(self, request):
+    async def fake_issue(request):
         issued["request"] = request
         return _issuance_result(request)
 
-    monkeypatch.setattr(CreditsServiceClient, "submit_credit_issuance", fake_issue)
     events, stage_event = _events()
     result = await fulfill_api_credits_obligation(
         evidence=_evidence("neg-payment", quantity=2),
-        service_url="http://tokens:8082",
-        admin_key="k",
+        credits_client=_credits(fake_issue),
         stage_event=stage_event,
     )
 
@@ -172,11 +176,10 @@ async def test_payment_receipt_gate_issues_without_chain_fulfillment(monkeypatch
     assert [event for _, event, _ in events] == ["credits_issued", "fulfilled"]
 
 
-async def test_fulfillment_refusal_applies_failure_policy(monkeypatch):
-    async def fake_issue(self, request):
-        raise CreditsServiceError("quota_exhausted", "no units", status_code=409)
+async def test_fulfillment_refusal_applies_failure_policy():
+    async def fake_issue(request):
+        raise _refusal(409, "quota_exhausted")
 
-    monkeypatch.setattr(CreditsServiceClient, "submit_credit_issuance", fake_issue)
     events, stage_event = _events()
     policy_calls = []
 
@@ -185,8 +188,7 @@ async def test_fulfillment_refusal_applies_failure_policy(monkeypatch):
 
     result = await fulfill_api_credits_obligation(
         evidence=_evidence("neg-refused"),
-        service_url="http://tokens:8082",
-        admin_key="k",
+        credits_client=_credits(fake_issue),
         stage_event=stage_event,
         apply_failure_policy=fake_policy,
         held_reservation={"capacity_reservation_id": "alloc-8"},
@@ -198,24 +200,22 @@ async def test_fulfillment_refusal_applies_failure_policy(monkeypatch):
     assert [e[1] for e in events] == ["failed"]
 
 
-async def test_chain_failure_after_issuance_rolls_back(monkeypatch, tmp_path):
+async def test_chain_failure_after_issuance_rolls_back(tmp_path):
     from apicredits_storefront import settlement_stages
     from apicredits_storefront.services.issuance_evidence import (
         ApiCreditsIssuanceEvidenceService, IssuanceEvidenceRepository,
     )
     from market_identity import TrustedIdentitySet
 
-    async def fake_issue(self, request):
+    async def fake_issue(request):
         return _issuance_result(request, secret="ak_new.secret")
 
     rollbacks = []
-    async def fake_rollback(self, **kwargs):
+    async def fake_rollback(**kwargs):
         rollbacks.append(kwargs)
         return {"rolled_back": True}
     async def fake_submit(*args):
         raise RuntimeError("rpc down")
-    monkeypatch.setattr(CreditsServiceClient, "submit_credit_issuance", fake_issue)
-    monkeypatch.setattr(CreditsServiceClient, "rollback_issuance", fake_rollback)
     signer = Ed25519Signer(bytes.fromhex("22"*32))
     path = tmp_path / "evidence.db"
     migrate_storefront_database(path)
@@ -227,11 +227,11 @@ async def test_chain_failure_after_issuance_rolls_back(monkeypatch, tmp_path):
     events, stage_event = _events()
     evidence = _evidence("neg-chain", mechanism="alkahest.v1")
     result = await fulfill_api_credits_obligation(
-        evidence=evidence, service_url="http://tokens:8082", admin_key="k", stage_event=stage_event,
+        evidence=evidence, credits_client=_credits(fake_issue), stage_event=stage_event,
     )
     composition = SimpleNamespace(
         local_principal=signer.identity, evidence_service=evidence_service,
-        credits_client=CreditsServiceClient("http://tokens:8082", "k"),
+        credits_client=_credits(rollback_issuance=fake_rollback),
     )
     result = await settlement_stages.AlkahestSellerStage(
         fulfils_through_capacity=True, release_models=frozenset({RECIPIENT_RELEASE})
@@ -278,7 +278,7 @@ async def test_fulfillment_service_keeps_capacity_hold_until_retry_completes(
         fulfillment_service, "fulfill_api_credits_obligation", fake_fulfill
     )
 
-    kwargs = {"evidence": _evidence("neg-payment"), "retry_uncertain": True}
+    kwargs = {"evidence": _evidence("neg-payment"), "retry_uncertain": True, "credits_client": _credits()}
     pending = await fulfillment_service.fulfill_credit_obligation(**kwargs)
     assert pending["status"] == "pending"
     assert db.deleted == []
@@ -290,15 +290,10 @@ async def test_fulfillment_service_keeps_capacity_hold_until_retry_completes(
     assert db.deleted == ["neg-payment"]
 
 
-async def test_payment_issuance_unavailable_stays_retryable(monkeypatch):
-    async def unavailable(self, _request):
+async def test_payment_issuance_unavailable_stays_retryable():
+    async def unavailable(_request):
         raise RuntimeError("credits service timed out")
 
-    monkeypatch.setattr(
-        fulfillment_module.CreditsServiceClient,
-        "submit_credit_issuance",
-        unavailable,
-    )
     events, stage_event = _events()
     policy_calls = []
 
@@ -307,8 +302,7 @@ async def test_payment_issuance_unavailable_stays_retryable(monkeypatch):
 
     result = await fulfillment_module.fulfill_api_credits_obligation(
         evidence=_evidence("neg-payment"), retry_uncertain=True,
-        service_url="http://tokens:8082",
-        admin_key="k",
+        credits_client=_credits(unavailable),
         stage_event=stage_event,
         apply_failure_policy=fail_policy,
     )
@@ -339,7 +333,9 @@ async def test_fulfillment_service_normalizes_order_through_domain_runtime(
     async def _no_hold():
         return None
     monkeypatch.setattr(fulfillment_service, "get_sqlite_client", lambda: db)
-    result = await fulfillment_service.fulfill_credit_obligation(evidence=_evidence("neg-payment"))
+    result = await fulfillment_service.fulfill_credit_obligation(
+        evidence=_evidence("neg-payment"), credits_client=_credits()
+    )
 
     assert result["status"] == "fulfilled"
     delivery = fulfillment_module.credit_delivery(captured["evidence"])
@@ -469,7 +465,7 @@ async def test_payment_refusal_releases_the_negotiations_hold_by_its_reservation
     monkeypatch.setattr(fulfillment_service, "_configured_failure_actions", lambda: ("release_capacity", "emit_event"))
     monkeypatch.setattr(container, "resolved_failure_policy", fulfillment_service.build_api_credit_failure_policy())
     credits = SimpleNamespace(submit_credit_issuance=AsyncMock(
-        side_effect=CreditsServiceError("quota_exhausted", "no units", status_code=409),
+        side_effect=_refusal(409, "quota_exhausted"),
     ))
 
     result = await fulfillment_service.fulfill_credit_obligation(
@@ -614,7 +610,7 @@ async def settled_db(tmp_path, monkeypatch, request):
     return client, response["negotiation_id"]
 
 
-def _build_settlement_composition(db, *, on_completion=None):
+def _build_settlement_composition(db, *, on_completion=None, issue=None):
     """The settlement composition the coordinator tests drive.
 
     ``on_completion`` is called with the coordinator's own task once that task
@@ -670,7 +666,7 @@ def _build_settlement_composition(db, *, on_completion=None):
     signer = Ed25519Signer(bytes.fromhex("22"*32))
     composition = SimpleNamespace(
         domain=get_market_domain_contract(), local_principal=signer.identity,
-        credits_client=CreditsServiceClient("http://tokens:8082", "k"),
+        credits_client=_credits(issue),
         evidence_service=ApiCreditsIssuanceEvidenceService(
             IssuanceEvidenceRepository(db.db_path), signer=signer,
             trusted_issuers=TrustedIdentitySet(identities=(signer.identity,)),
@@ -724,7 +720,7 @@ async def test_settlement_coordinator_verifies_issues_and_stores_credentials(set
         verified.append(kwargs)
         return 0
 
-    async def issue(self, request):
+    async def issue(request):
         issued.append(request)
         return _issuance_result(request)
 
@@ -733,11 +729,10 @@ async def test_settlement_coordinator_verifies_issues_and_stores_credentials(set
         attested.append((json.loads(payload), escrow_uid))
         return "0xfulfill"
     monkeypatch.setattr(settlement_stages, "verify_escrow_against_plan", verify)
-    monkeypatch.setattr(CreditsServiceClient, "submit_credit_issuance", issue)
     client = SimpleNamespace(string_obligation=SimpleNamespace(do_obligation=attest))
     finished = asyncio.get_running_loop().create_future()
     runtime, worker, coordinator = _build_settlement_composition(
-        db, on_completion=finished.set_result
+        db, on_completion=finished.set_result, issue=issue
     )
     result = await coordinator.start(
         escrow_uid="0xdeal", negotiation_id=neg_id, mechanism_client=client, chain_name="anvil",
@@ -816,16 +811,15 @@ async def test_a_listing_changed_since_acceptance_settles_against_the_committed_
         verified.append(kwargs)
         return 0
 
-    async def issue(self, request):
+    async def issue(request):
         return _issuance_result(request)
 
     async def attest(_payload, _escrow_uid):
         return "0xfulfill"
 
     monkeypatch.setattr(settlement_stages, "verify_escrow_against_plan", verify)
-    monkeypatch.setattr(CreditsServiceClient, "submit_credit_issuance", issue)
     finished = asyncio.get_running_loop().create_future()
-    runtime, _, coordinator = _build_settlement_composition(db, on_completion=finished.set_result)
+    runtime, _, coordinator = _build_settlement_composition(db, on_completion=finished.set_result, issue=issue)
     await coordinator.start(
         escrow_uid="0xchanged", negotiation_id=neg_id,
         mechanism_client=SimpleNamespace(string_obligation=SimpleNamespace(do_obligation=attest)),
@@ -855,7 +849,7 @@ async def test_verified_prepare_delivers_when_further_chain_reads_are_unavailabl
             raise ConnectionError("chain transport unavailable after verification")
         return 0
 
-    async def issue(self, request):
+    async def issue(request):
         issued.append(request)
         return _issuance_result(request)
 
@@ -863,9 +857,8 @@ async def test_verified_prepare_delivers_when_further_chain_reads_are_unavailabl
         return "0xfulfill"
 
     monkeypatch.setattr(settlement_stages, "verify_escrow_against_plan", verify)
-    monkeypatch.setattr(CreditsServiceClient, "submit_credit_issuance", issue)
     finished = asyncio.get_running_loop().create_future()
-    _, _, coordinator = _build_settlement_composition(db, on_completion=finished.set_result)
+    _, _, coordinator = _build_settlement_composition(db, on_completion=finished.set_result, issue=issue)
     await coordinator.start(
         escrow_uid="0xverified", negotiation_id=neg_id,
         mechanism_client=SimpleNamespace(string_obligation=SimpleNamespace(do_obligation=attest)),

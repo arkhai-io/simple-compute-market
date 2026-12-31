@@ -12,7 +12,7 @@ import sqlite3
 import pytest
 from fastapi import HTTPException
 
-from market_storefront.controllers import listings_controller as lc
+from market_storefront.controllers.listings_controller import close_listing
 
 
 class _Service:
@@ -23,26 +23,20 @@ class _Service:
         raise self._error
 
 
-def _controller(error: Exception) -> lc.ListingsController:
-    controller = object.__new__(lc.ListingsController)
-    controller._listing_svc = _Service(error)
-    return controller
-
-
 async def test_a_local_database_failure_is_reported_as_retryable():
-    controller = _controller(sqlite3.OperationalError("database is locked"))
+    service = _Service(sqlite3.OperationalError("database is locked"))
 
     with pytest.raises(HTTPException) as exc_info:
-        await lc.ListingsController.close_listing(controller, "listing-1")
+        await close_listing("listing-1", service)
 
     assert exc_info.value.status_code == 503
     assert exc_info.value.detail["error"] == "listing_close_incomplete"
 
 
 async def test_an_unexpected_failure_remains_a_server_fault():
-    controller = _controller(RuntimeError("boom"))
+    service = _Service(RuntimeError("boom"))
 
     with pytest.raises(HTTPException) as exc_info:
-        await lc.ListingsController.close_listing(controller, "listing-1")
+        await close_listing("listing-1", service)
 
     assert exc_info.value.status_code == 500

@@ -18,7 +18,7 @@ from compute_provisioning_contracts import HostCreate
 from compute_provisioning_service import app_runtime
 from compute_provisioning_service.config import settings as service_settings
 
-from .conftest import _create_test_database
+from .conftest import _create_test_database, stated
 from .test_capacity_api import CapacityApi, capacity  # noqa: F401
 
 
@@ -62,7 +62,7 @@ async def _projected(capacity: CapacityApi) -> dict[str, list[str]]:
 
 
 async def test_the_seeded_pools_list_through_the_pool_client(seeded):
-    pools = {pool.id: pool for pool in (await seeded.pools.list_pools()).pools}
+    pools = {pool.id: pool for pool in (await seeded.operator.list_pools()).pools}
 
     assert sorted(pools) == ["bare-metal-default", "vm-default"]
     assert pools["vm-default"].provider == "vm.ansible"
@@ -73,10 +73,10 @@ async def test_the_seeded_pools_list_through_the_pool_client(seeded):
 async def test_a_host_and_capacity_declared_into_the_vm_pool_are_admitted(
     seeded, capacity: CapacityApi,
 ):
-    host = await seeded.family.register_host(_host("kvm1", "vm-default"))
+    host = await seeded.operator.register_host(stated(_host("kvm1", "vm-default")))
     assert host.pool_id == "vm-default"
     # Placed, and selling nothing until capacity is declared.
-    assert await capacity.admin.list_resources() == []
+    assert await capacity.resources() == []
 
     await capacity.register(
         "kvm1-gpus", pool_id="vm-default", total_units=4, host_id="kvm1",
@@ -93,10 +93,10 @@ async def test_a_host_and_capacity_declared_into_the_vm_pool_are_admitted(
 async def test_a_host_registered_without_a_pool_declares_no_capacity(
     seeded, capacity: CapacityApi,
 ):
-    host = await seeded.family.register_host(_host("kvm2", None))
+    host = await seeded.operator.register_host(stated(_host("kvm2", None)))
 
     assert host.pool_id is None
-    assert await capacity.admin.list_resources() == []
+    assert await capacity.resources() == []
     assert await capacity.reserve(
         {"offering_mode": "vm", "gpu_count": 1}, {"escrow_uid": "escrow-unplaced-1"},
     ) is None

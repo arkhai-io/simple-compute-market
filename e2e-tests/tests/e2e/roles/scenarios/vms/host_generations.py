@@ -1,8 +1,7 @@
 """Whether a VM host's services kept their process generation across reads.
 
 The VM qualification reads the host's diagnostics before, during and after a
-second guest is created and removed beside a first one
-(``vm_provisioning_operator.HostDiagnostics``). Its pass criterion:
+second guest is created and removed beside a first one. Its pass criterion:
 
 - the operator's management unit keeps one invocation ID, stays active and adds
   no restarts across every read;
@@ -20,7 +19,8 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any
+
+from compute_provisioning_client import HostDiagnostics
 
 #: The result systemd records for a unit whose last run ended cleanly.
 CLEAN_RESULT = "success"
@@ -32,8 +32,7 @@ class DiagnosticsRead:
 
     #: Where in the scenario it was taken, as a failure names it.
     label: str
-    #: The typed diagnostics (``HostDiagnostics``).
-    diagnostics: Any
+    diagnostics: HostDiagnostics
     #: Whether the first guest was running when it was taken.
     first_guest_running: bool
 

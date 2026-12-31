@@ -30,7 +30,19 @@ This repository's packages follow
 [`versioning.md`](../engineering/versioning.md), and `make
 check-version-bumps` holds its one bump per change against the branch the change
 merges into. A `VersionedEnvelope`'s `(kind, schema_version)` is a versioned
-contract. Dependencies
+contract.
+
+A service's API specification is one too, and its version is its own: `info.version` in
+its `openapi.json`, apart from its package's version, so an internal fix of the service
+changes no client. An incompatible difference takes a minor version before 1.0.0, and any
+other edit needs none. `make compare-api-specifications` compares each specification with
+itself where the branch left `dev`, and at the newest release tag that holds it, and refuses
+an incompatible difference whose version does not say so. A change to who may call an
+operation, how its request is signed, how its retry is resolved or when it is served is
+incompatible in either direction
+([`service-api-contracts`, "Versions and breaks"](../../../openspec/specs/service-api-contracts/architecture.md#versions-and-breaks)).
+
+Dependencies
 between its packages declare lower bounds in `pyproject.toml`
 ([`versioning-python.md`](../engineering/versioning-python.md)).
 

@@ -16,7 +16,6 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
-from dataclasses import asdict
 from datetime import datetime
 
 from arkhai_vms import make_vm_provision_terms
@@ -27,6 +26,7 @@ from market_deal_lifecycle_contracts.models import LifecycleRead
 from market_deal_servicing import DeliveryRecord, EndSession
 from market_deal_servicing.evidence import transaction
 
+from tests.admission import open_negotiation, run_cycle
 from tests.recurring_world import MECHANISM, PAYMENTS_SERVICE, recurring_world, settlement
 
 #: Fixture payer account; never a real account.
@@ -37,7 +37,7 @@ async def _published(world) -> dict:
     await world.publish()
     (summary,) = (await world.app.client.list_listings(status="open")).listings
     listing = await world.app.client.get_listing(summary.listing_id)
-    return {**listing.extra, **{key: value for key, value in asdict(listing).items() if key != "extra"}}
+    return listing.to_dict()
 
 
 def _on_demand(listing: dict) -> dict:
@@ -52,7 +52,8 @@ async def accepted_recurring_deal(world) -> tuple[str, PaymentSettlementData]:
     """Negotiate the world's on-demand option to acceptance through the buyer's typed client."""
     listing = await _published(world)
     option = _on_demand(listing)
-    reply = await world.app.buyer.negotiate_new(
+    reply = await open_negotiation(
+        world.app.buyer,
         listing_id=listing["listing_id"],
         # One period at the clause's 2.5 an hour, in base units.
         initial_amount=625_000,
@@ -63,7 +64,6 @@ async def accepted_recurring_deal(world) -> tuple[str, PaymentSettlementData]:
             "option_id": option["option_id"], "expiration_unix": 2_147_483_647,
             "settlement": {"schema": MECHANISM, "payer_account": PAYER},
         },
-        selection_only=True,
     )
     assert reply["action"] == "accept"
     negotiation_id = reply["agreement"]["negotiation_id"]
@@ -157,9 +157,9 @@ async def recovered(tmp_path, payments, negotiation_id, *, at: int) -> Lifecycle
     """
     payments.observed_at = at
     async with recurring_world(tmp_path) as world, settlement(world, payments=payments, clock=lambda: at):
-        await world.app.client.admin_run_lifecycle_cycle("deal-servicing")
+        await run_cycle(world.app.client, "deal-servicing")
     async with recurring_world(tmp_path) as world, settlement(world, payments=payments) as settled:
-        return await settled.buyer_lifecycle.read(negotiation_id)
+        return await world.app.buyer.lifecycle_buyer_read(negotiation_id)
 
 
 async def test_a_buyer_stop_while_the_storefront_is_down_wins_over_the_deadline_at_recovery(tmp_path):
@@ -212,7 +212,7 @@ async def test_an_unreadable_authority_at_the_deadline_records_nothing_until_a_l
     async with recurring_world(tmp_path) as world, settlement(
         world, payments=payments, clock=lambda: record.deadline + 60,
     ):
-        await world.app.client.admin_run_lifecycle_cycle("deal-servicing")
+        await run_cycle(world.app.client, "deal-servicing")
         # The cycle asked the authority for the deal, and the read failed.
         assert payments.count("get_transaction") > reads
         with transaction(world.app.db.db_path) as conn:

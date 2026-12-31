@@ -106,7 +106,7 @@ class VmDealDriverBase:
             since_id=events_since,
             timeout=15.0,
         )
-        status = self.storefront_client.get_settle_status(deal_state.real_escrow_uid)
+        status = self.storefront_client.get_settle_status_sync(deal_state.real_escrow_uid)
         # provisioning_job_id is always None for a fulfillment on the durable
         # path (no raw executor job id crosses the buyer-facing boundary);
         # fulfillment_id is that path's durable identity. See
@@ -119,7 +119,7 @@ class VmDealDriverBase:
 
     def assert_delivery(self, deal_state: Any) -> None:
         """VM delivers through settle status, and records the claim on the escrow."""
-        status = self.storefront_client.get_settle_status(deal_state.real_escrow_uid)
+        status = self.storefront_client.get_settle_status_sync(deal_state.real_escrow_uid)
         assert status.status == "ready", (
             f"Settlement not 'ready' after provision fulfilled event. "
             f"Got: {status.status!r}"
@@ -130,7 +130,7 @@ class VmDealDriverBase:
         # The per-negotiation endpoint is the canonical home for per-deal
         # attestation data. After settlement the primary escrow must surface
         # status=ready + a fulfillment_uid.
-        detail = self.storefront_admin_client.get_negotiation(
+        detail = self.storefront_admin_client.get_negotiation_sync(
             deal_state.seller_listing_id, deal_state.negotiation_id,
         )
         assert detail.escrows, (
@@ -172,10 +172,10 @@ class VmDealDriverBase:
     def release_reserved(self, reservation: Any) -> None:
         # Through the peer callback, which is how provisioning releases a VM
         # reservation in production.
-        self.storefront_service_client.notify_capacity_released(
-            reservation.capacity_reservation_id,
-            site_id=self.site_id,
-        )
+        self.storefront_service_client.report_capacity_released_sync({
+            "capacity_reservation_id": reservation.capacity_reservation_id,
+            "site_id": self.site_id,
+        }).to_dict()
 
 
 @dataclass
@@ -281,14 +281,14 @@ class VmComputeDealDriver(VmDealDriverBase):
     def reserve_released_capacity(
         self, storefront_admin_client: Any, *, listing_id: str, escrow_uid: str
     ) -> Any:
-        reserved = storefront_admin_client.admin_reserve_capacity(
-            required_attributes=claim_attributes(
+        reserved = storefront_admin_client.reserve_capacity_sync({
+            "required_attributes": claim_attributes(
                 {"gpu_model": self.gpu_model, "gpu_count": E2E_DEAL_GPU_COUNT},
                 resource_id=self.reserved_resource_id,
             ),
-            listing_id=listing_id,
-            escrow_uid=escrow_uid,
-        )
+            "listing_id": listing_id,
+            "escrow_uid": escrow_uid,
+        })
         # Whether a reservation came back at all is the shared stage's
         # assertion; what it holds is VM's.
         if reserved.capacity_reservation_id:

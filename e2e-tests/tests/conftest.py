@@ -44,7 +44,6 @@ def rpc_settings() -> dict:
 def registry_settings() -> dict:
     return {
         "api_url": settings.REGISTRY.API_URL,
-        "authority_id": settings.REGISTRY.get("authority_id", ""),
         "identifier": settings.REGISTRY.get("identifier", ""),
     }
 

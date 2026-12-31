@@ -2,13 +2,19 @@ from __future__ import annotations
 
 import base64
 import json
-import time
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
+from functools import partial
 from typing import Any
-from urllib.parse import urlsplit
+from unittest.mock import patch
 
+import httpx
+import injected_time
+from arkhai_vms_buyer import storefront_calls
 from market_core.schemas import Agreement, SettlementOption, derive_settlement_option_id
 from market_identity import (
     Ed25519Signer,
+    Signer,
     TrustedIdentitySet,
     sign_market_response,
     verify_market_request,
@@ -17,6 +23,9 @@ from market_identity import (
 BUYER_SIGNER = Ed25519Signer(b"\x31" * 32)
 SELLER_SIGNER = Ed25519Signer(b"\x32" * 32)
 SELLER_TRUST = TrustedIdentitySet(identities=(SELLER_SIGNER.identity,))
+
+#: What a seller answers a request with: a body, or a status and a body.
+Answer = Callable[[httpx.Request], "dict[str, Any] | tuple[int, dict[str, Any]]"]
 
 
 def seller_principals() -> TrustedIdentitySet:
@@ -53,14 +62,12 @@ def accepted_alkahest_agreement(negotiation_id, listing_id, amount, provision, p
     )
 
 
-def with_accepted_agreement(request: Any, body: dict[str, Any]) -> dict[str, Any]:
+def with_accepted_agreement(request: httpx.Request, body: dict[str, Any]) -> dict[str, Any]:
     if body.get("action") != "accept" or body.get("agreement") is not None:
         return body
 
-    request_body = (
-        json.loads(request.data.decode("utf-8")) if getattr(request, "data", None) else {}
-    )
-    negotiation_id = body.get("negotiation_id") or request.full_url.rstrip("/").rsplit("/", 1)[-1]
+    request_body = json.loads(request.content) if request.content else {}
+    negotiation_id = body.get("negotiation_id") or request.url.path.rsplit("/", 1)[-1]
     listing_id = request_body.get("listing_id") or "L-1"
     provision_terms = body.get("accepted_provision_terms") or request_body.get("provision_terms")
     if not isinstance(provision_terms, dict):
@@ -105,49 +112,71 @@ def with_accepted_agreement(request: Any, body: dict[str, Any]) -> dict[str, Any
     }
 
 
-def signed_response_headers(
-    request: Any,
-    body: dict[str, Any],
-    *,
-    status: int = 200,
-) -> dict[str, str]:
-    """The seller's signature over ``json.dumps(body)`` answering ``request``.
+class Seller(httpx.AsyncBaseTransport):
+    """The seller's storefront, reached by the buyer's own client.
 
-    The seller first verifies the request as the storefront does: a version 3
-    request addressed to it, for the operation and resource the route binds.
+    ``answer`` gives the body answering a request, or its status and body. A request is first
+    verified as the storefront verifies it: signed by the buyer, and addressed to the seller.
+    Its answer is signed by the seller, with the parties and the escrow every negotiation and
+    settlement answer names where ``answer`` leaves them out.
     """
 
-    url = request.full_url.rstrip("/")
-    path = urlsplit(url).path
-    if path.endswith("/negotiate/new"):
-        operation = "negotiate_new"
-        resource = str(json.loads(request.data.decode("utf-8"))["listing_id"])
-    elif path.endswith("/status") and "/settle/" in path:
-        operation = "settle_status"
-        resource = path.rsplit("/", 2)[-2]
-    elif path.endswith("/lifecycle"):
-        operation = "lifecycle_peer" if request.get_method() == "POST" else "lifecycle_buyer_read"
-        resource = path.rsplit("/", 2)[-2]
-    elif "/settle/" in path:
-        operation = "settle_escrow"
-        resource = path.rsplit("/", 1)[-1]
-    else:
-        operation = "negotiate_continue"
-        resource = path.rsplit("/", 1)[-1]
-    query = urlsplit(url).query
-    verified = verify_market_request(
-        method=request.get_method(),
-        headers=dict(request.header_items()),
-        body=request.data or b"",
-        query="?" + query if query else "",
-    )
-    assert verified.verified and verified.request is not None, verified.code
-    assert (verified.request.operation, verified.request.resource) == (operation, resource)
-    assert verified.request.addressed_to(SELLER_SIGNER.identity)
-    return sign_market_response(
-        signer=SELLER_SIGNER,
-        status=status,
-        body=json.dumps(body).encode("utf-8"),
-        request=verified.request.binding,
-        created=int(time.time()),
-    ).headers
+    def __init__(self, answer: Answer, signer: Signer = SELLER_SIGNER) -> None:
+        self.answer = answer
+        self._signer = signer
+        self.received: list[httpx.Request] = []
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        content = await request.aread()
+        verified = verify_market_request(
+            method=request.method, headers=request.headers, body=content, query="",
+        )
+        assert verified.verified and verified.request is not None, verified.code
+        assert verified.request.principal == BUYER_SIGNER.identity
+        assert verified.request.addressed_to(self._signer.identity)
+        self.received.append(request)
+        answered = self.answer(request)
+        status, body = answered if isinstance(answered, tuple) else (200, answered)
+        if status == 200:
+            body = {**_named(request), **body}
+        answer = json.dumps(body).encode("utf-8")
+        signed = sign_market_response(
+            signer=self._signer, status=status, body=answer, request=verified.request.binding,
+            created=injected_time.now(),
+        )
+        return httpx.Response(
+            status, content=answer, headers={**signed.headers, "Content-Type": "application/json"},
+        )
+
+    def bodies(self) -> list[Any]:
+        """The body of each request received, ``None`` for one with none."""
+
+        return [json.loads(request.content) if request.content else None for request in self.received]
+
+
+def _named(request: httpx.Request) -> dict[str, Any]:
+    parts = request.url.path.split("/")
+    if "negotiate" not in parts and "settle" not in parts:
+        return {}
+    parties = {
+        "buyer_principal": BUYER_SIGNER.identity.model_dump(mode="json"),
+        "seller_principal": SELLER_SIGNER.identity.model_dump(mode="json"),
+    }
+    return {**parties, "escrow_uid": parts[parts.index("settle") + 1]} if "settle" in parts else parties
+
+
+@contextmanager
+def reaching(answer: Answer, signer: Signer = SELLER_SIGNER) -> Iterator[Seller]:
+    """Every client the buyer builds reaches a :class:`Seller` giving ``answer``."""
+
+    seller = Seller(answer, signer)
+    built = partial(storefront_calls.storefront_client, transport=seller)
+    with patch.object(storefront_calls, "storefront_client", built):
+        yield seller
+
+
+def in_turn(answers: Iterable[dict[str, Any]]) -> Answer:
+    """Answers each request with the next of ``answers``, an acceptance with its Agreement."""
+
+    remaining = iter(answers)
+    return lambda request: with_accepted_agreement(request, next(remaining))

@@ -29,13 +29,6 @@ from .inventory_views import (
     ResourceViews,
     compose_inventory_views,
 )
-from .app import (
-    DEFAULT_COMPUTE_PROVISIONING_DESCRIPTION,
-    ComputeProvisioningAppConfig,
-    ComputeProvisioningMiddlewareMount,
-    ComputeProvisioningRouterMount,
-    build_compute_provisioning_app,
-)
 from .lifecycle import cancel_background_tasks, create_background_task
 from .startup import (
     ComputeProvisioningBackgroundTask,
@@ -75,15 +68,10 @@ __all__ = [
     "IdempotentLifecycleEventSink",
     "LifecycleEventSink",
     "UnsupportedExecutorActionError",
-    "DEFAULT_COMPUTE_PROVISIONING_DESCRIPTION",
-    "ComputeProvisioningAppConfig",
-    "ComputeProvisioningMiddlewareMount",
-    "ComputeProvisioningRouterMount",
     "ComputeProvisioningBackgroundTask",
     "ComputeProvisioningRuntime",
     "ComputeProvisioningShutdownStep",
     "ComputeProvisioningStartupStep",
-    "build_compute_provisioning_app",
     "cancel_background_tasks",
     "create_background_task",
     "run_compute_provisioning_shutdown_steps",

@@ -6,11 +6,7 @@ import pytest
 from compute_provisioning.hosts.service import PoolChangeRefusedError
 from compute_provisioning.route_errors import ProvisioningRouteError
 
-from compute_provisioning_ansible.host_import import (
-    HOST_IMPORT_PATH,
-    HOST_IMPORT_ROUTES,
-    AnsibleHostImportRouteService,
-)
+from compute_provisioning_ansible.host_import import AnsibleHostImportRouteService
 
 _INVENTORY = b"[kvm_hosts]\nkvm1  ansible_host=192.0.2.10  ansible_user=root  ansible_ssh_private_key_file=/keys/id\n"
 
@@ -60,10 +56,3 @@ def test_an_inventory_moving_a_host_a_subscriber_protects_is_a_conflict():
         AnsibleHostImportRouteService(_Refusing()).import_hosts(_INVENTORY, "path")
 
     assert (refused.value.status_code, refused.value.detail) == (409, "drain the relay first")
-
-
-def test_the_route_declaration_admits_admin_at_the_import_path():
-    (declaration,) = HOST_IMPORT_ROUTES
-
-    assert (declaration["method"], declaration["path"]) == ("POST", HOST_IMPORT_PATH)
-    assert "admin" in declaration["roles"]

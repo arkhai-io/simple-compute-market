@@ -32,7 +32,7 @@ dev = [
 [tool.uv]
 # The kits reach the identity kit through a range; hold it to the version this
 # tree builds, so a newer release on the index never replaces the tree's wheel.
-constraint-dependencies = ["arkhai-kit-identity==0.9.0"]
+constraint-dependencies = ["arkhai-kit-identity==0.10.0"]
 
 [build-system]
 requires = ["hatchling"]

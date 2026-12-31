@@ -22,6 +22,7 @@ from market_deal_lifecycle.configuration import DisputeEntry
 from market_deal_servicing import EndSession
 from market_deal_servicing.evidence import transaction
 
+from tests.admission import open_negotiation, run_cycle
 from tests.integration.test_lifecycle_ends import recorded_end
 from tests.integration.test_rate_delivery import PAYER, _published, approve
 from tests.recurring_world import (
@@ -47,7 +48,8 @@ async def _delivered(
         )
         # One period of the preset's hourly rate, in base units.
         rate = 1.5 if spot else 2.5
-        reply = await world.app.buyer.negotiate_new(
+        reply = await open_negotiation(
+            world.app.buyer,
             listing_id=listing["listing_id"],
             initial_amount=int(rate * 10**6 * PERIOD_SECONDS / 3600),
             provision_terms=make_vm_provision_terms(
@@ -57,7 +59,6 @@ async def _delivered(
                 "option_id": option["option_id"], "expiration_unix": 2_147_483_647,
                 "settlement": {"schema": MECHANISM, "payer_account": PAYER},
             },
-            selection_only=True,
         )
         assert reply["action"] == "accept", reply
         negotiation_id = reply["agreement"]["negotiation_id"]
@@ -85,9 +86,9 @@ async def test_a_running_rate_deal_stays_served_after_a_restart(tmp_path):
     payments.observed_at = int(time.time())
     async with recurring_world(tmp_path) as world, settlement(world, payments=payments) as settled:
         await world.app.client.admin_pause_lifecycle_loops()
-        serviced = await world.app.client.admin_run_lifecycle_cycle("deal-servicing")
-        redriven = await world.app.client.admin_run_lifecycle_cycle("delivery-recovery")
-        read = await settled.buyer_lifecycle.read(negotiation_id)
+        serviced = await run_cycle(world.app.client, "deal-servicing")
+        redriven = await run_cycle(world.app.client, "delivery-recovery")
+        read = await world.app.buyer.lifecycle_buyer_read(negotiation_id)
         record, end = _record(world.app.db.db_path, negotiation_id)
 
     assert serviced["processed"] >= 1 and redriven["redriven"] == 0
@@ -109,9 +110,9 @@ async def test_an_ending_deal_ends_when_the_restarted_storefront_reads_its_stop(
 
     async with recurring_world(tmp_path) as world, settlement(world, payments=payments) as settled:
         await world.app.client.admin_pause_lifecycle_loops()
-        before = (await settled.buyer_lifecycle.read(negotiation_id)).delivery.recorded_end
-        await world.app.client.admin_run_lifecycle_cycle("deal-servicing")
-        after = (await settled.buyer_lifecycle.read(negotiation_id)).delivery.recorded_end
+        before = (await world.app.buyer.lifecycle_buyer_read(negotiation_id)).delivery.recorded_end
+        await run_cycle(world.app.client, "deal-servicing")
+        after = (await world.app.buyer.lifecycle_buyer_read(negotiation_id)).delivery.recorded_end
         stop, classification = recorded_end(world.app.db.db_path, negotiation_id)
 
     assert before is None
@@ -163,10 +164,10 @@ async def test_a_pending_seller_stop_takes_effect_at_its_instant_after_a_restart
     now = [requested]
     async with recurring_world(tmp_path) as world, settlement(world, payments=payments, clock=lambda: now[0]):
         await world.app.client.admin_pause_lifecycle_loops()
-        await world.app.client.admin_run_lifecycle_cycle("deal-servicing")
+        await run_cycle(world.app.client, "deal-servicing")
         _, pending = _record(world.app.db.db_path, negotiation_id)
         now[0] = payments.observed_at = instant + 1
-        await world.app.client.admin_run_lifecycle_cycle("deal-servicing")
+        await run_cycle(world.app.client, "deal-servicing")
         stop, classification = recorded_end(world.app.db.db_path, negotiation_id)
 
     assert pending is None

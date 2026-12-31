@@ -30,9 +30,7 @@ import httpx
 import injected_time
 import pytest
 from injected_time import InjectedTime, WallTime
-from market_identity import TrustedIdentitySet
-from storefront_client import StorefrontClient
-from storefront_client.client import StorefrontClientError
+from vm_storefront_client import RefusalError, request_identity
 
 import market_storefront.server as server
 from market_storefront.domain_runtime import (
@@ -42,6 +40,7 @@ from market_storefront.domain_runtime import (
 from market_storefront.utils import config as storefront_config
 from market_storefront.utils import sqlite_client as sqlite_module
 from market_storefront.utils.migrations import migrate_storefront_database
+from tests.admission import client_of, send_signed, served, system_status
 from tests._settings_overrides import replaced_setting
 from tests.credential_files import credential_file
 from tests.integration.test_degraded_startup import (
@@ -61,8 +60,9 @@ class _Recording(httpx.AsyncBaseTransport):
     """The app's transport, keeping each response's signing time, its
     signature's ``created``."""
 
-    def __init__(self, app) -> None:
-        self._inner = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    def __init__(self, app, base_url: str = "http://seller") -> None:
+        self.app = app
+        self._inner = served(app, raise_app_exceptions=False, base_url=base_url)
         self.timestamps: list[int] = []
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
@@ -82,8 +82,9 @@ def installed_source():
 
 
 @asynccontextmanager
-async def _started(tmp_path, monkeypatch, *, source, settlement=None):
-    """The composed storefront, started over ``source``, and its administrator."""
+async def _started(tmp_path, monkeypatch, *, source, settlement=None, base_url="http://seller"):
+    """The composed storefront, started over ``source``, and its administrator, who
+    reaches it at ``base_url``."""
     monkeypatch.setattr(sqlite_module, "_sqlite_client", None)
     injected_time.install(source)
     chain = _Chain()
@@ -102,18 +103,14 @@ async def _started(tmp_path, monkeypatch, *, source, settlement=None):
     if settlement is not None:
         configuration["settlement"] = settlement
     migrate_storefront_database(configuration["db_path"])
-    transport = _Recording(app)
+    transport = _Recording(app, base_url)
     with ExitStack() as stack:
         for key, value in configuration.items():
             stack.enter_context(replaced_setting(key, value))
         stack.enter_context(patch.dict(storefront_config.CHAINS, _CHAINS, clear=True))
         async with app.router.lifespan_context(app):
-            async with StorefrontClient(
-                "http://seller",
-                signer=ADMIN,
-                caller_role="admin",
-                expected_publishers=TrustedIdentitySet(identities=(SIGNER.identity,)),
-                transport=transport,
+            async with client_of(
+                None, ADMIN, "admin", publisher=SIGNER.identity, transport=transport, base_url=base_url
             ) as admin:
                 yield admin, transport
 
@@ -125,24 +122,26 @@ async def test_an_injected_storefront_is_set_through_its_route_and_reports_it(
         admin,
         transport,
     ):
-        before = await admin.get_system_status()
-        answer = await admin.set_time(T + 900)
+        before = await system_status(admin)
+        answer = await admin.set_time({"now": T + 900})
         signed_at = transport.timestamps[-1]
-        after = await admin.get_system_status()
-        with pytest.raises(StorefrontClientError) as backward:
-            await admin.set_time(T)
-        with pytest.raises(StorefrontClientError) as invalid:
-            await admin.set_time(True)  # type: ignore[arg-type]
-        held = await admin.get_system_status()
+        after = await system_status(admin)
+        with pytest.raises(RefusalError) as backward:
+            await admin.set_time({"now": T})
+        # The typed client refuses to send an instant that is not a number.
+        await send_signed(
+            transport, "POST", "/api/v1/admin/time", signer=ADMIN, role="admin", operation="admin_time",
+            resource=None, audience=SIGNER.identity, body={"now": True}, refused=(422, "invalid_time"),
+        )
+        held = await system_status(admin)
 
-    assert before.time == {"source": "injected", "now": T}
+    assert before["time"] == {"source": "injected", "now": T}
     assert (answer.source, answer.now) == ("injected", T + 900)
     assert signed_at == T + 900
-    assert after.time == {"source": "injected", "now": T + 900}
+    assert after["time"] == {"source": "injected", "now": T + 900}
     assert transport.timestamps[-1] == T + 900
-    assert backward.value.status_code == 409
-    assert invalid.value.status_code == 422
-    assert held.time == {"source": "injected", "now": T + 900}
+    assert backward.value.status == 409
+    assert held["time"] == {"source": "injected", "now": T + 900}
 
 
 class _TwoClocks(httpx.AsyncBaseTransport):
@@ -186,21 +185,18 @@ async def test_a_time_set_signed_beyond_the_skew_moves_the_storefront_and_nothin
         clocks = _TwoClocks(recording, caller=caller, storefront=storefront)
         injected_time.install(caller)
         try:
-            async with StorefrontClient(
-                "http://seller",
-                signer=ADMIN,
-                caller_role="admin",
-                expected_publishers=TrustedIdentitySet(identities=(SIGNER.identity,)),
-                transport=clocks,
+            async with client_of(
+                None, ADMIN, "admin", publisher=SIGNER.identity, transport=clocks,
+                base_url="http://seller",
             ) as harness:
-                answer = await harness.set_time(T + 900)
+                answer = await harness.set_time({"now": T + 900})
                 signed_at = recording.timestamps[-1]
                 # The same read is admitted signed within the skew and refused
                 # signed 900 s ahead, so the refusal is the skew's.
-                admitted = await harness.get_system_status()
+                admitted = await system_status(harness)
                 caller.set(T + 1800)
-                with pytest.raises(StorefrontClientError):
-                    await harness.get_system_status()
+                with pytest.raises(RefusalError):
+                    await system_status(harness)
         finally:
             injected_time.install(storefront)
 
@@ -208,7 +204,7 @@ async def test_a_time_set_signed_beyond_the_skew_moves_the_storefront_and_nothin
     assert signed_at == T + 900
     assert clocks.answers[0] == (200, True)
     assert clocks.answers[1] == (200, True)
-    assert admitted.time == {"source": "injected", "now": T + 900}
+    assert admitted["time"] == {"source": "injected", "now": T + 900}
     # The skewed read is refused with a signed 401, and the storefront's clock stays
     # where the time-set left it.
     assert clocks.answers[2] == (401, True)
@@ -219,12 +215,12 @@ async def test_a_wall_time_storefront_serves_no_time_route_and_reports_wall(
     tmp_path, monkeypatch, lifecycle_registry, installed_source
 ):
     async with _started(tmp_path, monkeypatch, source=WallTime()) as (admin, _):
-        status = await admin.get_system_status()
-        with pytest.raises(StorefrontClientError) as missing:
-            await admin.set_time(T)
+        status = await system_status(admin)
+        with pytest.raises(RefusalError) as missing:
+            await admin.set_time({"now": T})
 
-    assert status.time == {"source": "wall"}
-    assert missing.value.status_code == 404
+    assert status["time"] == {"source": "wall"}
+    assert missing.value.status == 404
 
 
 async def test_an_injected_storefront_announces_its_time_and_warns_beside_live_payments(
@@ -238,10 +234,10 @@ async def test_an_injected_storefront_announces_its_time_and_warns_beside_live_p
         async with _started(
             tmp_path, monkeypatch, source=InjectedTime(start=T), settlement=settlement
         ) as (admin, _):
-            status = await admin.get_system_status()
+            status = await system_status(admin)
 
     messages = [(record.levelno, record.getMessage()) for record in caplog.records]
-    assert status.time == {"source": "injected", "now": T}
+    assert status["time"] == {"source": "injected", "now": T}
     assert any(
         level == logging.INFO and "[Time] source" in text and str(T) in text
         for level, text in messages
@@ -281,17 +277,18 @@ async def test_a_time_setting_retried_after_a_later_one_changes_nothing(
         async def status_of(call) -> int:
             try:
                 await call
-            except StorefrontClientError as exc:
-                return exc.status_code
+            except RefusalError as exc:
+                return exc.status
             return 200
 
+        once = request_identity(request_id="set-once", origin=injected_time.now())
         await run_double_dispatch(
             DoubleDispatchCase(
                 operation="admin_time",
-                request=lambda: status_of(admin.set_time(T + 900, request_id="set-once")),
-                later_write=lambda: status_of(admin.set_time(T + 1800)),
-                exact_retry=lambda: status_of(admin.set_time(T + 900, request_id="set-once")),
-                current_answer=lambda: status_of(admin.set_time(T + 900)),
+                request=lambda: status_of(admin.set_time({"now": T + 900}, _headers=once)),
+                later_write=lambda: status_of(admin.set_time({"now": T + 1800})),
+                exact_retry=lambda: status_of(admin.set_time({"now": T + 900}, _headers=once)),
+                current_answer=lambda: status_of(admin.set_time({"now": T + 900})),
             ),
             # The storefront's state a time-set writes is its injected instant.
             snapshot=lambda: injected_time.installed().now(),

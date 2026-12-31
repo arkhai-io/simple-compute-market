@@ -11,7 +11,6 @@ report of configured principals it does not hold active reaches them.
 from __future__ import annotations
 
 import json
-from typing import Any
 
 import typer
 from core_storefront.administrator_key import (
@@ -25,7 +24,7 @@ from core_storefront.administrator_output import (
     created_key_document,
     status_document,
 )
-from storefront_client import SyncStorefrontClient
+from vm_storefront_client import VmStorefrontClient
 
 from .cli_common import (
     STOREFRONT_FAILURES,
@@ -39,7 +38,7 @@ administrator_app = typer.Typer(
 )
 
 
-def status_client(base_url: str) -> SyncStorefrontClient:
+def status_client(base_url: str) -> VmStorefrontClient:
     """The client ``status`` reads through: the administrator client."""
     return admin_client(base_url)
 
@@ -56,7 +55,7 @@ def status(
     base_url = resolve_storefront_url(storefront_url, default_port=8001)
     try:
         with status_client(base_url) as client:
-            document = status_document(client.get_system_status())
+            document = status_document(client.get_system_status_sync_without_preload_content().json())
     except STOREFRONT_FAILURES as exc:
         typer.secho(storefront_failure_message(exc), err=True, fg=typer.colors.RED)
         raise typer.Exit(code=1) from exc

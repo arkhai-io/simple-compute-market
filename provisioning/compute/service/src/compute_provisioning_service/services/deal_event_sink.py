@@ -27,11 +27,15 @@ from typing import Any
 import httpx
 import injected_time
 from eventing import AbandonDelivery, Consumer, Envelope, RetryPolicy
-from market_identity import TrustedIdentitySet
 from market_identity.wire import RefusalCode
 from market_site.events import SITE_CAPACITY_RELEASED
 from sqlalchemy.orm import Session, sessionmaker
-from storefront_client import StorefrontClientError, SyncStorefrontClient
+from vm_storefront_client import (
+    RefusalError,
+    VmStorefrontClient,
+    request_identity,
+    signed_client,
+)
 
 from compute_provisioning_service.event_names import (
     CAPACITY_RELEASED_CONSUMER,
@@ -49,11 +53,14 @@ def storefront_peer_url(settings: Any) -> str:
 class StorefrontPeer:
     """The configured storefront, reached through one identity-pinned client.
 
-    The client signs as this service and pins the storefront's responses to the
-    seller principals the principal authority holds; it is rebuilt when those
-    change. It is synchronous and serves one consumer, whose cycles run one at
-    a time in a worker thread, so no two threads use or rebuild its client
-    together. ``transport`` replaces the network for a test.
+    The client is the VM storefront's, for a bare-metal storefront too: both
+    declare the four operations this service calls alike, but not every member
+    of their answers, so a caller reads an answer's own JSON rather than the
+    VM storefront's class for it. It signs as this service, and accepts a
+    response from the seller principals the principal authority holds as each
+    request is sent. A peer serves one consumer, whose cycles run one at a time
+    in a worker thread, so no two threads build its client together.
+    ``transport`` replaces the network for a test.
     """
 
     def __init__(
@@ -62,35 +69,32 @@ class StorefrontPeer:
         identity: ProvisioningIdentityContext,
         principal_authority: Any,
         *,
-        transport: httpx.BaseTransport | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.url = url
         self._identity = identity
         self._principal_authority = principal_authority
         self._transport = transport
-        self._client: SyncStorefrontClient | None = None
-        self._expected_publishers: TrustedIdentitySet | None = None
+        self._client: VmStorefrontClient | None = None
 
-    def client(self) -> SyncStorefrontClient:
+    def client(self) -> VmStorefrontClient:
         if not self.url:
             raise RuntimeError("no storefront is configured: storefront_url is empty")
-        expected_publishers = self._principal_authority.active_principals("seller")
-        if self._client is None or self._expected_publishers != expected_publishers:
-            self.close()
-            self._client = SyncStorefrontClient(
-                base_url=self.url,
+        if self._client is None:
+            self._client = signed_client(
+                self.url,
                 signer=self._identity.signer,
-                caller_role="service",
-                expected_publishers=expected_publishers,
+                role="service",
+                trusted=lambda: self._principal_authority.active_principals("seller"),
                 transport=self._transport,
             )
-            self._expected_publishers = expected_publishers
         return self._client
 
     def close(self) -> None:
         if self._client is not None:
-            self._client.close()
-            self._client = None
+            client, self._client = self._client, None
+            with client:
+                pass  # Leaving the client's context closes its connections.
 
 
 def capacity_release_request_id(capacity_reservation_id: str, released_at: str) -> str:
@@ -101,13 +105,12 @@ def capacity_release_request_id(capacity_reservation_id: str, released_at: str) 
     return "capacity-release-" + hashlib.sha256(release.encode("utf-8")).hexdigest()
 
 
-def capacity_release_request_origin(envelope: Envelope) -> int:
-    """The callback's signed request origin: the instant its event was recorded,
-    the same on every send, so a resend under the callback's one request
-    identity -- after a restart, or once the storefront's client is rebuilt --
-    is the same request re-signed, which the storefront re-runs, rather than a
-    changed reuse of its request ID."""
-    return int(envelope.occurred_at.timestamp())
+def event_request_identity(request_id: str, envelope: Envelope) -> dict[str, str]:
+    """The headers sending an event's request under ``request_id`` with, as its
+    signed origin, the instant the event was recorded. Both are the same on every
+    send, so a resend, after a restart too, is the same request re-signed, which
+    the storefront re-runs, rather than a changed reuse of its request ID."""
+    return request_identity(request_id=request_id, origin=int(envelope.occurred_at.timestamp()))
 
 
 #: The storefront's answers refusing one callback outright: retrying it cannot
@@ -128,20 +131,23 @@ class CapacityReleasedDestination:
         capacity_reservation_id = str(details["capacity_reservation_id"])
         released_at = str(details["released_at"])
         try:
-            self._peer.client().notify_capacity_released(
-                capacity_reservation_id,
-                site_id=str(details["site_id"]),
-                released_at=released_at,
-                request_id=capacity_release_request_id(capacity_reservation_id, released_at),
-                origin=capacity_release_request_origin(envelope),
+            self._peer.client().report_capacity_released_sync_without_preload_content(
+                {
+                    "capacity_reservation_id": capacity_reservation_id,
+                    "site_id": str(details["site_id"]),
+                    "released_at": released_at,
+                },
+                _headers=event_request_identity(
+                    capacity_release_request_id(capacity_reservation_id, released_at), envelope
+                ),
             )
-        except StorefrontClientError as exc:
+        except RefusalError as exc:
             # The admission core's 409 for an exact retry its first attempt
             # still holds refuses nothing: the same callback is retried once that
             # attempt has ended.
             in_progress = exc.code == RefusalCode.REQUEST_IN_PROGRESS.value
-            if exc.status_code in REFUSED_CALLBACK_STATUSES and not in_progress:
-                raise AbandonDelivery(f"refused: HTTP {exc.status_code}: {exc}") from exc
+            if exc.status in REFUSED_CALLBACK_STATUSES and not in_progress:
+                raise AbandonDelivery(f"refused: HTTP {exc.status}: {exc.reason}") from exc
             raise
 
 
@@ -178,7 +184,7 @@ __all__ = [
     "CapacityReleasedDestination",
     "StorefrontPeer",
     "capacity_release_request_id",
-    "capacity_release_request_origin",
     "capacity_released_consumer",
+    "event_request_identity",
     "storefront_peer_url",
 ]

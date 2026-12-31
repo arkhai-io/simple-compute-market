@@ -525,9 +525,10 @@ ways:
     -d '{"fingerprint": "SHA256:Q1m9xkP3…"}'
   ```
 
-  The family client's `capture_host_key(host_id, fingerprint, replace=False)`
-  makes the same call. The capture probes the host again and records the key
-  only when it presents the fingerprint you named, answering the endpoint and
+  The provisioning client's `capture_host_key(host_id, body)`, whose body names
+  the `fingerprint` and may state `replace`, makes the same call. The capture
+  probes the host again and records the key only when it presents the
+  fingerprint you named, answering the endpoint and
   the pinned fingerprints. It answers 404 for an unknown host, 422 for a host
   whose connection kind presents no key or for a malformed fingerprint (not
   `SHA256:` and a base64 digest), and, recording nothing, 409 with a `code`:
@@ -712,8 +713,8 @@ The settings are
 [`physical-provisioning`'s "Operator events"](../openspec/specs/physical-provisioning/configuration.md#operator-events),
 and the kinds, with what each carries, are
 [`operator-events.md`](guidance/repository/operator-events.md#the-provisioning-services-operator-events).
-Every route below needs the `admin` role, and each has a typed method on
-`SyncComputeProvisioningClient` (and `ComputeProvisioningClient`), named beside it.
+Every route below needs the `admin` role, and each has a method on
+`ComputeProvisioningClient`, named beside it, and the same method's `_sync` form.
 
 ### Reading a job's failure class
 
@@ -836,8 +837,8 @@ POST /api/v1/events/destinations/storefront@storefront.example:8443~seller/resum
 {}
 ```
 
-(`resume_event_destination(name)`). A name two consumers share needs
-`{"consumer": "<consumer>"}` (`consumer=`); an unknown name is refused
+(`resume_event_destination(name, {})`). A name two consumers share needs
+`{"consumer": "<consumer>"}` as its body; an unknown name is refused
 `404 unknown_destination`, a shared one without its consumer
 `409 ambiguous_destination`, a retired one `409 destination_retired`, and an active
 one is answered as it is. The resumed destination receives, in order, the reports it
@@ -1713,9 +1714,9 @@ A caller follows these rules:
    key, it was minted and the withdrawal leaves it as it is: while its `revoked_at` is
    null it stays usable until you revoke it as in step 3.
 
-**A program that calls these routes** can build against the recorded contract in the
-registry package, `core_registry/contract_data/`: the OpenAPI document and the recorded
-cases of the issuance, the withdrawal and the revoke
+**A program that calls these routes** can build against the contract in the registry
+package: its API's specification, `core_registry/openapi.json`, and the recorded cases of
+the issuance, the withdrawal and the revoke, in `core_registry/contract_data/`
 ([registry discovery architecture, "The recorded contract"](../openspec/specs/registry-discovery/architecture.md#the-recorded-contract)).
 Pin the files by revision and digest, and branch on an answer's status and `code`, never
 on its `detail`.

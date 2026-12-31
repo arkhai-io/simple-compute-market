@@ -19,9 +19,15 @@ from market_identity import Identity
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
-from storefront_client import StorefrontClientError, SyncStorefrontClient
+from vm_storefront_client import VmStorefrontClient
+from vm_storefront_client.generated import EscrowClaim, ListingRefund
 
-from ..cli_common import resolve_storefront_url, seller_client
+from ..cli_common import (
+    STOREFRONT_FAILURES,
+    resolve_storefront_url,
+    seller_client,
+    storefront_failure_message,
+)
 
 escrow_app = typer.Typer(no_args_is_help=True)
 
@@ -74,8 +80,13 @@ CLAIM_COMMAND = "market-storefront escrow claim"
 REFUND_COMMAND = "market-storefront escrow refund"
 
 
-def _seller_client(agent_url: str, *, command: str) -> SyncStorefrontClient:
+def _seller_client(agent_url: str, *, command: str) -> VmStorefrontClient:
     return seller_client(agent_url, command=command)
+
+
+def _failed(exc: Exception) -> typer.Exit:
+    typer.secho(storefront_failure_message(exc), err=True, fg=typer.colors.RED)
+    return typer.Exit(code=1)
 
 
 def _submit_claim(
@@ -84,24 +95,17 @@ def _submit_claim(
     escrow_uid: str,
     fulfillment_uid: str,
 ) -> dict:
-    """POST /listings/claim; returns the storefront's response as a dict."""
+    """Ask the storefront to collect the escrow; returns its answer."""
     with _seller_client(agent_url, command=CLAIM_COMMAND) as client:
         try:
-            resp = client.claim_listing(
-                listing_id=listing_id,
+            claim = EscrowClaim(
                 escrow_uid=escrow_uid,
+                claimant_principal=client.principal.model_dump(mode="json"),
                 fulfillment_uid=fulfillment_uid,
             )
-        except StorefrontClientError as exc:
-            typer.secho(f"Storefront error: {exc}", err=True, fg=typer.colors.RED)
-            raise typer.Exit(code=1) from exc
-    return {
-        "status": resp.status,
-        "listing_id": resp.listing_id,
-        "fulfillment_uid": resp.fulfillment_uid,
-        "claim_tx": resp.claim_tx,
-        **resp.extra,
-    }
+            return client.claim_listing_sync(listing_id, claim).to_dict()
+        except STOREFRONT_FAILURES as exc:
+            raise _failed(exc) from exc
 
 
 def _submit_refund(
@@ -112,25 +116,18 @@ def _submit_refund(
     amount: str | None,
     token: str | None,
 ) -> dict:
-    """POST /listings/refund; returns the storefront's response as a dict."""
+    """Ask the storefront to refund the buyer; returns its answer."""
+    refund = {
+        "buyer_principal": buyer_principal.model_dump(mode="json"),
+        "buyer_evm_address": buyer_address,
+        "amount": amount,
+        "token": token,
+    }
     with _seller_client(agent_url, command=REFUND_COMMAND) as client:
         try:
-            resp = client.refund_listing(
-                listing_id=listing_id,
-                buyer_principal=buyer_principal,
-                buyer_evm_address=buyer_address,
-                amount=amount,
-                token=token,
-            )
-        except StorefrontClientError as exc:
-            typer.secho(f"Storefront error: {exc}", err=True, fg=typer.colors.RED)
-            raise typer.Exit(code=1) from exc
-    return {
-        "status": resp.status,
-        "listing_id": resp.listing_id,
-        "refund_tx": resp.refund_tx,
-        **resp.extra,
-    }
+            return client.refund_listing_sync(listing_id, ListingRefund.from_dict(refund)).to_dict()
+        except STOREFRONT_FAILURES as exc:
+            raise _failed(exc) from exc
 
 
 @escrow_app.command("claim")

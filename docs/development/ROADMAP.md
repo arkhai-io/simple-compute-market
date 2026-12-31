@@ -276,7 +276,7 @@ Current limits: escrow claimant, expiration, and condition fields remain in exis
 | A seller cannot receive Alkahest settlement at an account other than its signing key, such as a multisig or treasury: the published recipient is the wallet address, the fulfillment attestation names the account that submits it, and refunds are sent from the signing account. Alkahest's model can express a separate recipient; the storefronts would need a payout setting, attestations naming it, and refunds from or gated on it | Unowned — needs a new change |
 | A wallet key `kit/alkahest` cannot parse is read as present: beside a configured address no mismatch is judged, and without one readiness reports the address missing rather than the key. No readiness blocker names an unreadable key | Unowned — needs a new change |
 | Isolate escrow carriers and the conditional-escrow port fully within Alkahest | [`move-escrow-into-alkahest`](../../openspec/changes/move-escrow-into-alkahest/) |
-| Escrow fields in listing, registry and storefront-client wire formats | [`drop-escrow-from-shared-wire`](../../openspec/changes/drop-escrow-from-shared-wire/) |
+| Escrow fields in listing, registry and storefront wire formats | [`drop-escrow-from-shared-wire`](../../openspec/changes/drop-escrow-from-shared-wire/) |
 | A second delivery event producer (a settled charge, a completed escrow) | Unowned — needs a new change. Delivery sinks are event-driven and non-authoritative: a sink consumes a durable delivery event and re-delivery reads the persisted reveal, so a second producer adds an event source, not a second delivery path. A storefront with more than one origin refuses seller-side sinks unless an origin routing table is configured, unconditionally rather than per event kind, because introductions are the only events today; a second producer should revisit whether its events are origin-scoped and whether that refusal should follow the event rather than the sink set |
 
 Deals paid per period until stopped, over Arkhai payments' rate parts, are no longer this goal's: they are the settlement half of Goal 8, which owns the mechanics in both compute domains.
@@ -449,9 +449,9 @@ site remain outside its scope.
 The provisioning service and the site authorities answer a request that matches
 no route by what failed to match — 404 for an unknown path, 405 naming the
 allowed methods, 400 for an unbindable body resource — and the provisioning
-service refuses overlapping route contributions when it composes its table. The
-compute family owns its mock mechanism's routes whole, with typed answers and one
-typed client, and the worker controls answer typed models. The compute
+service refuses to start on a specification with two paths one request could match alike. The
+compute family owns its mock mechanism's routes whole, with typed answers and their
+calls in the service's generated client, and the worker controls answer typed models. The compute
 provisioning contract is major 3: the schedule response names the scheduled
 resource's host, bare-metal begin reads the scheduled identity, and a provisioning
 service and the storefronts calling it upgrade together.

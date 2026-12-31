@@ -38,24 +38,58 @@ GIT_NAME   ?= simple-compute-market
 FOUNDRY_VERSION := v1.5.1
 DIST_DIR := ${CURDIR}/.dist
 
-.PHONY: helm-values-schema review-wheelhouse review-wheelhouse-scope build build-dev build-seller build-apicredits-service build-apicredits-storefront build-apicredits-sample-app test test-core test-compute-provisioning-contracts test-compute-provisioning-client test-compute-provisioning test-compute-provisioning-ansible test-provisioning test-provisioning-iac test-registry test-kits dist dist-release dist-ci dist-ci-kits dist-storefront-client dist-policy dist-compute-provisioning-contracts dist-compute-provisioning-client dist-compute-provisioning dist-compute-provisioning-service dist-compute-provisioning-ansible dist-compute-provisioning-service dist-kits dist-registry-client dist-registry dist-identity dist-core dist-arkhai-core-buyer dist-arkhai-core-storefront dist-alkahest dist-config dist-clean init init-prerequisites init-submodules init-zero-tier init-buyer init-storefront init-bare-metal-storefront init-arkhai-core-registry check-packaging check-release-components check-workflow-credentials check-market-binary check-release-versions check-release-record check-release-bom chart-content-digest check-uv-setup check-locks check-uv-version check-python-version check-build-requirements check-project-layout lock
-.PHONY: check-architecture check-architecture-layers check-architecture-scope check-architecture-dependencies check-architecture-kinds check-architecture-change architecture-report
-.PHONY: test-release-tooling test-deployment-packaging test-registry-client test-registry-postgres test-e2e-unit
-.PHONY: test-frp-grant-admission test-frp-grant-admission-frp test-frp-grant-admission-floor build-frp-grant-admission
-.PHONY: test-injected-time dist-injected-time
-.PHONY: test-build-inventory
-.PHONY: test-drawio-svg diagrams check-diagrams
-.PHONY: pack-chart
-.PHONY: test-keyset-aead dist-keyset-aead
-.PHONY: test-request-replay dist-request-replay
-.PHONY: test-eventing dist-eventing
-.PHONY: test-lane-double-controls dist-lane-double-controls dist-account-lane-double test-payments-lane-double test-mediation-lane-double test-account-lane-double build-tools
-.PHONY: dist-arkhai-core-registry dist-release-set dist-apicredits-sample-app
-.PHONY: build-market-binary build-bare-metal-storefront build-e2e-base build-e2e-vm build-e2e-bare-metal build-e2e-apicredits build-e2e-native-gate test-provisioning-iac-native test-bare-metal-iac-native
-.PHONY: run-e2e run-ci fetch-e2e-logs help
-.PHONY: helm-topology-up helm-topology-down helm-topology-check helm-topology-secrets
-.PHONY: seller-keys seller-secrets seller-install seller-check-host registry-keys registry-secrets registry-install registry-mint-key test-rl
-.PHONY: validate-local validate-ci validate-helm validate-parallel check-repository install-gitleaks check-public-content check-secrets audit-secrets check-history-wording check-version-bumps check-local-imports check-time-reads check-environment-reads check-capability-index check-guidance record-capacity review-diff last-diff code-snapshot review-wheelhouse-prepare review-locks pre-push
+# The targets that name no file, grouped by action.
+.PHONY: init init-arkhai-core-registry init-bare-metal-storefront init-buyer init-prerequisites \
+	init-storefront init-submodules init-zero-tier
+.PHONY: diagrams generate-api-code helm-values-schema
+.PHONY: install-gitleaks install-openapi-generator
+.PHONY: lock review-locks
+.PHONY: dist dist-account-lane-double dist-alkahest dist-apicredits-sample-app \
+	dist-arkhai-core-buyer dist-arkhai-core-registry dist-arkhai-core-storefront dist-ci \
+	dist-ci-kits dist-clean dist-compute-provisioning dist-compute-provisioning-ansible \
+	dist-compute-provisioning-client dist-compute-provisioning-contracts \
+	dist-compute-provisioning-service dist-config dist-core dist-domains dist-eventing \
+	dist-identity dist-injected-time dist-keyset-aead dist-kits dist-lane-double-controls \
+	dist-policy dist-registry-client dist-release dist-release-set dist-request-replay \
+	dist-specification-reader
+.PHONY: build build-anvil-state build-apicredits-sample-app build-apicredits-service \
+	build-apicredits-storefront build-bare-metal-storefront build-declared build-dev \
+	build-dev-env build-e2e-apicredits build-e2e-bare-metal build-e2e-base \
+	build-e2e-native-gate build-e2e-vm build-frp-grant-admission build-market-binary \
+	build-provisioning build-registry build-seller build-storefront build-test-image \
+	build-tools
+.PHONY: chart-content-digest inventory load load-build load-charts load-cli load-images \
+	load-wheels pack-chart
+.PHONY: test test-account-lane-double test-bare-metal-iac-native test-build-inventory \
+	test-compute-provisioning test-compute-provisioning-ansible \
+	test-compute-provisioning-client test-compute-provisioning-contracts test-core \
+	test-deployment test-deployment-packaging test-domains test-drawio-svg test-e2e-unit \
+	test-eventing test-frp-grant-admission test-frp-grant-admission-floor \
+	test-frp-grant-admission-frp test-injected-time test-keyset-aead test-kits \
+	test-lane-double-controls test-mediation-lane-double test-openapi-build \
+	test-payments-lane-double test-provisioning test-provisioning-iac \
+	test-provisioning-iac-native test-registry test-registry-client \
+	test-registry-postgres test-release-tooling test-request-replay test-rl
+.PHONY: architecture-report audit-secrets check-api-specifications check-architecture \
+	check-architecture-change check-architecture-dependencies check-architecture-kinds \
+	check-architecture-layers check-architecture-scope check-build-requirements \
+	check-capability-index check-comment-hygiene check-diagrams check-doc-citations \
+	check-environment-reads check-guidance check-history-wording check-local-imports \
+	check-locks check-market-binary check-packaging check-project-layout \
+	check-public-content check-python-version check-release-bom check-release-components \
+	check-release-record check-release-versions check-repository check-secrets \
+	check-time-reads check-typescript-clients check-uv-setup check-uv-version \
+	check-version-bumps check-workflow-credentials compare-api-specifications \
+	pre-push
+.PHONY: record-capacity validate-ci validate-helm validate-local validate-parallel
+.PHONY: fetch-e2e-logs run-ci run-e2e
+.PHONY: deploy deploy-dev-env deploy-docker deploy-helm deploy-provisioning deploy-registry \
+	deploy-storefront helm-topology-check helm-topology-down helm-topology-secrets \
+	helm-topology-up registry-install registry-keys registry-mint-key registry-secrets \
+	seller-check-host seller-install seller-keys seller-secrets stop
+.PHONY: code-snapshot last-diff review-diff review-wheelhouse review-wheelhouse-prepare \
+	review-wheelhouse-scope
+.PHONY: help
 
 # ---------------------------------------------------------------------------
 # Dist — build pure-Python wheels for internal packages before image builds.
@@ -73,7 +107,7 @@ dist-release: ## Build the wheel set a release carries.
 
 # Every internal wheel but the lane doubles' control contract and the API-credit
 # sample app.
-dist-release-set:dist-injected-time dist-keyset-aead dist-request-replay dist-eventing dist-storefront-client dist-identity dist-core dist-arkhai-core-buyer dist-arkhai-core-storefront dist-arkhai-core-registry dist-kits dist-alkahest dist-config dist-policy dist-compute-provisioning-contracts dist-compute-provisioning-client dist-compute-provisioning dist-compute-provisioning-ansible dist-domains dist-compute-provisioning-service dist-registry-client
+dist-release-set:dist-injected-time dist-keyset-aead dist-request-replay dist-eventing dist-identity dist-core dist-arkhai-core-buyer dist-arkhai-core-storefront dist-arkhai-core-registry dist-kits dist-alkahest dist-config dist-policy dist-compute-provisioning-contracts dist-compute-provisioning-client dist-compute-provisioning dist-compute-provisioning-ansible dist-domains dist-compute-provisioning-service dist-registry-client
 
 # The release set and the wheels only tests depend on: the lane doubles' control
 # contract, which the lanes' images install from .dist, for the e2e runner image,
@@ -82,19 +116,25 @@ dist-release-set:dist-injected-time dist-keyset-aead dist-request-replay dist-ev
 # buyer CLI's login tests run in process.
 dist: dist-release-set dist-lane-double-controls dist-account-lane-double dist-apicredits-sample-app
 
-dist-ci: dist-injected-time dist-keyset-aead dist-request-replay dist-eventing dist-storefront-client dist-identity dist-core dist-arkhai-core-buyer dist-arkhai-core-storefront dist-arkhai-core-registry dist-ci-kits dist-alkahest dist-config dist-policy dist-compute-provisioning-contracts dist-compute-provisioning-client dist-compute-provisioning dist-compute-provisioning-ansible dist-domains dist-compute-provisioning-service dist-registry-client dist-lane-double-controls dist-account-lane-double dist-apicredits-sample-app ## Build repository-owned Python wheels without fetching separately released artifacts.
+# These targets build in a directory whose wheels carry code generated from a
+# specification, so it is made current first, under -j too.
+dist-apicredits-sample-app dist-arkhai-core-registry dist-compute-provisioning-client dist-compute-provisioning-service dist-domains dist-registry-client: generate-api-code
 
-dist-domains: dist-core dist-arkhai-core-buyer dist-arkhai-core-storefront dist-storefront-client dist-registry-client dist-ci-kits dist-compute-provisioning dist-compute-provisioning-ansible ## Build every domains-scoped wheel the release set carries through the domain aggregate
+# Each service's API is built by the component under tools/, which reads
+# openapi-build.toml. What it generates, installs or compiles needs the standard library
+# alone, so those targets run it from its source in this checkout.
+OPENAPI_BUILD = PYTHONPATH=tools/openapi-build/src python3 -m openapi_build
+
+generate-api-code: ## Make each service's classes and client current with its specification: generated, or taken from the user's cache, only where an input or a file changed
+	@$(OPENAPI_BUILD) generate
+
+dist-ci: dist-injected-time dist-keyset-aead dist-request-replay dist-eventing dist-identity dist-core dist-arkhai-core-buyer dist-arkhai-core-storefront dist-arkhai-core-registry dist-ci-kits dist-alkahest dist-config dist-policy dist-compute-provisioning-contracts dist-compute-provisioning-client dist-compute-provisioning dist-compute-provisioning-ansible dist-domains dist-compute-provisioning-service dist-registry-client dist-lane-double-controls dist-account-lane-double dist-apicredits-sample-app ## Build repository-owned Python wheels without fetching separately released artifacts.
+
+dist-domains: dist-core dist-arkhai-core-buyer dist-arkhai-core-storefront dist-registry-client dist-ci-kits dist-compute-provisioning dist-compute-provisioning-ansible ## Build every domains-scoped wheel the release set carries through the domain aggregate
 	cd domains && $(MAKE) dist-release DIST_DIR=$(DIST_DIR)
 
 dist-apicredits-sample-app: ## Build the API-credit sample app's wheel into .dist/
 	cd domains && $(MAKE) dist-apicredits-sample-app DIST_DIR=$(DIST_DIR)
-
-dist-storefront-client: ## Build arkhai-core-storefront-client wheel into .dist/
-	-mkdir -p $(DIST_DIR)
-	cd core/storefront-client && $(MAKE) build DIST_DIR=$(DIST_DIR)
-	@ls $(DIST_DIR)/arkhai_core_storefront_client-*-none-any.whl > /dev/null 2>&1 || \
-		(echo "ERROR: arkhai-core-storefront-client produced a platform-specific wheel -- must build inside Docker" && exit 1)
 
 dist-policy: ## Build arkhai-kit-policy wheel into .dist/
 	-mkdir -p $(DIST_DIR)
@@ -143,8 +183,6 @@ dist-arkhai-core-registry: dist-registry-client ## Build arkhai-core-registry wh
 	cd core/registry && uv build --wheel --out-dir $(DIST_DIR)
 	@ls $(DIST_DIR)/arkhai_core_registry-*-none-any.whl > /dev/null 2>&1 || \
 		(echo "ERROR: arkhai-core-registry produced a platform-specific wheel — must build inside Docker" && exit 1)
-
-dist-registry: dist-registry-client ## Compatibility alias for dist-registry-client.
 
 dist-identity: ## Build arkhai-kit-identity wheel into .dist/
 	-mkdir -p $(DIST_DIR)
@@ -224,6 +262,11 @@ dist-account-lane-double: ## Build the account service double's wheel into .dist
 	@ls $(DIST_DIR)/account_lane_double-*-none-any.whl > /dev/null 2>&1 || \
 		(echo "ERROR: account-lane-double produced a platform-specific wheel" && exit 1)
 
+# The wheels the services' own reader of a specification comes in, for a check that
+# calls it.
+dist-specification-reader: dist-identity dist-injected-time dist-request-replay
+	$(MAKE) -C kit dist-authenticated-requests DIST_DIR=$(DIST_DIR)
+
 # The chart is packed only by `docker run` of the packing image the deployer
 # supplies, HELM_PACK_IMAGE=<ref>@sha256:<digest>, refused unless it reports the
 # build helm/helm-build.json declares (scripts/pack_chart.py). Every other Helm
@@ -260,7 +303,7 @@ test-deployment-packaging: test-release-tooling ## Run release tooling plus Helm
 dist-clean: ## Remove .dist/ directory
 	rm -rf $(DIST_DIR)
 
-test: test-domains test-core test-kits test-compute-provisioning-contracts test-compute-provisioning-client test-compute-provisioning test-compute-provisioning-ansible test-provisioning test-provisioning-iac test-registry test-registry-postgres test-registry-client test-e2e-unit test-deployment-packaging test-frp-grant-admission test-injected-time test-build-inventory test-drawio-svg test-keyset-aead test-request-replay test-eventing test-lane-double-controls test-payments-lane-double test-mediation-lane-double test-account-lane-double ## Run every unit and integration suite; the docker-compose e2e scenarios and cluster `helm test` are separate
+test: test-domains test-core test-kits test-compute-provisioning-contracts test-compute-provisioning-client test-compute-provisioning test-compute-provisioning-ansible test-provisioning test-provisioning-iac test-registry test-registry-postgres test-registry-client test-e2e-unit test-deployment-packaging test-frp-grant-admission test-injected-time test-build-inventory test-drawio-svg test-openapi-build test-keyset-aead test-request-replay test-eventing test-lane-double-controls test-payments-lane-double test-mediation-lane-double test-account-lane-double ## Run every unit and integration suite; the docker-compose e2e scenarios and cluster `helm test` are separate
 
 test-domains:
 	$(MAKE) -C domains test
@@ -351,6 +394,15 @@ test-build-inventory:
 # release component, so no dist- target builds it.
 test-drawio-svg:
 	$(MAKE) -C tools/drawio-svg test
+
+# The standalone builder from specifications under tools/: its type check, its unit
+# tests, the structure test holding its boundary among them, and the external-process
+# integration tests of what the pinned generators, oasdiff and the TypeScript compiler
+# make of a sample service, and of its built wheel installed with no checkout. It is
+# built here by its own `make build` and is no release component, so no dist- target
+# builds it.
+test-openapi-build:
+	$(MAKE) -C tools/openapi-build test
 
 # Every diagram's draw.io source: not the archived changes', whose diagrams are
 # records, nor the renderer's own test vectors, which its tests hold. The renderer
@@ -781,8 +833,6 @@ INVENTORY_BUCKET ?= $(if $(AR_PROJECT),$(AR_PROJECT)-inventories)
 LOAD_COMMAND = python3 scripts/load.py --project "$(AR_PROJECT)" --location "$(AR_LOCATION)" \
 	--prefix "$(AR_PREFIX)" --inventory-bucket "$(INVENTORY_BUCKET)"
 
-.PHONY: test-domains dist-domains build-declared load load-build load-wheels load-images load-charts load-cli inventory
-
 # Everything a load stores but its wheels and the chart's package, built from the
 # wheelhouse already in .dist: the market binary, and every release and development
 # image, each under IMAGE_SUFFIX where it is set, as a load's build sets it. It builds
@@ -943,6 +993,22 @@ check-build-requirements: ## Fail if a project's build requirement is not pinned
 
 check-project-layout: ## Fail if a distribution is not one package under src/ or cannot install editable
 	@python3 scripts/check_project_layout.py
+
+# Checking and comparing read this repository's own rules of a specification, a module of
+# the services' reader, so both run the build tool in its locked environment with that
+# reader's wheels added, each named by its file.
+SPECIFICATION_READER = $$(python3 scripts/uv_project.py wheels --project kit/authenticated-requests)
+OPENAPI_BUILD_WITH_RULES = uv run --locked --project tools/openapi-build --no-dev $(SPECIFICATION_READER) openapi-build
+
+check-api-specifications: dist-specification-reader ## Refuse a service's specification that is no OpenAPI 3.1, that its service would refuse at startup, or that no client can be made from, naming the operation and the field; and one openapi-build.toml does not name, or a mapped class that does not exist
+	$(OPENAPI_BUILD_WITH_RULES) check
+	python3 scripts/api_specifications.py
+
+compare-api-specifications: dist-specification-reader ## Refuse a service's specification that differs incompatibly from itself on the branch the change lands on, or in the newest release holding it, without the version that takes, naming the operation ([CHANGE_BASE=dev])
+	$(OPENAPI_BUILD_WITH_RULES) compare$(if $(strip $(CHANGE_BASE)), --base "$(CHANGE_BASE)")
+
+check-typescript-clients: ## Refuse a service's specification whose generated TypeScript client does not compile under --strict; needs node
+	@$(OPENAPI_BUILD) compile-typescript
 
 # check-architecture -- the package layer, scope, and kind rules of
 # docs/guidance/repository/package-layers.md, over every import and every declared
@@ -1158,6 +1224,9 @@ fetch-e2e-logs: ## Wait for an E2E run, fetch its logs, and zip the resulting di
 
 install-gitleaks: ## Install the gitleaks release scripts/gitleaks-pins.toml pins, verified against its sha256; needs no root and does nothing when it is already on PATH ([GITLEAKS_INSTALL_DIR=~/.local/bin])
 	@python3 scripts/install_gitleaks.py$(if $(strip $(GITLEAKS_INSTALL_DIR)), --dir "$(GITLEAKS_INSTALL_DIR)")
+
+install-openapi-generator: ## Install the OpenAPI Generator and Java runtime tools/openapi-build pins under the user's cache, verified against their sha256s; does nothing when they are installed
+	@$(OPENAPI_BUILD) install
 
 check-public-content: ## Scan staged changes for recognizable private content, and for private keys and provider credentials through the pinned gitleaks
 	@status=0; \

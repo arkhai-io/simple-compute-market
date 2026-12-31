@@ -32,6 +32,7 @@ from test_http_introductions import (
     _insert_contact_listing,
     _introductions,
     _runtime,
+    _start,
 )
 
 
@@ -153,9 +154,7 @@ async def test_a_repeat_start_announces_one_introduction_once(tmp_path) -> None:
         negotiation_id, obligation_ref, _ = await _accept_and_start(base_url, option)
         await _await_delivery(received)
         first = len(received)
-        again = _introductions(base_url).start_introduction(
-            obligation_ref, negotiation_id=negotiation_id, contact_payload=_BUYER_CONTACT
-        )
+        again = _start(_introductions(base_url), negotiation_id, obligation_ref)
         assert again.revealed is True
         await asyncio.sleep(0.2)
 
@@ -187,7 +186,7 @@ async def test_redelivery_of_a_deleted_introduction_contacts_no_sink(tmp_path) -
     option = await _insert_contact_listing(runtime)
     with serving(_app(runtime)) as base_url:
         _, obligation_ref, _ = await _accept_and_start(base_url, option)
-    deleted = await runtime.delete_introduction(obligation_ref)
+    deleted = await runtime.contact_exchange.delete_introduction(obligation_ref)
     assert deleted is not None
 
     received: list = []

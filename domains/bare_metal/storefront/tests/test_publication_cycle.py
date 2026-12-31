@@ -51,12 +51,12 @@ from market_capacity_publication import (
 from market_identity import TrustedIdentitySet, create_signer
 from market_resource_pools_contracts.backing import BACKED, UNBACKED, CapacityBacking
 from market_pool_overrides import PoolOverrideRecord, SQLitePoolOverrideStore
-from market_site_client.fixtures.resource_pools import (
+from market_resource_pools_contracts.fixtures.resource_pools import (
     build_projected_resource,
     build_resource_pool_projection,
     build_resource_pool_row,
 )
-from registry_client.models import ListingSummary
+from registry_client.fixtures.listings import build_listing
 
 from custody_keysets import custody_store
 from arkhai_bare_metal_storefront.domain_runtime import get_market_domain_contract
@@ -232,7 +232,7 @@ class RecordingRegistries:
         self.urls = [REGISTRY_URL]
         self.sent: list[tuple[str, str, str, dict[str, Any]]] = []
         self.failing: set[tuple[str, str]] = set()
-        self.planted: list[ListingSummary] = []
+        self.planted: list[dict[str, Any]] = []
         self.unreachable = False
         self.publisher_reads: list[Any] = []
         self.descriptors: dict[str, Any] = {REGISTRY_URL: None}
@@ -245,11 +245,7 @@ class RecordingRegistries:
 
     def plant(self, listing_id: str, *, offering_mode: str) -> None:
         self.planted.append(
-            ListingSummary(
-                id=listing_id,
-                status="open",
-                listing_resource={"offering_mode": offering_mode},
-            )
+            build_listing(listing_id, listing_resource={"offering_mode": offering_mode}).to_dict()
         )
 
     async def list_publisher_listings_per_registry(self, principal):
@@ -274,21 +270,19 @@ class RecordingRegistries:
 
     async def publish_listing_per_registry(self, *, payloads):
         results = []
-        for url, request in payloads.items():
-            body = request.to_dict()
+        for url, body in payloads.items():
             self.sent.append(("publish", url, str(body["listing_id"]), body))
             results.append(self._result("publish", url))
         return results
 
     async def update_listing_per_registry(self, *, listing_id, payloads):
         results = []
-        for url, request in payloads.items():
-            body = request.to_dict()
+        for url, body in payloads.items():
             status = str(body["status"])
             self.sent.append((status, url, listing_id, body))
             result = self._result(status, url)
             if result["success"] and status == "closed":
-                self.planted = [item for item in self.planted if item.id != listing_id]
+                self.planted = [item for item in self.planted if item["listing_id"] != listing_id]
             results.append(result)
         return results
 
@@ -1068,7 +1062,7 @@ async def test_a_run_closes_registry_listings_the_storefront_does_not_hold(db):
 
     assert storefront.registries.operations() == [("closed", "superseded-1")]
     assert [item["listing_id"] for item in actions(report, "close")] == ["superseded-1"]
-    assert [item.id for item in storefront.registries.planted] == [held, "vm-1"]
+    assert [item["listing_id"] for item in storefront.registries.planted] == [held, "vm-1"]
     assert storefront.registries.publisher_reads[-1] == SELLER
     assert storefront.listing("site-a", "pool-1", "r1") == (held, "open", None)
 

@@ -1,12 +1,11 @@
 """A bare-metal deal's capacity effects against a real site.
 
-The site is `kit/site`'s capacity router over a real `CapacityLedgerService`,
-mounted in a FastAPI app under `kit/authenticated-requests`' admission core over
-the site's own route contracts, signing as the site authority, as a hosting
-service composes it; and
+The site is `kit/site`'s capacity handlers over a real `CapacityLedgerService`,
+served through `kit/authenticated-requests`' admission core, signing as the site
+authority, as a hosting service composes it; and
 the claim bare metal's delivery port builds reaches it through the guarded
 capacity effects over the storefront's production capacity client: an
-`AggregateCapacityClient` over `SiteCapacityClient`, over `ASGITransport`. The
+`AggregateCapacityClient` over `ProvisioningSite`, over `ASGITransport`. The
 ledger is configured as the compute provisioning service configures its own, so
 admission, the reservation it records, and the commit are the site's, not a
 matcher called beside the claim. The storefront's record of the accepted deal is
@@ -25,25 +24,21 @@ from typing import Any
 
 import pytest
 from arkhai_bare_metal import BareMetalListing
+from compute_provisioning_client import ProvisioningSite
 from core_storefront.aggregation import AggregateCapacityClient
-from fastapi import FastAPI
 from httpx import ASGITransport
 from market_authenticated_requests import (
     SQLITE_REPLAY_TABLE_MIGRATION,
     AdmissionCore,
-    Unauthenticated,
-    install,
     sqlite_replay_store,
 )
 from market_identity import Ed25519Signer, TrustedIdentitySet
 from market_resource_pools import ResourcePool, ResourcePoolFacts
 from market_resource_pools.db import Base as ResourcePoolBase
 from market_schema_migrations import Chain, Floor, SqliteMigrationConnection, migrate
-from market_site.auth import CAPACITY_ROUTE_CONTRACTS, SiteRouteTable
 from market_site.db import Base
+from market_site.fixtures.application import site_application
 from market_site.ledger import CapacityLedgerService
-from market_site.router import make_capacity_router
-from market_site_client import SiteCapacityClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -76,7 +71,7 @@ def _replay_store(path: Path) -> Any:
 
 
 def _site_app(replay_database: Path) -> tuple[Any, CapacityLedgerService]:
-    """The site's capacity router over a ledger holding one GPU-less machine,
+    """The site's capacity operations over a ledger holding one GPU-less machine,
     declared as a whole host in a pool that delivers bare metal, admitting the
     storefront as its seller."""
     engine = create_engine(
@@ -115,21 +110,12 @@ def _site_app(replay_database: Path) -> tuple[Any, CapacityLedgerService]:
         },
     )
 
-    app = FastAPI()
-    app.include_router(make_capacity_router(lambda: ledger), prefix="/api/v1")
-
     core = AdmissionCore(
         signer=lambda: SITE_AUTHORITY_SIGNER,
         trust=lambda role: TrustedIdentitySet(identities=(STOREFRONT_SIGNER.identity,)),
         store=_replay_store(replay_database),
     )
-    authenticated = install(
-        app,
-        core,
-        routes=SiteRouteTable(CAPACITY_ROUTE_CONTRACTS),
-        unauthenticated=Unauthenticated.of(),
-    )
-    return authenticated, ledger
+    return site_application(lambda: ledger, core), ledger
 
 
 class AcceptedDeal:
@@ -178,10 +164,10 @@ async def test_a_machine_without_gpus_is_reserved_and_leased_at_the_site(site) -
     deal = AcceptedDeal(listing)
     capacity = AggregateCapacityClient(
         {
-            SITE: SiteCapacityClient(
+            SITE: ProvisioningSite(
                 "http://site-a",
                 signer=STOREFRONT_SIGNER,
-                expected_authorities=TrustedIdentitySet(
+                trusted=TrustedIdentitySet(
                     identities=(SITE_AUTHORITY_SIGNER.identity,)
                 ),
                 transport=ASGITransport(app=app),

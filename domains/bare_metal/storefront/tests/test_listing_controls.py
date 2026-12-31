@@ -3,7 +3,7 @@
 Application integration: the real app and its lifespan over a real database, its
 loops held, publishing under the production composition to a recorded registry;
 the listings come from a stepped publication cycle, and every call goes through
-the canonical ``StorefrontClient``. Spec requirement "A seller's close is
+the canonical ``BareMetalStorefrontClient``. Spec requirement "A seller's close is
 durable".
 """
 
@@ -11,12 +11,9 @@ from __future__ import annotations
 
 import sqlite3
 
-import httpx
 import pytest
 from fastapi.testclient import TestClient
 from market_identity import TrustedIdentitySet
-from storefront_client import StorefrontClient
-from storefront_client.client import StorefrontClientError
 
 from arkhai_bare_metal_storefront.listing_controls import (
     ListingControlError,
@@ -30,26 +27,20 @@ from test_http_system import (
     _derivation_runtime,
 )
 from test_publication_cycle import Site, member, pool
+from bare_metal_storefront_client import BareMetalStorefrontClient, RefusalError, signed_client
+from served_storefront import run_cycle, served
 
 pytestmark = pytest.mark.asyncio
 
 
-def _client(app, signer, role: str) -> StorefrontClient:
-    return StorefrontClient(
-        "http://seller",
-        signer=signer,
-        caller_role=role,
-        # The storefront signs every response; a seller-role client also lists
-        # itself among the publishers it accepts.
-        expected_publishers=TrustedIdentitySet(
+def _client(app, signer, role: str) -> BareMetalStorefrontClient:
+    return signed_client("http://seller", signer=signer, role=role, trusted=TrustedIdentitySet(
             identities=tuple(dict.fromkeys((SELLER_SIGNER.identity, signer.identity)))
-        ),
-        transport=httpx.ASGITransport(app=app),
-    )
+        ), transport=served(app))
 
 
-async def _published(admin: StorefrontClient) -> str:
-    await admin.admin_run_lifecycle_cycle("publication")
+async def _published(admin: BareMetalStorefrontClient) -> str:
+    await run_cycle(admin, "publication")
     (listing,) = (await admin.list_listings(status="open")).listings
     return listing.listing_id
 
@@ -69,14 +60,14 @@ async def test_a_sellers_close_is_durable_and_a_resume_relists_it(tmp_path, monk
         ) as seller:
             listing_id = await _published(admin)
             closed = await seller.close_listing(listing_id)
-            cycle = await admin.admin_run_lifecycle_cycle("publication")
+            cycle = await run_cycle(admin, "publication")
             after_cycle = await admin.get_listing(listing_id)
             resumed = await admin.resume_listing(listing_id)
             reopened = await admin.get_listing(listing_id)
 
     assert (closed.status, closed.listing_id) == ("closed", listing_id)
     assert after_cycle.status == "closed"
-    assert after_cycle.extra["closed_by"] == "seller"
+    assert after_cycle.closed_by == "seller"
     assert {"action": "skip", "listing_id": listing_id, "reason": "closed_by_seller"} in cycle[
         "actions"
     ]
@@ -99,14 +90,14 @@ async def test_a_listing_reconciliation_closed_is_not_resumed(tmp_path, monkeypa
         async with _admin_client(app) as admin:
             listing_id = await _published(admin)
             site.serve(pool("pool-1", member("r1", "pool-1", enabled=False)))
-            await admin.admin_run_lifecycle_cycle("site-projections")
-            await admin.admin_run_lifecycle_cycle("publication")
-            with pytest.raises(StorefrontClientError) as refused:
+            await run_cycle(admin, "site-projections")
+            await run_cycle(admin, "publication")
+            with pytest.raises(RefusalError) as refused:
                 await admin.resume_listing(listing_id)
             listing = await admin.get_listing(listing_id)
 
-    assert refused.value.status_code == 409
-    assert "listing_closed_by_reconciliation" in str(refused.value)
+    assert refused.value.status == 409
+    assert "listing_closed_by_reconciliation" in refused.value.reason
     assert listing.status == "closed"
 
 
@@ -120,11 +111,11 @@ async def test_only_the_seller_closes_a_listing(tmp_path, monkeypatch):
             app, ADMIN_SIGNER, "seller"
         ) as impostor:
             listing_id = await _published(admin)
-            with pytest.raises(StorefrontClientError) as refused:
+            with pytest.raises(RefusalError) as refused:
                 await impostor.close_listing(listing_id)
             listing = await admin.get_listing(listing_id)
 
-    assert refused.value.status_code == 403
+    assert refused.value.status == 403
     assert listing.status == "open"
 
     # Rejection path: an unsigned request is refused before anything changes.
@@ -138,10 +129,10 @@ async def test_closing_an_unknown_listing_is_not_found(tmp_path, monkeypatch):
 
     async with app.router.lifespan_context(app):
         async with _client(app, SELLER_SIGNER, "seller") as seller:
-            with pytest.raises(StorefrontClientError) as missing:
+            with pytest.raises(RefusalError) as missing:
                 await seller.close_listing("no-such-listing")
 
-    assert missing.value.status_code == 404
+    assert missing.value.status == 404
 
 
 async def test_a_paused_listing_stays_paused_through_a_cycle_until_resumed(
@@ -159,7 +150,7 @@ async def test_a_paused_listing_stays_paused_through_a_cycle_until_resumed(
         async with _admin_client(app) as admin:
             listing_id = await _published(admin)
             paused = await admin.pause_listing(listing_id)
-            cycle = await admin.admin_run_lifecycle_cycle("publication")
+            cycle = await run_cycle(admin, "publication")
             while_paused = await admin.get_listing(listing_id)
             sent_while_paused = list(registry.operations())
             resumed = await admin.resume_listing(listing_id)
@@ -207,18 +198,18 @@ async def test_a_seller_closing_a_listing_reconciliation_closed_records_the_sell
         ) as seller:
             listing_id = await _published(admin)
             site.serve(pool("pool-1", member("r1", "pool-1", enabled=False)))
-            await admin.admin_run_lifecycle_cycle("site-projections")
-            await admin.admin_run_lifecycle_cycle("publication")
+            await run_cycle(admin, "site-projections")
+            await run_cycle(admin, "publication")
             reconciled = await admin.get_listing(listing_id)
             closed = await seller.close_listing(listing_id)
             site.serve(pool("pool-1", member("r1", "pool-1")))
-            await admin.admin_run_lifecycle_cycle("site-projections")
-            await admin.admin_run_lifecycle_cycle("publication")
+            await run_cycle(admin, "site-projections")
+            await run_cycle(admin, "publication")
             after = await admin.get_listing(listing_id)
 
-    assert reconciled.extra["closed_by"] == "reconciliation"
+    assert reconciled.closed_by == "reconciliation"
     assert closed.status == "closed"
-    assert (after.status, after.extra["closed_by"]) == ("closed", "seller")
+    assert (after.status, after.closed_by) == ("closed", "seller")
 
 
 async def test_a_close_the_database_cannot_take_is_refused_as_retryable(

@@ -1,76 +1,48 @@
-"""Signed settlement polling separates public progress from private delivery,
-and runs on the clock its caller gives it."""
+"""Settlement polling separates public progress from private delivery, and runs on the
+clock its caller gives it.
 
-from contextlib import contextmanager
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import json
-from threading import Thread
-import time
+Library integration: the progress is recorded by the real run log, on disk.
+"""
+
+from __future__ import annotations
+
 import uuid
+from collections.abc import Callable
+from typing import Any
 
 import pytest
-from market_identity import (
-    Ed25519Signer, TrustedIdentitySet, sign_market_response, verify_market_request,
-)
+from market_identity import Ed25519Signer
 
 from core_buyer.orchestration import wait_for_settlement
 from core_buyer.run_log import RunLog, read_run, runs_dir
 
-# Public deterministic development identities; never use on a public network.
-BUYER, SELLER = Ed25519Signer(b"\x11" * 32), Ed25519Signer(b"\x12" * 32)
+# Public deterministic development identity; never use on a public network.
+BUYER = Ed25519Signer(b"\x11" * 32)
 
 
-@contextmanager
-def signed_seller(answer):
-    """A loopback seller signing ``answer(read_index)`` for each status read."""
-    reads = []
+class Seller:
+    """A storefront whose settlement answers ``answer(read_index)`` to each status read."""
 
-    class Handler(BaseHTTPRequestHandler):
-        def do_GET(self):
-            path, _, query = self.path.partition("?")
-            verified = verify_market_request(
-                method="GET", headers=dict(self.headers), body=b"",
-                query="?" + query if query else "",
-            )
-            assert verified.verified and verified.request is not None
-            assert (verified.request.operation, verified.request.resource) == (
-                "settle_status", "fixture-settlement",
-            )
-            payload = answer(len(reads))
-            reads.append(path)
-            body = json.dumps(payload).encode()
-            signed = sign_market_response(
-                signer=SELLER, status=200, body=body,
-                request=verified.request.binding, created=int(time.time()),
-            )
-            self.send_response(200)
-            for name, value in {**signed.headers, "Content-Type": "application/json"}.items():
-                self.send_header(name, value)
-            self.end_headers()
-            self.wfile.write(body)
+    def __init__(self, answer: Callable[[int], dict[str, Any]]) -> None:
+        self._answer = answer
+        self.reads: list[str] = []
 
-        def log_message(self, *_):
-            pass
+    def settle_status(self, escrow_uid: str) -> dict[str, Any]:
+        self.reads.append(escrow_uid)
+        return self._answer(len(self.reads) - 1)
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    worker = Thread(target=lambda: server.serve_forever(poll_interval=0.01), daemon=True)
-    worker.start()
-    try:
-        yield f"http://127.0.0.1:{server.server_port}", reads
-    finally:
-        server.shutdown()
-        server.server_close()
-        worker.join(timeout=5)
-    assert not worker.is_alive()
+    def negotiate_new(self, body: dict[str, Any], *, request_id: str) -> dict[str, Any]:
+        raise AssertionError("a wait only reads the settlement's status")
+
+    def negotiate_continue(self, negotiation_id: str, body: dict[str, Any], *, request_id: str) -> dict[str, Any]:
+        raise AssertionError("a wait only reads the settlement's status")
+
+    def settle_escrow(self, escrow_uid: str, body: dict[str, Any], *, request_id: str) -> dict[str, Any]:
+        raise AssertionError("a wait only reads the settlement's status")
 
 
-def _wait(url, **kwargs):
-    return wait_for_settlement(
-        seller_url=url, escrow_uid="fixture-settlement", principal=BUYER.identity,
-        signer=BUYER,
-        resolve_seller_principals=lambda: TrustedIdentitySet(identities=(SELLER.identity,)),
-        **kwargs,
-    )
+def _wait(seller: Seller, **kwargs: Any) -> dict[str, Any]:
+    return wait_for_settlement(calls=seller, escrow_uid="fixture-settlement", **kwargs)
 
 
 class FakeClock:
@@ -88,9 +60,8 @@ class FakeClock:
         self.now += seconds
 
 
-def test_authenticated_private_delivery_never_reaches_public_progress(monkeypatch, tmp_path):
+def test_private_delivery_never_reaches_public_progress(monkeypatch, tmp_path):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
-    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
     private = {
         "tenant_credentials": {"password": "PRIVATE-DELIVERY-CANARY"},
         "connection_details": "PRIVATE-CONNECTION-CANARY",
@@ -104,45 +75,37 @@ def test_authenticated_private_delivery_never_reaches_public_progress(monkeypatc
         observed.append(body)
         log.event("settlement_poll", attempt=attempt, body=body)
 
-    with signed_seller(lambda index: served[index]) as (url, reads):
-        result = _wait(url, poll_interval=0, total_timeout=5, on_poll=observe)
+    seller = Seller(lambda index: served[index])
+    result = _wait(seller, poll_interval=0, total_timeout=5, on_poll=observe)
     assert result == served[-1]
     assert observed == [{"status": "pending"}, {"status": "ready"}]
-    assert len(reads) == 2
+    assert seller.reads == ["fixture-settlement"] * 2
     events = read_run(log.run_id, signer=BUYER)
     assert [event["body"] for event in events if event.get("event") == "settlement_poll"] == observed
     persisted = next(runs_dir().glob("*.jsonl")).read_text()
     assert "CANARY" not in persisted
 
 
-def test_the_wait_polls_on_its_callers_clock_until_terminal(monkeypatch):
-    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+def test_the_wait_polls_on_its_callers_clock_until_terminal():
     clock = FakeClock()
     served = [{"status": "pending"}, {"status": "pending"}, {"status": "ready"}]
 
-    with signed_seller(lambda index: served[index]) as (url, reads):
-        result = _wait(
-            url, poll_interval=30, total_timeout=600,
-            sleep=clock.sleep, monotonic=clock.monotonic,
-        )
+    seller = Seller(lambda index: served[index])
+    result = _wait(seller, poll_interval=30, total_timeout=600, sleep=clock.sleep, monotonic=clock.monotonic)
 
     assert result == {"status": "ready"}
-    assert len(reads) == 3
+    assert len(seller.reads) == 3
     # Both pauses went to the caller's sleep, none to the process's.
     assert clock.slept == [30, 30]
 
 
-def test_the_wait_times_out_after_its_total_in_its_callers_time(monkeypatch):
-    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+def test_the_wait_times_out_after_its_total_in_its_callers_time():
     clock = FakeClock()
 
-    with signed_seller(lambda _index: {"status": "pending"}) as (url, reads):
-        with pytest.raises(TimeoutError, match="within 90"):
-            _wait(
-                url, poll_interval=30, total_timeout=90,
-                sleep=clock.sleep, monotonic=clock.monotonic,
-            )
+    seller = Seller(lambda _index: {"status": "pending"})
+    with pytest.raises(TimeoutError, match="within 90"):
+        _wait(seller, poll_interval=30, total_timeout=90, sleep=clock.sleep, monotonic=clock.monotonic)
 
     # Polled at 0, 30, 60 and 90 seconds of fake time, then timed out.
     assert clock.slept == [30, 30, 30]
-    assert len(reads) == 4
+    assert len(seller.reads) == 4

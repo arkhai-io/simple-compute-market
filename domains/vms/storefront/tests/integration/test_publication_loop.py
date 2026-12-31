@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from dataclasses import asdict, replace
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -43,11 +43,11 @@ from market_deal_lifecycle.terms import (
     Adjudication, DisputeAuthority, EarlyTermination, Entitlement, LifecycleTerms, encode_terms,
 )
 from market_identity import Ed25519Signer
-from market_pool_overrides import PoolOverrideClient
 from market_settlement_runtime import ReadinessBlocker
 from market_settlement_runtime.rate_servicing import RateServicing, RateServicingDeclaration
+from vm_storefront_client import RefusalError
+
 from market_storefront_kit.dispute_configuration import RegistryDisputePolicy
-from storefront_client import StorefrontClientError
 
 import market_storefront.container as container
 from market_storefront import lifecycle
@@ -59,6 +59,7 @@ from market_storefront.settlement_composition import (
 from market_storefront.startup import _start_lifecycle_loops
 from market_storefront.utils import config as storefront_config
 
+from tests.admission import open_negotiation, preview_cycle, run_cycle, system_status
 from tests._settings_overrides import replaced_setting, settings_overrides
 from tests.fixtures.publication_cycle import validate_cycle_report
 from tests.introduction_deals import (
@@ -122,7 +123,7 @@ async def capacity_world(tmp_path):
 async def _poll(world) -> None:
     """One cycle of the projection poller: the storefront now holds what the
     harness's sites serve."""
-    await world.client.admin_run_lifecycle_cycle("site-projections")
+    await run_cycle(world.client, "site-projections")
 
 
 async def _cycle(world, *, dry_run: bool = False) -> dict:
@@ -130,21 +131,16 @@ async def _cycle(world, *, dry_run: bool = False) -> dict:
     what the harness's sites now serve."""
     await _poll(world)
     if dry_run:
-        report = await world.client.admin_dry_run_lifecycle_cycle("publication")
+        report = await preview_cycle(world.client, "publication")
     else:
-        report = await world.client.admin_run_lifecycle_cycle("publication")
+        report = await run_cycle(world.client, "publication")
     validate_cycle_report(report)
     return report
 
 
 def _row(listing) -> dict:
-    """A client listing as one mapping: modelled fields plus everything else it
-    carries, such as ``accepted_escrows`` and ``closed_by``."""
-    if isinstance(listing, dict):
-        row = dict(listing)
-    else:
-        row = {**listing.extra, **asdict(listing)}
-        row.pop("extra", None)
+    """A client listing as one mapping: every member it carries."""
+    row = dict(listing) if isinstance(listing, dict) else listing.to_dict()
     resource = row.get("listing_resource")
     if isinstance(resource, str):
         row["listing_resource"] = json.loads(resource)
@@ -357,7 +353,7 @@ async def test_a_pool_stating_no_region_publishes_nothing_and_is_reported(world)
         for action in result["actions"]
         if action["action"] == "hold"
     ] == [("broker-a", "pool_region_missing")]
-    report = (await world.client.get_system_status()).publication_derivation[SITE]
+    report = (await system_status(world.client))["publication_derivation"][SITE]
     assert report["holds"] == [{"pool_id": "broker-a", "reason": "pool_region_missing"}]
 
 
@@ -370,9 +366,9 @@ async def test_a_preview_leaves_the_reported_derivation_as_the_last_cycle_left_i
     world.pools[0] = pool("broker-a", backing="unbacked", gpu_count=2)
 
     preview = await _cycle(world, dry_run=True)
-    previewed = (await world.client.get_system_status()).publication_derivation[SITE]
+    previewed = (await system_status(world.client))["publication_derivation"][SITE]
     await _cycle(world)
-    ran = (await world.client.get_system_status()).publication_derivation[SITE]
+    ran = (await system_status(world.client))["publication_derivation"][SITE]
 
     assert [action for action in preview["actions"] if action["action"] == "hold"] == []
     assert previewed["holds"] == [{"pool_id": "broker-a", "reason": "pool_region_missing"}]
@@ -385,14 +381,14 @@ async def test_only_a_publication_cycle_records_a_sites_derivation(world):
     record nothing."""
     world.pools.append(_without_region(pool("broker-a", backing="unbacked", gpu_count=2)))
 
-    before = (await world.client.get_system_status()).publication_derivation
+    before = (await system_status(world.client))["publication_derivation"]
     world.site.emit("reserved")
-    await world.client.admin_run_lifecycle_cycle("capacity-events")
-    reconciled = (await world.client.get_system_status()).publication_derivation
+    await run_cycle(world.client, "capacity-events")
+    reconciled = (await system_status(world.client))["publication_derivation"]
     await _cycle(world, dry_run=True)
-    previewed = (await world.client.get_system_status()).publication_derivation
+    previewed = (await system_status(world.client))["publication_derivation"]
     await _cycle(world)
-    ran = (await world.client.get_system_status()).publication_derivation
+    ran = (await system_status(world.client))["publication_derivation"]
 
     assert before == reconciled == previewed == {}
     assert ran == {
@@ -447,7 +443,7 @@ async def test_a_regionless_pools_sold_out_listing_still_closes(world):
     world.pools[0]["resources"][0]["available"]["gpu_count"] = 0
     await _poll(world)
     world.site.emit("reserved")
-    await world.client.admin_run_lifecycle_cycle("capacity-events")
+    await run_cycle(world.client, "capacity-events")
 
     row = await _listing(world, listing_id)
     assert (row["status"], row["closed_by"]) == ("closed", "reconciliation")
@@ -513,7 +509,7 @@ async def test_an_older_producer_is_read_as_backed_and_delivery_authorizes(world
     assert result["counts"] == {"report": 1, "publish": 1}
     (listing_id,) = await _listings(world)
     assert await _backing(world, listing_id) == "backed"
-    derivation = (await world.client.get_system_status()).publication_derivation
+    derivation = (await system_status(world.client))["publication_derivation"]
     assert derivation[SITE]["reports"] == [{"reason": "legacy_producer_backing"}]
 
 
@@ -634,11 +630,11 @@ async def test_a_capacity_event_acts_only_on_backed_listings(world):
             projected["resources"][0]["available"]["gpu_count"] = units
         # A fungible pool's availability is read from the site's capacity
         # buckets, which the storefront holds as of its last poll.
-        await world.client.admin_run_lifecycle_cycle("site-projections")
+        await run_cycle(world.client, "site-projections")
 
     await set_available(0)
     world.site.emit("reserved")
-    await world.client.admin_run_lifecycle_cycle("capacity-events")
+    await run_cycle(world.client, "capacity-events")
     assert await state(backed) == ("closed", "reconciliation")
     assert await state(unbacked) == ("open", None)
 
@@ -648,7 +644,7 @@ async def test_a_capacity_event_acts_only_on_backed_listings(world):
     )
     await set_available(1)
     world.site.emit("released")
-    await world.client.admin_run_lifecycle_cycle("capacity-events")
+    await run_cycle(world.client, "capacity-events")
     assert await state(backed) == ("open", None)
     assert await state(unbacked) == ("closed", "reconciliation")
 
@@ -677,12 +673,12 @@ async def test_a_capacity_event_reconciles_on_the_buckets_current_with_it(world)
     wakes = len(world.wakes)
     set_available(0)
     world.site.emit("reserved")
-    await world.client.admin_run_lifecycle_cycle("capacity-events")
+    await run_cycle(world.client, "capacity-events")
     assert await state() == ("closed", "reconciliation")
 
     set_available(1)
     world.site.emit("released")
-    await world.client.admin_run_lifecycle_cycle("capacity-events")
+    await run_cycle(world.client, "capacity-events")
     assert await state() == ("open", None)
     assert len(world.wakes) == wakes
 
@@ -731,14 +727,14 @@ async def test_an_unbacked_listing_publishes_and_negotiates_to_acceptance(tmp_pa
                 "capacity.hold_ttl_seconds": 900,
             }
         ):
-            result = await world.buyer.negotiate_new(
+            result = await open_negotiation(
+                world.buyer,
                 listing_id=listing_id,
                 # The listing's hourly rate for the one-hour provision.
                 initial_amount=int(escrow["rates"][0]["value"]),
                 provision_terms=_vm_provision(3600),
                 chain_name="anvil",
                 escrow_address=escrow["escrow_address"],
-                proposal_fields={},
                 literal_fields=escrow["literal_fields"],
                 rates=escrow["rates"],
                 demands=listing["demands"],
@@ -773,7 +769,7 @@ async def test_the_lifecycle_pause_holds_the_loop_while_its_controls_step_it(
     await world.client.admin_pause_lifecycle_loops()
     _start_lifecycle_loops()
     held = await world.client.admin_pause_lifecycle_loops()
-    assert held["loops"]["publication"] == "paused"
+    assert held.loops["publication"] == "paused"
 
     world.pools.append(pool("broker-a", backing="unbacked"))
     first = await _cycle(world, dry_run=True)
@@ -787,8 +783,11 @@ async def test_the_lifecycle_pause_holds_the_loop_while_its_controls_step_it(
     assert len(await _listings(world)) == 1
 
     still_held = await world.client.admin_pause_lifecycle_loops()
-    assert still_held["loops"]["publication"] == "paused"
+    assert still_held.loops["publication"] == "paused"
     assert (await _cycle(world, dry_run=True))["counts"] == {}
+
+    resumed = await world.client.admin_resume_lifecycle_loops()
+    assert resumed.loops["publication"] != "paused"
 
 
 async def test_round_zero_evaluation_runs_the_inventory_guard(negotiating_world):
@@ -822,14 +821,16 @@ async def test_round_zero_evaluation_runs_the_inventory_guard(negotiating_world)
                 ]
             }
         ):
-            return await world.client.evaluate_negotiate(
+            return await world.client.evaluate_negotiation(
                 listing_id,
-                proposal=proposal,
-                buyer_principal=BUYER_SIGNER.identity,
-                provision_terms={
-                    "kind": "compute.v1",
-                    "version": 1,
-                    "payload": {"duration_seconds": 3600, "ssh_public_key": ""},
+                {
+                    "proposal": proposal,
+                    "buyer_principal": BUYER_SIGNER.identity.model_dump(mode="json"),
+                    "provision_terms": {
+                        "kind": "compute.v1",
+                        "version": 1,
+                        "payload": {"duration_seconds": 3600, "ssh_public_key": ""},
+                    },
                 },
             )
 
@@ -969,8 +970,8 @@ async def test_a_cycle_closes_registry_listings_the_storefront_does_not_hold(
         ("update", registry_a, "unknown-vm", {"status": "closed"}),
         ("update", registry_b, "unknown-vm", {"status": "closed"}),
     ]
-    assert [item.id for item in world.registries.planted[registry_a]] == [held]
-    assert [item.id for item in world.registries.planted[registry_b]] == ["bare-metal-1"]
+    assert [item["listing_id"] for item in world.registries.planted[registry_a]] == [held]
+    assert [item["listing_id"] for item in world.registries.planted[registry_b]] == ["bare-metal-1"]
     assert world.registries.publisher_reads[-1] == (
         container.resolved_marketplace_signer.identity
     )
@@ -1004,7 +1005,7 @@ async def test_a_listing_held_through_a_site_outage_stays_open_at_the_registry(t
         assert [(op, listing) for op, _url, listing, _ in world.registries.sent] == [
             ("update", "unknown-vm")
         ]
-        assert [item.id for item in world.registries.planted[registry_a]] == [held]
+        assert [item["listing_id"] for item in world.registries.planted[registry_a]] == [held]
         assert (await _listing(world, held))["status"] == "open"
 
 
@@ -1018,7 +1019,7 @@ async def test_a_listing_every_registry_refused_is_published_once_they_answer(re
     world.registries.failing = {("publish", url) for url in world.registries.urls}
 
     refused = await _cycle(world)
-    degraded = await world.client.get_system_status()
+    degraded = await system_status(world.client)
     (listing_id,) = await _listings(world)
     unpublished = await world.db.load_publications(listing_id=listing_id)
     diverged = await world.db.list_publication_divergence(registry_urls=world.registries.urls)
@@ -1037,8 +1038,8 @@ async def test_a_listing_every_registry_refused_is_published_once_they_answer(re
         ("converge", list(world.registries.urls), None),
         ("fail", None, "registry_not_converged"),
     ]
-    assert degraded.checks["registry"] == "unreachable"
-    assert degraded.status == "degraded"
+    assert degraded["checks"]["registry"] == "unreachable"
+    assert degraded["status"] == "degraded"
     assert (await _listing(world, listing_id))["status"] == "open"
     # The storefront records each registry's refusal, and reads both back as
     # not converged.
@@ -1101,8 +1102,8 @@ def _shaped(pool_id="broker-a", *, backing="unbacked", shapes=(_SHAPE,), **kwarg
 
 
 async def _report(world) -> dict:
-    status = await world.client.get_system_status()
-    return status.publication_derivation[SITE]
+    status = await system_status(world.client)
+    return status["publication_derivation"][SITE]
 
 
 def _entry(report: dict, kind: str, reason: str, pool_id: str) -> dict | None:
@@ -1232,13 +1233,13 @@ async def test_a_stated_shape_negotiates_and_reserves_every_declared_dimension(t
                 "capacity.hold_ttl_seconds": 900,
             }
         ):
-            result = await world.buyer.negotiate_new(
+            result = await open_negotiation(
+                world.buyer,
                 listing_id=listing_id,
                 initial_amount=int(escrow["rates"][0]["value"]),
                 provision_terms=_vm_provision(3600),
                 chain_name="anvil",
                 escrow_address=escrow["escrow_address"],
-                proposal_fields={},
                 literal_fields=escrow["literal_fields"],
                 rates=escrow["rates"],
                 demands=listing["demands"],
@@ -1328,13 +1329,13 @@ async def test_a_shape_without_gpus_on_a_gpu_host_negotiates_and_reserves_no_gpu
                 "capacity.hold_ttl_seconds": 900,
             }
         ):
-            result = await world.buyer.negotiate_new(
+            result = await open_negotiation(
+                world.buyer,
                 listing_id=listing_id,
                 initial_amount=int(escrow["rates"][0]["value"]),
                 provision_terms=_vm_provision(3600),
                 chain_name="anvil",
                 escrow_address=escrow["escrow_address"],
-                proposal_fields={},
                 literal_fields=escrow["literal_fields"],
                 rates=escrow["rates"],
                 demands=listing["demands"],
@@ -1583,7 +1584,7 @@ async def test_an_upgraded_storefront_republishes_once_keeping_seller_state(worl
     carried = await carry_over_seller_state(world.db)
     assert set(carried.successors) == {"v1-seller", "v1-paused"}
     # The seller learns which listing to reopen or resume from system status.
-    reported = (await world.client.get_system_status()).extra["listing_identity_carryover"]
+    reported = (await system_status(world.client))["listing_identity_carryover"]
     assert reported["successors"] == carried.successors
     result = await _cycle(world)
 
@@ -1821,7 +1822,7 @@ def _of(report: dict, action: str) -> list[dict]:
 
 
 async def _derivation(world) -> dict:
-    return (await world.client.get_system_status()).publication_derivation[SITE]
+    return (await system_status(world.client))["publication_derivation"][SITE]
 
 
 async def test_a_listing_whose_only_mechanism_is_configured_away_closes_and_reopens(
@@ -2025,7 +2026,7 @@ async def test_a_stored_override_leaving_no_admissible_clause_closes_the_unbacke
         await _cycle(world)
         (listing_id,) = await _listings(world)
 
-        await PoolOverrideClient(world.client).put_pool_override(
+        await world.client.put_pool_override(
             {
                 "site_id": SITE,
                 "pool_id": "broker-a",
@@ -2196,7 +2197,7 @@ async def _unbacked_contact_listing(world) -> str:
 
 
 async def _override_clauses(world, *clauses: dict) -> None:
-    await PoolOverrideClient(world.client).put_pool_override(
+    await world.client.put_pool_override(
         {
             "site_id": SITE,
             "pool_id": "broker-a",
@@ -2290,7 +2291,7 @@ async def bounded_world(tmp_path):
             replaced_setting("pricing.default_available_until_utc", _DEFAULT_END):
         async with publication_app(tmp_path) as app:
             app.pools.append(_hinted_pool())
-            await app.client.get_system_status()
+            await system_status(app.client)
             yield app
 
 
@@ -2306,14 +2307,13 @@ async def test_each_capacity_bound_resolves_from_its_own_tier_onto_the_published
     await _cycle(world)
     (listing_id,) = await _listings(world)
     hinted = await _listing(world, listing_id)
-    overrides = PoolOverrideClient(world.client)
 
-    await overrides.put_pool_override({**_BOUNDS_ADDRESS, "terms": {"available_until_utc": _OVERRIDE_END}})
+    await world.client.put_pool_override({**_BOUNDS_ADDRESS, "terms": {"available_until_utc": _OVERRIDE_END}})
     await _cycle(world)
     overridden = await _listing(world, listing_id)
     sent = world.registries.to("publish", listing_id)[-1][1]
 
-    await overrides.put_pool_override({**_BOUNDS_ADDRESS, "terms": {"max_duration_seconds": 0}})
+    await world.client.put_pool_override({**_BOUNDS_ADDRESS, "terms": {"max_duration_seconds": 0}})
     await _cycle(world)
     unlimited = await _listing(world, listing_id)
 
@@ -2712,8 +2712,9 @@ async def test_a_cached_recurring_selection_whose_treatment_is_withdrawn_is_refu
         world.declare(frozenset({"charged"}))
         before = _negotiation_rows(world.app.db)
 
-        with pytest.raises(StorefrontClientError) as refused:
-            await world.app.buyer.negotiate_new(
+        with pytest.raises(RefusalError) as refused:
+            await open_negotiation(
+                world.app.buyer,
                 listing_id=listing_id,
                 initial_amount=1,
                 provision_terms=_vm_provision(3600),
@@ -2721,12 +2722,11 @@ async def test_a_cached_recurring_selection_whose_treatment_is_withdrawn_is_refu
                     "option_id": on_demand["option_id"],
                     "settlement": {"schema": RECURRING_MECHANISM, "payer_account": RECURRING_PAYEE},
                 },
-                selection_only=True,
             )
 
-        assert refused.value.status_code == 409
-        assert "settlement_option_withdrawn_refetch" in str(refused.value)
-        assert "does not declare returned" in str(refused.value)
+        assert refused.value.status == 409
+        assert "settlement_option_withdrawn_refetch" in str(refused.value.body)
+        assert "does not declare returned" in str(refused.value.body)
         assert _negotiation_rows(world.app.db) == before
 
 
@@ -2862,8 +2862,9 @@ async def test_a_cached_rate_option_whose_treatment_is_withdrawn_is_refused_thro
                 settlement_options=[*listing["settlement_options"], option],
             )
 
-            with pytest.raises(StorefrontClientError) as refused:
-                await world.buyer.negotiate_new(
+            with pytest.raises(RefusalError) as refused:
+                await open_negotiation(
+                    world.buyer,
                     listing_id=listing_id,
                     initial_amount=625_000,
                     provision_terms=_vm_provision(3600),
@@ -2872,11 +2873,10 @@ async def test_a_cached_rate_option_whose_treatment_is_withdrawn_is_refused_thro
                         "settlement": {"schema": _PAYMENTS, "payer_account": _PAYEE},
                         "expiration_unix": 1_900_000_000,
                     },
-                    selection_only=True,
                 )
             threads = _negotiation_threads(world.db)
 
-    assert refused.value.status_code == 409
-    assert "settlement_option_withdrawn_refetch" in str(refused.value)
-    assert "does not declare returned" in str(refused.value)
+    assert refused.value.status == 409
+    assert "settlement_option_withdrawn_refetch" in str(refused.value.body)
+    assert "does not declare returned" in str(refused.value.body)
     assert threads == 0

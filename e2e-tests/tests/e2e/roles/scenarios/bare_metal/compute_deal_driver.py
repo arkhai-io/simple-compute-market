@@ -7,14 +7,13 @@ backed pool, the host record, and one whole machine declared at the site; the
 rules, on the bare-metal mock's own routes (its ``MockGates``, which only the
 mock-lane stages use); the settlement preview's expectations; what settle
 answers and where the dispatched fulfillment is read; the delivery a ready lease
-serves, through the buyer's own fulfillment transport; the lease view over the
+serves, through the storefront's client signed as the buyer; the lease view over the
 lane's site; and the claim that re-reserves the released machine and its release
 at the site.
 """
 
 from __future__ import annotations
 
-import asyncio
 import uuid
 from dataclasses import dataclass, field
 from typing import Any
@@ -36,6 +35,7 @@ from tests.e2e.roles.helpers.compute_deal import (
     delete_mock_rules_if_present,
 )
 from tests.e2e.roles.helpers.compute_deal_stages import DURATION_HOURS
+from tests.helpers.provisioning import stated
 
 BARE_METAL = "bare_metal"
 REGION = "us-central"
@@ -75,7 +75,8 @@ class BareMetalDealDriverBase:
     site_capacity_admin: Any
     provisioning_client: Any
     storefront_admin_client: Any
-    fulfillment: Any
+    #: The bare-metal storefront's client, signed as the deal's buyer.
+    storefront_client: Any
     site_capacity: SiteCapacity
     buyer_config: dict[str, str]
     site_id: str
@@ -86,8 +87,7 @@ class BareMetalDealDriverBase:
 
     def recorded_fulfillment(self, deal_state: Any) -> str | None:
         """The fulfillment the buyer's status read reports for the deal."""
-        fulfillment_id = self.fulfillment.status(deal_state.negotiation_id).get("fulfillment_id")
-        return str(fulfillment_id) if fulfillment_id else None
+        return self.storefront_client.get_fulfillment_status_sync(deal_state.negotiation_id).fulfillment_id or None
 
     def deal_reservations(self, deal_state: Any) -> list[dict]:
         """Every reservation the site holds for the deal, in any state: delivery
@@ -96,9 +96,9 @@ class BareMetalDealDriverBase:
 
     def _held_generation(self) -> tuple[Any, Any]:
         """The resource-pool generation the storefront holds for the lane's site."""
-        health = self.storefront_admin_client.get_health()
+        health = self.storefront_admin_client.get_health_sync()
         held = health.site_projections[self.site_id]["resource_pool"]
-        return held.get("revision"), held.get("digest")
+        return held.revision, held.digest
 
     def provision_terms(self) -> dict[str, Any]:
         return {
@@ -134,7 +134,7 @@ class BareMetalDealDriverBase:
             f"Expected status=settlement_verified, got: {settle_response.status!r}. "
             f"Full response: {settle_response}"
         )
-        status = self.fulfillment.status(deal_state.negotiation_id)
+        status = self.storefront_client.get_fulfillment_status_sync(deal_state.negotiation_id).to_dict()
         assert status.get("fulfillment_id"), (
             f"the settlement's servicing pass began no fulfillment: {status}"
         )
@@ -194,8 +194,8 @@ class BareMetalComputeDealDriver(BareMetalDealDriverBase):
         scheduled resource's own host and machine against the accepted terms.
         """
         held_before = self._held_generation()
-        self.site_operator.create_pool(
-            PoolCreate(
+        self.site_operator.create_pool_sync(
+            stated(PoolCreate(
                 id=self.pool_id,
                 label=self.pool_id,
                 provider="bare_metal.ansible",
@@ -211,10 +211,10 @@ class BareMetalComputeDealDriver(BareMetalDealDriverBase):
                     ),
                 },
                 provider_config={},
-            )
+            ))
         )
-        self.provisioning_client.register_host(
-            HostCreate(
+        self.provisioning_client.register_host_sync(
+            stated(HostCreate(
                 host_id=self.host_id,
                 connection=ConnectionSubmission(
                     kind="ssh",
@@ -227,18 +227,18 @@ class BareMetalComputeDealDriver(BareMetalDealDriverBase):
                 ),
                 enabled=True,
                 pool_id=self.pool_id,
-            )
+            ))
         )
-        asyncio.run(
-            self.site_capacity_admin.register_resource(
-                self.reserved_resource_id,
-                pool_id=self.pool_id,
-                host_id=self.host_id,
+        self.site_capacity_admin.register_resource_sync(
+            self.reserved_resource_id,
+            {
+                "pool_id": self.pool_id,
+                "host_id": self.host_id,
                 # Settlement schedules the deal's machine among resources of
                 # this kind only.
-                resource_type=BARE_METAL_RESOURCE_KIND,
-                capacity=dict(WHOLE_HOST_CAPACITY),
-                attributes={
+                "resource_type": BARE_METAL_RESOURCE_KIND,
+                "capacity": dict(WHOLE_HOST_CAPACITY),
+                "attributes": {
                     "gpu_model": GPU_MODEL,
                     "physical_host_id": self.physical_host_id,
                     "allocation_mode": "exclusive",
@@ -249,7 +249,7 @@ class BareMetalComputeDealDriver(BareMetalDealDriverBase):
                         "access_methods": ["ssh"],
                     },
                 },
-            )
+            },
         )
         # The storefront reads the site's projection from the state its poller
         # holds, and the scenario holds that poller: one step of it loads the
@@ -317,14 +317,14 @@ class BareMetalComputeDealDriver(BareMetalDealDriverBase):
 
     def assert_delivery(self, deal_state: Any) -> None:
         """An active lease, a result naming no endpoint, and live access."""
-        status = self.fulfillment.status(deal_state.negotiation_id)
+        status = self.storefront_client.get_fulfillment_status_sync(deal_state.negotiation_id).to_dict()
         assert status.get("state") == "active", status
-        delivered = self.fulfillment.result(deal_state.negotiation_id)
+        delivered = self.storefront_client.get_fulfillment_result_sync(deal_state.negotiation_id).to_dict()
         assert delivered["receipt"]["status"] == "ready", delivered
         result = delivered["result"]
         # Where to connect is served live by the access route, never stored.
         assert "host" not in result and "port" not in result, result
-        access = self.fulfillment.access(deal_state.negotiation_id)
+        access = self.storefront_client.get_fulfillment_access_sync(deal_state.negotiation_id).to_dict()
         assert access.get("host") == MACHINE_ADDRESS, access
         assert int(access.get("port") or 0) > 0, access
         assert access.get("username") == result.get("ssh_user"), (access, result)
@@ -338,8 +338,8 @@ class BareMetalComputeDealDriver(BareMetalDealDriverBase):
     ) -> Any:
         # A whole machine is reserved as its listing describes it, so the only
         # attribute stated is one the listing's claim carries.
-        return storefront_admin_client.admin_reserve_capacity(
-            required_attributes={"gpu_model": GPU_MODEL},
-            listing_id=listing_id,
-            escrow_uid=escrow_uid,
-        )
+        return storefront_admin_client.reserve_capacity_sync({
+            "required_attributes": {"gpu_model": GPU_MODEL},
+            "listing_id": listing_id,
+            "escrow_uid": escrow_uid,
+        })

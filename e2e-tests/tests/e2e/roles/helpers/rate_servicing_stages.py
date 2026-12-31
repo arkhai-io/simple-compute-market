@@ -144,8 +144,6 @@ import pytest
 from lane_double_controls import Rule, Ruling
 from market_deal_lifecycle.terms import decode_terms
 from market_deal_lifecycle_buyer import FUNDING_STOP
-from market_deal_lifecycle_client import SyncSellerLifecycleClient
-from market_deal_lifecycle_contracts.models import Rejected
 
 from tests.e2e.roles.helpers.compute_deal import advance_storefront, assert_lease_watchdog_held
 from tests.e2e.roles.helpers.compute_deal_stages import reach_agreement_instant, utc_instant
@@ -307,13 +305,13 @@ def submit_the_sellers_notice(storefront_admin_client: Any,
                               deal_state: RateServicingState) -> None:
     """The seller's notice on the deal, which the payments authority accepted.
 
-    The storefront's administrator sends it through the typed seller lifecycle
-    client, the call ``deals preempt`` makes, with no instant asked: the
+    The storefront's administrator sends it by the storefront's lifecycle
+    operation, the call ``deals preempt`` makes, with no instant asked: the
     payments authority enforces the Agreement's seller notice. The input a spot
     preemption gives the payments authority, which the lane's preemption row
     and a live preemption share.
     """
-    answer = SyncSellerLifecycleClient(storefront_admin_client).notice(
+    answer = storefront_admin_client.lifecycle_notice_sync(
         deal_state.negotiation_id, operation_key=f"preempt-{deal_state.negotiation_id}",
     )
     assert answer.outcome.status == "accepted", answer
@@ -759,7 +757,7 @@ class Preemption07_SellerNoticeHeld:
         """The seller preempts the spot deal with notice, which the double holds.
 
         The storefront's administrator submits the seller's notice through the
-        typed seller lifecycle client, the call ``deals preempt`` makes, with no
+        storefront's client, the call ``deals preempt`` makes, with no
         instant asked: the payments authority enforces the Agreement's seller
         notice. The double accepts it as a pending ``payee`` stop effective that
         notice after the lane instant, and a servicing step before then records
@@ -1015,8 +1013,8 @@ class NoticeRefused07_OnDemandNoticeRefused:
     ):
         """The seller's notice on an on-demand deal is refused, naming ``delivery_end``.
 
-        The storefront's administrator submits it through the typed seller
-        lifecycle client, the call ``deals preempt`` makes. The accepted option
+        The storefront's administrator submits it by the storefront's
+        lifecycle operation, the call ``deals preempt`` makes. The accepted option
         entitles no seller stop, so the storefront refuses it, saying that a
         seller's actual non-delivery is a ``delivery_end``: the payments double
         holds no event from the seller's account but the billing start, the
@@ -1025,10 +1023,10 @@ class NoticeRefused07_OnDemandNoticeRefused:
         """
         require_state(deal_state, "_accepted_money_shown", "payer_account", "settlement_id",
                       "negotiation_id")
-        answer = SyncSellerLifecycleClient(storefront_admin_client).notice(
+        answer = storefront_admin_client.lifecycle_notice_sync(
             deal_state.negotiation_id, operation_key=f"preempt-{deal_state.negotiation_id}",
         )
-        assert isinstance(answer.outcome, Rejected), answer
+        assert answer.outcome.status == "rejected", answer
         assert "delivery_end" in answer.outcome.reason, answer
         snapshot = _the_snapshot(payments_config, deal_state)
         part = snapshot["parts"][0]
@@ -1129,8 +1127,8 @@ class Undelivered05_NothingDeliveredAtTheStart:
         _require_lane_double(lane_time, "a deadline passing undelivered")
         reach_agreement_instant(lane_time, deal_state.agreement_start)
         advance_storefront(storefront_admin_client, DELIVERY_RECOVERY)
-        status = provisioning_client.get_fulfillment_status(
-            deal_state.fulfillment_id).model_dump(mode="json")
+        status = provisioning_client.get_fulfillment_status_sync(
+            deal_state.fulfillment_id).to_dict()
         assert status.get("state") == "dispatching", status
         lease_view, lease = lease_unavailable(deal_driver, deal_state, activated=False)
         rate = _snapshot_of(payments_config, deal_state)["parts"][deal_driver.rate_terms.rate_part]
@@ -1495,17 +1493,17 @@ class Undelivered11_TeardownDispatched:
         assert_lease_watchdog_held(provisioning_client)
         lease = deal_state.deal_lease.refresh()
         assert (lease.get("status"), lease.get("activated_at_utc")) == ("releasing", None), lease
-        provisioning_client.advance_fulfillment_convergence_cycle()
-        created = provisioning_client.get_fulfillment_status(
-            deal_state.fulfillment_id).model_dump(mode="json")
+        provisioning_client.advance_fulfillment_convergence_cycle_sync()
+        created = provisioning_client.get_fulfillment_status_sync(
+            deal_state.fulfillment_id).to_dict()
         assert created.get("state") == "active", created
-        provisioning_client.check_leases()
-        pending = provisioning_client.get_fulfillment_status(
-            deal_state.fulfillment_id).model_dump(mode="json")
+        provisioning_client.check_leases_sync()
+        pending = provisioning_client.get_fulfillment_status_sync(
+            deal_state.fulfillment_id).to_dict()
         assert pending.get("state") == "teardown_dispatch_pending", pending
-        provisioning_client.advance_fulfillment_convergence_cycle()
-        dispatched = provisioning_client.get_fulfillment_status(
-            deal_state.fulfillment_id).model_dump(mode="json")
+        provisioning_client.advance_fulfillment_convergence_cycle_sync()
+        dispatched = provisioning_client.get_fulfillment_status_sync(
+            deal_state.fulfillment_id).to_dict()
         assert dispatched.get("state") == "tearing_down", dispatched
         assert deal_state.deal_lease.resource_consumed(
             storefront_admin_client, deal_state.reserved_resource_id)

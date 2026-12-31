@@ -1,4 +1,4 @@
-"""Bare-metal pool overrides through the kit's typed client against the app.
+"""Bare-metal pool overrides through the storefront's client against the app.
 
 The app is the real bare-metal storefront over a real database and its held
 projection state; each site is the projection double the opening guard tests
@@ -12,18 +12,16 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 
-import httpx
 import pytest
 from market_identity import TrustedIdentitySet
-from market_pool_overrides import PoolOverrideClient, pool_override_statuses
-from storefront_client import StorefrontClient
-from storefront_client.client import StorefrontClientError
 
 from arkhai_bare_metal_storefront.lifecycle_steps import PublicationWake
 from arkhai_bare_metal_storefront.site_clients import BareMetalSiteBinding
 from held_loops import held_loop_controller
 from source_sites import SourceSite, listing_source_projection, source_projections
 from test_http_system import ADMIN_SIGNER, SELLER_SIGNER, _app, _runtime
+from bare_metal_storefront_client import RefusalError, signed_client
+from served_storefront import run_cycle, served, system_status
 
 pytestmark = pytest.mark.asyncio
 
@@ -50,12 +48,12 @@ async def _admin(runtime):
     """An administrator client against a running app over ``runtime``."""
     app = _app(runtime)
     async with app.router.lifespan_context(app):
-        async with StorefrontClient(
+        async with signed_client(
             "http://seller",
             signer=ADMIN_SIGNER,
-            caller_role="admin",
-            expected_publishers=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
-            transport=httpx.ASGITransport(app=app),
+            role="admin",
+            trusted=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
+            transport=served(app),
         ) as admin:
             yield admin
 
@@ -107,33 +105,32 @@ async def world(tmp_path):
         yield runtime, admin
 
 
-async def _refused(call) -> StorefrontClientError:
-    with pytest.raises(StorefrontClientError) as caught:
+async def _refused(call) -> RefusalError:
+    with pytest.raises(RefusalError) as caught:
         await call
     return caught.value
 
 
 async def _states(admin) -> dict:
-    statuses = pool_override_statuses(await admin.get_system_status()) or []
+    statuses = (await system_status(admin)).get("pool_overrides") or []
     return {(o["site_id"], o["pool_id"]): o["state"] for o in statuses}
 
 
 async def test_replace_read_list_and_delete(world):
     _, admin = world
-    overrides = PoolOverrideClient(admin)
     terms = {"min_duration_seconds": 3600, "max_duration_seconds": 86400}
 
-    written = await overrides.put_pool_override(_record(terms=terms, asking_rates=[RATE]))
-    read = await overrides.get_pool_override(SITE, POOL, "bare_metal")
-    listed = await overrides.list_pool_overrides(site_id=SITE)
-    deleted = await overrides.delete_pool_override(SITE, POOL, "bare_metal")
+    written = await admin.put_pool_override(_record(terms=terms, asking_rates=[RATE]))
+    read = (await admin.get_pool_override(SITE, POOL, "bare_metal")).override
+    listed = await admin.list_pool_overrides(site_id=SITE)
+    deleted = await admin.delete_pool_override(SITE, POOL, "bare_metal")
 
     assert written.override.terms == terms
     assert written.feasibility == []
     assert read.asking_rates == [RATE]
     assert [item.pool_id for item in listed.overrides] == [POOL]
     assert deleted.deleted is True
-    assert (await overrides.list_pool_overrides()).overrides == []
+    assert (await admin.list_pool_overrides()).overrides == []
 
 
 @pytest.mark.parametrize(
@@ -152,22 +149,21 @@ async def test_replace_read_list_and_delete(world):
 )
 async def test_a_write_outside_the_vocabulary_is_refused_and_stores_nothing(world, record):
     _, admin = world
-    overrides = PoolOverrideClient(admin)
 
-    refusal = await _refused(overrides.put_pool_override(record))
+    refusal = await _refused(admin.put_pool_override(record))
 
-    assert refusal.status_code == 422
-    assert (await overrides.list_pool_overrides()).overrides == []
+    assert refusal.status == 422
+    assert (await admin.list_pool_overrides()).overrides == []
 
 
 async def test_a_pool_the_live_site_lacks_is_refused(world):
     _, admin = world
     refusal = await _refused(
-        PoolOverrideClient(admin).put_pool_override(
+        admin.put_pool_override(
             _record(pool_id="pool-zz", terms={"max_duration_seconds": 60})
         )
     )
-    assert refusal.status_code == 404
+    assert refusal.status == 404
 
 
 async def test_status_follows_the_held_projection_of_the_overrides_site(tmp_path):
@@ -177,13 +173,13 @@ async def test_status_follows_the_held_projection_of_the_overrides_site(tmp_path
     site = SourceSite()
     runtime = _with_sites(_runtime(str(tmp_path / "storefront.db")), SITE, sites={SITE: site})
     async with _admin(runtime) as admin:
-        await PoolOverrideClient(admin).put_pool_override(
+        await admin.put_pool_override(
             _record(terms={"max_duration_seconds": 60})
         )
         applied = await _states(admin)
 
         site.projection = listing_source_projection(pool_id="pool-b")
-        await admin.admin_run_lifecycle_cycle("site-projections")
+        await run_cycle(admin, "site-projections")
         orphaned = await _states(admin)
 
     # The same database under a storefront no longer configured for the site.
@@ -203,7 +199,7 @@ async def test_status_is_unknown_until_a_poll_holds_the_site(tmp_path):
     site = SourceSite()
     runtime = _with_sites(_runtime(str(tmp_path / "storefront.db")), SITE, sites={SITE: site})
     async with _admin(runtime) as admin:
-        await PoolOverrideClient(admin).put_pool_override(
+        await admin.put_pool_override(
             _record(terms={"max_duration_seconds": 60})
         )
 
@@ -211,7 +207,7 @@ async def test_status_is_unknown_until_a_poll_holds_the_site(tmp_path):
     async with _admin(_with_sites(runtime, SITE, sites={SITE: site})) as restarted:
         unknown = await _states(restarted)
         site.error = None
-        await restarted.admin_run_lifecycle_cycle("site-projections")
+        await run_cycle(restarted, "site-projections")
         applied = await _states(restarted)
 
     assert unknown == {(SITE, POOL): "unknown"}
@@ -226,14 +222,14 @@ async def test_an_accepted_write_refreshes_the_site_and_wakes_publication(tmp_pa
     site = SourceSite()
     runtime = _with_sites(_runtime(str(tmp_path / "storefront.db")), SITE, sites={SITE: site})
     async with _admin(runtime) as admin:
-        before = (await admin.get_system_status()).site_projections[SITE]
+        before = (await system_status(admin))["site_projections"][SITE]
         woken = runtime.publication_wake.count
         site.projection = {**listing_source_projection(), "revision": 2}
 
-        await PoolOverrideClient(admin).put_pool_override(
+        await admin.put_pool_override(
             _record(terms={"max_duration_seconds": 60})
         )
-        after = (await admin.get_system_status()).site_projections[SITE]
+        after = (await system_status(admin))["site_projections"][SITE]
 
     assert before["resource_pool"]["revision"] == 1
     assert after["resource_pool"]["revision"] == 2
@@ -247,7 +243,7 @@ async def test_a_refused_write_refreshes_nothing_and_wakes_nothing(world):
     woken = runtime.publication_wake.count
 
     await _refused(
-        PoolOverrideClient(admin).put_pool_override(
+        admin.put_pool_override(
             _record(pool_id="pool-zz", terms={"max_duration_seconds": 60})
         )
     )
@@ -261,15 +257,15 @@ async def test_a_signed_caller_who_is_not_an_administrator_is_refused(tmp_path):
     runtime = _with_sites(_runtime(str(tmp_path / "storefront.db")), SITE)
     app = _app(runtime)
     async with app.router.lifespan_context(app):
-        async with StorefrontClient(
+        async with signed_client(
             "http://seller",
             signer=SELLER_SIGNER,
-            caller_role="admin",
-            expected_publishers=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
-            transport=httpx.ASGITransport(app=app),
+            role="admin",
+            trusted=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
+            transport=served(app),
         ) as stranger:
-            refusal = await _refused(PoolOverrideClient(stranger).list_pool_overrides())
-    assert refusal.status_code in (401, 403)
+            refusal = await _refused(stranger.list_pool_overrides())
+    assert refusal.status in (401, 403)
 
 
 async def test_a_minimum_above_the_configured_maximum_is_refused(tmp_path):
@@ -278,16 +274,15 @@ async def test_a_minimum_above_the_configured_maximum_is_refused(tmp_path):
         default_max_duration_seconds=3600,
     )
     async with _admin(runtime) as admin:
-        overrides = PoolOverrideClient(admin)
         refusal = await _refused(
-            overrides.put_pool_override(_record(terms={"min_duration_seconds": 7200}))
+            admin.put_pool_override(_record(terms={"min_duration_seconds": 7200}))
         )
-        raised = await overrides.put_pool_override(
+        raised = await admin.put_pool_override(
             _record(terms={"min_duration_seconds": 7200, "max_duration_seconds": 10800})
         )
 
-    assert refusal.status_code == 422
-    assert "effective maximum 3600" in str(refusal)
+    assert refusal.status == 422
+    assert "effective maximum 3600" in refusal.reason
     assert raised.override.terms["max_duration_seconds"] == 10800
 
 

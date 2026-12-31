@@ -124,9 +124,8 @@ VM_FACT_ACTIONS: Mapping[str, str] = {
 }
 
 #: A host diagnostics fact's fields, which its result reports as printed: the
-#: operator client's ``HostDiagnostics`` reads them, and refuses a result
-#: lacking one. A zero guest count and an absent management unit are values,
-#: so each is copied whenever the fact has it.
+#: service's client reads them, and refuses a result lacking one. A zero guest count
+#: and an absent management unit are values, so each is copied whenever the fact has it.
 VM_DIAGNOSTICS_FIELDS = (
     "boot_id", "uptime_seconds", "kernel", "running_guests", "management_unit", "units",
 )

@@ -272,7 +272,7 @@ the logs land, is
 ### Hosted VM servicing
 
 `e2e_vm_payment_deal` runs in the VM lane: a hosted-only one-hour VM deal,
-approved, committed through `LifecycleClient` and serviced; an administrator's
+approved, committed through the storefront's client and serviced; an administrator's
 end of delivery without payee stop rights, with the seller's one mediation case;
 and a seller refund of the held payment, apart from the callback-proven capacity
 return. The mock executor proves the service wiring, not a real guest or SSH
@@ -397,7 +397,7 @@ For an undelivered deal the storefront files `delivery_end` with `delivered:
 false` for the Agreement's start, and a ruling the row installs on the mediation
 double returns the setup charge, where the option prices one, and whatever the
 rate part earned, so the payer ends with everything it paid. The notice rows send
-the typed seller lifecycle client's notice that `deals preempt` sends, not the
+the notice that `deals preempt` sends, through the storefront's client, not the
 command itself, which signs with the storefront's own configured identity. Off a
 Compose lane's injected lane time and doubles the rows are a blocked skip, the
 undelivered rows also without the lane's own mediation double.
@@ -531,7 +531,7 @@ make test-module MODULE=e2e_vm_live_rate_servicing ACTIVE_PROFILES=<the topology
 |---|---|---|---|---|
 | `test_buyer_stop.py` | `e2e_vm_recurring_purchase`'s buyer end | the payer's stop, `charged`, the started periods settled | the buyer's own `market end`, a minute or more after the Agreement's start | `assert_payer_stop` |
 | `test_funds_exhausted.py` | the funds-running-out row | a `terms` stop at the funded boundary, three periods settled | none beyond the purchase: the rate payer's balance | `assert_funds_exhausted` |
-| `test_preemption.py` | the preemption row | a pending `payee` stop, final the notice after its receipt, `returned` | the seller's notice through the typed seller lifecycle client, as `deals preempt` sends it | `assert_payee_stop_pending`, `assert_payee_stop` |
+| `test_preemption.py` | the preemption row | a pending `payee` stop, final the notice after its receipt, `returned` | the seller's notice through the storefront's client, as `deals preempt` sends it | `assert_payee_stop_pending`, `assert_payee_stop` |
 | `test_term_end.py` | the maximum-term row | a `terms` stop at the Agreement's end, `returned` | none beyond the purchase: the Agreement's end | `assert_term_end` |
 | `test_notice_buyer_stop.py` | the buyer's-stop-during-a-notice row | the notice pending, then the payer's stop still the part's past the notice's instant | the seller's notice, then, before it is due, the buyer's `market end` | `assert_payee_stop_pending`, `assert_payer_stop` |
 | `test_maximum_term_late_start.py` | the late-start row | a `terms` stop at the Agreement's end inside a period of a part started late, `returned` | none beyond the purchase: the activation let through past the Agreement's start, inside its delivery deadline | `assert_term_end` |
@@ -813,7 +813,7 @@ setup-priced option, adds the shared stage holding the setup part
 | Module | Lane twin | What it proves | Input to the payments authority | Assertion |
 |---|---|---|---|---|
 | `test_buyer_stop.py` | the bare-metal setup baseline row | on a setup-priced on-demand option, the rate part's payer stop, `charged`, and the setup charge kept by the seller | the buyer's own `market bare-metal end`, a minute or more after the Agreement's start | `assert_payer_stop`, `assert_setup_charge_kept` |
-| `test_preemption.py` | the bare-metal preemption row | on a setup-free spot option, a pending `payee` stop, final the notice after its receipt, `returned` | the bare-metal storefront's notice through the typed seller lifecycle client, as `deals preempt` sends it | `assert_payee_stop_pending`, `assert_payee_stop` |
+| `test_preemption.py` | the bare-metal preemption row | on a setup-free spot option, a pending `payee` stop, final the notice after its receipt, `returned` | the bare-metal storefront's notice through the storefront's client, as `deals preempt` sends it | `assert_payee_stop_pending`, `assert_payee_stop` |
 
 What a topology provides for them, beside the payments target the VM rate
 servicing modules need above:

@@ -42,6 +42,22 @@ The `e2e-tests` package's own helpers have an integration level too,
 account browser's exchanges with real loopback HTTP and TLS servers, with no stack
 ([`test-placement.md`, "Test file layout"](../guidance/repository/test-placement.md#test-file-layout)).
 
+A suite calls its service through the client generated from the service's API
+specification, and every answer it receives, to that client or to a raw request, is held to
+the specification by one check beneath both, `AnswerCheck` in `kit/signed-http`'s fixtures
+([`integration-tests.md`](../guidance/engineering/integration-tests.md#every-answer-is-held-to-the-specification)).
+A test in each service's unit suite holds the classes it maps by hand to their schemas, and
+the generated clients' asynchronous and synchronous forms are compared once, in the build
+tool's own suite.
+
+The build tool, `tools/openapi-build`, has its unit tests and, against the real pinned
+generators, oasdiff and the TypeScript compiler, its external-process integration tests;
+`make test-openapi-build` runs both, and `make test` runs it. A test that needs one of
+those programs skips where it cannot be had, and fails under `API_GENERATORS_REQUIRED=1`,
+which `tests.yml` sets for that target. The specifications themselves are judged by the
+`check · api specifications` job
+([the runbook, "Code-Level Tests"](VALIDATION_RUNBOOK.md#4-code-level-tests)).
+
 The registry's integration suite and introduction custody's store tests run on SQLite and
 on PostgreSQL: each test reaching a database is parametrized over both, its PostgreSQL
 variant marked `postgresql` and run against the server `ARKHAI_TEST_POSTGRES_URL` names,
@@ -64,10 +80,10 @@ directories).
 The provisioning smoke checks carry two markers: `provisioning_readonly` for
 reads of health, system status, hosts, and host connectivity, and
 `provisioning_security` for authentication enforcement, which sends an
-unsigned read to a protected route and expects 401 or 403, so it needs no
-administrator credential. The provisioning chart's test hook selects
-`provisioning_readonly or provisioning_security`, and its render test holds
-the hook to that expression.
+unsigned read to a protected route and expects it refused with 400
+`unsupported_protocol`, so it needs no administrator credential. The
+provisioning chart's test hook selects `provisioning_readonly or
+provisioning_security`, and its render test holds the hook to that expression.
 
 ### 4. System Integration Tests (End-to-End)
 
@@ -567,7 +583,8 @@ reported as not run against Helm.
 After the scenario pod, validation runs every storefront payments-check test pod
 the release's hooks render (`helm get hooks`, each pod named
 `<release>-…-payments-check`), then every mediation-check test pod
-(`<release>-…-mediation-check`), each as its own step and likewise counted as
+(`<release>-…-mediation-check`), then every smoke test pod
+(`<release>-…-smoke-test`), each as its own step and likewise counted as
 passed only on its own exit status of 0; a pod with no exit status is stopped.
 Each pod's log is kept as evidence beside the scenario pod's, and a release
 that renders no check pod of a kind is warned, never passed. The payments-check
@@ -578,8 +595,12 @@ storefront's `check-mediation --origin` against the release's mediation double,
 so it shows the dispute credential copied into the runtime overlay, its
 rewritten `ca_bundle_path`, the Service name and the token working together, and
 the double holding the rule system the release's registry recommends, which the
-storefront's options name; it asserts nothing about the listing it reads. The release
-serves no payment or dispute scenario.
+storefront's options name; it asserts nothing about the listing it reads. The smoke
+test pods, one each for the registry, the storefront and the provisioning service, run
+the smoke tests ([Smoke Tests](#3-smoke-tests-deployment-validation)), which no
+pipeline lane selects; the provisioning pod has no administrator credential here, so
+its `provisioning_readonly` cases skip. The release serves no payment or dispute
+scenario.
 
 A mock-provisioned deal proves the services compose into a working deal, not
 that a real resource was delivered. Bare metal's release-qualified deal

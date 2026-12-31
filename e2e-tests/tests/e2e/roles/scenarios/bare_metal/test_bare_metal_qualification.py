@@ -88,7 +88,7 @@ from tests.e2e.roles.scenarios.bare_metal.publication_stages import (
 )
 from tests.e2e.roles.scenarios.bare_metal.purchase_driver import (
     bare_metal_purchase_cli,
-    purchase_fulfillment_transport,
+    purchase_storefront_client,
     purchase_registry_client,
     seller_refund,
 )
@@ -99,6 +99,7 @@ from tests.e2e.roles.scenarios.bare_metal.real_purchase_driver import RealBareMe
 from tests.e2e.roles.scenarios.bare_metal.working_data_qualification import (
     WorkingDataQualification,
 )
+from tests.helpers.provisioning import service_status
 
 log = logging.getLogger(__name__)
 
@@ -210,7 +211,7 @@ def cleanup_preflight(real_bare_metal_target, cleanup_cycle, cleanup_history):
 
 @pytest.fixture(scope="module")
 def real_bare_metal_execution(real_bare_metal_target, provisioning_client, cleanup_preflight):
-    executor = bare_metal_executor_is_real(provisioning_client.get_system_status().execution)
+    executor = bare_metal_executor_is_real(service_status(provisioning_client).execution)
     configured_relay(provisioning_client, real_bare_metal_target)
     return executor
 
@@ -256,22 +257,28 @@ def purchase_cli(payments_config, buyer_cli_binary, tmp_path_factory, cleanup_cy
 
 
 @pytest.fixture(scope="module")
+def purchase_storefront(purchase_cli):
+    """The storefront's client, signed as the purchase profile rather than the lane buyer."""
+    with purchase_storefront_client(purchase_cli) as client:
+        yield client
+
+
+@pytest.fixture(scope="module")
 def purchase_registry(purchase_cli):
-    client = purchase_registry_client(purchase_cli)
-    yield client
-    client.close()
+    with purchase_registry_client(purchase_cli) as client:
+        yield client
 
 
 @pytest.fixture(scope="module")
 def deal_driver(
-    real_bare_metal_target, buyer_key, purchase_cli, purchase_registry,
+    real_bare_metal_target, buyer_key, purchase_cli, purchase_storefront, purchase_registry,
     bare_metal_site_operator, bare_metal_site_capacity, provisioning_client,
     storefront_admin_client, site_capacity,
 ) -> RealBareMetalPurchaseDriver:
     return RealBareMetalPurchaseDriver(
         site_operator=bare_metal_site_operator, site_capacity_admin=bare_metal_site_capacity,
         provisioning_client=provisioning_client, storefront_admin_client=storefront_admin_client,
-        fulfillment=purchase_fulfillment_transport(purchase_cli), site_capacity=site_capacity,
+        storefront_client=purchase_storefront, site_capacity=site_capacity,
         buyer_config={"ssh_public_key": buyer_key.public_line},
         site_id=lane_setting("site_id"), target=real_bare_metal_target,
         jobs=JobWatch(provisioning_client),

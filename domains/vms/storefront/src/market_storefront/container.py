@@ -1,8 +1,7 @@
 """Storefront dependency container.
 
 ``resolved_*`` module-level variables are populated once during the
-FastAPI lifespan in ``server.py``. Controllers retrieve services via
-``Depends(lambda: _c.resolved_X)``.
+FastAPI lifespan in ``server.py``, and the handlers read them per request.
 
 For on-chain dispatch, callers go through
 :func:`get_alkahest_client(chain_name)` so a missing chain produces a
@@ -138,6 +137,13 @@ def clear_lifespan_state(*, registry: StorefrontDomainRegistry) -> None:
     resolved_admissibility_default = None
     resolved_storefront_service = None
 
+
+
+def repository() -> SQLiteClient:
+    """The storefront's database; the lifespan opens it before serving."""
+    if resolved_sqlite_client is None:
+        raise RuntimeError("the storefront's database is not open")
+    return resolved_sqlite_client
 
 
 def site_projections() -> SiteProjectionState:

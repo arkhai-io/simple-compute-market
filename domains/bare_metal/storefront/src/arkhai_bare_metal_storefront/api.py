@@ -1,48 +1,29 @@
-"""Schema-opaque HTTP routes owned by the bare-metal composition."""
+"""The handlers of the storefront's own operations, each named by its ``operationId`` in the
+storefront's specification, which says everything else about its route."""
 
 from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from collections.abc import Mapping
 from typing import Annotated, Any
-from urllib.parse import parse_qsl
 
 import injected_time
 from arkhai_bare_metal import CanonicalPrincipal
-from compute_provisioning_contracts.lease_ends import (
-    LEASE_ENDED_CALLBACK,
-    LeaseEndedEvent,
-    SignedLeaseEndedReport,
-)
 from arkhai_bare_metal.evidence_routes import (
-    EVIDENCE_OPERATION,
-    EVIDENCE_PATH,
-    EVIDENCE_READER_ROLES,
     BareMetalEvidenceContractError,
     BareMetalEvidenceRouteError,
     BareMetalEvidenceRouteService,
     BareMetalSignedLeaseReadyEvidence,
     evidence_resource,
 )
-from core_storefront.admission import (
-    ADMIN_ROLE,
-    ADMIN_TIME_OPERATION,
-    BUYER_ROLE,
-    SELLER_ROLE,
-    SERVICE_ROLE,
-)
+from compute_provisioning_contracts.lease_ends import LeaseEndedEvent, SignedLeaseEndedReport
+from core_storefront import identity_lifecycle
+from core_storefront.admission import SERVICE_ROLE
 from core_storefront.auth import AuthError
 from core_storefront.identity_authority import (
     IdentityAuthorityError,
     StorefrontIdentityAuthority,
-)
-from core_storefront.identity_lifecycle import (
-    identity_subject_resource,
-    inspect_identity,
-    retire_rotated_identity,
-    rotate_identity,
 )
 from core_storefront.models.listing_models import (
     CloseListingResponse,
@@ -62,120 +43,65 @@ from core_storefront.models.negotiation_models import (
     NegotiationDetailResponse,
     NegotiationListResponse,
 )
-from core_storefront.models.settle_models import RefundSettlementResponse
 from core_storefront.models.system_models import (
-    STAGE_EVENT_PAGE_CAP,
-    STAGE_EVENT_WAIT_CAP_SECONDS,
-    AdminPauseResponse,
     IdentityRetirementRequest,
     IdentityStatusResponse,
 )
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import HTTPException, Query, Request
 from fastapi.responses import JSONResponse
-from market_authenticated_requests import (
-    AdmissionCore,
-    Admitted,
-    BoundRequest,
-    ContractAdmission,
-    ResourceUnbound,
-    RouteAdmission,
-    RouteBinding,
-    body_resource,
-    path_resource,
-)
-from market_contact_exchange import (
-    DELETE_INTRODUCTION_PAYLOADS_OPERATION,
-    INTRODUCTION_END_OPERATION,
-    INTRODUCTION_END_ROUTE,
-    INTRODUCTION_PAYLOADS_ROUTE,
-    INTRODUCTION_ROUTE,
-    INTRODUCTION_START_OPERATION,
-    INTRODUCTION_START_ROUTE,
-    IntroductionEnd,
-    IntroductionStart,
-    ObligationRef,
-)
-from market_contact_exchange_storefront import (
-    INTRODUCTION_ROUTES,
-    AuthorizedIntroductionRequest,
-    IntroductionRouteError,
-)
 from market_arkhai_payments import ARKHAI_PAYMENTS_MECHANISM
-from market_identity import EMPTY_BODY, CapturedEnvelope, ExactRetry, Identity, RotationRequest, TrustedIdentitySet
+from market_authenticated_requests import Admitted, answer, body_as
+from market_capacity_publication import CapacityAdminRouteError
+from market_identity import CapturedEnvelope, Identity, RotationRequest, TrustedIdentitySet
 from market_negotiation_runtime import (
     NegotiationStateError,
     NegotiationUnavailableError,
     OfferUnfulfillableError,
     StorefrontPausedError,
 )
-from market_pool_overrides import (
-    POOL_OVERRIDE_ROUTES,
-    POOL_OVERRIDES_PATH,
-    PoolOverrideContractError,
-    PoolOverrideDeleteResponse,
-    PoolOverrideListResponse,
-    PoolOverrideResponse,
-    PoolOverrideRouteError,
-    PoolOverrideRouteService,
-    PoolOverrideWriteResponse,
-    pool_override_contract,
-)
+from market_settlement_runtime import MAX_WAIT_SECONDS, SettlementAdminRouteError
 from market_storefront_kit import (
     DealControlRouteError,
     LifecycleRouteError,
     NegotiationControlRouteService,
-    StageEventRouteService,
-    StorefrontLifecycleRouteService,
     StorefrontTimeRouteService,
-    TimeRouteError,
-    TradingPauseRouteService,
     get_storefront_container,
     opening_proposal,
     refuse_introduction_fulfillment,
     refuse_introduction_settle,
-    time_refusal_body,
 )
-from storefront_client.settlement_routes import REFUND, SETTLE, SETTLE_STATUS
 
-from market_capacity_publication import CapacityAdminRouteError
-from market_settlement_runtime import MAX_WAIT_SECONDS, SettlementAdminRouteError
+from . import listing_controls
 from .deal_controls import capacity_admin_routes, settlement_admin_routes
 from .fulfillment_service import BareMetalFulfillmentError
-from .listing_controls import (
-    ListingControlError,
-    close_listing_as_seller,
-    pause_listing,
-    resume_listing,
-)
+from .generated import models as generated
+from .lifecycle_records import acceptance_envelope
 from .models import (
     BareMetalAccessDeliveryResponse,
     BareMetalCapacityEventResponse,
     BareMetalCapacityReleasedEvent,
     BareMetalEvaluateSettleRequest,
     BareMetalEvaluateSettleResponse,
+    BareMetalFulfillmentResponse,
+    BareMetalFulfillmentResultResponse,
     BareMetalInterruptDealRequest,
     BareMetalInterruptDealResponse,
     BareMetalReserveCapacityRequest,
+    BareMetalSettleRequest,
+    BareMetalSettleStatusResponse,
     BareMetalSettleWaitResponse,
     BareMetalVerifyEscrowRequest,
     BareMetalVerifyEscrowResponse,
-    BareMetalFulfillmentResponse,
-    BareMetalFulfillmentResultResponse,
-    BareMetalHealthResponse,
-    BareMetalSystemStatusResponse,
-    BareMetalSettleRequest,
-    BareMetalSettleResponse,
-    BareMetalSettleStatusResponse,
 )
 from .negotiation_runtime import BareMetalNegotiationRefusal, exact_selection
 from .runtime import BareMetalStorefrontRuntime
-from .lifecycle_records import acceptance_envelope
 from .settlement_composition import ALKAHEST_MECHANISM
 from .settlement_service import (
     PaymentSettleResult,
     SettlementRequestError,
     accepted_seller_stage,
 )
+
 
 def _runtime(request: Request) -> BareMetalStorefrontRuntime:
     try:
@@ -240,80 +166,6 @@ def _site_peer(request: Request, runtime: BareMetalStorefrontRuntime, site_id: s
         raise HTTPException(status_code=403, detail="Service principal is not the named site's peer")
 
 
-async def _authorize_introduction_request(
-    request: Request,
-    operation: str,
-    resource: str,
-    allowed_principals: tuple[Identity, ...],
-    body: Mapping[str, Any] | None,
-) -> AuthorizedIntroductionRequest:
-    """The introduction party the core admitted, refused unless the route service
-    names it for this introduction."""
-    admitted = _admitted(request)
-    if (admitted.binding.operation, admitted.binding.resource) != (operation, resource):
-        raise IntroductionRouteError(400, "request binds another introduction")
-    if admitted.request.principal not in allowed_principals:
-        raise IntroductionRouteError(403, "caller is not an introduction party")
-    return AuthorizedIntroductionRequest(principal=admitted.request.principal)
-
-
-def _introduction_service(request: Request) -> Any:
-    service = _runtime(request).contact_exchange.reveal_service(
-        _authorize_introduction_request
-    )
-    if service is None:
-        raise HTTPException(status_code=404, detail="contact exchange is disabled")
-    return service
-
-
-async def start_introduction(
-    body: IntroductionStart,
-    request: Request,
-) -> Mapping[str, Any]:
-    try:
-        return await _introduction_service(request).start(request, body)
-    except IntroductionRouteError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-
-
-async def read_introduction(
-    obligation_ref: ObligationRef,
-    request: Request,
-) -> Mapping[str, Any]:
-    try:
-        return await _introduction_service(request).read(request, obligation_ref)
-    except IntroductionRouteError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-
-
-async def end_introduction(
-    obligation_ref: ObligationRef,
-    body: IntroductionEnd,
-    request: Request,
-) -> Mapping[str, Any]:
-    """End one introduction's contact access for both parties, as either party."""
-    try:
-        return await _introduction_service(request).end(request, obligation_ref, body)
-    except IntroductionRouteError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-
-
-async def delete_introduction_payloads(
-    obligation_ref: ObligationRef,
-    request: Request,
-) -> Mapping[str, Any]:
-    """Delete one introduction's contact payloads now, whatever the window says.
-
-    The same deletion operation the retention sweep runs. The deal and its
-    obligation record remain; repeating the request converges.
-    """
-    runtime = _runtime(request)
-    deleted = await runtime.delete_introduction(obligation_ref)
-    if deleted is None:
-        raise HTTPException(status_code=404, detail="contact exchange is disabled")
-    return deleted
-
-
 def _listing_response(
     runtime: BareMetalStorefrontRuntime, row: dict[str, Any]
 ) -> dict[str, Any]:
@@ -366,23 +218,23 @@ async def close_listing(listing_id: str, request: Request) -> CloseListingRespon
     runtime = _runtime(request)
     try:
         return CloseListingResponse.model_validate(
-            await close_listing_as_seller(runtime, listing_id)
+            await listing_controls.close_listing_as_seller(runtime, listing_id)
         )
-    except ListingControlError as exc:
+    except listing_controls.ListingControlError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
 
-async def pause_listing_route(listing_id: str, request: Request) -> PauseListingResponse:
+async def pause_listing(listing_id: str, request: Request) -> PauseListingResponse:
     """Pause a listing, an administrator's operation: it stays published, and new
     negotiations on it are refused until it is resumed."""
     runtime = _runtime(request)
     try:
-        return PauseListingResponse.model_validate(await pause_listing(runtime, listing_id))
-    except ListingControlError as exc:
+        return PauseListingResponse.model_validate(await listing_controls.pause_listing(runtime, listing_id))
+    except listing_controls.ListingControlError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
 
-async def resume_listing_route(listing_id: str, request: Request) -> PauseListingResponse:
+async def resume_listing(listing_id: str, request: Request) -> PauseListingResponse:
     """Clear a listing's pause and re-list it; an administrator's operation.
 
     A listing its seller closed is reopened; one reconciliation closed is
@@ -390,8 +242,8 @@ async def resume_listing_route(listing_id: str, request: Request) -> PauseListin
     """
     runtime = _runtime(request)
     try:
-        return PauseListingResponse.model_validate(await resume_listing(runtime, listing_id))
-    except ListingControlError as exc:
+        return PauseListingResponse.model_validate(await listing_controls.resume_listing(runtime, listing_id))
+    except listing_controls.ListingControlError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
 
@@ -432,23 +284,24 @@ _NEGOTIATION_REFUSALS = (
 
 
 async def negotiate_new(
-    body: NegotiateNewRequest,
+    body: generated.NegotiationOpening,
     request: Request,
 ) -> NegotiateNewResponse:
     runtime = _runtime(request)
-    identity = _buyer(request, body.buyer_principal)
+    opening = body_as(NegotiateNewRequest, body)
+    identity = _buyer(request, opening.buyer_principal)
     try:
-        selection = exact_selection(body.proposal, body.settlement_selection)
+        selection = exact_selection(opening.proposal, opening.settlement_selection)
         result = await runtime.negotiation_runtime.start(
             repository=runtime.db,
-            listing_id=body.listing_id,
+            listing_id=opening.listing_id,
             buyer_principal=identity,
             seller_principal=runtime.seller_principal,
             actor_principal=identity,
-            proposal=opening_proposal(body.proposal, selection),
-            terms=body.provision_terms,
+            proposal=opening_proposal(opening.proposal, selection),
+            terms=opening.provision_terms,
             seller_agent_url=runtime.storefront_url,
-            buyer_agent_url=body.buyer_agent_url,
+            buyer_agent_url=opening.buyer_agent_url,
         )
     except _NEGOTIATION_REFUSALS as exc:
         raise _negotiation_error(exc) from exc
@@ -457,11 +310,12 @@ async def negotiate_new(
 
 async def negotiate_continue(
     negotiation_id: str,
-    body: NegotiateContinueRequest,
+    body: generated.NegotiationRound,
     request: Request,
 ) -> NegotiateContinueResponse:
     runtime = _runtime(request)
-    identity = _buyer(request, body.buyer_principal)
+    turn = body_as(NegotiateContinueRequest, body)
+    identity = _buyer(request, turn.buyer_principal)
     thread = await runtime.db.load_negotiation_thread_row(
         negotiation_id=negotiation_id,
     )
@@ -469,7 +323,7 @@ async def negotiate_continue(
         raise HTTPException(status_code=404, detail="negotiation not found")
     if Identity.model_validate(thread.get("buyer_principal")) != identity:
         raise HTTPException(status_code=403, detail="negotiation buyer mismatch")
-    if body.action == "counter" and body.proposal is None and body.settlement_selection is None:
+    if turn.action == "counter" and turn.proposal is None and turn.settlement_selection is None:
         raise HTTPException(
             status_code=400,
             detail="'proposal' or 'settlement_selection' required for counter",
@@ -478,10 +332,10 @@ async def negotiate_continue(
         result = await runtime.negotiation_runtime.continue_negotiation(
             repository=runtime.db,
             negotiation_id=negotiation_id,
-            buyer_action=body.action,
-            buyer_proposal=opening_proposal(body.proposal, body.settlement_selection),
-            buyer_reason=body.reason,
-            buyer_principal=body.buyer_principal,
+            buyer_action=turn.action,
+            buyer_proposal=opening_proposal(turn.proposal, turn.settlement_selection),
+            buyer_reason=turn.reason,
+            buyer_principal=turn.buyer_principal,
             actor_principal=identity,
             actor_role="buyer",
             seller_principal=runtime.seller_principal,
@@ -499,20 +353,22 @@ def _negotiation_controls(runtime: BareMetalStorefrontRuntime) -> NegotiationCon
     )
 
 
-async def evaluate_negotiate(
+async def evaluate_negotiation(
     listing_id: str,
-    body: EvaluateNegotiateRequest,
+    body: generated.NegotiationTrial,
     request: Request,
 ) -> EvaluateNegotiateResponse:
     """Preview the opening ``negotiate/new`` would receive, writing nothing."""
     runtime = _runtime(request)
-    return await _negotiation_controls(runtime).evaluate_negotiate(listing_id, body)
+    return await _negotiation_controls(runtime).evaluate_negotiate(
+        listing_id, body_as(EvaluateNegotiateRequest, body)
+    )
 
 
 async def force_accept_negotiation(
     listing_id: str,
     negotiation_id: str,
-    body: ForceAcceptRequest,
+    body: generated.ForcedAcceptance,
     request: Request,
 ) -> ForceAcceptResponse:
     """Accept a negotiation at an administrator's amount, as a negotiated acceptance would."""
@@ -520,7 +376,7 @@ async def force_accept_negotiation(
     actor = _admitted(request).request.principal
     try:
         return await _negotiation_controls(runtime).force_accept(
-            listing_id, negotiation_id, body, actor_principal=actor
+            listing_id, negotiation_id, body_as(ForceAcceptRequest, body), actor_principal=actor
         )
     except DealControlRouteError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
@@ -528,37 +384,6 @@ async def force_accept_negotiation(
         # Acceptance builds the domain's artifacts, so it can refuse for a
         # reason the domain owns; it answers as negotiate/{id} would.
         raise _negotiation_error(exc) from exc
-
-
-async def read_events(
-    request: Request,
-    since_id: Annotated[int, Query(ge=0)] = 0,
-    limit: Annotated[int, Query(ge=1, le=STAGE_EVENT_PAGE_CAP)] = 100,
-    stage: Annotated[str | None, Query()] = None,
-    listing_id: Annotated[str | None, Query()] = None,
-    negotiation_id: Annotated[str | None, Query()] = None,
-    wait_seconds: Annotated[float, Query(ge=0, le=STAGE_EVENT_WAIT_CAP_SECONDS)] = 0.0,
-    stream: Annotated[str | None, Query()] = None,
-) -> Any:
-    """A page of this storefront's stage-event log, chosen by the signed query alone.
-
-    A signed answer is held whole before it is signed, so a stream request is
-    refused, after admission and before the log is read.
-    """
-    runtime = _runtime(request)
-    try:
-        StageEventRouteService.check_stream(stream)
-    except DealControlRouteError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-    events = StageEventRouteService(runtime.db)
-    return await events.page(
-        since_id=since_id,
-        limit=limit,
-        stage=stage,
-        listing_id=listing_id,
-        negotiation_id=negotiation_id,
-        wait_seconds=wait_seconds,
-    )
 
 
 async def list_negotiations(
@@ -623,30 +448,31 @@ async def get_negotiation(
     return NegotiationDetailResponse.model_validate(detail)
 
 
-async def settle(
+async def settle_escrow(
     escrow_uid: str,
-    body: BareMetalSettleRequest,
+    body: generated.SettleRequest,
     request: Request,
-) -> BareMetalSettleResponse | JSONResponse:
+) -> JSONResponse:
     runtime = _runtime(request)
-    identity = _buyer(request, body.buyer_principal)
+    settle = body_as(BareMetalSettleRequest, body)
+    identity = _buyer(request, settle.buyer_principal)
     try:
         service = runtime.settlement_service()
         _refuse_settle(
             await service.owned_accepted_stage(
-                negotiation_id=body.negotiation_id, buyer_principal=identity
+                negotiation_id=settle.negotiation_id, buyer_principal=identity
             )
         )
         result = await service.verify(
             escrow_uid=escrow_uid,
-            request=body,
+            request=settle,
             buyer_principal=identity,
         )
     except SettlementRequestError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     if isinstance(result, PaymentSettleResult):
         return JSONResponse(content=result.payload, status_code=result.status_code)
-    return result
+    return JSONResponse(result.model_dump(mode="json"))
 
 
 async def refund_settlement(negotiation_id: str, request: Request) -> JSONResponse:
@@ -661,7 +487,7 @@ async def refund_settlement(negotiation_id: str, request: Request) -> JSONRespon
     return JSONResponse(content=result.payload, status_code=result.status_code)
 
 
-async def settle_status(
+async def get_settle_status(
     escrow_uid: str,
     request: Request,
 ) -> BareMetalSettleStatusResponse:
@@ -762,7 +588,7 @@ def _fulfillment_error(exc: BareMetalFulfillmentError) -> HTTPException:
     )
 
 
-async def fulfillment_status(
+async def get_fulfillment_status(
     negotiation_id: str,
     request: Request,
 ) -> BareMetalFulfillmentResponse:
@@ -810,7 +636,7 @@ async def _evidence_attestation(
     return None
 
 
-async def fulfillment_access(
+async def get_fulfillment_access(
     negotiation_id: str,
     request: Request,
 ) -> BareMetalAccessDeliveryResponse:
@@ -830,7 +656,7 @@ async def fulfillment_access(
         raise _fulfillment_error(exc) from exc
 
 
-async def fulfillment_result(
+async def get_fulfillment_result(
     negotiation_id: str,
     request: Request,
 ) -> BareMetalFulfillmentResultResponse:
@@ -868,7 +694,7 @@ def _evidence_route_service(runtime: BareMetalStorefrontRuntime) -> Any:
     )
 
 
-async def lease_ready_evidence(
+async def get_lease_ready_evidence(
     evidence_digest: str,
     request: Request,
 ) -> BareMetalSignedLeaseReadyEvidence:
@@ -895,11 +721,15 @@ async def lease_ready_evidence(
     return service.respond(evidence)
 
 
-async def health(request: Request) -> BareMetalHealthResponse:
-    return BareMetalHealthResponse.model_validate(await _runtime(request).health())
+async def get_health(request: Request) -> JSONResponse:
+    return answer(generated.Health(**await _runtime(request).health()))
 
 
-async def system_status(request: Request) -> BareMetalSystemStatusResponse:
+async def get_system_health(request: Request) -> JSONResponse:
+    return await get_health(request)
+
+
+async def get_system_status(request: Request) -> JSONResponse:
     """The administrator's status, whose readiness a configured site may also read.
 
     Any configured site's authority reads it under the ``service`` role to
@@ -922,44 +752,44 @@ async def system_status(request: Request) -> BareMetalSystemStatusResponse:
             await runtime.settlement_runtime.manual_required_count()
         )
         status["introduction_custody"] = await runtime.contact_exchange.custody_status()
-    return BareMetalSystemStatusResponse.model_validate(status)
+    return answer(generated.SystemStatus(**status))
 
 
 # -- deal controls ------------------------------------------------------------
 # The kit's route services own these contracts; ``deal_controls`` supplies what
-# is bare metal's own. Each route authenticates the signed contract the
-# canonical storefront client sends.
+# is bare metal's own. The admission core has admitted each request as the
+# storefront's specification signs it.
 
 
-async def admin_verify_settlement(
-    escrow_uid: str, body: BareMetalVerifyEscrowRequest, request: Request
+async def verify_escrow(
+    escrow_uid: str, body: generated.EscrowVerification, request: Request
 ) -> BareMetalVerifyEscrowResponse:
     """Read the escrow from chain against an accepted deal's plan, writing nothing."""
     runtime = _runtime(request)
     try:
         result = await settlement_admin_routes(runtime).verify(
-            escrow_uid, body.model_dump(mode="python")
+            escrow_uid, body_as(BareMetalVerifyEscrowRequest, body).model_dump(mode="python")
         )
     except SettlementAdminRouteError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
     return BareMetalVerifyEscrowResponse.model_validate(result)
 
 
-async def admin_evaluate_settlement(
-    escrow_uid: str, body: BareMetalEvaluateSettleRequest, request: Request
+async def evaluate_settlement(
+    escrow_uid: str, body: generated.SettlementTrial, request: Request
 ) -> BareMetalEvaluateSettleResponse:
     """Preview the fulfillment settlement would start, writing nothing."""
     runtime = _runtime(request)
     try:
         result = await settlement_admin_routes(runtime).evaluate(
-            escrow_uid, body.model_dump(mode="python")
+            escrow_uid, body_as(BareMetalEvaluateSettleRequest, body).model_dump(mode="python")
         )
     except SettlementAdminRouteError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
     return BareMetalEvaluateSettleResponse.model_validate(result)
 
 
-async def admin_settle_wait(
+async def wait_for_settlement(
     escrow_uid: str,
     request: Request,
     timeout: float = Query(default=60.0, gt=0, le=MAX_WAIT_SECONDS),
@@ -975,8 +805,8 @@ async def admin_settle_wait(
     return BareMetalSettleWaitResponse.model_validate(waited)
 
 
-async def admin_reserve_capacity(
-    body: BareMetalReserveCapacityRequest, request: Request
+async def reserve_capacity(
+    body: generated.CapacityHold, request: Request
 ) -> dict[str, Any]:
     """Reserve a listing's machine administratively, without negotiating."""
     runtime = _runtime(request)
@@ -985,14 +815,14 @@ async def admin_reserve_capacity(
     placement_key = f"admin:{_admitted(request).record.request_id}"
     try:
         return await capacity_admin_routes(runtime).reserve(
-            body.model_dump(mode="python"), placement_key=placement_key
+            body_as(BareMetalReserveCapacityRequest, body).model_dump(mode="python"), placement_key=placement_key
         )
     except CapacityAdminRouteError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
 
-async def admin_interrupt_deal(
-    negotiation_id: str, body: BareMetalInterruptDealRequest, request: Request
+async def interrupt_deal(
+    negotiation_id: str, body: generated.DealInterruption, request: Request
 ) -> BareMetalInterruptDealResponse:
     """Interrupt a committed payments deal as its administrator classifies it.
 
@@ -1001,6 +831,7 @@ async def admin_interrupt_deal(
     classification decides both, and refuses before any effect.
     """
     runtime = _runtime(request)
+    interruption = body_as(BareMetalInterruptDealRequest, body)
     actor = _admitted(request).request.principal
     try:
         agreement, _ = await asyncio.to_thread(runtime.lifecycle.agreement, negotiation_id)
@@ -1008,20 +839,20 @@ async def admin_interrupt_deal(
         raise HTTPException(status_code=404, detail=f"Unknown accepted deal {negotiation_id!r}") from exc
     if agreement.settlement is None or agreement.settlement.settlement_schema != ARKHAI_PAYMENTS_MECHANISM:
         raise HTTPException(status_code=409, detail="only a payments deal has an administrator interruption")
-    if body.interrupted_at_utc is not None:
+    if interruption.interrupted_at_utc is not None:
         raise HTTPException(status_code=400, detail="an interruption takes effect at receipt and accepts no time")
     try:
         result = await runtime.lifecycle.seller.interrupt(
-            negotiation_id, actor=actor, reason=body.reason or "",
-            operation_key=body.operation_key, interruption_kind=body.interruption_kind,
-            dry_run=body.dry_run, physical=runtime.lifecycle.end.drive_physical,
+            negotiation_id, actor=actor, reason=interruption.reason or "",
+            operation_key=interruption.operation_key, interruption_kind=interruption.interruption_kind,
+            dry_run=interruption.dry_run, physical=runtime.lifecycle.end.drive_physical,
         )
     except (KeyError, ValueError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return BareMetalInterruptDealResponse(
         escrow_uid=negotiation_id,
         listing_id=agreement.listing_id,
-        status="dry_run" if body.dry_run else result.outcome.status,
+        status="dry_run" if interruption.dry_run else result.outcome.status,
         interrupted_at_utc=injected_time.now_datetime().isoformat().replace("+00:00", "Z"),
         settlement_action=result.settlement_action,
         lifecycle_outcome=result.outcome.model_dump(mode="json"),
@@ -1029,8 +860,8 @@ async def admin_interrupt_deal(
     )
 
 
-async def capacity_released(
-    body: BareMetalCapacityReleasedEvent, request: Request
+async def report_capacity_released(
+    body: generated.CapacityReleased, request: Request
 ) -> BareMetalCapacityEventResponse:
     """Record a site's report that a reservation's capacity is free again.
 
@@ -1039,17 +870,18 @@ async def capacity_released(
     principals. The site is read from the body, which the proof covers.
     """
     runtime = _runtime(request)
-    _site_peer(request, runtime, body.site_id)
+    event = body_as(BareMetalCapacityReleasedEvent, body)
+    _site_peer(request, runtime, event.site_id)
     try:
         recorded = await capacity_admin_routes(runtime).capacity_released(
-            body.model_dump(mode="python", exclude_none=True)
+            event.model_dump(mode="python", exclude_none=True)
         )
     except CapacityAdminRouteError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
     return BareMetalCapacityEventResponse.model_validate(recorded)
 
 
-async def lease_ended(capacity_reservation_id: str, request: Request) -> dict[str, str]:
+async def report_lease_ended(capacity_reservation_id: str, request: Request) -> dict[str, str]:
     runtime = _runtime(request)
     row = await runtime.db.load_bare_metal_fulfillment_lifecycle_by_reservation(
         capacity_reservation_id=capacity_reservation_id,
@@ -1106,17 +938,17 @@ def _changing_identity_authority(
     return trust.identity_authority()
 
 
-async def rotate_marketplace_identity(
-    body: RotationRequest, request: Request
+async def rotate_identity(
+    body: generated.RotationRequest, request: Request
 ) -> IdentityStatusResponse:
     """Apply a two-proof rotation of a site's service peer."""
     runtime = _runtime(request)
     operator = _admitted(request).request.principal
     try:
         return await asyncio.to_thread(
-            rotate_identity,
+            identity_lifecycle.rotate_identity,
             _changing_identity_authority(runtime),
-            request=body,
+            request=body_as(RotationRequest, body),
             operator=operator,
             now=injected_time.now(),
         )
@@ -1124,17 +956,17 @@ async def rotate_marketplace_identity(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
-async def retire_marketplace_identity(
-    body: IdentityRetirementRequest, request: Request
+async def retire_identity(
+    body: generated.IdentityRetirement, request: Request
 ) -> IdentityStatusResponse:
     """Retire the old principal of an applied rotation, ending its overlap."""
     runtime = _runtime(request)
     operator = _admitted(request).request.principal
     try:
         return await asyncio.to_thread(
-            retire_rotated_identity,
+            identity_lifecycle.retire_rotated_identity,
             _changing_identity_authority(runtime),
-            request=body,
+            request=body_as(IdentityRetirementRequest, body),
             operator=operator,
             now=injected_time.now(),
         )
@@ -1142,7 +974,7 @@ async def retire_marketplace_identity(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
-async def marketplace_identity_status(request: Request) -> IdentityStatusResponse:
+async def get_identity_status(request: Request) -> IdentityStatusResponse:
     """One identity subject's bindings, each judged active or not now.
 
     The query must carry exactly one ``authority`` and one ``subject``; the
@@ -1160,7 +992,7 @@ async def marketplace_identity_status(request: Request) -> IdentityStatusRespons
     authority, subject = query["authority"], query["subject"]
     try:
         return await asyncio.to_thread(
-            inspect_identity,
+            identity_lifecycle.inspect_identity,
             StorefrontIdentityAuthority(runtime.db.db_path),
             authority=authority,
             subject=subject,
@@ -1168,451 +1000,3 @@ async def marketplace_identity_status(request: Request) -> IdentityStatusRespons
         )
     except IdentityAuthorityError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-
-
-# -- storefront pool overrides ----------------------------------------------
-# Site and pool identifiers are operator-chosen strings with no character
-# restriction, so they travel in the body or query, never the path. One method and
-# path serve a single read and the list, so each request is admitted as the
-# operation the kit's contract binds it to, the one its client signs.
-
-
-def _pool_override_binding(bound: BoundRequest) -> RouteBinding:
-    body: Any = EMPTY_BODY
-    if bound.method == "PUT":
-        try:
-            body = json.loads(bound.body) if bound.body else EMPTY_BODY
-        except ValueError as exc:
-            raise ResourceUnbound("pool override body must be JSON") from exc
-    try:
-        contract = pool_override_contract(
-            bound.method, parse_qsl(bound.query.removeprefix("?"), keep_blank_values=True), body
-        )
-    except PoolOverrideContractError as exc:
-        raise ResourceUnbound(str(exc)) from exc
-    route = contract.route
-    return RouteBinding(
-        operation=contract.operation,
-        resource=contract.resource,
-        roles=frozenset(route.roles),
-        exact_retry=route.exact_retry,
-    )
-
-
-async def _pool_override_request(request: Request) -> tuple[Any, PoolOverrideRouteService]:
-    runtime = _runtime(request)
-    admitted = _admitted(request)
-    body = json.loads(admitted.body) if request.method == "PUT" and admitted.body else EMPTY_BODY
-    return body, PoolOverrideRouteService(runtime.pool_override_service())
-
-
-async def put_pool_override(request: Request) -> PoolOverrideWriteResponse:
-    body, routes = await _pool_override_request(request)
-    try:
-        return await routes.replace(body)
-    except PoolOverrideRouteError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-
-
-async def get_pool_overrides(
-    request: Request,
-) -> PoolOverrideResponse | PoolOverrideListResponse:
-    _, routes = await _pool_override_request(request)
-    query = request.query_params
-    try:
-        return await routes.read(
-            site_id=query.get("site_id"),
-            pool_id=query.get("pool_id"),
-            offering_mode=query.get("offering_mode"),
-        )
-    except PoolOverrideRouteError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-
-
-async def delete_pool_override(request: Request) -> PoolOverrideDeleteResponse:
-    _, routes = await _pool_override_request(request)
-    query = request.query_params
-    try:
-        return await routes.delete(
-            site_id=query.get("site_id"),
-            pool_id=query.get("pool_id"),
-            offering_mode=query.get("offering_mode"),
-        )
-    except PoolOverrideRouteError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-
-
-async def pause(request: Request) -> AdminPauseResponse:
-    runtime = _runtime(request)
-    return TradingPauseRouteService(runtime.trading_pause).pause()
-
-
-async def set_time(request: Request) -> JSONResponse:
-    """Set the storefront's injected time to the instant the body carries.
-
-    Admitted without the request timestamp's freshness, as the time-setting
-    operation is under injected time; the response is signed at the instant set.
-    """
-    try:
-        answer = StorefrontTimeRouteService().set_time(await request.body())
-    except TimeRouteError as error:
-        return JSONResponse(
-            status_code=error.status_code, content=time_refusal_body(error)
-        )
-    return JSONResponse(content=answer)
-
-
-async def resume(request: Request) -> AdminPauseResponse:
-    runtime = _runtime(request)
-    return TradingPauseRouteService(runtime.trading_pause).resume()
-
-
-# Lifecycle controls: one pause holding the timer loops, and one step per loop.
-# The signed operations and resources are the canonical storefront client's,
-# so one administrator client drives every storefront.
-
-
-def _lifecycle_routes(runtime: BareMetalStorefrontRuntime) -> StorefrontLifecycleRouteService:
-    return StorefrontLifecycleRouteService(runtime.loops)
-
-
-def _lifecycle_http_error(exc: LifecycleRouteError) -> HTTPException:
-    return HTTPException(status_code=exc.status_code, detail=exc.detail)
-
-
-async def pause_lifecycle_loops(request: Request) -> dict[str, Any]:
-    """Hold every timer loop at its next cycle boundary; trading is unaffected."""
-    runtime = _runtime(request)
-    return await _lifecycle_routes(runtime).pause()
-
-
-async def resume_lifecycle_loops(request: Request) -> dict[str, Any]:
-    """Return every timer loop to work."""
-    runtime = _runtime(request)
-    return await _lifecycle_routes(runtime).resume()
-
-
-async def run_lifecycle_cycle(loop: str, request: Request) -> dict[str, Any]:
-    """Run one cycle of a lifecycle loop and return what it reports.
-
-    It is the cycle the loop's timer runs, whether or not the loops are held,
-    and runs after any cycle of that loop already in progress, never alongside
-    it. The publication cycle is the one its timer composes; the
-    ``bare-metal-storefront publish`` command runs it through this route.
-    """
-    runtime = _runtime(request)
-    try:
-        return dict(await _lifecycle_routes(runtime).run_cycle(loop))
-    except LifecycleRouteError as exc:
-        raise _lifecycle_http_error(exc) from exc
-
-
-async def dry_run_lifecycle_cycle(loop: str, request: Request) -> dict[str, Any]:
-    """Report one cycle of a lifecycle loop without applying it, where it offers a preview."""
-    runtime = _runtime(request)
-    try:
-        return dict(await _lifecycle_routes(runtime).dry_run(loop))
-    except LifecycleRouteError as exc:
-        raise _lifecycle_http_error(exc) from exc
-
-
-# -- the route table -----------------------------------------------------------
-# Every route this storefront serves, in the order it matches them, with the
-# declaration the admission core admits its requests under: the signed
-# operation, the roles it admits, how an exact retry is resolved, and, for an
-# operation acting on one object, how that object's identifier is derived. A
-# route with no operation is served without authentication.
-
-
-def _identity_resource(*prefix: str) -> Callable[[dict[str, str], bytes], str]:
-    """The identity subject a rotation or retirement body names."""
-
-    def resource(path_params: dict[str, str], body: bytes) -> str:
-        try:
-            value: Any = json.loads(body)
-            for key in prefix:
-                value = value[key]
-            return identity_subject_resource(value["authority"], value["subject"])
-        except (ValueError, KeyError, TypeError, IdentityAuthorityError) as exc:
-            raise ResourceUnbound("request body names no identity subject") from exc
-
-    return resource
-
-
-@dataclass(frozen=True)
-class StorefrontRoute:
-    """One route: where it is served, its endpoint, and how it is admitted.
-
-    ``operation`` is ``None`` for a route served without authentication, and
-    ``contract`` binds a route serving several operations from each request.
-    """
-
-    method: str
-    path: str
-    endpoint: Callable[..., Any]
-    operation: str | None = None
-    roles: frozenset[str] = frozenset()
-    exact_retry: ExactRetry | None = None
-    resource: Callable[[dict[str, str], bytes], str] | None = None
-    contract: Callable[[BoundRequest], RouteBinding] | None = None
-    response_model: Any = None
-    mounted_with_time: bool = False
-    extra: dict[str, Any] = field(default_factory=dict)
-
-
-_ADMIN = frozenset({ADMIN_ROLE})
-_BUYER = frozenset({BUYER_ROLE})
-_SELLER = frozenset({SELLER_ROLE})
-_SERVICE = frozenset({SERVICE_ROLE})
-_RECORDED = ExactRetry.RECORDED
-_RERUN = ExactRetry.RERUN
-_START = INTRODUCTION_ROUTES[INTRODUCTION_START_OPERATION]
-_READ = next(route for route in INTRODUCTION_ROUTES.values() if route.path == INTRODUCTION_ROUTE)
-_END = INTRODUCTION_ROUTES[INTRODUCTION_END_OPERATION]
-_DELETE_PAYLOADS = INTRODUCTION_ROUTES[DELETE_INTRODUCTION_PAYLOADS_OPERATION]
-
-STOREFRONT_ROUTES: tuple[StorefrontRoute, ...] = (
-    StorefrontRoute(
-        "POST", INTRODUCTION_START_ROUTE, start_introduction, _START.operation, _START.roles,
-        _START.exact_retry, body_resource(_START.resource_field),
-    ),
-    StorefrontRoute(
-        "GET", INTRODUCTION_ROUTE, read_introduction, _READ.operation, _READ.roles,
-        _READ.exact_retry, path_resource(_READ.resource_field),
-    ),
-    StorefrontRoute(
-        "POST", INTRODUCTION_END_ROUTE, end_introduction, _END.operation, _END.roles,
-        _END.exact_retry, path_resource(_END.resource_field),
-    ),
-    StorefrontRoute(
-        "DELETE", INTRODUCTION_PAYLOADS_ROUTE, delete_introduction_payloads,
-        _DELETE_PAYLOADS.operation, _DELETE_PAYLOADS.roles, _DELETE_PAYLOADS.exact_retry,
-        path_resource(_DELETE_PAYLOADS.resource_field),
-    ),
-    StorefrontRoute("GET", "/api/v1/listings", list_listings, response_model=ListingListResponse),
-    StorefrontRoute("GET", "/api/v1/listings/{listing_id}", get_listing, response_model=ListingResponse),
-    StorefrontRoute(
-        "POST", "/api/v1/listings/{listing_id}/close", close_listing, "close_listing", _SELLER,
-        _RECORDED, path_resource("listing_id"), response_model=CloseListingResponse,
-    ),
-    StorefrontRoute(
-        "POST", "/api/v1/listings/{listing_id}/pause", pause_listing_route, "admin_pause_listing",
-        _ADMIN, _RECORDED, path_resource("listing_id"), response_model=PauseListingResponse,
-    ),
-    StorefrontRoute(
-        "POST", "/api/v1/listings/{listing_id}/resume", resume_listing_route, "admin_resume_listing",
-        _ADMIN, _RECORDED, path_resource("listing_id"), response_model=PauseListingResponse,
-    ),
-    StorefrontRoute(
-        "POST", "/api/v1/negotiate/new", negotiate_new, "negotiate_new", _BUYER, _RECORDED,
-        body_resource("listing_id"), response_model=NegotiateNewResponse,
-    ),
-    StorefrontRoute(
-        "POST", "/api/v1/negotiate/{negotiation_id}", negotiate_continue, "negotiate_continue",
-        _BUYER, _RECORDED, path_resource("negotiation_id"), response_model=NegotiateContinueResponse,
-    ),
-    StorefrontRoute(
-        "POST", "/api/v1/admin/listings/{listing_id}/evaluate-negotiate", evaluate_negotiate,
-        "admin_evaluate_negotiation", _ADMIN, _RERUN, path_resource("listing_id"),
-        response_model=EvaluateNegotiateResponse,
-    ),
-    StorefrontRoute(
-        "POST", "/api/v1/listings/{listing_id}/negotiations/{negotiation_id}/force-accept",
-        force_accept_negotiation, "admin_force_accept_negotiation", _ADMIN, _RECORDED,
-        lambda path, body: f"{path['listing_id']}/{path['negotiation_id']}",
-        response_model=ForceAcceptResponse,
-    ),
-    StorefrontRoute("GET", "/api/v1/system/events", read_events, "admin_system_events", _ADMIN, _RERUN),
-    StorefrontRoute(
-        "GET", "/api/v1/listings/{listing_id}/negotiations", list_negotiations,
-        "admin_list_negotiations", _ADMIN, _RERUN, path_resource("listing_id"),
-        response_model=NegotiationListResponse,
-    ),
-    StorefrontRoute(
-        "GET", "/api/v1/listings/{listing_id}/negotiations/{negotiation_id}", get_negotiation,
-        "admin_get_negotiation", _ADMIN, _RERUN,
-        lambda path, body: f"{path['listing_id']}/negotiations/{path['negotiation_id']}",
-        response_model=NegotiationDetailResponse,
-    ),
-    StorefrontRoute(
-        "POST", "/api/v1/settle/{escrow_uid}", settle, SETTLE.operation, _BUYER, _RERUN,
-        path_resource("escrow_uid"), extra={"response_model": None},
-    ),
-    StorefrontRoute(
-        "POST", "/api/v1/settlements/{negotiation_id}/refund", refund_settlement, REFUND.operation,
-        _SELLER, _RERUN, path_resource("negotiation_id"), response_model=RefundSettlementResponse,
-    ),
-    StorefrontRoute(
-        "GET", "/api/v1/settle/{escrow_uid}/status", settle_status, SETTLE_STATUS.operation, _BUYER,
-        _RERUN, path_resource("escrow_uid"), response_model=BareMetalSettleStatusResponse,
-    ),
-    StorefrontRoute(
-        "GET", "/api/v1/fulfillments/{negotiation_id}/status", fulfillment_status,
-        "bare_metal_fulfillment_status", _BUYER, _RERUN, path_resource("negotiation_id"),
-        response_model=BareMetalFulfillmentResponse,
-    ),
-    StorefrontRoute(
-        "GET", "/api/v1/fulfillments/{negotiation_id}/access", fulfillment_access,
-        "bare_metal_fulfillment_access", _BUYER, _RERUN, path_resource("negotiation_id"),
-        response_model=BareMetalAccessDeliveryResponse,
-    ),
-    StorefrontRoute(
-        "GET", "/api/v1/fulfillments/{negotiation_id}/result", fulfillment_result,
-        "bare_metal_fulfillment_result", _BUYER, _RERUN, path_resource("negotiation_id"),
-        response_model=BareMetalFulfillmentResultResponse,
-    ),
-    StorefrontRoute(
-        "GET", EVIDENCE_PATH, lease_ready_evidence, EVIDENCE_OPERATION,
-        frozenset(EVIDENCE_READER_ROLES), _RERUN, path_resource("evidence_digest"),
-        response_model=BareMetalSignedLeaseReadyEvidence,
-    ),
-    StorefrontRoute("GET", "/health", health, response_model=BareMetalHealthResponse),
-    StorefrontRoute("GET", "/api/v1/system/health", health, response_model=BareMetalHealthResponse),
-    StorefrontRoute(
-        "GET", "/api/v1/system/status", system_status, "admin_system_status",
-        frozenset({ADMIN_ROLE, SERVICE_ROLE}), _RERUN, response_model=BareMetalSystemStatusResponse,
-    ),
-    StorefrontRoute(
-        "POST", "/api/v1/admin/settle/{escrow_uid}/verify", admin_verify_settlement,
-        "admin_verify_settlement", _ADMIN, _RERUN, path_resource("escrow_uid"),
-        response_model=BareMetalVerifyEscrowResponse,
-    ),
-    StorefrontRoute(
-        "POST", "/api/v1/admin/settle/{escrow_uid}/evaluate", admin_evaluate_settlement,
-        "admin_evaluate_settlement", _ADMIN, _RERUN, path_resource("escrow_uid"),
-        response_model=BareMetalEvaluateSettleResponse,
-    ),
-    StorefrontRoute(
-        "GET", "/api/v1/admin/settle/{escrow_uid}/wait", admin_settle_wait, "admin_settle_wait",
-        _ADMIN, _RERUN, path_resource("escrow_uid"), response_model=BareMetalSettleWaitResponse,
-    ),
-    StorefrontRoute(
-        "POST", "/api/v1/admin/portfolio/reservations", admin_reserve_capacity,
-        "admin_reserve_capacity", _ADMIN, _RECORDED,
-    ),
-    StorefrontRoute(
-        "POST", "/api/v1/admin/deals/{negotiation_id}/interrupt", admin_interrupt_deal,
-        "admin_interrupt_deal", _ADMIN, _RERUN, path_resource("negotiation_id"),
-        response_model=BareMetalInterruptDealResponse,
-    ),
-    StorefrontRoute(
-        "POST", "/api/v1/admin/fulfillment/events/capacity-released", capacity_released,
-        "fulfillment_capacity_released", _SERVICE, _RERUN, body_resource("capacity_reservation_id"),
-        response_model=BareMetalCapacityEventResponse,
-    ),
-    StorefrontRoute(
-        LEASE_ENDED_CALLBACK["method"], LEASE_ENDED_CALLBACK["path"], lease_ended,
-        LEASE_ENDED_CALLBACK["operation"], frozenset(LEASE_ENDED_CALLBACK["roles"]), _RERUN,
-        path_resource("capacity_reservation_id"),
-    ),
-    StorefrontRoute(
-        "POST", "/api/v1/admin/identity/rotations", rotate_marketplace_identity,
-        "admin_rotate_identity", _ADMIN, _RERUN, _identity_resource("intent"),
-        response_model=IdentityStatusResponse,
-    ),
-    StorefrontRoute(
-        "POST", "/api/v1/admin/identity/retirements", retire_marketplace_identity,
-        "admin_retire_identity", _ADMIN, _RERUN, _identity_resource(),
-        response_model=IdentityStatusResponse,
-    ),
-    StorefrontRoute(
-        "GET", "/api/v1/admin/identity/status", marketplace_identity_status,
-        "admin_identity_status", _ADMIN, _RERUN, response_model=IdentityStatusResponse,
-    ),
-    StorefrontRoute(
-        "PUT", POOL_OVERRIDES_PATH, put_pool_override, contract=_pool_override_binding,
-        response_model=PoolOverrideWriteResponse,
-    ),
-    StorefrontRoute(
-        "GET", POOL_OVERRIDES_PATH, get_pool_overrides, contract=_pool_override_binding,
-        response_model=PoolOverrideResponse | PoolOverrideListResponse,
-    ),
-    StorefrontRoute(
-        "DELETE", POOL_OVERRIDES_PATH, delete_pool_override, contract=_pool_override_binding,
-        response_model=PoolOverrideDeleteResponse,
-    ),
-    StorefrontRoute(
-        "POST", "/api/v1/admin/pause", pause, "admin_pause", _ADMIN, _RECORDED,
-        response_model=AdminPauseResponse,
-    ),
-    StorefrontRoute(
-        "POST", "/api/v1/admin/time", set_time, ADMIN_TIME_OPERATION, _ADMIN, _RERUN,
-        mounted_with_time=True,
-    ),
-    StorefrontRoute(
-        "POST", "/api/v1/admin/resume", resume, "admin_resume", _ADMIN, _RECORDED,
-        response_model=AdminPauseResponse,
-    ),
-    # The loop pause and resume precede the lifecycle routes' submit, whose
-    # ``/api/v1/admin/lifecycle/{negotiation_id}`` matches these paths too.
-    StorefrontRoute(
-        "POST", "/api/v1/admin/lifecycle/pause", pause_lifecycle_loops,
-        "admin_pause_lifecycle_loops", _ADMIN, _RECORDED,
-    ),
-    StorefrontRoute(
-        "POST", "/api/v1/admin/lifecycle/resume", resume_lifecycle_loops,
-        "admin_resume_lifecycle_loops", _ADMIN, _RECORDED,
-    ),
-    StorefrontRoute(
-        "POST", "/api/v1/admin/lifecycle/{loop}/run-cycle", run_lifecycle_cycle,
-        "admin_run_lifecycle_cycle", _ADMIN, _RECORDED, path_resource("loop"),
-    ),
-    StorefrontRoute(
-        "POST", "/api/v1/admin/lifecycle/{loop}/dry-run", dry_run_lifecycle_cycle,
-        "admin_dry_run_lifecycle_cycle", _ADMIN, _RERUN, path_resource("loop"),
-    ),
-)
-
-#: The paths served without authentication beyond ``/health`` and the OpenAPI
-#: pages: the second health path and the public listing reads.
-UNAUTHENTICATED_PATHS: tuple[str, ...] = tuple(
-    route.path
-    for route in STOREFRONT_ROUTES
-    if route.operation is None and route.contract is None and route.path != "/health"
-)
-
-
-def storefront_operations() -> frozenset[str]:
-    """Every operation the route table declares, the pool overrides' included."""
-
-    return frozenset(
-        route.operation for route in STOREFRONT_ROUTES if route.operation is not None
-    ) | frozenset(POOL_OVERRIDE_ROUTES)
-
-
-def build_storefront_routers(core: AdmissionCore, *, time_route: bool) -> tuple[APIRouter, ...]:
-    """The storefront's routers, every declared route admitting through ``core``.
-
-    The time-setting route is mounted only when ``time_route`` is set, while the
-    process's time source is injected.
-    """
-
-    router = APIRouter()
-    for route in STOREFRONT_ROUTES:
-        if route.mounted_with_time and not time_route:
-            continue
-        dependencies = []
-        if route.contract is not None:
-            dependencies.append(
-                Depends(ContractAdmission(core, bind=route.contract, label=f"{route.method} {route.path}"))
-            )
-        elif route.operation is not None:
-            assert route.exact_retry is not None
-            dependencies.append(
-                Depends(
-                    RouteAdmission(
-                        core,
-                        operation=route.operation,
-                        roles=route.roles,
-                        exact_retry=route.exact_retry,
-                        resource=route.resource,
-                    )
-                )
-            )
-        options = dict(route.extra)
-        if route.response_model is not None:
-            options["response_model"] = route.response_model
-        router.add_api_route(
-            route.path, route.endpoint, methods=[route.method], dependencies=dependencies, **options
-        )
-    return (router,)

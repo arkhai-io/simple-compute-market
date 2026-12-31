@@ -26,13 +26,11 @@ import threading
 from contextlib import ExitStack
 from unittest.mock import patch
 
-import httpx
 import pytest
 from market_alkahest.dev_chain import anvil_address_book_path
 from market_config.config_loader import ChainConfig
-from market_deal_lifecycle_client import SellerLifecycleClient
-from market_identity import Ed25519Signer, TrustedIdentitySet
-from storefront_client import StorefrontClient
+from market_identity import Ed25519Signer
+from vm_storefront_client import VmStorefrontClient
 
 import market_storefront.server as server
 from market_storefront import lifecycle
@@ -43,6 +41,7 @@ from market_storefront.domain_runtime import (
 from market_storefront.utils import config as storefront_config
 from market_storefront.utils import sqlite_client as sqlite_module
 from market_storefront.utils.migrations import migrate_storefront_database
+from tests.admission import client_of, run_cycle, served, system_status
 from tests._settings_overrides import replaced_setting
 from tests.credential_files import credential_file
 from tests.integration.test_lifecycle_ends import accepted_once_deal
@@ -145,18 +144,12 @@ async def lifecycle_registry(monkeypatch):
     await lifecycle.reset_for_tests()
 
 
-def _admin(app, signer: Ed25519Signer = ADMIN, publisher: Ed25519Signer = SIGNER) -> StorefrontClient:
-    return StorefrontClient(
-        "http://seller",
-        signer=signer,
-        caller_role="admin",
-        expected_publishers=TrustedIdentitySet(identities=(publisher.identity,)),
-        transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
-    )
+def _admin(app, signer: Ed25519Signer = ADMIN, publisher: Ed25519Signer = SIGNER) -> VmStorefrontClient:
+    return client_of(app, signer, "admin", publisher=publisher.identity, transport=served(app, raise_app_exceptions=False))
 
 
 def _alkahest(status) -> dict:
-    (alkahest,) = [item for item in status.settlement if item["mechanism"] == "alkahest.v1"]
+    (alkahest,) = [item for item in status["settlement"] if item["mechanism"] == "alkahest.v1"]
     return alkahest
 
 
@@ -191,24 +184,24 @@ async def test_the_storefront_starts_degraded_and_recovers_its_chain_without_a_r
                 health = await admin.get_health()
                 # Held, so the cycles below are the steps this test runs.
                 held = await admin.admin_pause_lifecycle_loops()
-                publication = await admin.admin_run_lifecycle_cycle("publication")
-                await admin.admin_run_lifecycle_cycle("alkahest-chain-probe")
-                degraded = await admin.get_system_status()
+                publication = await run_cycle(admin, "publication")
+                await run_cycle(admin, "alkahest-chain-probe")
+                degraded = await system_status(admin)
 
                 chain.answering = True
-                probed = await admin.admin_run_lifecycle_cycle("alkahest-chain-probe")
-                recovered = await admin.get_system_status()
+                probed = await run_cycle(admin, "alkahest-chain-probe")
+                recovered = await system_status(admin)
 
     assert health.checks["database"] == "ok"
-    assert held["loops"], held
-    assert set(held["loops"].values()) == {"paused"}, held
+    assert held.loops, held
+    assert set(held.loops.values()) == {"paused"}, held
 
     # The registry is reported failing, and status degraded for it.
-    assert degraded.checks["registry"] == "unreachable"
-    assert degraded.status == "degraded"
+    assert degraded["checks"]["registry"] == "unreachable"
+    assert degraded["status"] == "degraded"
     # The site's projection was never loaded, so its listings are held, not closed.
-    families = degraded.site_projections["default"]
-    assert families, degraded.site_projections
+    families = degraded["site_projections"]["default"]
+    assert families, degraded["site_projections"]
     assert {family["state"] for family in families.values()} == {"unavailable"}, families
     # Alkahest is unready for reachability alone: the probe could not reach the chain.
     alkahest = _alkahest(degraded)
@@ -223,7 +216,7 @@ async def test_the_storefront_starts_degraded_and_recovers_its_chain_without_a_r
             alkahest["public_details"]["dispute_authorities_unread"]] == [_REFUSED]
     # Publication runs, holding the unloaded site's listings rather than closing
     # them: it closes nothing.
-    outcome = degraded.lifecycle[lifecycle.PUBLICATION]["last_outcome"]
+    outcome = degraded["lifecycle"][lifecycle.PUBLICATION]["last_outcome"]
     assert (outcome["trigger"], outcome["completed"]) == ("step", True), outcome
     assert {"action": "hold", "site_id": "default", "reason": "site_projection_unknown"} in (
         publication["actions"]
@@ -286,10 +279,9 @@ async def test_a_storefront_without_payments_servicing_starts_and_reports_its_op
             async with _admin(app, HARNESS_ADMIN, TEST_MARKETPLACE_SIGNER) as admin:
                 health = await admin.get_health()
                 await admin.admin_pause_lifecycle_loops()
-                status = await admin.get_system_status()
-                seller = SellerLifecycleClient(admin)
-                listed = await seller.list()
-                read = await seller.read(negotiation_id)
+                status = await system_status(admin)
+                listed = await admin.lifecycle_list()
+                read = await admin.lifecycle_seller_read(negotiation_id)
 
     reason = (
         "repair required: arkhai.payments.v1 has no lifecycle adapter; "
@@ -298,7 +290,7 @@ async def test_a_storefront_without_payments_servicing_starts_and_reports_its_op
     # It starts, reports the deal at startup in its log and its status ...
     assert health.checks["database"] == "ok"
     assert f"Deal {negotiation_id} cannot be serviced: {reason}" in caplog.text
-    assert status.extra["unserviceable_deals"] == [{"negotiation_id": negotiation_id, "reason": reason}]
+    assert status["unserviceable_deals"] == [{"negotiation_id": negotiation_id, "reason": reason}]
     # ... and lists it repair required, its read naming the missing section.
     [deal] = listed.deals
     assert (deal.negotiation_id, deal.state) == (negotiation_id, "repair_required")
@@ -364,7 +356,7 @@ async def test_the_storefront_starts_while_a_chain_client_never_finishes_buildin
                     await asyncio.wait_for(
                         admin.admin_run_lifecycle_cycle("alkahest-chain-probe"), timeout=5
                     )
-                    status = await admin.get_system_status()
+                    status = await system_status(admin)
     finally:
         never_upgraded.set()
 

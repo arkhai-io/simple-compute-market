@@ -19,7 +19,6 @@ import time
 from contextlib import asynccontextmanager
 from dataclasses import replace
 
-import httpx
 import pytest
 from core_storefront.identity_authority import (
     ADMINISTRATOR_AUTHORITY,
@@ -27,8 +26,6 @@ from core_storefront.identity_authority import (
 )
 from market_identity import Eip191Signer, Signer, TrustedIdentitySet
 from market_identity.credential_file import RETIRED_CREDENTIAL_VARIABLE
-from storefront_client import StorefrontClient, StorefrontClientError
-from storefront_client.models import InactiveConfiguredPrincipal
 
 from arkhai_bare_metal_storefront.domain_runtime import get_market_domain_contract
 from arkhai_bare_metal_storefront.migrations import migrate_storefront_database
@@ -46,6 +43,8 @@ from storefront_configuration import (
     publishable_configuration,
     write_configuration,
 )
+from bare_metal_storefront_client import BareMetalStorefrontClient, RefusalError, signed_client
+from served_storefront import rotate, served, system_status
 
 pytestmark = pytest.mark.asyncio
 
@@ -66,17 +65,17 @@ def _administrators(**subjects: tuple[Signer, ...]) -> dict:
     }
 
 
-def _inactive(status) -> list[InactiveConfiguredPrincipal]:
-    return list(status.identity.inactive_configured)
+def _inactive(status: dict) -> list[dict]:
+    return status["identity"]["inactive_configured"]
 
 
-def _admin(app, signer: Signer) -> StorefrontClient:
-    return StorefrontClient(
+def _admin(app, signer: Signer) -> BareMetalStorefrontClient:
+    return signed_client(
         "http://seller",
         signer=signer,
-        caller_role="admin",
-        expected_publishers=TrustedIdentitySet(identities=(SELLER.identity,)),
-        transport=httpx.ASGITransport(app=app),
+        role="admin",
+        trusted=TrustedIdentitySet(identities=(SELLER.identity,)),
+        transport=served(app),
     )
 
 
@@ -114,13 +113,13 @@ def storefront(monkeypatch, tmp_path):
 
 async def _status(app, signer: Signer):
     async with _admin(app, signer) as admin:
-        return await admin.get_system_status()
+        return await system_status(admin)
 
 
 async def _refused(app, signer: Signer) -> int:
-    with pytest.raises(StorefrontClientError) as refused:
+    with pytest.raises(RefusalError) as refused:
         await _status(app, signer)
-    return refused.value.status_code
+    return refused.value.status
 
 
 async def test_three_administrators_are_each_admitted(storefront):
@@ -170,21 +169,22 @@ async def test_a_rotation_naming_an_administrator_is_refused_as_not_registered(s
     principal alone is still admitted."""
     async with storefront(_administrators(operator=(ADMIN,))) as app:
         async with _admin(app, ADMIN) as admin:
-            with pytest.raises(StorefrontClientError) as refused:
-                await admin.admin_initiate_identity_rotation(
+            with pytest.raises(RefusalError) as refused:
+                await rotate(
+                    admin,
                     authority=ADMINISTRATOR_AUTHORITY,
                     subject="operator",
-                    current_signer=ADMIN,
-                    replacement_signer=_REPLACEMENT,
                     nonce="rotate-operator-1",
                     overlap_seconds=60,
                     expires_at=int(time.time()) + 300,
+                    current=ADMIN,
+                    replacement=_REPLACEMENT,
                 )
         still = await _status(app, ADMIN)
         replacement = await _refused(app, _REPLACEMENT)
 
-    assert refused.value.status_code == 409
-    assert "not registered" in str(refused.value)
+    assert refused.value.status == 409
+    assert "not registered" in refused.value.reason
     assert _inactive(still) == []
     assert replacement == 403
 
@@ -205,12 +205,12 @@ async def test_the_signed_status_lists_a_never_bound_service_peer_principal(
     ) as app:
         status = await _status(app, ADMIN)
 
-    entry = InactiveConfiguredPrincipal(
-        authority=SERVICE_PEER_AUTHORITY,
-        subject="site_a_authority",
-        principal=_UNBOUND_PEER.identity,
-        cause="never_bound",
-    )
+    entry = {
+        "authority": SERVICE_PEER_AUTHORITY,
+        "subject": "site_a_authority",
+        "principal": _principal(_UNBOUND_PEER),
+        "cause": "never_bound",
+    }
     assert _inactive(status) == [entry]
     (warning,) = [
         record.getMessage()

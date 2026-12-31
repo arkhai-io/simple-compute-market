@@ -22,7 +22,6 @@ its own for it, the registries.
 
 from __future__ import annotations
 
-import dataclasses
 import json
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
@@ -30,6 +29,7 @@ from typing import Any
 
 import httpx
 import typer
+from apicredits_storefront_client import RefusalError, signed_client, unsigned_client
 from market_alkahest.alkahest import get_erc20_escrow_obligation_default
 from market_arkhai_mediation.access_check import check_configured_mediation_access
 from market_arkhai_payments import check_configured_payments_access
@@ -40,11 +40,8 @@ from market_deal_lifecycle.configuration import (
     dispute_config,
 )
 from market_deal_lifecycle.terms import DisputeAuthority
-from market_identity import Signer, TrustedIdentitySet
+from market_identity import TrustedIdentitySet
 from market_storefront_kit.dispute_configuration import offered_entry
-from storefront_client import StorefrontClientError, SyncStorefrontClient
-
-from apicredits_storefront.listing_publication import SyncApiCreditListingClient
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -54,17 +51,10 @@ _STOREFRONT_URL_HELP = (
 )
 
 
-def _open_storefront(url: str, signer: Signer | None) -> SyncStorefrontClient:
-    """The typed client the listing commands reach the storefront through,
-    signing as the storefront's own principal when ``signer`` is given."""
-    if signer is None:
-        return SyncStorefrontClient(url)
-    return SyncStorefrontClient(
-        url,
-        signer=signer,
-        caller_role="seller",
-        expected_publishers=TrustedIdentitySet(identities=(signer.identity,)),
-    )
+def _transport() -> httpx.AsyncBaseTransport | None:
+    """The transport the listing commands reach the storefront through; ``None`` gives
+    their client its own."""
+    return None
 
 
 def _storefront_url(explicit: str | None) -> str:
@@ -82,7 +72,9 @@ def _refused(url: str, exc: Exception) -> typer.Exit:
             f"no storefront answered at {url} ({type(exc).__name__})", err=True
         )
     else:
-        typer.echo(f"the storefront at {url} refused: {exc}", err=True)
+        body = exc.body if isinstance(exc, RefusalError) else None
+        reason = body.get("detail") if isinstance(body, dict) else None
+        typer.echo(f"the storefront at {url} refused: {reason or exc}", err=True)
     return typer.Exit(code=1)
 
 
@@ -241,7 +233,7 @@ def publish_cmd(
 
     signer = resolve_identity_signer()
     url = _storefront_url(storefront_url)
-    request = {
+    request: dict[str, Any] = {
         "resource_id": resource_id,
         "service_name": service_name,
         "accepted_escrows": accepted_escrows,
@@ -251,11 +243,17 @@ def publish_cmd(
         "paused": paused,
     }
     try:
-        with _open_storefront(url, signer) as client:
-            result = SyncApiCreditListingClient(client).publish_from_quota(request)
-    except (StorefrontClientError, httpx.HTTPError) as exc:
+        with signed_client(
+            url,
+            signer=signer,
+            role="seller",
+            trusted=TrustedIdentitySet(identities=(signer.identity,)),
+            transport=_transport(),
+        ) as client:
+            result = client.publish_from_quota_sync(request)
+    except (RefusalError, httpx.HTTPError) as exc:
         raise _refused(url, exc) from exc
-    typer.echo(json.dumps(result.model_dump(mode="json"), indent=2))
+    typer.echo(json.dumps(result.to_dict(), indent=2))
 
 
 @app.command("listings")
@@ -270,13 +268,11 @@ def listings_cmd(
     url = _storefront_url(storefront_url)
     try:
         # The listing route is public, so the read needs no credential.
-        with _open_storefront(url, None) as client:
-            page = SyncApiCreditListingClient(client).list_listings(
-                status=status, limit=limit
-            )
-    except (StorefrontClientError, httpx.HTTPError) as exc:
+        with unsigned_client(url, transport=_transport()) as client:
+            page = client.list_listings_sync(status=status, limit=limit)
+    except (RefusalError, httpx.HTTPError) as exc:
         raise _refused(url, exc) from exc
-    typer.echo(json.dumps(dataclasses.asdict(page), indent=2, default=str))
+    typer.echo(json.dumps(page.to_dict(), indent=2))
 
 
 def payments_section() -> Any:

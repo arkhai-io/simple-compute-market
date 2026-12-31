@@ -5,13 +5,12 @@ available; cleanup follows only the run's own reservation and lease lifecycle.
 """
 from __future__ import annotations
 
-import asyncio
 from dataclasses import dataclass
 from typing import Any
 
 import injected_time
 import pytest
-from compute_provisioning_client import ComputeProvisioningError
+from compute_provisioning_client import RefusalError
 from compute_provisioning_contracts import ConnectionSubmission, HostCreate, HostUpdate
 from market_resource_pools_contracts import PoolCreate, PoolUpdate
 
@@ -23,6 +22,7 @@ from tests.e2e.roles.helpers.ssh_access import SshEndpoint
 from tests.e2e.roles.scenarios.bare_metal.compute_deal_driver import (
     BARE_METAL_RESOURCE_KIND, BareMetalDealDriverBase,
 )
+from tests.helpers.provisioning import lease_view, stated
 
 REAL_POOL_ID = "bare-metal-e2e-real-pool"
 REAL_RESOURCE_ID = "bare-metal-e2e-real-001"
@@ -62,8 +62,8 @@ def target_connection(target: BareMetalHost) -> ConnectionSubmission:
     })
 
 
-def _missing(error: ComputeProvisioningError) -> bool:
-    return error.status_code == 404
+def _missing(error: RefusalError) -> bool:
+    return error.status == 404
 
 
 @dataclass
@@ -100,51 +100,51 @@ class RealBareMetalComputeDealDriver(BareMetalDealDriverBase, RealComputeObserva
                 "capacity_backing": "backed", "region": REAL_REGION}
         config = {"relay_id": self.target.access.relay_id}
         try:
-            pool = self.site_operator.get_pool(self.pool_id)
-        except ComputeProvisioningError as error:
+            pool = self.site_operator.get_pool_sync(self.pool_id)
+        except RefusalError as error:
             if not _missing(error):
                 raise
-            self.site_operator.create_pool(PoolCreate(
+            self.site_operator.create_pool_sync(stated(PoolCreate(
                 id=self.pool_id, label=self.pool_id, provider="bare_metal.ansible",
                 policy_tags=tags, provider_config=config,
-            ))
+            )))
         else:
             assert pool.provider == "bare_metal.ansible" and pool.enabled, (
                 f"real lane's existing pool has another provider or is disabled: {pool}"
             )
             if pool.provider_config != config or any(pool.policy_tags.get(k) != v for k, v in tags.items()):
-                self.site_operator.patch_pool(self.pool_id, PoolUpdate(
+                self.site_operator.patch_pool_sync(self.pool_id, stated(PoolUpdate(
                     policy_tags={**pool.policy_tags, **tags}, provider_config=config,
-                ))
+                )))
         wanted = target_connection(self.target)
         try:
-            host = self.provisioning_client.get_host(self.target.host_id)
-        except ComputeProvisioningError as error:
+            host = self.provisioning_client.get_host_sync(self.target.host_id)
+        except RefusalError as error:
             if not _missing(error):
                 raise
-            self.provisioning_client.register_host(HostCreate(
+            self.provisioning_client.register_host_sync(stated(HostCreate(
                 host_id=self.target.host_id, connection=wanted, enabled=True, pool_id=self.pool_id,
-            ))
+            )))
         else:
             assert host.enabled, f"target host is disabled: {host.host_id}"
             if host.pool_id != self.pool_id or host.connection.kind != wanted.kind or host.connection.version != wanted.version or any(host.connection.public.get(k) != v for k, v in wanted.public.items()):
-                self.provisioning_client.update_host(self.target.host_id, HostUpdate(
+                self.provisioning_client.update_host_sync(self.target.host_id, stated(HostUpdate(
                     connection=wanted, pool_id=self.pool_id,
-                ))
+                )))
         self.assert_registered_as_target()
-        asyncio.run(self.site_capacity_admin.register_resource(
-            self.reserved_resource_id, pool_id=self.pool_id, host_id=self.target.host_id,
-            resource_type=BARE_METAL_RESOURCE_KIND,
-            capacity={"units": 1, **self.target.capacity.model_dump()},
-            attributes={"physical_host_id": self.physical_host_id, "allocation_mode": "exclusive",
-                        "bare_metal_publication": {"enabled": True, "access_methods": ["ssh"]}},
-        ))
+        self.site_capacity_admin.register_resource_sync(self.reserved_resource_id, {
+            "pool_id": self.pool_id, "host_id": self.target.host_id,
+            "resource_type": BARE_METAL_RESOURCE_KIND,
+            "capacity": {"units": 1, **self.target.capacity.model_dump()},
+            "attributes": {"physical_host_id": self.physical_host_id, "allocation_mode": "exclusive",
+                           "bare_metal_publication": {"enabled": True, "access_methods": ["ssh"]}},
+        })
         stepped = advance_storefront(self.storefront_admin_client, "site-projections")
         assert stepped["sites"][self.site_id]["resource_pool"]["state"] == "loaded", stepped
         self.assert_management_connected()
 
     def assert_registered_as_target(self) -> None:
-        host = self.provisioning_client.get_host(self.target.host_id)
+        host = self.provisioning_client.get_host_sync(self.target.host_id)
         wanted = target_connection(self.target)
         assert host.host_id == self.target.host_id and host.enabled and host.pool_id == self.pool_id, host
         assert (host.connection.kind, host.connection.version) == (wanted.kind, wanted.version), host
@@ -155,7 +155,7 @@ class RealBareMetalComputeDealDriver(BareMetalDealDriverBase, RealComputeObserva
         found = []
         offset = 0
         while True:
-            page = self.storefront_admin_client.list_listings(limit=200, offset=offset).listings
+            page = self.storefront_admin_client.list_listings_sync(limit=200, offset=offset).listings
             found += [listing for listing in page
                       if listing.listing_resource.get("host_id") == self.target.host_id
                       and listing.listing_resource.get("physical_host_id") == self.physical_host_id
@@ -179,9 +179,9 @@ class RealBareMetalComputeDealDriver(BareMetalDealDriverBase, RealComputeObserva
         return listing
 
     def assert_delivery(self, deal_state: Any) -> None:
-        status = self.fulfillment.status(deal_state.negotiation_id)
+        status = self.storefront_client.get_fulfillment_status_sync(deal_state.negotiation_id).to_dict()
         assert status.get("state") == "active", status
-        delivered = self.fulfillment.result(deal_state.negotiation_id)
+        delivered = self.storefront_client.get_fulfillment_result_sync(deal_state.negotiation_id).to_dict()
         assert delivered["receipt"]["status"] == "ready", delivered
         result = delivered["result"]
         assert "host" not in result and "port" not in result, result
@@ -189,7 +189,7 @@ class RealBareMetalComputeDealDriver(BareMetalDealDriverBase, RealComputeObserva
         assert endpoint.user == result.get("ssh_user"), (endpoint, result)
 
     def delivered_access(self, deal_state: Any) -> SshEndpoint:
-        access = self.fulfillment.access(deal_state.negotiation_id)
+        access = self.storefront_client.get_fulfillment_access_sync(deal_state.negotiation_id).to_dict()
         assert all(access.get(field) for field in ("host", "port", "username")), access
         endpoint = SshEndpoint(str(access["host"]), int(access["port"]), str(access["username"]))
         relay = configured_relay(self.provisioning_client, self.target)
@@ -198,16 +198,16 @@ class RealBareMetalComputeDealDriver(BareMetalDealDriverBase, RealComputeObserva
         return endpoint
 
     def reserve_released_capacity(self, storefront_admin_client: Any, *, listing_id: str, escrow_uid: str) -> Any:
-        return storefront_admin_client.admin_reserve_capacity(
-            required_attributes={"resource_id": self.reserved_resource_id, "dimensions": {"units": 1}},
-            listing_id=listing_id, escrow_uid=escrow_uid,
-        )
+        return storefront_admin_client.reserve_capacity_sync({
+            "required_attributes": {"resource_id": self.reserved_resource_id, "dimensions": {"units": 1}},
+            "listing_id": listing_id, "escrow_uid": escrow_uid,
+        })
 
     def dispatched_fulfillment(self, state: RealBareMetalDealState) -> str:
         """Bound an uncertain settlement response, never assume no host effect from silence."""
         deadline = self.jobs.clock() + self.dispatch_bound
         while True:
-            status = self.fulfillment.status(state.negotiation_id)
+            status = self.storefront_client.get_fulfillment_status_sync(state.negotiation_id).to_dict()
             if status.get("fulfillment_id"):
                 return str(status["fulfillment_id"])
             if self.jobs.clock() >= deadline:
@@ -232,7 +232,7 @@ class RealBareMetalComputeDealDriver(BareMetalDealDriverBase, RealComputeObserva
             if current in ("dispatch_pending", "dispatching"):
                 self.jobs.until_succeeded(known["grant_job"], describe="grant job")
                 advance_fulfillment_to(self.provisioning_client, fulfillment_id, "active")
-            lease = self.provisioning_client.get_lease(reservation)
+            lease = lease_view(self.provisioning_client, reservation)
             if lease.status == "released":
                 self.assert_relay_released(fulfillment_id, state.delivered_access) if state.delivered_access else None
                 return
@@ -240,10 +240,10 @@ class RealBareMetalComputeDealDriver(BareMetalDealDriverBase, RealComputeObserva
             if lease.status == "active" and lease.lease_end_utc > now:
                 end = now - E2E_LEASE_EXPIRY_BACKDATE
                 assert self.site_capacity.truncate_lease(reservation, end.isoformat().replace("+00:00", "Z")) is not None
-            self.provisioning_client.check_leases()
-            lease = self.provisioning_client.get_lease(reservation)
+            self.provisioning_client.check_leases_sync()
+            lease = lease_view(self.provisioning_client, reservation)
             assert lease.release_job_id, f"lease {reservation} has no reclaim fulfillment"
-            current = self.provisioning_client.get_fulfillment_status(lease.release_job_id).state
+            current = self.provisioning_client.get_fulfillment_status_sync(lease.release_job_id).state
             if current == "teardown_dispatch_pending":
                 advance_fulfillment_to(self.provisioning_client, lease.release_job_id, "tearing_down")
             reclaim = self.jobs.only_job(
@@ -252,8 +252,8 @@ class RealBareMetalComputeDealDriver(BareMetalDealDriverBase, RealComputeObserva
             known["reclaim_job"] = reclaim.job_id
             self.jobs.until_succeeded(reclaim.job_id, describe="reclaim job")
             advance_fulfillment_to(self.provisioning_client, lease.release_job_id, "torn_down")
-            self.provisioning_client.check_leases()
-            assert self.provisioning_client.get_lease(reservation).status == "released"
+            self.provisioning_client.check_leases_sync()
+            assert self.provisioning_client.get_lease_sync(reservation).status == "released"
             self.assert_management_connected()
         except (Exception, pytest.fail.Exception) as error:
             raise AssertionError(f"bare-metal reclaim could not be confirmed ({error}); operator recovery required: {known}") from error

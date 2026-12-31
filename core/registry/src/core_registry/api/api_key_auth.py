@@ -104,10 +104,6 @@ def verify_api_key(db: Session, raw: str) -> ApiKey | None:
 # FastAPI dependencies
 # ---------------------------------------------------------------------------
 
-#: The name the served OpenAPI gives the bearer scheme of the administrator key.
-ADMIN_BEARER_SCHEME = "AdminBearer"
-
-
 def require_admin_api_key(request: Request) -> None:
     """Dependency for /admin/* routes. 401s when ``REGISTRY_ADMIN_API_KEY``
     isn't set on the server, OR when the request's
@@ -143,12 +139,15 @@ def _verify_bearer(request: Request, db: Session) -> ApiKey:
     return row
 
 
-def require_read_access(
+async def require_read_access(
     request: Request, db: Session = Depends(get_db),
 ) -> None:
     """Dependency for read routes. No-op when
     ``settings.require_read_api_key`` is False (public discovery);
-    otherwise any active key (read or write scope) is accepted."""
+    otherwise any active key (read or write scope) is accepted.
+
+    It runs on the event loop, as the write gates do
+    (:mod:`core_registry.api.admission`)."""
     if not settings.require_read_api_key:
         return
     _verify_bearer(request, db)

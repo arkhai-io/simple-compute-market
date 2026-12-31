@@ -15,22 +15,38 @@ import importlib
 from base64 import b64encode
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 
 import pytest
-from compute_provisioning_client import ComputeProvisioningError
+from compute_provisioning_client import ComputeProvisioningClient
+from compute_provisioning_client.generated.models import (
+    FulfillmentStatus,
+    Job,
+    JobAccepted,
+    JobListResponse,
+    JobLogs,
+    Lease,
+)
 from compute_provisioning_contracts import (
     ConnectionSubmission,
-    JobListResponse,
-    JobLogsResponse,
+    HostCreate,
+    HostUpdate,
     JobStatusResponse,
     ResultEnvelope,
 )
 from market_alkahest.plans import ALKAHEST_MECHANISM
 from market_arkhai_payments import ARKHAI_PAYMENTS_MECHANISM
 from market_core.schemas import RateValue, SettlementOption, derive_settlement_option_id
-from storefront_client import StorefrontClientError
-from storefront_client.models import ListingListResponse, ListingSummary
+from registry_client import RegistryClient
+from registry_client.fixtures.listings import (
+    build_listing,
+    build_listing_detail,
+    build_listing_page,
+)
+from vm_storefront_client import RefusalError
+from vm_storefront_client.generated.models import (
+    Listing, ListingPage, MechanismReadiness, StageEvent, StageEventPage,
+)
 
 from e2e_harness.real_provisioning_target import VmHost
 from tests.e2e.roles.helpers.compute_deal import DealLease
@@ -60,6 +76,12 @@ from tests.e2e.roles.scenarios.vms.real_compute_deal_driver import (
     target_connection,
     vm_executor_is_real,
     configured_relay,
+)
+from tests.unit.provisioning_fakes import (
+    FakePools,
+    fulfillment_answer,
+    lease_answer,
+    refusal,
 )
 
 real_lane = importlib.import_module("tests.e2e.roles.scenarios.vms.test_real_provisioning_deal")
@@ -96,16 +118,18 @@ class FakeHosts:
         self.updates: list = []
         self.enabled: list = []
 
-    def get_host(self, host_id: str):
+    def get_host_sync(self, host_id: str):
         if host_id not in self.hosts:
-            raise ComputeProvisioningError("not found", status_code=404)
+            raise refusal("get_host", 404)
         return self.hosts[host_id]
 
-    def register_host(self, body) -> None:
+    def register_host_sync(self, body) -> None:
+        body = HostCreate.model_validate(body)
         self.registered.append(body)
         self.hosts[body.host_id] = _host(body.host_id, body.pool_id, body.connection)
 
-    def update_host(self, host_id: str, body) -> None:
+    def update_host_sync(self, host_id: str, body) -> None:
+        body = HostUpdate.model_validate(body)
         self.updates.append(body)
         host = self.hosts[host_id]
         connection = _view(body.connection) if body.connection else host.connection
@@ -114,7 +138,7 @@ class FakeHosts:
             enabled=host.enabled,
         )
 
-    def enable_host(self, host_id: str) -> None:
+    def enable_host_sync(self, host_id: str) -> None:
         self.enabled.append(host_id)
         self.hosts[host_id].enabled = True
 
@@ -140,7 +164,7 @@ def test_a_new_host_is_registered_with_the_connection_given():
     (body,) = hosts.registered
     assert body.connection == target_connection(TARGET)
     assert hosts.updates == []
-    assert_registered_as_target(hosts.get_host(HOST), TARGET)
+    assert_registered_as_target(hosts.get_host_sync(HOST), TARGET)
 
 
 def test_a_configured_vm_key_is_stated_and_a_captured_pin_is_restated():
@@ -153,29 +177,29 @@ def test_a_configured_vm_key_is_stated_and_a_captured_pin_is_restated():
     hosts = FakeHosts()
     register_e2e_host(hosts, name=HOST, pool_id=REAL_POOL_ID, connection=target_connection(configured))
 
-    assert hosts.get_host(HOST).connection.public["host_keys"] == [key]
+    assert hosts.get_host_sync(HOST).connection.public["host_keys"] == [key]
     assert target_connection(TARGET, registered_pins=[key]).public["host_keys"] == [key]
 
 
 def test_an_unpinned_vm_is_refused_before_supply_without_capturing_what_it_presents():
     host = _host(HOST, REAL_POOL_ID, target_connection(TARGET))
-    client = MagicMock()
-    client.get_host.return_value = host
+    client = MagicMock(spec=ComputeProvisioningClient)
+    client.get_host_sync.return_value = host
 
     with pytest.raises(AssertionError, match="ssh_host_public_key"):
         pin_registered_vm(client, host)
-    client.check_connectivity.assert_not_called()
-    client.capture_host_key.assert_not_called()
+    client.check_connectivity_sync.assert_not_called()
+    client.capture_host_key_sync.assert_not_called()
 
 
 def test_a_vm_pinned_before_the_run_keeps_its_stored_pin():
     host = _host(HOST, REAL_POOL_ID, target_connection(TARGET))
     pinned = _host(HOST, REAL_POOL_ID, target_connection(TARGET, registered_pins=["fixture"]))
-    client = MagicMock()
-    client.get_host.return_value = pinned
+    client = MagicMock(spec=ComputeProvisioningClient)
+    client.get_host_sync.return_value = pinned
 
     assert pin_registered_vm(client, host) is pinned
-    client.capture_host_key.assert_not_called()
+    client.capture_host_key_sync.assert_not_called()
 
 
 def test_an_unchanged_host_is_left_as_it_is():
@@ -210,7 +234,7 @@ def test_a_host_an_earlier_run_left_has_its_connection_replaced():
     (update,) = hosts.updates
     assert update.connection == target_connection(TARGET)
     assert update.pool_id == REAL_POOL_ID
-    assert_registered_as_target(hosts.get_host(HOST), TARGET)
+    assert_registered_as_target(hosts.get_host_sync(HOST), TARGET)
 
 
 def test_without_a_connection_a_new_host_gets_the_placeholder_and_an_old_one_keeps_its_own():
@@ -233,11 +257,11 @@ def test_the_target_connection_is_at_the_version_the_service_accepts():
         ConnectionSubmission(kind="ssh", version=1, public=target_connection(TARGET).public),
     )})
     with pytest.raises(AssertionError, match="not the target's"):
-        assert_registered_as_target(hosts.get_host(HOST), TARGET)
+        assert_registered_as_target(hosts.get_host_sync(HOST), TARGET)
     register_e2e_host(hosts, name=HOST, pool_id=REAL_POOL_ID, connection=target_connection(TARGET))
     (update,) = hosts.updates
     assert update.connection.version == 3
-    assert_registered_as_target(hosts.get_host(HOST), TARGET)
+    assert_registered_as_target(hosts.get_host_sync(HOST), TARGET)
 
 
 def test_a_host_registered_otherwise_is_not_the_target():
@@ -248,7 +272,7 @@ def test_a_host_registered_otherwise_is_not_the_target():
         ),
     )})
     with pytest.raises(AssertionError, match="not the target's"):
-        assert_registered_as_target(hosts.get_host(HOST), TARGET)
+        assert_registered_as_target(hosts.get_host_sync(HOST), TARGET)
 
 
 # ---------------------------------------------------------------------------
@@ -276,9 +300,9 @@ def test_a_mocked_or_absent_vm_executor_fails_naming_the_executors(execution):
 
 
 def test_the_delivered_endpoint_is_read_from_the_connection_details():
-    status = SimpleNamespace(extra={
-        "connection_details": '{"host": "198.51.100.7", "port": 30022, "user": "vmuser"}'
-    })
+    status = SimpleNamespace(
+        connection_details='{"host": "198.51.100.7", "port": 30022, "user": "vmuser"}'
+    )
     endpoint = delivered_endpoint(status)
     assert (endpoint.host, endpoint.port, endpoint.user) == ("198.51.100.7", 30022, "vmuser")
 
@@ -288,7 +312,7 @@ def test_the_delivered_endpoint_is_read_from_the_connection_details():
 )
 def test_an_incomplete_delivery_fails(details):
     with pytest.raises(AssertionError, match="no complete SSH endpoint"):
-        delivered_endpoint(SimpleNamespace(extra={"connection_details": details}))
+        delivered_endpoint(SimpleNamespace(connection_details=details))
 
 
 def _job(job_id: str, status: str = "succeeded", *, host: str = HOST, result=None) -> JobStatusResponse:
@@ -312,6 +336,12 @@ def test_the_create_jobs_guest_is_read_from_its_detail():
 # Finding a reservation's job and waiting for it
 # ---------------------------------------------------------------------------
 
+def _answered(job: JobStatusResponse) -> Job:
+    answer = Job.from_dict(job.model_dump(mode="json"))
+    assert answer is not None
+    return answer
+
+
 class FakeJobClient:
     """The job reads `JobWatch` makes: a listing, and each job's statuses in turn."""
 
@@ -320,16 +350,18 @@ class FakeJobClient:
         self.statuses = {job_id: list(seen) for job_id, seen in (statuses or {}).items()}
         self.listed_with: list[dict] = []
 
-    def list_jobs(self, **query) -> JobListResponse:
+    def list_jobs_sync(self, **query) -> JobListResponse:
         self.listed_with.append(query)
-        return JobListResponse(jobs=self.jobs, total=len(self.jobs), offset=0, limit=query["limit"])
+        return JobListResponse(
+            jobs=[_answered(job) for job in self.jobs], total=len(self.jobs), offset=0, limit=query["limit"]
+        )
 
-    def get_job(self, job_id: str) -> JobStatusResponse:
+    def get_job_sync(self, job_id: str) -> Job:
         seen = self.statuses[job_id]
-        return seen.pop(0) if len(seen) > 1 else seen[0]
+        return _answered(seen.pop(0) if len(seen) > 1 else seen[0])
 
-    def get_job_logs(self, job_id: str) -> JobLogsResponse:
-        return JobLogsResponse(job_id=job_id, status="failed", logs=f"playbook output of {job_id}")
+    def get_job_logs_sync(self, job_id: str) -> JobLogs:
+        return JobLogs(job_id=job_id, status="failed", logs=f"playbook output of {job_id}")
 
 
 class FakeClock:
@@ -423,13 +455,13 @@ def _listed(*names: str, **listing) -> JobStatusResponse:
 
 
 def _list_check(listed: JobStatusResponse, vm_name: str = "guest-1"):
-    operator = MagicMock()
-    operator.list_vms.return_value = SimpleNamespace(job_id="list-1")
     watch, _clock = _watch(FakeJobClient([], {"list-1": [listed]}))
+    operator = MagicMock(spec=ComputeProvisioningClient)
+    operator.list_vms_sync.return_value = JobAccepted(job_id="list-1", status="queued")
     try:
         return assert_guest_absent(watch, operator, host_id=HOST, vm_name=vm_name)
     finally:
-        operator.list_vms.assert_called_once_with(HOST)
+        operator.list_vms_sync.assert_called_once_with(HOST)
 
 
 def test_a_list_without_the_guest_passes():
@@ -520,14 +552,23 @@ def _option(mechanism: str) -> dict:
 def _listing(
     listing_id: str, *, status: str = "open", paused: bool = False,
     resource_id: str = REAL_RESOURCE_ID, mechanisms: tuple[str, ...] = BOTH, **shape,
-) -> ListingSummary:
-    return ListingSummary.from_dict({
+) -> Listing:
+    return Listing.model_validate({
         "listing_id": listing_id, "status": status, "paused": paused,
+        "storefront_url": "http://storefront.example.invalid",
+        "seller_principal": {"scheme": "eip191", "identifier": "0x" + "22" * 20},
         "listing_resource": {
             "offering_mode": "vm", "resource_id": resource_id, **LISTING_SHAPE, **shape,
         },
         "settlement_options": [_option(mechanism) for mechanism in mechanisms],
     })
+
+
+def _readiness(mechanism: str, ready: bool) -> MechanismReadiness:
+    return MechanismReadiness(
+        mechanism=mechanism, configured=True, enabled=True, ready=ready, blockers=[],
+        capabilities=[], contract_version=None, schema_version=None, public_details={},
+    )
 
 
 class FakeStorefront:
@@ -538,27 +579,27 @@ class FakeStorefront:
     refuses a second listing on a resource, whose source backs one listing.
     """
 
-    def __init__(self, *listings: ListingSummary, ready: tuple[str, ...] = BOTH) -> None:
+    def __init__(self, *listings: Listing, ready: tuple[str, ...] = BOTH) -> None:
         self.listings = {listing.listing_id: listing for listing in listings}
         self.ready = ready
         self.read: list[tuple[int, int]] = []
         self.paused: list[str] = []
         self.created: list[dict] = []
 
-    def get_system_status(self) -> SimpleNamespace:
+    def get_system_status_sync(self) -> SimpleNamespace:
         # Contact exchange is a composed seller mechanism too, ready wherever
         # contact profiles are configured, and settles no paid deal.
         return SimpleNamespace(settlement=[
-            *({"mechanism": mechanism, "ready": mechanism in self.ready} for mechanism in BOTH),
-            {"mechanism": CONTACT_EXCHANGE, "ready": True},
+            *(_readiness(mechanism, mechanism in self.ready) for mechanism in BOTH),
+            _readiness(CONTACT_EXCHANGE, True),
         ])
 
-    def list_listings(self, *, limit: int, offset: int) -> ListingListResponse:
+    def list_listings_sync(self, *, limit: int, offset: int) -> ListingPage:
         self.read.append((limit, offset))
         page = list(self.listings.values())[offset:offset + limit]
-        return ListingListResponse(listings=page, count=len(page), limit=limit, offset=offset)
+        return ListingPage(listings=page, count=len(page), limit=limit, offset=offset)
 
-    def create_listing(self, **request) -> SimpleNamespace:
+    def create_listing_sync(self, request: dict) -> SimpleNamespace:
         resource_id = request["listing_resource"]["resource_id"]
         assert not any(
             listing.listing_resource["resource_id"] == resource_id
@@ -576,18 +617,18 @@ class FakeStorefront:
         )
         return SimpleNamespace(listing_id=listing_id)
 
-    def pause_listing(self, listing_id: str) -> None:
+    def pause_listing_sync(self, listing_id: str) -> None:
         self.paused.append(listing_id)
         self.listings[listing_id].paused = True
 
-    def get_listing(self, listing_id: str) -> ListingSummary:
+    def get_listing_sync(self, listing_id: str) -> Listing:
         return self.listings[listing_id]
 
 
 def _listing_for(
     storefront: FakeStorefront, mechanism: str = ALKAHEST_MECHANISM,
     settlements: dict = SETTLEMENTS,
-) -> tuple[ListingSummary, bool]:
+) -> tuple[Listing, bool]:
     """The listing a module of ``mechanism`` creates or adopts on the fake."""
     return create_or_adopt_listing(
         storefront_admin_client=storefront, storefront_seller_client=storefront,
@@ -602,7 +643,7 @@ def _driver(*, storefront_admin_client=None, storefront_client=None,
         provisioning_client=None, storefront_client=storefront_client,
         storefront_admin_client=storefront_admin_client, storefront_service_client=None,
         site_capacity_admin_client=None, site_capacity=None, site_id="site",
-        vm_operator_client=None, target=target, buyer_public_key="k",
+        target=target, buyer_public_key="k",
         listing_shape={}, jobs=JobWatch(None),
     )
 
@@ -610,11 +651,11 @@ def _driver(*, storefront_admin_client=None, storefront_client=None,
 def test_the_re_reservation_claims_the_resource_and_the_sold_capacity_as_dimensions():
     admin = MagicMock()
     _driver().reserve_released_capacity(admin, listing_id="listing-1", escrow_uid="0xescrow")
-    admin.admin_reserve_capacity.assert_called_once_with(
-        required_attributes={"resource_id": REAL_RESOURCE_ID, "dimensions": CAPACITY},
-        listing_id="listing-1",
-        escrow_uid="0xescrow",
-    )
+    admin.reserve_capacity_sync.assert_called_once_with({
+        "required_attributes": {"resource_id": REAL_RESOURCE_ID, "dimensions": CAPACITY},
+        "listing_id": "listing-1",
+        "escrow_uid": "0xescrow",
+    })
 
 
 def test_selected_vm_resource_is_shared_by_listing_and_capacity_checks():
@@ -624,7 +665,7 @@ def test_selected_vm_resource_is_shared_by_listing_and_capacity_checks():
     assert real_target_resource(target)["resource_id"] == "example-cpu-resource"
     driver.reserve_released_capacity(admin, listing_id="listing-1", escrow_uid="escrow-1")
     assert driver.reserved_resource_id == "example-cpu-resource"
-    assert admin.admin_reserve_capacity.call_args.kwargs["required_attributes"]["resource_id"] == "example-cpu-resource"
+    assert admin.reserve_capacity_sync.call_args.args[0]["required_attributes"]["resource_id"] == "example-cpu-resource"
 
 
 @pytest.mark.parametrize(
@@ -664,7 +705,7 @@ def test_a_listing_lacking_the_modules_mechanism_fails_naming_it_and_its_options
         _listing_for(storefront, ARKHAI_PAYMENTS_MECHANISM)
     message = str(failure.value)
     assert f"listing listing-1 on this resource offers no {ARKHAI_PAYMENTS_MECHANISM}" in message
-    assert storefront.listings["listing-1"].extra["settlement_options"][0]["option_id"] in message
+    assert storefront.listings["listing-1"].settlement_options[0]["option_id"] in message
     assert storefront.paused == [] and storefront.created == []
 
 
@@ -763,7 +804,7 @@ def test_02b_records_an_adopted_listing_and_creates_none():
         _driver(storefront_admin_client=storefront), seller, storefront, OFFER_RESOURCE, state
     )
     assert state.seller_listing_id == "listing-1"
-    seller.create_listing.assert_not_called()
+    seller.create_listing_sync.assert_not_called()
 
 
 def test_a_listing_on_a_later_page_is_found():
@@ -776,11 +817,6 @@ def test_a_listing_on_a_later_page_is_found():
 # ---------------------------------------------------------------------------
 # Recovering a failed run's guest
 # ---------------------------------------------------------------------------
-
-class _Status(SimpleNamespace):
-    def model_dump(self, mode: str = "python") -> dict:
-        return dict(vars(self))
-
 
 class FakeService(FakeJobClient):
     """The provisioning service's lease and convergence steps, as recovery drives
@@ -801,10 +837,10 @@ class FakeService(FakeJobClient):
         )
         self.listed: list[str] = []
 
-    def get_fulfillment_status(self, fulfillment_id: str) -> _Status:
-        return _Status(capacity_reservation_id=RESERVATION, state=self.state)
+    def get_fulfillment_status_sync(self, fulfillment_id: str) -> FulfillmentStatus:
+        return fulfillment_answer(state=self.state, reservation=RESERVATION)
 
-    def advance_fulfillment_convergence_cycle(self) -> None:
+    def advance_fulfillment_convergence_cycle_sync(self) -> None:
         if self.state == "dispatching" and self.statuses["create-1"][-1].status == "succeeded":
             self.state = "active"
         elif self.state == "teardown_dispatch_pending":
@@ -814,10 +850,17 @@ class FakeService(FakeJobClient):
         elif self.state == "tearing_down":
             self.state = "torn_down"
 
-    def get_lease(self, reservation: str) -> SimpleNamespace:
-        return self.lease
+    def get_lease_sync(self, reservation: str) -> Lease:
+        return lease_answer(
+            reservation=reservation, status=self.lease.status, end=self.lease.lease_end_utc,
+            release_job_id=self.lease.release_job_id,
+        )
 
-    def check_leases(self) -> None:
+    def list_vms_sync(self, host_id: str) -> JobAccepted:
+        assert host_id == HOST
+        return JobAccepted(job_id="list-1", status="queued")
+
+    def check_leases_sync(self) -> None:
         expired = self.lease.lease_end_utc < datetime.now(timezone.utc)
         if self.lease.status == "active" and expired and self.state == "active":
             self.lease.status, self.lease.release_job_id = "releasing", "f-1"
@@ -827,9 +870,9 @@ class FakeService(FakeJobClient):
 
 
 class FakeSettlement:
-    """The storefront's settle status, and the wait for the deal's
-    ``job_submitted``: the status names the fulfillment once that event has
-    come, which ``arrives`` says whether it ever does. A ``status`` of None is
+    """The storefront's settle status and its event log: the status names the
+    fulfillment once the deal's ``job_submitted`` has been read, which
+    ``arrives`` says whether it ever comes. A ``status`` of None is
     a settlement the storefront holds no record of (404) until that event, as
     for a submission that failed on the client's side while the storefront
     was still recording it."""
@@ -838,21 +881,24 @@ class FakeSettlement:
         self.status = status
         self.arrives = arrives
         self.recorded = False
-        self.waits: list[dict] = []
+        self.reads: list[dict] = []
 
-    def get_settle_status(self, escrow_uid: str) -> SimpleNamespace:
+    def get_settle_status_sync(self, escrow_uid: str) -> SimpleNamespace:
         if self.status is None and not self.recorded:
-            raise StorefrontClientError(f"No settlement job for escrow {escrow_uid}", status_code=404)
+            raise RefusalError(
+                f"No settlement job for escrow {escrow_uid}",
+                operation_id="get_settle_status", status=404,
+            )
         return SimpleNamespace(
             status=self.status or "provisioning", fulfillment_id="f-1" if self.recorded else None
         )
 
-    def wait_for_stage_event(self, stage: str, event: str, **query) -> SimpleNamespace:
-        self.waits.append({"stage": stage, "event": event, **query})
-        if not self.arrives:
-            raise TimeoutError(f"{stage}/{event} not seen within {query.get('timeout')}s")
-        self.recorded = True
-        return SimpleNamespace(stage=stage, event=event)
+    def get_events_sync(self, **query) -> StageEventPage:
+        self.reads.append(query)
+        self.recorded = self.arrives
+        events = [StageEvent(id=1, ts="2026-01-01T00:00:00Z", stage="provision",
+                             event="job_submitted", data=None)] if self.arrives else []
+        return StageEventPage(events=events, count=len(events), truncated=False)
 
 
 def _recover(
@@ -866,18 +912,17 @@ def _recover(
 
     site.truncate_lease.side_effect = truncate
     service.statuses["list-1"] = [_listed(*guests)]
-    operator = MagicMock()
-    operator.list_vms.return_value = SimpleNamespace(job_id="list-1")
     if settlement is None:
         settlement = MagicMock()
-        settlement.get_settle_status.return_value = SimpleNamespace(fulfillment_id="f-1")
+        settlement.get_settle_status_sync.return_value = SimpleNamespace(fulfillment_id="f-1")
     clock = FakeClock()
     driver = RealVmComputeDealDriver(
         provisioning_client=service, storefront_client=settlement,
         storefront_admin_client=settlement, storefront_service_client=None,
         site_capacity_admin_client=None, site_capacity=site, site_id="site",
-        vm_operator_client=operator, target=TARGET, buyer_public_key="ssh-ed25519 AAAA e2e-buyer",
+        target=TARGET, buyer_public_key="ssh-ed25519 AAAA e2e-buyer",
         listing_shape={}, jobs=JobWatch(service, clock=clock, sleep=clock.sleep),
+        dispatch_bound=0.0,
     )
     driver.tear_down_after_failure(RealVmDealState(
         real_escrow_uid="0xescrow", negotiation_id="negotiation-1",
@@ -921,8 +966,8 @@ def test_an_accepted_settlement_whose_dispatch_is_recorded_late_is_torn_down():
     service = FakeService(state="dispatching")
     settlement = FakeSettlement()
     site = _recover(service, settlement=settlement)
-    assert [(wait["event"], wait["negotiation_id"]) for wait in settlement.waits] == [
-        ("job_submitted", "negotiation-1")
+    assert [(read["stage"], read["negotiation_id"]) for read in settlement.reads] == [
+        ("provision", "negotiation-1")
     ]
     site.truncate_lease.assert_called_once()
     assert (service.state, service.lease.status) == ("torn_down", "released")
@@ -947,15 +992,15 @@ def test_a_settlement_recorded_only_after_its_submission_failed_is_torn_down():
     service = FakeService(state="dispatching")
     settlement = FakeSettlement(status=None)
     site = _recover(service, settlement=settlement)
-    assert len(settlement.waits) == 1
+    assert len(settlement.reads) == 1
     site.truncate_lease.assert_called_once()
     assert (service.state, service.lease.status) == ("torn_down", "released")
 
 
 @pytest.mark.parametrize(
-    ("status", "waits"), [("refunding", 0), (None, 1)], ids=["refund before delivery", "no record"],
+    ("status", "reads"), [("refunding", 0), (None, 1)], ids=["refund before delivery", "no record"],
 )
-def test_a_settlement_the_storefront_did_not_accept_leaves_nothing_to_tear_down(status, waits):
+def test_a_settlement_the_storefront_did_not_accept_leaves_nothing_to_tear_down(status, reads):
     """A status showing nothing dispatched returns at once; a settlement never
     recorded returns once its dispatch has not come within the bound."""
     service = FakeService(state="dispatching")
@@ -965,11 +1010,11 @@ def test_a_settlement_the_storefront_did_not_accept_leaves_nothing_to_tear_down(
         provisioning_client=service, storefront_client=settlement,
         storefront_admin_client=settlement, storefront_service_client=None,
         site_capacity_admin_client=None, site_capacity=site, site_id="site",
-        vm_operator_client=MagicMock(), target=TARGET, buyer_public_key="k",
-        listing_shape={}, jobs=JobWatch(service),
+        target=TARGET, buyer_public_key="k",
+        listing_shape={}, jobs=JobWatch(service), dispatch_bound=0.0,
     )
     driver.tear_down_after_failure(RealVmDealState(real_escrow_uid="0xescrow"))
-    assert len(settlement.waits) == waits
+    assert len(settlement.reads) == reads
     site.truncate_lease.assert_not_called()
     assert service.listed_with == []
 
@@ -1007,14 +1052,14 @@ def test_executor_fixture_refuses_unready_relay_before_lifecycle_holds():
     section = TARGET.model_dump()
     section["access"] = {"mode": "relay", "relay_id": "example-vm-relay"}
     target = VmHost.model_validate(section)
-    client = MagicMock()
-    client.get_system_status.return_value.execution = SimpleNamespace(
+    client = MagicMock(spec=ComputeProvisioningClient)
+    client.get_system_status_sync.return_value.execution = SimpleNamespace(
         executors=[SimpleNamespace(offering_mode="vm", mocked=False)],
     )
-    client.get_relay.return_value = SimpleNamespace(id="example-vm-relay", enabled=False)
+    client.get_relay_sync.return_value = SimpleNamespace(id="example-vm-relay", enabled=False)
     with pytest.raises(AssertionError, match="disabled"):
         real_lane.real_vm_execution.__wrapped__(target, client)
-    assert [call[0] for call in client.method_calls] == ["get_system_status", "get_relay"]
+    assert [call[0] for call in client.method_calls] == ["get_system_status_sync", "get_relay_sync"]
 
 
 def _relay_target():
@@ -1036,15 +1081,15 @@ def _relay(**changes):
     ({"id": "another-relay"}, "another identity"),
 ])
 def test_relay_preflight_refuses_unusable_operator_configuration(changes, reason):
-    client = MagicMock()
-    client.get_relay.return_value = _relay(**changes)
+    client = MagicMock(spec=ComputeProvisioningClient)
+    client.get_relay_sync.return_value = _relay(**changes)
     with pytest.raises(AssertionError, match=reason):
         configured_relay(client, _relay_target())
-    assert [call[0] for call in client.method_calls] == ["get_relay"]
+    assert [call[0] for call in client.method_calls] == ["get_relay_sync"]
 
 
 def test_direct_target_does_not_read_or_create_a_relay():
-    client = MagicMock()
+    client = MagicMock(spec=ComputeProvisioningClient)
     assert configured_relay(client, TARGET) is None
     assert client.method_calls == []
 
@@ -1052,16 +1097,16 @@ def test_direct_target_does_not_read_or_create_a_relay():
 def test_relay_endpoint_is_the_reservations_leased_port():
     driver = _driver()
     driver.target = _relay_target()
-    client = MagicMock()
-    client.get_relay.return_value = _relay()
-    client.get_fulfillment_status.return_value = SimpleNamespace(capacity_reservation_id=RESERVATION, state="active")
+    client = MagicMock(spec=ComputeProvisioningClient)
+    client.get_relay_sync.return_value = _relay()
+    client.get_fulfillment_status_sync.return_value = SimpleNamespace(capacity_reservation_id=RESERVATION, state="active")
     holding = SimpleNamespace(owner_kind="fulfillment", owner_id=RESERVATION,
                               remote_port=30022, host_id=HOST, released_at=None)
-    client.list_relay_leases.return_value = SimpleNamespace(leases=[holding])
+    client.list_relay_leases_sync.return_value = SimpleNamespace(leases=[holding])
     driver.provisioning_client = client
     driver.storefront_client = MagicMock()
-    driver.storefront_client.get_settle_status.return_value.extra = {
-        "connection_details": {"host": "192.0.2.22", "port": 30022, "user": "vmuser"},
+    driver.storefront_client.get_settle_status_sync.return_value.connection_details = {
+        "host": "192.0.2.22", "port": 30022, "user": "vmuser",
     }
     state = RealVmDealState(real_escrow_uid="escrow", fulfillment_id="fulfillment")
     assert driver.delivered_access(state).port == holding.remote_port
@@ -1077,7 +1122,7 @@ class _SettleStatus:
         self.credentials = credentials
         self.read: list[str] = []
 
-    def get_settle_status(self, escrow_uid):
+    def get_settle_status_sync(self, escrow_uid):
         self.read.append(escrow_uid)
         return SimpleNamespace(tenant_credentials=self.credentials)
 
@@ -1109,16 +1154,16 @@ def test_no_delivered_tenant_password_fails_naming_the_fields_never_a_value(cred
 def test_released_relay_port_requires_release_expiry_and_no_active_owner():
     driver = _driver()
     driver.target = _relay_target()
-    client = MagicMock()
-    client.get_fulfillment_status.return_value = SimpleNamespace(capacity_reservation_id=RESERVATION, state="torn_down")
+    client = MagicMock(spec=ComputeProvisioningClient)
+    client.get_fulfillment_status_sync.return_value = SimpleNamespace(capacity_reservation_id=RESERVATION, state="torn_down")
     holding = SimpleNamespace(owner_kind="fulfillment", owner_id=RESERVATION,
                               remote_port=30022, released_at=datetime.now(timezone.utc),
                               grant_expires_at=datetime.now(timezone.utc))
-    client.list_relay_leases.return_value = SimpleNamespace(leases=[holding])
+    client.list_relay_leases_sync.return_value = SimpleNamespace(leases=[holding])
     driver.provisioning_client = client
-    endpoint = delivered_endpoint(SimpleNamespace(extra={"connection_details": {
+    endpoint = delivered_endpoint(SimpleNamespace(connection_details={
         "host": "192.0.2.22", "port": 30022, "user": "vmuser",
-    }}))
+    }))
     driver.assert_relay_released("f-1", endpoint)
     holding.released_at = None
     with pytest.raises(AssertionError, match="record release"):
@@ -1160,8 +1205,8 @@ def test_real_listing_sells_two_guest_shapes_without_changing_declared_capacity(
 @pytest.mark.parametrize(("expected", "observed"), [("open", "open"), ("closed", "closed"), ("open", "closed"), ("closed", "open")])
 def test_shared_ready_stage_checks_each_lanes_actual_capacity_expectation(expected, observed):
     admin = MagicMock()
-    admin.wait_for_settlement.return_value = SimpleNamespace(ready=True, status="ready")
-    admin.get_listing.return_value = SimpleNamespace(status=observed)
+    admin.wait_for_settlement_sync.return_value = SimpleNamespace(ready=True, status="ready")
+    admin.get_listing_sync.return_value = SimpleNamespace(status=observed)
     driver = SimpleNamespace(listing_status_after_first_fulfillment=expected, assert_delivery=MagicMock())
     state = RealVmDealState(settlement_ref="escrow", provisioning_result_injected=True,
                             seller_listing_id="listing", negotiation_id="negotiation", _listing_reconciled=True)
@@ -1175,77 +1220,58 @@ def test_shared_ready_stage_checks_each_lanes_actual_capacity_expectation(expect
         assert state.settlement_status is None
 
 
-def test_pool_registration_sends_and_reconciles_relay_config_through_typed_client():
-    class PoolTransport:
-        def __init__(self):
-            self.row = None
-            self.operations = []
-
-        def authenticated_request(self, method, path, *args, **kwargs):
-            body = args[0].model_dump(exclude_none=True) if args else None
-            self.operations.append((method, body))
-            if method == "GET":
-                if self.row is None:
-                    raise ComputeProvisioningError("missing", status_code=404)
-            elif method == "POST":
-                self.row = {**body, "created_at": datetime.now(timezone.utc),
-                            "updated_at": datetime.now(timezone.utc)}
-            elif method == "PATCH":
-                self.row.update(body)
-            else:
-                raise AssertionError(method)
-            return self.row
-
-    transport = PoolTransport()
+def test_pool_registration_sends_and_reconciles_relay_config():
+    service = FakePools()
     relay = {"relay_id": "example-vm-relay"}
     shape = real_lane.capacity_source_for(real_lane.offer_resource.__wrapped__(TARGET))["listing_shape"]
     kwargs = dict(pool_id="example-pool", listing_mode="specific_resource",
                   listing_shapes={"vm": [shape]})
-    created = register_e2e_pool(transport, provider_config=relay, **kwargs)
+    created = register_e2e_pool(service, provider_config=relay, **kwargs)
     assert created.provider_config == relay
-    assert [body["provider_config"] for method, body in transport.operations if method == "POST"] == [relay]
-    transport.operations.clear()
-    register_e2e_pool(transport, provider_config=relay, **kwargs)
-    assert [method for method, _ in transport.operations] == ["GET"]
-    register_e2e_pool(transport, **kwargs)
-    assert transport.row["provider_config"] == relay
-    register_e2e_pool(transport, provider_config={}, **kwargs)
-    assert transport.row["provider_config"] == {}
-    assert [body["provider_config"] for method, body in transport.operations if method == "PATCH"] == [{}]
+    assert [body["provider_config"] for method, body in service.operations if method == "create_pool"] == [relay]
+    service.operations.clear()
+    register_e2e_pool(service, provider_config=relay, **kwargs)
+    assert [method for method, _ in service.operations] == ["get_pool"]
+    register_e2e_pool(service, **kwargs)
+    assert service.pool["provider_config"] == relay
+    register_e2e_pool(service, provider_config={}, **kwargs)
+    assert service.pool["provider_config"] == {}
+    assert [body["provider_config"] for method, body in service.operations if method == "patch_pool"] == [{}]
 
 
-    class ExecutorTransport(PoolTransport, FakeHosts):
+    class FakeSite(FakePools, FakeHosts):
         def __init__(self):
-            PoolTransport.__init__(self)
+            FakePools.__init__(self)
             FakeHosts.__init__(self)
 
-    transport = ExecutorTransport()
-    site = SimpleNamespace(register_resource=AsyncMock(return_value={"registered": True}))
+    service = FakeSite()
+    site = MagicMock(spec=ComputeProvisioningClient)
     host = provision_e2e_executor(
-        transport, site, host=HOST, resource_id=REAL_RESOURCE_ID,
+        service, site, host=HOST, resource_id=REAL_RESOURCE_ID,
         attributes={"region": "example-region"}, pool_id="example-pool",
         sellable_units=None, capacity=CAPACITY, connection=target_connection(TARGET),
         listing_shapes={"vm": [shape]}, provider_config=relay,
     )
-    assert host.host_id == HOST and transport.row["provider_config"] == relay
-    assert site.register_resource.await_args.kwargs["capacity"] == CAPACITY
+    assert host.host_id == HOST and service.pool["provider_config"] == relay
+    _, declared = site.register_resource_sync.call_args.args
+    assert declared["capacity"] == CAPACITY
 
 
 @pytest.mark.parametrize("resource_id", [None, "example-cpu-resource"])
 @pytest.mark.parametrize("listing_ids", [[], ["selected"], ["other"], ["selected", "other"]])
 def test_real_purchase_refuses_ambiguous_discovery_before_payment(resource_id, listing_ids):
     target = TARGET.model_copy(update={"resource_id": resource_id})
-    registry = MagicMock()
-    registry.list_listings.return_value.listings = [SimpleNamespace(id=value) for value in listing_ids]
-    listing = SimpleNamespace(id="selected", listing_resource=real_target_resource(target))
-    registry.get_listing.return_value = listing
+    registry = MagicMock(spec=RegistryClient)
+    registry.list_listings_sync.return_value = build_listing_page(map(build_listing, listing_ids))
+    listing = build_listing("selected", listing_resource=real_target_resource(target))
+    registry.get_listing_sync.return_value = build_listing_detail(listing)
     admin = MagicMock()
-    admin.admin_refresh_site_projections.return_value = {"sites": {"site": {"resource_pool": {"state": "loaded"}}}}
+    admin.refresh_site_projections_sync.return_value.to_dict.return_value = {"sites": {"site": {"resource_pool": {"state": "loaded"}}}}
     driver = RealVmPurchaseDriver(
         provisioning_client=None, storefront_client=None,
         storefront_admin_client=admin, storefront_service_client=None,
         site_capacity_admin_client=None, site_capacity=None, site_id="site",
-        vm_operator_client=None, target=target, buyer_public_key="k",
+        target=target, buyer_public_key="k",
         listing_shape={}, jobs=JobWatch(None), purchase_registry=registry,
         seller_account="seller", dispute_window="P7D",
     )
@@ -1255,24 +1281,25 @@ def test_real_purchase_refuses_ambiguous_discovery_before_payment(resource_id, l
     else:
         with pytest.raises(AssertionError, match="ambiguous"):
             driver.discover("selected")
-        registry.get_listing.assert_not_called()
-    registry.list_listings.assert_called_once_with(region="e2e-real-host", limit=2)
+        registry.get_listing_sync.assert_not_called()
+    registry.list_listings_sync.assert_called_once_with(
+        limit=2, filters={"region": "e2e-real-host"})
 
 
 def test_real_purchase_refuses_unconfirmed_projection_before_registry_discovery():
-    admin, registry = MagicMock(), MagicMock()
-    admin.admin_refresh_site_projections.return_value = {
+    admin, registry = MagicMock(), MagicMock(spec=RegistryClient)
+    admin.refresh_site_projections_sync.return_value.to_dict.return_value = {
         "sites": {"site": {"resource_pool": {"state": "unavailable"}}},
     }
     driver = RealVmPurchaseDriver(
         provisioning_client=None, storefront_client=None,
         storefront_admin_client=admin, storefront_service_client=None,
         site_capacity_admin_client=None, site_capacity=None, site_id="site",
-        vm_operator_client=None, target=TARGET, buyer_public_key="k",
+        target=TARGET, buyer_public_key="k",
         listing_shape={}, jobs=JobWatch(None), purchase_registry=registry,
         seller_account="seller", dispute_window="P7D",
     )
     with pytest.raises(AssertionError, match="site projections did not confirm"):
         driver.discover("selected")
-    registry.list_listings.assert_not_called()
-    registry.get_listing.assert_not_called()
+    registry.list_listings_sync.assert_not_called()
+    registry.get_listing_sync.assert_not_called()

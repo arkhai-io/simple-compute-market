@@ -1,38 +1,25 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
 from typing import Any
+
+import pytest
 
 from core_storefront.registry_publication import (
     close_listing_in_registries,
     ensure_json_obj,
+    listing_body,
+    listing_update,
     publish_listing_to_registries,
 )
-
-
-@dataclass
-class ListingRequest:
-    listing_id: str
-    listing_resource: dict[str, Any]
-    accepted_escrows: list[dict[str, Any]]
-    settlement_options: list[dict[str, Any]]
-    demands: list[dict[str, Any]]
-    max_duration_seconds: int | None
-    storefront_url: str | None
-
-
-@dataclass
-class UpdateListingRequest:
-    updates: dict[str, Any]
 
 
 class FakeRegistryClient:
     urls = ["http://r1", "http://r2"]
 
     def __init__(self) -> None:
-        self.published: dict[str, ListingRequest] | None = None
-        self.updated: tuple[str, dict[str, UpdateListingRequest]] | None = None
+        self.published: dict[str, dict[str, Any]] | None = None
+        self.updated: tuple[str, dict[str, dict[str, Any]]] | None = None
 
     async def __aenter__(self) -> "FakeRegistryClient":
         return self
@@ -42,17 +29,17 @@ class FakeRegistryClient:
 
     async def publish_listing_per_registry(
         self,
-        payloads: dict[str, ListingRequest],
+        payloads: dict[str, dict[str, Any]],
     ) -> list[dict[str, Any]]:
         self.published = payloads
         return [
             {
                 "registry_url": url,
                 "success": True,
-                "response": {"listing_id": request.listing_id},
+                "response": {"listing_id": request["listing_id"]},
                 "error": None,
-                "payload": {"listing_id": request.listing_id},
-                "registry_assigned_id": request.listing_id,
+                "payload": {"listing_id": request["listing_id"]},
+                "registry_assigned_id": request["listing_id"],
             }
             for url, request in payloads.items()
         ]
@@ -60,7 +47,7 @@ class FakeRegistryClient:
     async def update_listing_per_registry(
         self,
         listing_id: str,
-        payloads: dict[str, UpdateListingRequest],
+        payloads: dict[str, dict[str, Any]],
     ) -> list[dict[str, Any]]:
         self.updated = (listing_id, payloads)
         return [
@@ -69,7 +56,7 @@ class FakeRegistryClient:
                 "success": True,
                 "response": {"listing_id": listing_id},
                 "error": None,
-                "payload": request.updates,
+                "payload": request,
                 "registry_assigned_id": listing_id,
             }
             for url, request in payloads.items()
@@ -99,7 +86,7 @@ def test_publish_listing_to_registries_builds_payload_and_records_results() -> N
             },
             enabled=True,
             registry_client_factory=lambda: client,
-            listing_request_factory=ListingRequest,
+            listing_request_factory=listing_body,
             storefront_url="http://seller",
             record_publications=lambda listing_id, results: _record(
                 recorded,
@@ -113,10 +100,21 @@ def test_publish_listing_to_registries_builds_payload_and_records_results() -> N
 
     assert result == {"status": "published", "listing_id": "L1"}
     assert client.published is not None
-    assert client.published["http://r1"].listing_resource == {"gpu_model": "H200"}
-    assert client.published["http://r1"].storefront_url == "http://seller"
+    assert client.published["http://r1"]["listing_resource"] == {"gpu_model": "H200"}
+    assert client.published["http://r1"]["storefront_url"] == "http://seller"
     assert recorded[0][0] == "L1"
     assert events[0]["listing_resource"] == {"gpu_model": "H200"}
+
+
+def test_a_domains_terms_may_not_replace_a_common_field() -> None:
+    common: dict[str, Any] = {
+        "listing_id": "L1", "listing_resource": {}, "accepted_escrows": [], "settlement_options": [], "demands": [],
+        "max_duration_seconds": None, "storefront_url": "http://seller",
+    }
+
+    assert listing_body(**common, extra={"pricing": {"rate": "1"}}) == {**common, "pricing": {"rate": "1"}}
+    with pytest.raises(ValueError, match="storefront_url"):
+        listing_body(**common, extra={"storefront_url": "http://another"})
 
 
 def test_publish_listing_rejects_legacy_seller_locator() -> None:
@@ -131,7 +129,7 @@ def test_publish_listing_rejects_legacy_seller_locator() -> None:
             },
             enabled=True,
             registry_client_factory=lambda: client,
-            listing_request_factory=ListingRequest,
+            listing_request_factory=listing_body,
             storefront_url="http://seller",
         )
 
@@ -151,7 +149,7 @@ def test_close_listing_in_registries_updates_selected_targets() -> None:
             "L1",
             enabled=True,
             registry_client_factory=lambda: client,
-            update_listing_request_factory=UpdateListingRequest,
+            update_listing_request_factory=listing_update,
             select_target_registries=lambda _listing_id, _fallback: _select(
                 ["http://r2"]
             ),
@@ -168,7 +166,7 @@ def test_close_listing_in_registries_updates_selected_targets() -> None:
     assert client.updated is not None
     assert client.updated[0] == "L1"
     assert list(client.updated[1]) == ["http://r2"]
-    assert client.updated[1]["http://r2"].updates == {"status": "closed"}
+    assert client.updated[1]["http://r2"] == {"status": "closed"}
     assert recorded[0][0] == "L1"
 
 

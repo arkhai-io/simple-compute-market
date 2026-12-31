@@ -1,41 +1,52 @@
 """Integration tests for the admin /api-keys flow + the bearer-token
 gate it protects.
 
-Mints + revokes happen via httpx against the FastAPI app over the
-ASGITransport, just like every other integration test in this
-suite, on SQLite and on PostgreSQL. Uses ``monkeypatch`` to flip
-``settings.admin_api_key`` and the ``settings.require_read_api_key`` /
-``require_write_api_key`` toggles per test so each gate's on-vs-off
-branches are exercised. A revoke and its repeat keep the first
-revocation time, and a revoke stating another registry's authority is
+Every request is the registry client's, carrying the administrator's key or a
+minted one, against the served application on SQLite and on PostgreSQL. Uses
+``monkeypatch`` to flip ``settings.admin_api_key`` and the
+``settings.require_read_api_key`` / ``require_write_api_key`` toggles per test
+so each gate's on-vs-off branches are exercised. A revoke and its repeat keep
+the first revocation time, and a revoke stating another registry's authority is
 refused, revoking nothing.
 """
 from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime
+from functools import partial
+from typing import Any
 
-import httpx
 import injected_time
 import pytest
 import pytest_asyncio
 from injected_time import InjectedTime
 from market_identity import principal_text
+from registry_client import RefusalError, RegistryClient
+from registry_client.generated.models.api_key_create import ApiKeyCreate
+from registry_client.generated.models.api_key_issuance_receipt import ApiKeyIssuanceReceipt
+from registry_client.generated.models.api_key_issuance_request import ApiKeyIssuanceRequest
+from registry_client.generated.models.issued_api_key import IssuedApiKey
 
 from core_registry.config import settings
-from core_registry.main import app
+from tests.integration.conftest import answered, client_of, publication
+
+ADMIN_KEY = "admin-token"
+
+#: Makes the client of a caller holding the keys given.
+Clients = Callable[..., RegistryClient]
+
+
+@pytest.fixture
+def client_with(maker_signer, registry_authority) -> Clients:
+    return partial(client_of, maker_signer, registry_authority)
 
 
 @pytest_asyncio.fixture
-async def raw_client():
-    """A bare httpx.AsyncClient against the registry app — no
-    RegistryClient wrapper. Used to send custom Authorization headers
-    that the typed client doesn't surface."""
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test",
-    ) as c:
-        yield c
+async def admin(client_with):
+    async with client_with(admin_key=ADMIN_KEY) as made:
+        yield made
 
 
 # ---------------------------------------------------------------------------
@@ -44,142 +55,119 @@ async def raw_client():
 
 
 class TestAdminGate:
-    async def test_returns_401_when_admin_key_unset(self, raw_client, monkeypatch):
+    async def test_returns_401_when_admin_key_unset(self, registry_client, monkeypatch):
         """If REGISTRY_ADMIN_API_KEY isn't configured on the server,
         the admin endpoints refuse every request — there's no
         bypass."""
         monkeypatch.setattr(settings, "admin_api_key", None)
-        resp = await raw_client.get("/admin/api-keys")
-        assert resp.status_code == 401
-        assert "disabled" in resp.json()["detail"].lower()
+        with pytest.raises(RefusalError) as refused:
+            await registry_client.list_api_keys()
+        assert refused.value.status == 401
+        assert "disabled" in refused.value.body["detail"].lower()
 
-    async def test_returns_401_with_wrong_admin_token(self, raw_client, monkeypatch):
+    async def test_returns_401_with_wrong_admin_token(self, client_with, monkeypatch):
         monkeypatch.setattr(settings, "admin_api_key", "correct-admin")
-        resp = await raw_client.get(
-            "/admin/api-keys",
-            headers={"Authorization": "Bearer wrong"},
-        )
-        assert resp.status_code == 401
+        async with client_with(admin_key="wrong") as client:
+            with pytest.raises(RefusalError) as refused:
+                await client.list_api_keys()
+        assert refused.value.status == 401
 
-    async def test_returns_200_with_correct_admin_token(self, raw_client, monkeypatch):
+    async def test_returns_200_with_correct_admin_token(self, client_with, monkeypatch):
         monkeypatch.setattr(settings, "admin_api_key", "correct-admin")
-        resp = await raw_client.get(
-            "/admin/api-keys",
-            headers={"Authorization": "Bearer correct-admin"},
-        )
-        assert resp.status_code == 200
-        assert resp.json() == []
+        async with client_with(admin_key="correct-admin") as client:
+            assert await client.list_api_keys() == []
 
 
 class TestApiKeyLifecycle:
     @pytest.fixture(autouse=True)
     def _admin(self, monkeypatch):
-        monkeypatch.setattr(settings, "admin_api_key", "admin-token")
+        monkeypatch.setattr(settings, "admin_api_key", ADMIN_KEY)
 
-    async def test_create_returns_raw_key_once(self, raw_client):
+    async def test_create_returns_raw_key_once(self, admin):
         """The mint response carries the raw bearer token — operators
         capture it now or never. The DB stores only its hash."""
-        resp = await raw_client.post(
-            "/admin/api-keys",
-            headers={"Authorization": "Bearer admin-token"},
-            json={"name": "alice"},
-        )
-        assert resp.status_code == 201, resp.text
-        body = resp.json()
-        assert body["name"] == "alice"
-        assert body["key"] and isinstance(body["key"], str)
-        assert body["scope"] == "read"  # least-privilege default
-        assert "id" in body and "created_at" in body
+        created = await admin.create_api_key(ApiKeyCreate(name="alice"))
+        assert created.name == "alice"
+        assert created.key
+        assert created.scope == "read"  # least-privilege default
 
         # Subsequent GET must NOT return the raw key — only metadata.
-        resp = await raw_client.get(
-            "/admin/api-keys",
-            headers={"Authorization": "Bearer admin-token"},
-        )
-        assert resp.status_code == 200
-        rows = resp.json()
-        assert len(rows) == 1
-        assert "key" not in rows[0]
-        assert rows[0]["name"] == "alice"
-        assert rows[0]["revoked_at"] is None
+        (row,) = await admin.list_api_keys()
+        assert "key" not in row.to_dict()
+        assert (row.id, row.name, row.revoked_at) == (created.id, "alice", None)
 
-    async def test_revoke_marks_key_inactive(self, raw_client):
-        create = await raw_client.post(
-            "/admin/api-keys",
-            headers={"Authorization": "Bearer admin-token"},
-            json={"name": "bob"},
-        )
-        key_id = create.json()["id"]
+    async def test_a_key_created_with_no_scope_reads_alone(self, admin):
+        unscoped = ApiKeyCreate(name="unscoped", scope=None)
+        assert "scope" not in unscoped.to_dict()
 
-        revoke = await raw_client.delete(
-            f"/admin/api-keys/{key_id}",
-            headers={"Authorization": "Bearer admin-token"},
-        )
-        assert revoke.status_code == 204
+        assert (await admin.create_api_key(unscoped)).scope == "read"
 
-        listing = await raw_client.get(
-            "/admin/api-keys",
-            headers={"Authorization": "Bearer admin-token"},
-        )
-        assert listing.json()[0]["revoked_at"] is not None
+    async def test_revoke_marks_key_inactive(self, admin):
+        created = await admin.create_api_key(ApiKeyCreate(name="bob"))
 
-    async def test_revoke_unknown_id_returns_404(self, raw_client):
-        resp = await raw_client.delete(
-            "/admin/api-keys/9999",
-            headers={"Authorization": "Bearer admin-token"},
-        )
-        assert resp.status_code == 404
+        await admin.revoke_api_key(created.id)
+
+        (row,) = await admin.list_api_keys()
+        assert row.revoked_at is not None
+
+    async def test_revoke_unknown_id_returns_404(self, admin):
+        with pytest.raises(RefusalError) as refused:
+            await admin.revoke_api_key(9999)
+        assert refused.value.status == 404
 
 
 # ---------------------------------------------------------------------------
 # Bearer-token gate on non-admin routes
 # ---------------------------------------------------------------------------
 
-async def _probe_read(raw_client, headers=None):
-    # The suite's fixture signs the raw request as a seller under version 3.
-    return await raw_client.get("/listings", headers=dict(headers or {}))
+async def _probe_read(client_with: Clients, key: str | None = None) -> tuple[int, Any]:
+    async with client_with(api_key=key) as client:
+        return await answered(client.list_listings_with_http_info())
 
 
 # A valid signed publication isolates the bearer-token gate from publisher
 # authentication. A blocked key fails before dispatch; an accepted key reaches
 # the route and creates the listing.
-async def _probe_write(raw_client, headers=None):
-    body = {
-        "listing_id": f"gate-probe-{uuid.uuid4().hex}",
-        "storefront_url": "http://gate-probe/",
-        "listing_resource": {"region": "example"},
-        "accepted_escrows": [],
-        "settlement_options": [{
+async def _probe_write(client_with: Clients, key: str | None = None) -> tuple[int, Any]:
+    listing = publication(
+        f"gate-probe-{uuid.uuid4().hex}",
+        storefront_url="http://gate-probe/",
+        listing_resource={"region": "example"},
+        settlement_options=[{
             "option_id": "a" * 64,
             "settlement": {"schema": "example.payment.v1"},
         }],
-        "demands": [],
-        "max_duration_seconds": None,
-    }
-    return await raw_client.post("/listings", json=body, headers=dict(headers or {}))
+    )
+    async with client_with(api_key=key) as client:
+        return await answered(client.publish_listing_with_http_info(listing))
 
 
 class _GateBase:
     @pytest.fixture(autouse=True)
     def _admin(self, monkeypatch):
-        monkeypatch.setattr(settings, "admin_api_key", "admin-token")
+        monkeypatch.setattr(settings, "admin_api_key", ADMIN_KEY)
 
-    async def _mint(self, raw_client, name="user", scope="read"):
-        resp = await raw_client.post(
-            "/admin/api-keys",
-            headers={"Authorization": "Bearer admin-token"},
-            json={"name": name, "scope": scope},
-        )
-        return resp.json()["key"], resp.json()["id"]
+    async def _mint(self, admin, scope="read"):
+        created = await admin.create_api_key(ApiKeyCreate(name="user", scope=scope))
+        return created.key, created.id
 
 
 class TestGatesDisabled(_GateBase):
-    async def test_reads_and_writes_open_when_both_off(self, raw_client, monkeypatch):
+    async def test_reads_and_writes_open_when_both_off(self, client_with, monkeypatch):
         """Default public registry — neither direction needs a key."""
         monkeypatch.setattr(settings, "require_read_api_key", False)
         monkeypatch.setattr(settings, "require_write_api_key", False)
-        assert (await _probe_read(raw_client)).status_code == 200
-        assert (await _probe_write(raw_client)).status_code == 201
+        assert (await _probe_read(client_with))[0] == 200
+        assert (await _probe_write(client_with))[0] == 201
+
+    @pytest.mark.parametrize("scope", ["read", "write"])
+    async def test_a_read_sending_a_key_is_served_when_the_gate_is_off(
+        self, client_with, admin, monkeypatch, scope
+    ):
+        monkeypatch.setattr(settings, "require_read_api_key", False)
+        key, _ = await self._mint(admin, scope=scope)
+        status, page = await _probe_read(client_with, key)
+        assert (status, page["items"]) == (200, [])
 
 
 class TestReadGate(_GateBase):
@@ -188,36 +176,29 @@ class TestReadGate(_GateBase):
         monkeypatch.setattr(settings, "require_read_api_key", True)
         monkeypatch.setattr(settings, "require_write_api_key", False)
 
-    async def test_401_without_key(self, raw_client):
-        resp = await _probe_read(raw_client)
-        assert resp.status_code == 401
-        assert "API key" in resp.json()["detail"]
+    async def test_401_without_key(self, client_with):
+        status, refusal = await _probe_read(client_with)
+        assert status == 401
+        assert "API key" in refusal["detail"]
 
-    async def test_200_with_read_key(self, raw_client):
-        raw, _ = await self._mint(raw_client, scope="read")
-        resp = await _probe_read(raw_client, headers={"Authorization": f"Bearer {raw}"})
-        assert resp.status_code == 200
+    async def test_200_with_read_key(self, client_with, admin):
+        key, _ = await self._mint(admin, scope="read")
+        assert (await _probe_read(client_with, key))[0] == 200
 
-    async def test_200_with_write_key(self, raw_client):
+    async def test_200_with_write_key(self, client_with, admin):
         """A write key implies read access."""
-        raw, _ = await self._mint(raw_client, scope="write")
-        resp = await _probe_read(raw_client, headers={"Authorization": f"Bearer {raw}"})
-        assert resp.status_code == 200
+        key, _ = await self._mint(admin, scope="write")
+        assert (await _probe_read(client_with, key))[0] == 200
 
-    async def test_401_after_revocation(self, raw_client):
-        raw, key_id = await self._mint(raw_client, scope="read")
-        ok = await _probe_read(raw_client, headers={"Authorization": f"Bearer {raw}"})
-        assert ok.status_code == 200
+    async def test_401_after_revocation(self, client_with, admin):
+        key, key_id = await self._mint(admin, scope="read")
+        assert (await _probe_read(client_with, key))[0] == 200
 
-        await raw_client.delete(
-            f"/admin/api-keys/{key_id}",
-            headers={"Authorization": "Bearer admin-token"},
-        )
-        gone = await _probe_read(raw_client, headers={"Authorization": f"Bearer {raw}"})
-        assert gone.status_code == 401
+        await admin.revoke_api_key(key_id)
+        assert (await _probe_read(client_with, key))[0] == 401
 
-    async def test_writes_open_when_only_read_gated(self, raw_client):
-        assert (await _probe_write(raw_client)).status_code == 201
+    async def test_writes_open_when_only_read_gated(self, client_with):
+        assert (await _probe_write(client_with))[0] == 201
 
 
 class TestWriteGate(_GateBase):
@@ -227,51 +208,44 @@ class TestWriteGate(_GateBase):
         monkeypatch.setattr(settings, "require_read_api_key", False)
         monkeypatch.setattr(settings, "require_write_api_key", True)
 
-    async def test_reads_open_when_only_write_gated(self, raw_client):
-        assert (await _probe_read(raw_client)).status_code == 200
+    async def test_reads_open_when_only_write_gated(self, client_with):
+        assert (await _probe_read(client_with))[0] == 200
 
-    async def test_write_without_key_is_refused_naming_the_write_key(self, raw_client):
-        resp = await _probe_write(raw_client)
-        assert resp.status_code == 403
-        assert resp.json()["code"] == "admission_required"
-        assert resp.json()["accepts"] == ["write_key"]
+    async def test_write_without_key_is_refused_naming_the_write_key(self, client_with):
+        status, refusal = await _probe_write(client_with)
+        assert status == 403
+        assert refusal["code"] == "admission_required"
+        assert refusal["accepts"] == ["write_key"]
 
-    async def test_write_401_with_an_unknown_key(self, raw_client):
-        resp = await _probe_write(raw_client, headers={"Authorization": "Bearer not-a-key"})
-        assert resp.status_code == 401
-        assert resp.json()["detail"] == "Invalid or revoked API key"
+    async def test_write_401_with_an_unknown_key(self, client_with):
+        status, refusal = await _probe_write(client_with, "not-a-key")
+        assert status == 401
+        assert refusal["detail"] == "Invalid or revoked API key"
 
-    async def test_write_403_with_read_key(self, raw_client):
-        raw, _ = await self._mint(raw_client, scope="read")
-        resp = await _probe_write(raw_client, headers={"Authorization": f"Bearer {raw}"})
-        assert resp.status_code == 403
-        assert "write-scoped" in resp.json()["detail"]
+    async def test_write_403_with_read_key(self, client_with, admin):
+        key, _ = await self._mint(admin, scope="read")
+        status, refusal = await _probe_write(client_with, key)
+        assert status == 403
+        assert "write-scoped" in refusal["detail"]
 
-    async def test_write_passes_gate_with_write_key(self, raw_client):
-        raw, _ = await self._mint(raw_client, scope="write")
-        resp = await _probe_write(
-            raw_client,
-            headers={"Authorization": f"Bearer {raw}"},
-        )
-        assert resp.status_code == 201
+    async def test_write_passes_gate_with_write_key(self, client_with, admin):
+        key, _ = await self._mint(admin, scope="write")
+        assert (await _probe_write(client_with, key))[0] == 201
 
 
 class TestHealthAlwaysOpen(_GateBase):
-    async def test_health_unaffected_by_gates(self, raw_client, monkeypatch):
+    async def test_health_unaffected_by_gates(self, registry_client, monkeypatch):
         """/health stays open even with both gates on so liveness
         probes don't need credentials."""
         monkeypatch.setattr(settings, "require_read_api_key", True)
         monkeypatch.setattr(settings, "require_write_api_key", True)
-        resp = await raw_client.get("/health")
-        assert resp.status_code == 200
+        status, _ = await answered(registry_client.check_health_with_http_info())
+        assert status == 200
 
 
 # ---------------------------------------------------------------------------
 # The exact-key revoke
 # ---------------------------------------------------------------------------
-
-ADMIN = {"Authorization": "Bearer admin-token"}
-
 
 @pytest.fixture
 def clock():
@@ -295,83 +269,63 @@ class TestExactKeyRevoke:
 
     @pytest.fixture(autouse=True)
     def _admin(self, monkeypatch):
-        monkeypatch.setattr(settings, "admin_api_key", "admin-token")
+        monkeypatch.setattr(settings, "admin_api_key", ADMIN_KEY)
 
-    async def _issued(self, raw_client, authority) -> dict:
-        answer = await raw_client.put(
-            "/admin/api-keys/issuances/case-revoke-01",
-            json={"name": "storefront-a", "scope": "write"},
-            headers={**ADMIN, "Expected-Registry-Authority": authority},
+    async def _issue(self, admin, authority) -> IssuedApiKey | ApiKeyIssuanceReceipt:
+        return await admin.issue_api_key(
+            "case-revoke-01", authority, ApiKeyIssuanceRequest(name="storefront-a", scope="write")
         )
-        assert answer.status_code == 201, answer.text
-        return answer.json()
+
+    async def _mint(self, admin) -> int:
+        return (await admin.create_api_key(ApiKeyCreate(name="manual"))).id
 
     async def test_a_revoke_and_its_repeat_keep_the_first_revocation_time(
-        self, raw_client, authority, clock, caplog
+        self, admin, authority, clock, caplog
     ):
         caplog.set_level(logging.INFO, logger="core_registry.api.api_key_auth")
-        issued = await self._issued(raw_client, authority)
+        issued = await self._issue(admin, authority)
         first_time = clock.now()
 
-        first = await raw_client.delete(f"/admin/api-keys/{issued['id']}", headers=ADMIN)
+        first = await answered(admin.revoke_api_key_with_http_info(issued.id))
         clock.set(first_time + 60)
-        repeat = await raw_client.delete(f"/admin/api-keys/{issued['id']}", headers=ADMIN)
+        repeat = await answered(admin.revoke_api_key_with_http_info(issued.id))
 
-        assert (first.status_code, repeat.status_code) == (204, 204)
-        assert first.content == repeat.content == b""
-        listed = (await raw_client.get("/admin/api-keys", headers=ADMIN)).json()
-        receipt = (
-            await raw_client.put(
-                "/admin/api-keys/issuances/case-revoke-01",
-                json={"name": "storefront-a", "scope": "write"},
-                headers={**ADMIN, "Expected-Registry-Authority": authority},
-            )
-        ).json()
-        assert _utc(listed[0]["revoked_at"]) == _utc(receipt["revoked_at"]) == _at(first_time)
+        assert first == repeat == (204, None)
+        (listed,) = await admin.list_api_keys()
+        receipt = await self._issue(admin, authority)
+        assert _utc(listed.revoked_at) == _utc(receipt.revoked_at) == _at(first_time)
         assert [record.getMessage() for record in caplog.records if "revoked key" in record.getMessage()] == [
-            f"[API_KEY] revoked key id={issued['id']} name=storefront-a"
+            f"[API_KEY] revoked key id={issued.id} name=storefront-a"
         ]
 
-    async def test_an_unknown_key_answers_404(self, raw_client, authority):
-        answer = await raw_client.delete(
-            "/admin/api-keys/9999", headers={**ADMIN, "Expected-Registry-Authority": authority}
-        )
-        assert answer.status_code == 404
+    async def test_an_unknown_key_answers_404(self, admin, authority):
+        with pytest.raises(RefusalError) as refused:
+            await admin.revoke_api_key(9999, authority)
+        assert refused.value.status == 404
 
-    async def test_the_registrys_own_authority_or_none_revokes(self, raw_client, authority):
-        first = await self._mint(raw_client)
-        second = await self._mint(raw_client)
+    async def test_the_registrys_own_authority_or_none_revokes(self, admin, authority):
+        first = await self._mint(admin)
+        second = await self._mint(admin)
 
-        stated = await raw_client.delete(
-            f"/admin/api-keys/{first}", headers={**ADMIN, "Expected-Registry-Authority": authority}
-        )
-        unstated = await raw_client.delete(f"/admin/api-keys/{second}", headers=ADMIN)
+        await admin.revoke_api_key(first, authority)
+        await admin.revoke_api_key(second)
 
-        assert (stated.status_code, unstated.status_code) == (204, 204)
-        listed = (await raw_client.get("/admin/api-keys", headers=ADMIN)).json()
-        assert all(row["revoked_at"] is not None for row in listed)
+        assert all(row.revoked_at is not None for row in await admin.list_api_keys())
 
-    async def test_another_registrys_authority_is_refused_revoking_nothing(self, raw_client, authority):
-        key_id = await self._mint(raw_client)
+    async def test_another_registrys_authority_is_refused_revoking_nothing(self, admin, authority):
+        key_id = await self._mint(admin)
 
-        refused = await raw_client.delete(
-            f"/admin/api-keys/{key_id}",
-            headers={**ADMIN, "Expected-Registry-Authority": "ed25519:" + "A" * 43},
-        )
+        with pytest.raises(RefusalError) as refused:
+            await admin.revoke_api_key(key_id, "ed25519:" + "A" * 43)
 
-        assert refused.status_code == 412, refused.text
-        assert refused.json() == {
+        assert refused.value.status == 412
+        assert refused.value.body == {
             "code": "authority_mismatch",
-            "detail": refused.json()["detail"],
+            "detail": refused.value.body["detail"],
             "registry_authority": authority,
         }
-        listed = (await raw_client.get("/admin/api-keys", headers=ADMIN)).json()
-        assert listed[0]["revoked_at"] is None
-
-    async def _mint(self, raw_client) -> int:
-        answer = await raw_client.post("/admin/api-keys", headers=ADMIN, json={"name": "manual"})
-        return answer.json()["id"]
-
+        (listed,) = await admin.list_api_keys()
+        assert listed.revoked_at is None
 
 
 def _utc(value: str) -> datetime:

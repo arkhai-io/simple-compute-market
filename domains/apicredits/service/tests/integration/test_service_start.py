@@ -2,8 +2,8 @@
 credential is presented, and what it refuses to start on.
 
 Application integration: the service composed under injected time and composed
-again over the same database as after a restart, driven through the canonical
-clients, whose call under a request ID they already signed is the exact retry. A
+again over the same database as after a restart, driven through its generated client,
+whose call given an earlier request's ID and origin is that request's exact retry. A
 changed reuse of a request ID is a request no typed client sends, so it is raw,
 asserting its status and signature. The probes are read by a caller holding no
 credential at all.
@@ -17,20 +17,18 @@ import sys
 
 import httpx
 import pytest
-from market_identity import canonical_json
+from apicredits_service_client import RefusalError
 
 from .composition import (
     BASE_URL,
-    GATED_SIGNER,
-    START,
-    STOREFRONT_SIGNER,
     Service,
     ServiceTransport,
     credit_request,
     gated_client,
+    repeating,
     seed_quota,
-    send_signed,
     seller_client,
+    served,
 )
 
 
@@ -44,19 +42,19 @@ async def test_an_exact_adjust_retry_across_a_restart_is_answered_with_its_recor
     await seed_quota(service.app)
     seller = seller_client(service.app, transport=ServiceTransport(service))
     issued = await seller.submit_credit_issuance(credit_request("neg-restart", 5))
-    adjusted = await seller.adjust_key_balance(issued.key_id, delta=10, reason="goodwill", request_id="adjust-1")
+    goodwill = {"delta": 10, "reason": "goodwill"}
+    adjusted = await seller.adjust_key_balance(issued.key_id, goodwill, **repeating("adjust-1"))
 
     service.start()
     service.advance(60)
-    retried = await seller.adjust_key_balance(issued.key_id, delta=10, reason="goodwill", request_id="adjust-1")
-    changed = await send_signed(
-        service.app, method="POST", path=f"/api/v1/keys/{issued.key_id}/adjust", operation="credits_key_adjust",
-        resource=issued.key_id, signer=STOREFRONT_SIGNER, role="seller",
-        body=canonical_json({"delta": 20, "reason": "goodwill"}), request_id="adjust-1", origin=START,
-    )
+    retried = await seller.adjust_key_balance(issued.key_id, goodwill, **repeating("adjust-1"))
+    with pytest.raises(RefusalError) as changed:
+        await seller.adjust_key_balance(
+            issued.key_id, {"delta": 20, "reason": "goodwill"}, **repeating("adjust-1")
+        )
 
     assert retried == adjusted
-    assert changed.status == 409 and changed.signed
+    assert (changed.value.status, changed.value.unverified) == (409, None)
     assert service.rows("SELECT balance FROM api_keys WHERE key_id = ?", issued.key_id) == [(15,)]
     assert service.rows("SELECT quantity FROM credit_grants WHERE key_id = ? ORDER BY id", issued.key_id) == [
         (5,),
@@ -71,17 +69,16 @@ async def test_a_consume_replayed_with_changed_content_after_a_restart_is_refuse
     await seed_quota(service.app)
     issued = await seller_client(service.app).submit_credit_issuance(credit_request("neg-restart-consume", 5))
     await gated_client(service.app).consume(
-        key_id=issued.key_id, amount=1, idempotency_key="c-1", request_id="consume-1"
+        issued.key_id, {"amount": 1, "idempotency_key": "c-1"}, **repeating("consume-1")
     )
 
     service.start()
-    replayed = await send_signed(
-        service.app, method="POST", path=f"/api/v1/keys/{issued.key_id}/consume", operation="credits_key_consume",
-        resource=issued.key_id, signer=GATED_SIGNER, role="service",
-        body=canonical_json({"amount": 1, "idempotency_key": "c-2"}), request_id="consume-1", origin=START,
-    )
+    with pytest.raises(RefusalError) as replayed:
+        await gated_client(service.app).consume(
+            issued.key_id, {"amount": 1, "idempotency_key": "c-2"}, **repeating("consume-1")
+        )
 
-    assert replayed.status == 409 and replayed.signed
+    assert (replayed.value.status, replayed.value.unverified) == (409, None)
     assert service.rows("SELECT balance FROM api_keys WHERE key_id = ?", issued.key_id) == [(4,)]
 
 
@@ -90,7 +87,7 @@ async def test_the_probes_answer_unsigned_to_a_caller_holding_no_credential(serv
     """The service starts with its version probe marked, and an orchestrator
     holding no marketplace credential reads liveness and the running version.
     Raw, reading the unsigned probe: no typed client reads it."""
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=service.app), base_url=BASE_URL) as anonymous:
+    async with httpx.AsyncClient(transport=served(service.app), base_url=BASE_URL) as anonymous:
         response = await anonymous.get(path)
 
     assert response.status_code == 200

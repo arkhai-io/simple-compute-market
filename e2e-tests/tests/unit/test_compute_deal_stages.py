@@ -239,10 +239,10 @@ HANDOFF = (
 COMPARED_WITH_THE_LEASE = {"expected_host_id": "Stage09c_LeaseRecorded"}
 #: What a stage reads the deal's lease through, in its own source: the driver's
 #: lease view, the view a stage recorded, the provisioning service's lease read,
-#: and the lease writes that return the lease. Matched as attribute names, so a
+#: and the lease writes that return the lease. Matched as names and attributes, so a
 #: writer that names one for any purpose counts as reading the lease, which
 #: errs towards refusing a handoff.
-LEASE_READS = {"lease_view", "deal_lease", "get_lease", "backdate", "truncate_lease"}
+LEASE_READS = {"lease_view", "deal_lease", "get_lease_sync", "backdate", "truncate_lease"}
 
 
 def _members(protocol: str) -> set[str]:
@@ -506,7 +506,8 @@ def test_every_real_lane_reuses_all_shared_stages_without_mock_gates(lane):
 
 def _reads_the_lease(stage: ast.ClassDef) -> bool:
     return any(
-        isinstance(node, ast.Attribute) and node.attr in LEASE_READS
+        (isinstance(node, ast.Attribute) and node.attr in LEASE_READS)
+        or (isinstance(node, ast.Name) and node.id in LEASE_READS)
         for node in ast.walk(stage)
     )
 
@@ -603,12 +604,20 @@ class TestStage09c_LeaseRecorded(Stage09c_LeaseRecorded):
              "TestStage08y_ExpectedHost read it from"],
         ),
         (
-            'deal_driver.provisioning_client.get_lease("reservation").host_id',
+            'deal_driver.provisioning_client.get_lease_sync("reservation").host_id',
+            ["TestStage09c_LeaseRecorded compares expected_host_id with the lease "
+             "TestStage08y_ExpectedHost read it from"],
+        ),
+        (
+            'lease_view(deal_driver.provisioning_client, "reservation").host_id',
             ["TestStage09c_LeaseRecorded compares expected_host_id with the lease "
              "TestStage08y_ExpectedHost read it from"],
         ),
     ],
-    ids=["declared host", "host from the lease view", "host from the lease read"],
+    ids=[
+        "declared host", "host from the lease view", "host from the lease read",
+        "host from the lease in the family's class",
+    ],
 )
 def test_an_expected_host_read_from_the_lease_fails_the_handoff_check(tmp_path, source, faults):
     scenario = tmp_path / "test_constructed_lane.py"

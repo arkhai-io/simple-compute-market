@@ -280,6 +280,7 @@ from tests.e2e.roles.helpers.recurring_purchase_stages import (
     transaction_snapshot,
     verified_snapshot,
 )
+from tests.helpers.provisioning import stated
 
 log = logging.getLogger(__name__)
 
@@ -402,9 +403,9 @@ def end_delivery_as_a_failure(storefront_admin_client: Any,
     """The storefront's administrator ends the deal's delivery as a failure,
     through the storefront client's interruption; the storefront's answer,
     which ``filed_as_payee`` holds to its filing."""
-    ended: dict[str, Any] = storefront_admin_client.admin_interrupt_deal(
-        deal_state.negotiation_id, reason=SELLER_FAILURE_REASON, interruption_kind="failure",
-    )
+    ended: dict[str, Any] = storefront_admin_client.interrupt_deal_sync(
+        deal_state.negotiation_id, {"reason": SELLER_FAILURE_REASON, "interruption_kind": "failure"},
+    ).to_dict()
     return ended
 
 
@@ -1956,8 +1957,8 @@ def terminate_the_lease_unheard(provisioning_client: Any, storefront_admin_clien
     its delivery still active with no end recorded."""
     assert_event_delivery_held(provisioning_client)
     assert_storefront_loops_held(storefront_admin_client)
-    lease = provisioning_client.terminate_lease(
-        deal_state.deal_lease.lease_id, LeaseTermination(reason=SITE_TERMINATION_REASON))
+    lease = provisioning_client.terminate_lease_sync(
+        deal_state.deal_lease.lease_id, stated(LeaseTermination(reason=SITE_TERMINATION_REASON)))
     assert lease.status == "releasing", lease
     read = deal_driver.lifecycle_read(deal_state.negotiation_id)
     assert (read.delivery.progress, read.delivery.recorded_end) == ("active", None), (

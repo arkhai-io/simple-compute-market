@@ -217,7 +217,7 @@ e2e-tests:
       target: "the local Helm release"
       parties:
         bob-storefront:
-          kind: storefront
+          kind: vm-storefront
           url_setting: seller.api_url
           admin_scheme: eip191
           admin_credential_setting: seller.admin_credential
@@ -233,7 +233,6 @@ e2e-tests:
         registry:
           kind: registry
           url_setting: registry.api_url
-          authority_id_setting: registry.authority_id
           authority_scheme: eip191
           authority_identifier_setting: registry.identifier
           caller_scheme: eip191

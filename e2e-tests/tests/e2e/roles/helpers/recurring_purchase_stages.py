@@ -70,12 +70,10 @@ from market_arkhai_payments import ARKHAI_PAYMENTS_MECHANISM, verify_receipt, ve
 from market_arkhai_payments.models import SignedTransactionSnapshot
 from market_core.schemas import SettlementOption, compute_rate_total
 from market_deal_lifecycle_buyer import EndDeliveryProgress
-from market_deal_lifecycle_client import SyncSellerLifecycleClient
 from market_deal_lifecycle_contracts.models import (
     Accepted,
     DealSummary,
     LifecycleRead,
-    ListDealsRequest,
 )
 
 from tests.e2e.roles.helpers.buyer_purchase_stages import (
@@ -95,6 +93,7 @@ from tests.e2e.roles.helpers.payments import (
     payment_setting,
 )
 from tests.e2e.roles.helpers.producer_assertions import assert_payer_stop
+from tests.helpers.storefront import deal_page
 
 log = logging.getLogger(__name__)
 
@@ -361,17 +360,16 @@ def reach_lane_instant(lane_time: LaneTime | None, instant: int, *,
 
 def seller_deal(storefront_admin_client: Any, negotiation_id: str) -> DealSummary:
     """The deal as the seller's list shows it, read page by page as its
-    administrator through the typed seller lifecycle client."""
-    client = SyncSellerLifecycleClient(storefront_admin_client)
-    request = ListDealsRequest(limit=100)
+    administrator."""
+    continuation: str | None = None
     while True:
-        page = client.list(request)
+        page = deal_page(storefront_admin_client, continuation)
         for deal in page.deals:
             if deal.negotiation_id == negotiation_id:
                 return deal
         if page.continuation is None:
             raise AssertionError(f"the seller's list does not show {negotiation_id}")
-        request = ListDealsRequest(limit=100, continuation=page.continuation)
+        continuation = page.continuation
 
 
 def begin_teardown(
@@ -395,11 +393,11 @@ def begin_teardown(
     status = deal_driver.purchase_fulfillment(deal_state.negotiation_id)
     fulfillment_id = str(status.get("fulfillment_id") or "")
     assert fulfillment_id and fulfillment_id == lease.get("fulfillment_id"), (status, lease)
-    pending = provisioning_client.get_fulfillment_status(fulfillment_id).model_dump(mode="json")
+    pending = provisioning_client.get_fulfillment_status_sync(fulfillment_id).to_dict()
     assert pending.get("state") == "teardown_dispatch_pending", pending
 
-    provisioning_client.advance_fulfillment_convergence_cycle()
-    dispatched = provisioning_client.get_fulfillment_status(fulfillment_id).model_dump(mode="json")
+    provisioning_client.advance_fulfillment_convergence_cycle_sync()
+    dispatched = provisioning_client.get_fulfillment_status_sync(fulfillment_id).to_dict()
     assert dispatched.get("state") == "tearing_down", dispatched
     assert deal_state.deal_lease.resource_consumed(
         storefront_admin_client, deal_state.reserved_resource_id

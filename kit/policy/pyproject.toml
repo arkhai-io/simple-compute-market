@@ -1,6 +1,6 @@
 [project]
 name = "arkhai-kit-policy"
-version = "0.7.4"
+version = "0.7.5"
 description = "Domain-agnostic market policy — the negotiation middleware chain and its registry, the scalar middlewares, the buyer-policy interface and registry, the listing-source check and its guard, and the negotiation thread store."
 license = "MIT"
 requires-python = ">=3.10,<3.14"
@@ -8,7 +8,7 @@ dependencies = [
     "arkhai-core==0.8.0",
     "arkhai-injected-time>=0.1.0",
     "pydantic>=2",
-    "arkhai-kit-identity==0.9.0",
+    "arkhai-kit-identity==0.10.0",
     "typer>=0.12.0",
 ]
 

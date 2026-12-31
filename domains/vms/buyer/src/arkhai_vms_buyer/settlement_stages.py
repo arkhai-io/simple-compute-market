@@ -19,6 +19,7 @@ from core_buyer.orchestration import (
     submit_settlement_request,
     wait_for_settlement,
 )
+from core_buyer.storefront_calls import STOREFRONT_FAILURES, failure_text
 from market_alkahest.plans import require_escrow_terms_fund_plan
 from market_alkahest.settlement_config import alkahest_billing_basis
 from market_alkahest import alkahest_address_book
@@ -59,6 +60,7 @@ from .escrow_client import (
     make_create_escrow_fn,
 )
 from .run_log import read_run
+from .storefront_calls import VmStorefrontCalls, vm_storefront_calls
 
 
 @dataclass(frozen=True)
@@ -231,6 +233,7 @@ class AlkahestBuyerStage:
                 ), match)
         hook = make_escrow_settle_hook(
             config=context.config,
+            storefront_calls=vm_storefront_calls(context.config.signer),
             unit_count=float(context.provision.duration_seconds) / 3600.0,
             duration_seconds=context.provision.duration_seconds,
             build_escrow_terms=build_terms,
@@ -607,24 +610,24 @@ def _resume_alkahest(context: BuyerResumeContext) -> dict:
         evidence_store().remember_commitment(deal.negotiation_id, resolved_uid)
         log.event("escrow_created", escrow_uid=resolved_uid)
         console.print(f"[green]escrow created[/green]  {resolved_uid}")
+    calls = VmStorefrontCalls(deal.seller_url, signer=signer, trusted=resolve_seller_principals)
     try:
         submit_body = submit_settlement_request(
-            seller_url=deal.seller_url,
+            calls=calls,
             escrow_uid=resolved_uid,
             payload={
                 "negotiation_id": deal.negotiation_id,
                 "buyer_evm_address": chain.buyer_address,
             },
             principal=deal.buyer_principal,
-            signer=signer,
             max_attempts=6,
             retryable=looks_like_propagation_lag,
-            resolve_seller_principals=resolve_seller_principals,
         )
-    except RuntimeError as exc:
-        log.event("settle_submit_failed", error=str(exc))
-        log.end("error", error=f"settle_submit: {exc}")
-        typer.secho(f"/settle submit failed: {exc}", err=True, fg=typer.colors.RED)
+    except STOREFRONT_FAILURES as exc:
+        error = failure_text(exc)
+        log.event("settle_submit_failed", error=error)
+        log.end("error", error=f"settle_submit: {error}")
+        typer.secho(f"/settle submit failed: {error}", err=True, fg=typer.colors.RED)
         raise typer.Exit(5) from exc
     log.event("settle_submitted", body=submit_body)
     console.print(f"[dim]submitted[/dim]  initial body={submit_body}")
@@ -634,11 +637,8 @@ def _resume_alkahest(context: BuyerResumeContext) -> dict:
 
     try:
         final = wait_for_settlement(
-            seller_url=deal.seller_url,
+            calls=calls,
             escrow_uid=resolved_uid,
-            principal=deal.buyer_principal,
-            signer=signer,
-            resolve_seller_principals=resolve_seller_principals,
             poll_interval=poll_interval,
             total_timeout=settlement_timeout,
             on_poll=_on_poll,

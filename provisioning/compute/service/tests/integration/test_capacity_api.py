@@ -1,7 +1,7 @@
 """Capacity API: the full reserve→commit→release lifecycle over HTTP.
 
 Exercises the /api/v1/capacity surface the storefront's remote
-SiteCapacityClient will speak — payload shapes here are the wire contract.
+site client speaks — payload shapes here are the wire contract.
 """
 
 from __future__ import annotations
@@ -14,31 +14,23 @@ from typing import Any
 import pytest
 from compute_provisioning.hosts import ConnectionEnvelope
 from compute_provisioning.hosts.db import Host
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 
 from market_site.ledger import ALLOCATION_MODE_EXCLUSIVE, ALLOCATION_MODE_SHAREABLE
-from compute_provisioning_service import container as _container_module
-from compute_provisioning_service.main import app
-from market_site_client import (
-    SiteCapacityAdminClient,
-    SiteCapacityAdminClientError,
-    SiteCapacityAuthenticationError,
-    SiteCapacityClient,
-    SiteCapacityClientError,
-)
 from arkhai_bare_metal.fixtures.publication_view import (
     validate_bare_metal_publication_view,
 )
 from market_resource_pools_contracts.backing import BACKED, UNBACKED
 from market_resource_pools_contracts import PoolCreate
 from market_resource_pools_contracts import read_site_declarations, resolve_pool_declarations
-from market_site_client.fixtures.resource_pools import (
+from market_resource_pools_contracts.fixtures.resource_pools import (
     validate_resource_pool_projection,
 )
-from compute_provisioning_client import ComputeProvisioningClient
+from compute_provisioning_client import ComputeProvisioningClient, ProvisioningSite, RefusalError
 from compute_provisioning_contracts import HostCreate
+from market_signed_http.fixtures.answer_check import rejection_test
 
-from .conftest import SERVICE_AUTHORITIES, STOREFRONT_SIGNER
+from .conftest import served, stated, storefront_site
 
 
 def _host_row(**fields) -> Host:
@@ -52,56 +44,42 @@ def _host_row(**fields) -> Host:
     return host
 
 
-def _site_capacity_client(base_url: str, *, transport):
-    return SiteCapacityClient(
-        base_url,
-        STOREFRONT_SIGNER,
-        SERVICE_AUTHORITIES,
-        transport=transport,
-    )
-
-
 #: Every reserve names its own placement unless a test names one.
 _PLACEMENTS = itertools.count(1)
 
 
 class CapacityApi:
-    """The capacity surface as the canonical typed clients present it.
-
-    Every call goes through ``SiteCapacityAdminClient`` (registration) or
-    ``SiteCapacityClient`` (everything a storefront does), so a route, body,
-    or response-shape change breaks these tests through the clients rather
-    than through a second, test-local copy of the wire contract. This class
-    only shortens call sites; it builds no request of its own and holds no
-    raw HTTP client, so a test that bypasses the clients has to say so
-    locally.
-    """
+    """The capacity surface as the service's client presents it: signed as the operator
+    to register and list declarations, and as the storefront for everything a storefront
+    does. It only shortens call sites, and builds no request of its own."""
 
     def __init__(
         self,
-        admin: SiteCapacityAdminClient,
-        site: SiteCapacityClient,
-        family: ComputeProvisioningClient,
+        operator: ComputeProvisioningClient,
+        site: ProvisioningSite,
     ) -> None:
-        self.admin = admin
+        self.operator = operator
         self.site = site
-        self.family = family
 
     async def register(self, resource_id: str, **declaration: Any) -> dict:
-        return await self.admin.register_resource(resource_id, **declaration)
+        return (await self.operator.register_resource(resource_id, declaration)).to_dict()
 
     async def register_hosts(self, *host_ids: str) -> None:
-        """Register the hosts declarations name, through the family client: a
+        """Register the hosts declarations name, through the operator: a
         declaration in a backed pool whose provider needs a host is admitted
         and offered only while its host is registered and enabled. The address
         is a documentation-range placeholder nothing connects to."""
         for host_id in host_ids:
-            await self.family.register_host(HostCreate(
+            await self.operator.register_host(stated(HostCreate(
                 host_id=host_id,
                 connection=ssh_connection(
                     ssh_host="192.0.2.1", ssh_user="ubuntu", key_path="/keys/id"
                 ),
-            ))
+            )))
+
+    async def resources(self) -> list[dict]:
+        """Every declaration, as the operator lists them."""
+        return (await self.operator.list_resources()).to_dict()["resources"]
 
     async def snapshot(self) -> list[dict]:
         return await self.site.snapshot()
@@ -115,7 +93,7 @@ class CapacityApi:
         deal_ref: dict,
         ttl_seconds: float | None = None,
         *,
-        placement_key: Any = None,
+        placement_key: str | None = None,
     ) -> dict | None:
         """Reserve under ``placement_key``, or a placement of its own."""
         return await self.site.reserve(
@@ -158,23 +136,18 @@ class CapacityApi:
 
 
 async def _create_pool(provisioning_client, pool_id: str) -> None:
-    """A declaration's pool must exist; create it through the operator client."""
-    await provisioning_client.pools.create_pool(PoolCreate(
+    """A declaration's pool must exist; create it as its operator."""
+    await provisioning_client.operator.create_pool(stated(PoolCreate(
         id=pool_id, label=pool_id, provider="vm.ansible",
         policy_tags={"advertisable_modes": [], "capacity_backing": "backed"},
         provider_config={"playbook_path": "playbooks/vm-operations.yaml"},
-    ))
+    )))
 
 
 @pytest.fixture
 async def capacity(client_and_queue) -> CapacityApi:
-    transport = ASGITransport(app=app)
-    admin = SiteCapacityAdminClient(
-        "http://test", STOREFRONT_SIGNER, SERVICE_AUTHORITIES, transport=transport,
-    )
-    site = _site_capacity_client("http://test", transport=transport)
-    provisioning_client, _ = client_and_queue
-    return CapacityApi(admin, site, provisioning_client.family)
+    clients, _ = client_and_queue
+    return CapacityApi(clients.operator, clients.storefront)
 
 
 @pytest.mark.asyncio
@@ -182,7 +155,7 @@ async def test_the_claim_names_the_offering_mode_through_the_canonical_client(
     capacity: CapacityApi,
 ):
     """The offering mode a storefront names crosses the site boundary through
-    `SiteCapacityClient` and is persisted on the reservation as sent, not
+    `ProvisioningSite` and is persisted on the reservation as sent, not
     re-derived from the resource or reported under a second key."""
     await capacity.register_hosts("kvm1")
     await capacity.register(
@@ -212,10 +185,10 @@ async def test_a_claim_omitting_the_offering_mode_is_refused(capacity: CapacityA
         attributes={}
     )
 
-    with pytest.raises(SiteCapacityClientError) as refused:
+    with pytest.raises(RefusalError) as refused:
         await capacity.reserve({"gpu_count": 1, "host_id": "kvm1"}, {})
 
-    assert refused.value.status_code == 422
+    assert refused.value.status == 422
 
 
 @pytest.mark.asyncio
@@ -230,12 +203,12 @@ async def test_a_claim_naming_the_mode_under_the_retired_key_is_refused(
         attributes={}
     )
 
-    with pytest.raises(SiteCapacityClientError) as refused:
+    with pytest.raises(RefusalError) as refused:
         await capacity.reserve(
             {"executor_kind": "vm", "gpu_count": 1, "host_id": "kvm1"}, {}
         )
 
-    assert refused.value.status_code == 422
+    assert refused.value.status == 422
 
 
 @pytest.mark.asyncio
@@ -330,12 +303,12 @@ async def test_a_placement_key_replays_through_the_canonical_client(
     assert replay["state"] == "reserved"
     assert (await capacity.events())[1] == version
 
-    with pytest.raises(SiteCapacityClientError) as refused:
+    with pytest.raises(RefusalError) as refused:
         await capacity.site.reserve(
             **{**request, "lease_start_utc": "2099-01-01T00:30:00Z"}
         )
 
-    assert refused.value.status_code == 409
+    assert refused.value.status == 409
     assert (await capacity.events())[1] == version
     assert len(await capacity.site.list_reservations()) == 1
     recorded = await capacity.site.get_reservation(first["capacity_reservation_id"])
@@ -358,31 +331,31 @@ async def test_a_reserve_for_an_escrow_another_placement_holds_is_a_conflict(
         {"escrow_uid": "escrow-mode-1"},
     )
 
-    with pytest.raises(SiteCapacityClientError) as refused:
+    with pytest.raises(RefusalError) as refused:
         await capacity.reserve(
             {"offering_mode": "bare_metal", "gpu_count": 1, "host_id": "kvm1"},
             {"escrow_uid": "escrow-mode-1"},
         )
 
-    assert refused.value.status_code == 409
+    assert refused.value.status == 409
     assert len(await capacity.site.list_reservations()) == 1
 
 
 @pytest.mark.asyncio
 async def test_a_placement_key_that_is_not_a_string_is_refused_as_invalid(
-    capacity: CapacityApi,
+    capacity: CapacityApi, raw: AsyncClient,
 ):
+    """Rejection-path test: the typed client's placement key is a string."""
     await capacity.register(
         "site-placement-2", pool_id="default", total_units=4, host_id="kvm1",
         attributes={},
     )
 
-    with pytest.raises(SiteCapacityClientError) as refused:
-        await capacity.reserve(
-            {"offering_mode": "vm", "gpu_count": 1}, {}, placement_key=7
-        )
+    refused = await raw.post("/api/v1/capacity/reservations", json={
+        "claim": {"offering_mode": "vm", "gpu_count": 1}, "deal_ref": {}, "placement_key": 7,
+    }, extensions=rejection_test(422))
 
-    assert refused.value.status_code == 422
+    assert refused.status_code == 422
 
 
 @pytest.mark.asyncio
@@ -513,12 +486,12 @@ async def test_a_repeat_commit_answers_with_the_recorded_window_and_records_the_
 
 @pytest.mark.asyncio
 async def test_commit_unknown_reservation_404s(capacity: CapacityApi):
-    with pytest.raises(SiteCapacityClientError) as refused:
+    with pytest.raises(RefusalError) as refused:
         await capacity.commit(
             "missing", resource_id="r", lease_end_utc="2099-01-01 00:00"
         )
 
-    assert refused.value.status_code == 404
+    assert refused.value.status == 404
 
 
 async def _committed_lease(
@@ -560,22 +533,22 @@ async def test_a_lease_is_activated_once_through_the_canonical_client(
     read = await capacity.site.get_reservation(lease)
     assert read["activated_at_utc"] == activated["activated_at_utc"]
 
-    with pytest.raises(SiteCapacityClientError) as unknown:
+    with pytest.raises(RefusalError) as unknown:
         await capacity.site.activate_lease(capacity_reservation_id="missing")
-    assert unknown.value.status_code == 404
+    assert unknown.value.status == 404
 
     released = await _committed_lease(capacity, "0xreleased-first")
     await capacity.release(capacity_reservation_id=released)
-    with pytest.raises(SiteCapacityClientError) as claimed:
+    with pytest.raises(RefusalError) as claimed:
         await capacity.site.activate_lease(capacity_reservation_id=released)
-    assert claimed.value.status_code == 409
-    assert "released" in str(claimed.value)
+    assert claimed.value.status == 409
+    assert "released" in str(claimed.value.body)
 
     open_ended = await _committed_lease(capacity, "0xopen-ended", lease_end_utc=None)
-    with pytest.raises(SiteCapacityClientError) as tailless:
+    with pytest.raises(RefusalError) as tailless:
         await capacity.site.activate_lease(capacity_reservation_id=open_ended)
-    assert tailless.value.status_code == 409
-    assert "no lease tail" in str(tailless.value)
+    assert tailless.value.status == 409
+    assert "no lease tail" in str(tailless.value.body)
     assert (await capacity.site.get_reservation(open_ended))["activated_at_utc"] is None
 
 
@@ -587,10 +560,10 @@ async def test_site_resource_pools_projection_surfaces_pool_metadata(
     than a direct DB insert on the write side or a raw HTTP call on the
     read side:
 
-    ResourcePoolClient.create_pool(default_vm_* in provider_config)
+    the client's create_pool(default_vm_* in provider_config)
         -> real /api/v1/pools API -> real AnsiblePoolConfigHandler -> DB
         -> resource-pool projection
-        -> SiteCapacityClient.resource_pool_projection()
+        -> ProvisioningSite.resource_pool_projection()
 
     default_vm_* must be settable through the admin API and visible
     through the storefront's actual projection consumer, not only
@@ -598,8 +571,8 @@ async def test_site_resource_pools_projection_surfaces_pool_metadata(
     route by hand.
     """
     provisioning_client, _ = client_and_queue
-    await provisioning_client.pools.create_pool(
-        PoolCreate(
+    await provisioning_client.operator.create_pool(
+        stated(PoolCreate(
             id="hetzner-eu",
             label="Hetzner EU",
             provider="vm.ansible",
@@ -610,7 +583,7 @@ async def test_site_resource_pools_projection_surfaces_pool_metadata(
                 "default_vm_vcpus": 16,
                 "default_vm_disk_size": "500G",
             },
-        )
+        ))
     )
 
     await capacity.register(
@@ -622,7 +595,7 @@ async def test_site_resource_pools_projection_surfaces_pool_metadata(
         attributes={"gpu_model": "H200"},
     )
 
-    remote = _site_capacity_client("http://test", transport=ASGITransport(app=app))
+    remote = storefront_site(served())
     data = await remote.resource_pool_projection()
     rows = data["resource_pools"]
     pool_row = next(row for row in rows if row["pool_id"] == "hetzner-eu")
@@ -638,7 +611,7 @@ async def test_site_resource_pools_projection_surfaces_pool_metadata(
         },
     }
     # The declaration's own attribute -> resource-pool projection -> the real
-    # SiteCapacityClient response.
+    # ProvisioningSite response.
     resource_row = next(
         r for r in pool_row["resources"] if r["physical_resource_id"] == "compute-kvm1-001"
     )
@@ -658,8 +631,8 @@ async def test_the_projection_carries_the_deadline_each_pool_resolves_and_commit
         ("vm-defaulted", {}),
         ("vm-unbounded", {"delivery_deadline_seconds": "none"}),
     ):
-        await provisioning_client.pools.create_pool(
-            PoolCreate(
+        await provisioning_client.operator.create_pool(
+            stated(PoolCreate(
                 id=pool_id,
                 label=pool_id,
                 provider="vm.ansible",
@@ -670,7 +643,7 @@ async def test_the_projection_carries_the_deadline_each_pool_resolves_and_commit
                     **tags,
                 },
                 provider_config={"playbook_path": "playbooks/vm-operations.yaml"},
-            )
+            ))
         )
     await capacity.register_hosts("kvm-deadline-1", "kvm-deadline-2")
     await capacity.register(
@@ -682,7 +655,7 @@ async def test_the_projection_carries_the_deadline_each_pool_resolves_and_commit
         host_id="kvm-deadline-2",
     )
 
-    remote = _site_capacity_client("http://test", transport=ASGITransport(app=app))
+    remote = storefront_site(served())
     data = await remote.resource_pool_projection()
     validate_resource_pool_projection(data)
     metadata = {row["pool_id"]: row["pool_metadata"] for row in data["resource_pools"]}
@@ -702,9 +675,9 @@ async def test_the_projection_carries_the_deadline_each_pool_resolves_and_commit
             delivery_deadline_seconds=accepted,
         )
 
-    with pytest.raises(SiteCapacityClientError) as refused:
+    with pytest.raises(RefusalError) as refused:
         await commit(projected + 1)
-    assert refused.value.status_code == 409
+    assert refused.value.status == 409
     assert (await commit(projected))["activation_deadline_utc"] is not None
 
 
@@ -716,18 +689,17 @@ async def test_site_resource_pools_projection_surfaces_region_sla_pricing_policy
     more keys inside the already-projected `policy_tags` dict (see the
     pool-metadata test above). Proves the full path:
 
-    ResourcePoolClient.create_pool(policy_tags={region, sla, pricing})
+    the client's create_pool(policy_tags={region, sla, pricing})
         -> real /api/v1/pools API -> real ResourcePoolService -> DB
         -> resource-pool projection
-        -> SiteCapacityClient.resource_pool_projection()
+        -> ProvisioningSite.resource_pool_projection()
     """
-    from market_site_client import SiteCapacityClient
     from compute_provisioning_service.db.models import Host
     from compute_provisioning_service.container import container
 
     provisioning_client, _ = client_and_queue
-    await provisioning_client.pools.create_pool(
-        PoolCreate(
+    await provisioning_client.operator.create_pool(
+        stated(PoolCreate(
             id="hetzner-eu",
             label="Hetzner EU",
             provider="vm.ansible",
@@ -739,7 +711,7 @@ async def test_site_resource_pools_projection_surfaces_region_sla_pricing_policy
                 "pricing": {"gpu": {"H200": {"min_price": "5.00"}}},
             },
             provider_config={"playbook_path": "playbooks/vm-operations.yaml"},
-        )
+        ))
     )
 
     with container.session_factory()() as db:
@@ -757,7 +729,7 @@ async def test_site_resource_pools_projection_surfaces_region_sla_pricing_policy
         attributes={"gpu_model": "H200"},
     )
 
-    remote = _site_capacity_client("http://test", transport=ASGITransport(app=app))
+    remote = storefront_site(served())
     data = await remote.resource_pool_projection()
     rows = data["resource_pools"]
     pool_row = next(row for row in rows if row["pool_id"] == "hetzner-eu")
@@ -779,26 +751,26 @@ async def test_the_projection_carries_each_unconfirmed_funding_bound_verbatim(
     a number, `none`, or no key where the pool states nothing, since no
     provider declares a default."""
     provisioning_client, _ = client_and_queue
-    stated = {"vm-bounded": 900, "vm-unbounded": "none", "vm-silent": None}
-    for pool_id, value in stated.items():
+    bounds = {"vm-bounded": 900, "vm-unbounded": "none", "vm-silent": None}
+    for pool_id, value in bounds.items():
         tags = {"advertisable_modes": ["vm"], "deliverable_modes": ["vm"],
                 "capacity_backing": "backed"}
         if value is not None:
             tags["unconfirmed_funding_seconds"] = value
-        await provisioning_client.pools.create_pool(
-            PoolCreate(
+        await provisioning_client.operator.create_pool(
+            stated(PoolCreate(
                 id=pool_id, label=pool_id, provider="vm.ansible", policy_tags=tags,
                 provider_config={"playbook_path": "playbooks/vm-operations.yaml"},
-            )
+            ))
         )
-    hosts = [f"kvm-funding-{index}" for index in range(len(stated))]
+    hosts = [f"kvm-funding-{index}" for index in range(len(bounds))]
     await capacity.register_hosts(*hosts)
-    for host_id, pool_id in zip(hosts, stated):
+    for host_id, pool_id in zip(hosts, bounds):
         await capacity.register(
             f"{pool_id}-001", pool_id=pool_id, total_units=8, host_id=host_id,
         )
 
-    remote = _site_capacity_client("http://test", transport=ASGITransport(app=app))
+    remote = storefront_site(served())
     data = await remote.resource_pool_projection()
     tags = {
         row["pool_id"]: row["pool_metadata"]["policy_tags"] for row in data["resource_pools"]
@@ -823,8 +795,8 @@ async def test_site_resource_pools_projection_carries_listing_shapes_verbatim(
         ],
     }
     provisioning_client, _ = client_and_queue
-    await provisioning_client.pools.create_pool(
-        PoolCreate(
+    await provisioning_client.operator.create_pool(
+        stated(PoolCreate(
             id="shaped",
             label="Shaped",
             provider="vm.ansible",
@@ -834,7 +806,7 @@ async def test_site_resource_pools_projection_carries_listing_shapes_verbatim(
                 "listing_shapes": shapes,
             },
             provider_config={"playbook_path": "playbooks/vm-operations.yaml"},
-        )
+        ))
     )
 
     # A pool is projected with its members, so it needs one declaration.
@@ -842,7 +814,7 @@ async def test_site_resource_pools_projection_carries_listing_shapes_verbatim(
         "shaped-001", pool_id="shaped", total_units=2, attributes={"gpu_model": "H200"},
     )
 
-    remote = _site_capacity_client("http://test", transport=ASGITransport(app=app))
+    remote = storefront_site(served())
     data = await remote.resource_pool_projection()
     pool_row = next(row for row in data["resource_pools"] if row["pool_id"] == "shaped")
     assert pool_row["pool_metadata"]["policy_tags"]["listing_shapes"] == shapes
@@ -861,7 +833,7 @@ async def test_site_resource_pools_projection_declares_every_pool(
     of the projection, which the consumer cannot verify on its own.
     """
     provisioning_client, _ = client_and_queue
-    await provisioning_client.pools.create_pool(PoolCreate(
+    await provisioning_client.operator.create_pool(stated(PoolCreate(
         id="bare-metal-west",
         label="Bare metal west",
         provider="vm.ansible",
@@ -871,13 +843,13 @@ async def test_site_resource_pools_projection_declares_every_pool(
             "capacity_backing": "backed",
         },
         provider_config={"playbook_path": "playbooks/vm-operations.yaml"},
-    ))
+    )))
     await capacity.register("default-001", pool_id="default", total_units=4, host_id="kvm1")
     await capacity.register(
         "west-001", pool_id="bare-metal-west", total_units=4, host_id="kvm2",
     )
 
-    remote = _site_capacity_client("http://test", transport=ASGITransport(app=app))
+    remote = storefront_site(served())
     rows = (await remote.resource_pool_projection())["resource_pools"]
 
     resolved = {
@@ -904,7 +876,7 @@ async def test_the_projection_carries_both_declarations_as_storefronts_read_them
     authority behind it may.
     """
     provisioning_client, _ = client_and_queue
-    await provisioning_client.pools.create_pool(PoolCreate(
+    await provisioning_client.operator.create_pool(stated(PoolCreate(
         id="vm-backed",
         label="VM backed",
         provider="vm.ansible",
@@ -914,8 +886,8 @@ async def test_the_projection_carries_both_declarations_as_storefronts_read_them
             "capacity_backing": "backed",
         },
         provider_config={"playbook_path": "playbooks/vm-operations.yaml"},
-    ))
-    await provisioning_client.pools.create_pool(PoolCreate(
+    )))
+    await provisioning_client.operator.create_pool(stated(PoolCreate(
         id="broker-unbacked",
         label="Broker",
         provider="vm.ansible",
@@ -925,7 +897,7 @@ async def test_the_projection_carries_both_declarations_as_storefronts_read_them
             "capacity_backing": "unbacked",
         },
         provider_config={"playbook_path": "playbooks/vm-operations.yaml"},
-    ))
+    )))
     await capacity.register(
         "backed-001",
         pool_id="vm-backed",
@@ -940,7 +912,7 @@ async def test_the_projection_carries_both_declarations_as_storefronts_read_them
         attributes={"gpu_model": "H100"},
     )
 
-    remote = _site_capacity_client("http://test", transport=ASGITransport(app=app))
+    remote = storefront_site(served())
     projection = await remote.resource_pool_projection()
 
     validate_resource_pool_projection(projection)
@@ -959,13 +931,13 @@ async def test_a_bare_metal_view_reaches_the_canonical_client_as_storefronts_rea
 ):
     """The producer half of the bare-metal publication view contract, over HTTP.
 
-    A whole-host declaration registered through the operator client reaches the
+    A whole-host declaration registered by the operator reaches the
     canonical site client carrying a ``bare_metal.v2`` view that meets the
     bare-metal contract, naming the resource and the pool entry containing it,
     and a declaration it disabled still carries its enablement beside the view.
     """
     provisioning_client, _ = client_and_queue
-    await provisioning_client.pools.create_pool(PoolCreate(
+    await provisioning_client.operator.create_pool(stated(PoolCreate(
         id="whole-host",
         label="Whole host",
         provider="bare_metal.ansible",
@@ -975,7 +947,7 @@ async def test_a_bare_metal_view_reaches_the_canonical_client_as_storefronts_rea
             "capacity_backing": "backed",
         },
         provider_config={},
-    ))
+    )))
     await capacity.register_hosts("bm-1-host", "bm-2-host")
     for resource_id, enabled in (("bm-1", True), ("bm-2", False)):
         await capacity.register(
@@ -995,7 +967,7 @@ async def test_a_bare_metal_view_reaches_the_canonical_client_as_storefronts_rea
             },
         )
 
-    remote = _site_capacity_client("http://test", transport=ASGITransport(app=app))
+    remote = storefront_site(served())
     projection = await remote.resource_pool_projection()
 
     validate_resource_pool_projection(projection)
@@ -1029,7 +1001,7 @@ async def test_bare_metal_views_follow_each_pools_backing_and_problems_stay_loca
     """
     provisioning_client, _ = client_and_queue
     for pool_id, backing in (("whole-host", "backed"), ("broker", "unbacked")):
-        await provisioning_client.pools.create_pool(PoolCreate(
+        await provisioning_client.operator.create_pool(stated(PoolCreate(
             id=pool_id,
             label=pool_id,
             provider="bare_metal.ansible",
@@ -1039,7 +1011,7 @@ async def test_bare_metal_views_follow_each_pools_backing_and_problems_stay_loca
                 "capacity_backing": backing,
             },
             provider_config={},
-        ))
+        )))
 
     def publication(**overrides):
         return {
@@ -1069,7 +1041,7 @@ async def test_bare_metal_views_follow_each_pools_backing_and_problems_stay_loca
         attributes=publication(physical_host_id="physical-m", allocation_mode="shareable"),
     )
 
-    remote = _site_capacity_client("http://test", transport=ASGITransport(app=app))
+    remote = storefront_site(served())
     projection = await remote.resource_pool_projection()
 
     validate_resource_pool_projection(projection)
@@ -1102,8 +1074,7 @@ async def test_site_resource_pools_projection_omits_pool_views_with_no_defaults(
 ):
     """A pool with no configured VM size defaults gets pool_metadata (from
     ResourcePool's own columns) but no pool_views key at all -- read
-    through the real SiteCapacityClient, not a raw HTTP call."""
-    from market_site_client import SiteCapacityClient
+    through the real ProvisioningSite, not a raw HTTP call."""
     from compute_provisioning_service.container import container
     from compute_provisioning_service.db.models import Host
 
@@ -1121,7 +1092,7 @@ async def test_site_resource_pools_projection_omits_pool_views_with_no_defaults(
         attributes={},
     )
 
-    remote = _site_capacity_client("http://test", transport=ASGITransport(app=app))
+    remote = storefront_site(served())
     data = await remote.resource_pool_projection()
     rows = data["resource_pools"]
     default_row = next(row for row in rows if row["pool_id"] == "default")
@@ -1138,11 +1109,10 @@ async def test_site_capacity_projection_version_endpoints_through_the_real_clien
     payload) had no real-client coverage of their own. Proves both
     through a real in-process app, and that each version's revision
     advances when the corresponding projection's own content changes."""
-    from market_site_client import SiteCapacityClient
     from compute_provisioning_service.container import container
     from compute_provisioning_service.db.models import Host
 
-    remote = _site_capacity_client("http://test", transport=ASGITransport(app=app))
+    remote = storefront_site(served())
     await _create_pool(client_and_queue[0], "version-pool")
 
     pool_version_before = await remote.resource_pool_projection_version()
@@ -1175,7 +1145,7 @@ async def test_site_capacity_projection_version_endpoints_through_the_real_clien
 async def test_site_capacity_buckets_projection_through_the_real_client(
     capacity: CapacityApi, client_and_queue,
 ):
-    """Proves the real `SiteCapacityClient.capacity_bucket_projection()`
+    """Proves the real `ProvisioningSite.capacity_bucket_projection()`
     wire contract end to end, mirroring `resource_pool_projection()`'s own
     proof above -- capacity buckets are a first-class fungible-mode
     publication input and need the same real-client coverage. Proves the
@@ -1183,15 +1153,13 @@ async def test_site_capacity_buckets_projection_through_the_real_client(
 
     two registered resources with different availability
         -> real /api/v1/capacity/site-capacity-buckets route
-        -> real SiteCapacityClient.capacity_bucket_projection()
+        -> real ProvisioningSite.capacity_bucket_projection()
 
     and that the response has the exact shape reconciler.py's
     `_fungible_availability_from_buckets` actually consumes
     (`pool_id`, `available.gpu_count`, `resource_count`,
     `grouping_attributes`).
     """
-    from market_site_client import SiteCapacityClient
-
     await _create_pool(client_and_queue[0], "hetzner-eu")
     await capacity.register_hosts("kvm1", "kvm1-b")
     await capacity.register(
@@ -1211,7 +1179,7 @@ async def test_site_capacity_buckets_projection_through_the_real_client(
         attributes={"gpu_model": "H200"},
     )
 
-    remote = _site_capacity_client("http://test", transport=ASGITransport(app=app))
+    remote = storefront_site(served())
     data = await remote.capacity_bucket_projection()
     buckets = [
         b for b in data["capacity_buckets"] if b.get("pool_id") == "hetzner-eu"
@@ -1233,27 +1201,27 @@ async def test_site_capacity_buckets_projection_through_the_real_client(
 async def test_a_registration_restating_a_field_as_an_attribute_is_refused(
     capacity: CapacityApi,
 ):
-    """The admin client sends any attributes mapping, so the refusal is
+    """The client sends any attributes mapping, so the refusal is
     observed through it: a 422 the site acknowledged, and nothing written."""
-    with pytest.raises(SiteCapacityAdminClientError) as refused:
+    with pytest.raises(RefusalError) as refused:
         await capacity.register(
             "restated", pool_id="default", total_units=1,
             attributes={"host_id": "kvm1", "gpu_model": "H200"},
         )
 
-    assert not isinstance(refused.value, SiteCapacityAuthenticationError)
-    assert refused.value.status_code == 422
-    assert "host_id" in str(refused.value)
+    assert refused.value.unverified is None
+    assert refused.value.status == 422
+    assert "host_id" in str(refused.value.body)
     assert await capacity.snapshot() == []
 
 async def test_a_registration_without_a_pool_is_rejected(capacity: CapacityApi):
     """Rejection-path test (docs/guidance/engineering/integration-tests.md,
-    "No raw calls: the typed client is the contract"): the typed admin client
+    "No raw calls: the typed client is the contract"): the typed client
     requires ``pool_id`` and cannot construct this registration, so the body is
     posted by hand to prove the server's own validation boundary
     refuses it. Status code only."""
     async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
+        transport=served(), base_url="http://test"
     ) as http:
         resp = await http.put(
             "/api/v1/capacity/resources/no-pool", json={"total_units": 1},
@@ -1266,18 +1234,18 @@ async def test_the_resource_pool_projection_publishes_declarations_not_hosts(
 ):
     """A declaration is projected, with live availability; a host is not,
     however it was written. Written through the
-    canonical clients, read through SiteCapacityClient.resource_pool_projection."""
+    canonical clients, read through ProvisioningSite.resource_pool_projection."""
     provisioning_client, _ = client_and_queue
-    await provisioning_client.host_import.import_hosts_from_text(
-        "[kvm_hosts]\n"
+    await provisioning_client.operator.import_hosts(
+        ("inventory.ini", "[kvm_hosts]\n"
         "kvm1  ansible_host=10.0.0.1  ansible_user=ubuntu  "
-        "ansible_ssh_private_key_file=/keys/id  pool_id=default\n",
+        "ansible_ssh_private_key_file=/keys/id  pool_id=default\n".encode()),
         ssh_key_type="path",
     )
-    await provisioning_client.family.register_host(HostCreate(
+    await provisioning_client.operator.register_host(stated(HostCreate(
         host_id="kvm2", connection=ssh_connection(ssh_host="10.0.0.2", ssh_user="ubuntu", key_path="/keys/id"),
-    ))
-    assert await capacity.admin.list_resources() == []
+    )))
+    assert (await capacity.operator.list_resources()).to_dict()["resources"] == []
     await capacity.register(
         "kvm1", pool_id="default", total_units=4, host_id="kvm1",
         attributes={"gpu_model": "H200"},
@@ -1304,12 +1272,12 @@ async def test_the_resource_pool_projection_publishes_declarations_not_hosts(
 async def test_a_registration_naming_an_unknown_pool_is_refused(capacity: CapacityApi):
     """The same rule a capacity document meets: the declaration's pool must
     exist, and the refusal writes nothing."""
-    with pytest.raises(SiteCapacityAdminClientError) as refused:
+    with pytest.raises(RefusalError) as refused:
         await capacity.register("r-nowhere", pool_id="no-such-pool", total_units=1)
 
-    assert not isinstance(refused.value, SiteCapacityAuthenticationError)
-    assert refused.value.status_code == 422
-    assert "no-such-pool" in str(refused.value)
+    assert refused.value.unverified is None
+    assert refused.value.status == 422
+    assert "no-such-pool" in str(refused.value.body)
     assert await capacity.snapshot() == []
 
 
@@ -1326,14 +1294,14 @@ async def test_a_reserve_in_a_pool_not_declaring_the_claims_mode_is_a_conflict(
     await capacity.register("in-b", pool_id="pool-b", host_id="kvm-b", total_units=4)
     _, version = await capacity.events()
 
-    with pytest.raises(SiteCapacityClientError) as refused:
+    with pytest.raises(RefusalError) as refused:
         await capacity.reserve(
             {"offering_mode": "vm", "gpu_count": 1, "resource_id": "in-b"}, {}
         )
 
-    assert refused.value.status_code == 409
-    assert "pool-b" in str(refused.value)
-    (listed,) = await capacity.admin.list_resources()
+    assert refused.value.status == 409
+    assert "pool-b" in str(refused.value.body)
+    (listed,) = (await capacity.operator.list_resources()).to_dict()["resources"]
     assert listed["available_units"] == 4
     assert (await capacity.events())[1] == version
 
@@ -1351,7 +1319,7 @@ async def test_a_declaration_naming_no_compute_dimension_is_stored_as_declared(
     assert resource["capacity"] == {"ram_gb": 64}
     assert resource["value"] is None
     assert resource["available_units"] is None
-    (listed,) = await capacity.admin.list_resources()
+    (listed,) = (await capacity.operator.list_resources()).to_dict()["resources"]
     assert listed["capacity"] == {"ram_gb": 64}
 
 
@@ -1368,10 +1336,10 @@ async def test_a_held_resource_moves_pools_only_once_released(
     )
     assert reserved is not None
 
-    with pytest.raises(SiteCapacityAdminClientError) as refused:
+    with pytest.raises(RefusalError) as refused:
         await capacity.register("held", pool_id="pool-b", host_id="kvm-held", total_units=4)
-    assert refused.value.status_code == 409
-    assert (await capacity.admin.list_resources())[0]["pool_id"] == "default"
+    assert refused.value.status == 409
+    assert (await capacity.operator.list_resources()).to_dict()["resources"][0]["pool_id"] == "default"
 
     await capacity.release(capacity_reservation_id=reserved["capacity_reservation_id"])
     moved = await capacity.register("held", pool_id="pool-b", host_id="kvm-held", total_units=4)
@@ -1398,7 +1366,7 @@ async def test_a_declaration_naming_no_host_is_not_admitted_in_a_host_requiring_
     # The snapshot offers only declarations with a usable host, so the
     # untouched availability of the one naming none is read from the
     # operator's listing.
-    declared = {row["resource_id"]: row for row in await capacity.admin.list_resources()}
+    declared = {row["resource_id"]: row for row in (await capacity.operator.list_resources()).to_dict()["resources"]}
     assert declared["no-host"]["available_units"] == 4
     assert declared["hosted"]["available_units"] == 3
     assert {row["resource_id"] for row in await capacity.snapshot()} == {"hosted"}
@@ -1412,9 +1380,9 @@ async def test_a_declaration_naming_no_host_reaches_the_resource_pool_projection
     visible to storefronts with its declared shape, and no entry carries host
     connection identity. Registered and read through the canonical clients."""
     provisioning_client, _ = client_and_queue
-    await provisioning_client.family.register_host(HostCreate(
+    await provisioning_client.operator.register_host(stated(HostCreate(
         host_id="kvm1", connection=ssh_connection(ssh_host="10.0.0.1", ssh_user="ubuntu", public_host="203.0.113.10", key_path="/keys/id"),
-    ))
+    )))
     await capacity.register(
         "no-host", pool_id="default",
         capacity={"gpu_count": 2, "ram_gb": 64},

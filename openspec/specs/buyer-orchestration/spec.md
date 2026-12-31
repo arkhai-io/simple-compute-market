@@ -303,16 +303,16 @@ The buyer MUST supply its Arkhai account as `payer_account`, verify that the man
 
 ### Requirement: EVM settlement is the typed client's separate call
 
-EVM settlement MUST be the typed storefront client's separate `settle_evm`, so EVM arguments never appear on the agreement path. Both settle calls MUST use the settle route contract, and the storefront MUST dispatch on the accepted Agreement's mechanism.
+EVM settlement MUST be the typed storefront client's separate `settle_evm`, so EVM arguments never appear on the agreement path. Both settle calls MUST be forms of the one settle operation the storefront's specification declares, and the storefront MUST dispatch on the accepted Agreement's mechanism.
 
 #### Scenario: A buyer settles an escrow deal
 
 - **WHEN** a buyer settles an accepted Alkahest deal through the typed client
-- **THEN** it calls `settle_evm` over the settle route contract, and the storefront dispatches the request by the accepted Agreement's mechanism
+- **THEN** it calls `settle_evm`, which sends the settle operation, and the storefront dispatches the request by the accepted Agreement's mechanism
 
 ### Requirement: The typed client settles Agreement deals apart from EVM deals
 
-The typed storefront client MUST settle an Agreement-settled deal with `settle_agreement(negotiation_id)` only where the domain has no buyer lifecycle route, which sends only the negotiation ID and the signer's principal; where the route exists the lifecycle client's `commit` replaces it.
+The typed storefront client MUST settle an Agreement-settled deal with `settle_agreement(negotiation_id)` only where the domain has no buyer lifecycle route, which sends only the negotiation ID and the signer's principal; where the route exists the storefront client's lifecycle commit replaces it.
 
 #### Scenario: A buyer settles a payments deal through the typed client
 
@@ -322,7 +322,7 @@ The typed storefront client MUST settle an Agreement-settled deal with `settle_a
 #### Scenario: A buyer commits a VM payments deal
 
 - **WHEN** a buyer has approved the mandate of a VM deal
-- **THEN** it sends `commit` through the lifecycle client, not `settle_agreement`
+- **THEN** it sends `commit` through the storefront client's lifecycle operation, not `settle_agreement`
 
 ### Requirement: Agreement-settlement responses are strict on both sides
 
@@ -331,7 +331,7 @@ The client MUST refuse an agreement-settlement or refund response missing a requ
 #### Scenario: A drifted settlement response is refused
 
 - **WHEN** an agreement-settlement or refund response omits a required field
-- **THEN** the client raises a storefront client error rather than returning a partial result
+- **THEN** the client raises an error naming the field rather than returning a partial result
 
 ### Requirement: Negotiation opens from the selected advertised option
 
@@ -464,12 +464,12 @@ A `delivery_end` filing the dispute authority cannot receive MUST be journaled a
 
 ### Requirement: Compute buyers end delivery through the canonical lifecycle client
 
-The VM and bare-metal buyer end commands MUST end a deal through the buyer half's `end`, with the accepted buyer's profile signer and storefront trust, and its once-only end MUST use the lifecycle client's `end_delivery(negotiation_id)`. The canonical verb is `end` in both domains — `market end` and `market bare-metal end` — registered from the buyer half's shared command, not a domain-only transport, so both take the same options and print the same result: the end's progress, the storefront's delivery read and whether capacity is released. `market bare-metal teardown` MUST remain a deprecated alias of `market bare-metal end` for one release: it prints a notice naming `end`, ends the deal as `end` does, and keeps the output its callers parse — the end's progress alone, exiting 0.
+The VM and bare-metal buyer end commands MUST end a deal through the buyer half's `end`, with the accepted buyer's profile signer and storefront trust, and its once-only end MUST use the storefront client's lifecycle end of delivery, `end_delivery(negotiation_id)`. The canonical verb is `end` in both domains — `market end` and `market bare-metal end` — registered from the buyer half's shared command, not a domain-only transport, so both take the same options and print the same result: the end's progress, the storefront's delivery read and whether capacity is released. `market bare-metal teardown` MUST remain a deprecated alias of `market bare-metal end` for one release: it prints a notice naming `end`, ends the deal as `end` does, and keeps the output its callers parse — the end's progress alone, exiting 0.
 
 #### Scenario: A bare-metal buyer tears down
 
 - **WHEN** the buyer runs `market bare-metal end` for its committed deal
-- **THEN** it uses the same authenticated lifecycle client method as the VM end verb and keeps the signed response
+- **THEN** it uses the same lifecycle operation of its storefront's client as the VM end verb and keeps the signed response
 
 #### Scenario: A buyer runs the deprecated teardown
 
@@ -757,3 +757,22 @@ Both compute buyers' pre-approval disclosure of an on-demand option MUST state t
 - **WHEN** a buyer reads a deal whose rate part stopped with cause `terms` one period before the Agreement's end
 - **THEN** the read says the balance could not reserve the next period, a top-up cannot revive the deal, and a new deal is needed
 - **AND** a deal stopped at the Agreement's end is shown as having reached its term, without that message
+
+### Requirement: A production buyer reaches a storefront only through its client
+
+A production buyer MUST send every storefront request through that market's generated storefront client, and MUST NOT build a storefront route, sign a storefront request or verify its answer itself. The shared buyer loop MUST state the storefront calls it makes and receive them from the market's buyer. An opening MUST carry its settlement selection as the request's own member, beside the proposal, and a buyer whose policy rejects a counter MUST end the negotiation with the action `exit`.
+
+#### Scenario: A buyer opens with a selection and no amount
+
+- **WHEN** a buyer opens a negotiation selecting an option that bargains no amount
+- **THEN** the request carries `settlement_selection` beside the proposal, and the proposal holds none
+
+#### Scenario: A buyer's policy rejects a counter
+
+- **WHEN** a buyer's policy chain rejects the seller's counter
+- **THEN** the storefront receives a continuation whose action is `exit` with the policy's reason, and the buyer reports the rejection
+
+#### Scenario: A settle's answer is lost
+
+- **WHEN** a buyer sends a settle again because its answer did not arrive
+- **THEN** the client sends the first request's ID and origin, and the storefront resolves it as an exact retry

@@ -1,13 +1,8 @@
 """Integration tests for the Listings API.
 
-Authenticated flows use the async ``StorefrontClient`` through
-``httpx.ASGITransport``. Missing-authentication cases deliberately use the
-raw transport so the client cannot reject them before they reach middleware.
-
-Fixture pattern: build a minimal FastAPI app containing only the
-ListingsController router, backed by an in-memory
-SQLiteClient. This mirrors how provisioning-service tests wire a real
-FastAPI app with dependency overrides.
+Application integration: the storefront's operations behind its admission core over a
+temporary database, called through its client with the answer check beneath. An unsigned
+request, which the client sends to no signed operation, goes by the raw transport.
 """
 
 from __future__ import annotations
@@ -18,6 +13,7 @@ import sqlite3
 from collections.abc import AsyncIterator
 from datetime import datetime, timezone
 
+import injected_time
 from market_policy.listing_source import ListingSourceVerdict
 from market_core.schemas import PriceBasis, RateValue, derive_settlement_option_id
 from unittest.mock import AsyncMock, patch
@@ -25,17 +21,14 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import pytest
 import pytest_asyncio
-from fastapi import FastAPI
 from market_alkahest.alkahest import get_recipient_arbiter
 from market_alkahest.dev_chain import anvil_address_book_path
 from market_config.config_loader import ChainConfig
 from market_identity import Ed25519Signer, TrustedIdentitySet
 from market_settlement_runtime import MechanismReadiness
-from storefront_client.client import StorefrontClient, StorefrontClientError
+from vm_storefront_client import RefusalError, VmStorefrontClient, request_identity
 
 import market_storefront.container as _container
-from market_storefront.admission import install_admission
-from market_storefront.controllers.listings_controller import router as listings_router
 from market_storefront.domain_runtime import (
     build_vm_storefront_domain,
     build_vm_storefront_registry,
@@ -48,6 +41,7 @@ from market_storefront.utils import config as storefront_config
 from market_storefront.utils.config import BASE_URL_OVERRIDE
 from market_storefront.utils.migrations import migrate_storefront_database
 from market_storefront.utils.sqlite_client import SQLiteClient
+from tests.admission import application, client_of
 from tests.publication_app import recorded_registries
 from tests.fake_site import FakeProjectionSite, loaded_site_projection_state
 from tests.listing_service_fixtures import vm_listing_collaborators
@@ -64,7 +58,6 @@ _TEST_ADMIN_SIGNER = Ed25519Signer(b"\x32" * 32)
 _TEST_BUYER_SIGNER = Ed25519Signer(b"\x33" * 32)
 _TEST_PROVISIONING_SIGNER = Ed25519Signer(b"\x34" * 32)
 _TEST_SELLER_PRINCIPAL = _TEST_MARKETPLACE_SIGNER.identity
-_TEST_PUBLISHERS = TrustedIdentitySet(identities=(_TEST_MARKETPLACE_SIGNER.identity,))
 _TEST_ADMINISTRATORS = TrustedIdentitySet(identities=(_TEST_ADMIN_SIGNER.identity,))
 _TEST_PROVISIONING_AUTHORITIES = TrustedIdentitySet(
     identities=(_TEST_PROVISIONING_SIGNER.identity,)
@@ -75,20 +68,15 @@ def _unused_settlement_composition() -> object:
     return object()
 
 
-def _configure_administrator_auth(
-    app: FastAPI,
-    db: SQLiteClient,
-    monkeypatch: pytest.MonkeyPatch,
-) -> Any:
-    """``app`` behind the storefront's admission core, its one administrator
-    configured."""
+def _administered_application(db: SQLiteClient, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """The storefront's application, its one administrator configured."""
     monkeypatch.setattr(
         _admission,
         "administrator_configs",
         lambda: {"operator": _TEST_ADMINISTRATORS},
     )
     _admission.initialize_administrator_identities(db.db_path)
-    return install_admission(app)
+    return application()
 
 
 # ---------------------------------------------------------------------------
@@ -175,25 +163,16 @@ async def _vm_pool_projections():
 async def client(
     db,
     monkeypatch,
-) -> AsyncIterator[tuple[StorefrontClient, SQLiteClient]]:
+) -> AsyncIterator[tuple[VmStorefrontClient, SQLiteClient]]:
     _container.resolved_sqlite_client = db
     _container.resolved_listing_service = None  # not used by read/pause/resume
     _container.resolved_marketplace_signer = _TEST_MARKETPLACE_SIGNER
     monkeypatch.setattr(_container, "resolved_site_projections", await _vm_pool_projections())
 
-    app = FastAPI()
-    app.include_router(listings_router)
-    app = _configure_administrator_auth(app, db, monkeypatch)
+    app = _administered_application(db, monkeypatch)
 
-    transport = httpx.ASGITransport(app=app)
     with recorded_registries():
-        async with StorefrontClient(
-            "http://test",
-            signer=_TEST_ADMIN_SIGNER,
-            caller_role="admin",
-            expected_publishers=_TEST_PUBLISHERS,
-            transport=transport,
-        ) as c:
+        async with client_of(app, _TEST_ADMIN_SIGNER, "admin", publisher=_TEST_SELLER_PRINCIPAL) as c:
             yield c, db
 
     _container.resolved_sqlite_client = None
@@ -210,9 +189,7 @@ async def unsigned_client(
     _container.resolved_listing_service = None  # auth rejects before dispatch
     _container.resolved_marketplace_signer = _TEST_MARKETPLACE_SIGNER
 
-    app = FastAPI()
-    app.include_router(listings_router)
-    app = _configure_administrator_auth(app, db, monkeypatch)
+    app = _administered_application(db, monkeypatch)
 
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(
@@ -304,9 +281,9 @@ class TestGetListing:
 
     async def test_404_unknown_listing_raises(self, client):
         c, _ = client
-        with pytest.raises(StorefrontClientError) as exc_info:
+        with pytest.raises(RefusalError) as exc_info:
             await c.get_listing("does-not-exist")
-        assert "404" in str(exc_info.value)
+        assert exc_info.value.status == 404
 
 
 # ---------------------------------------------------------------------------
@@ -339,19 +316,20 @@ class TestPauseListing:
         resumed."""
         c, db = client
         await _seed_listing(db, "retried")
-        paused = await c.pause_listing("retried", request_id="pause-once")
+        once = request_identity(request_id="pause-once", origin=injected_time.now())
+        paused = await c.pause_listing("retried", _headers=once)
         await c.resume_listing("retried")
 
-        retried = await c.pause_listing("retried", request_id="pause-once")
+        retried = await c.pause_listing("retried", _headers=once)
 
         assert retried == paused and retried.paused is True
         assert await db.is_listing_paused(listing_id="retried") is False
 
     async def test_pause_unknown_listing_raises(self, client):
         c, _ = client
-        with pytest.raises(StorefrontClientError) as exc_info:
+        with pytest.raises(RefusalError) as exc_info:
             await c.pause_listing("ghost")
-        assert "404" in str(exc_info.value)
+        assert exc_info.value.status == 404
 
 
 # ---------------------------------------------------------------------------
@@ -383,7 +361,6 @@ class TestResumeListing:
         result = await c.resume_listing("resume-registry-check")
         # Resuming republishes the listing to every configured registry.
         assert result.registry_status == "published"
-        assert "registry_status" not in result.extra
 
     async def test_pause_response_has_no_registry_status(self, client):
         c, db = client
@@ -408,11 +385,11 @@ class TestResumeListing:
             listing_id="no-source", status="closed", closed_by="reconciliation"
         )
 
-        with pytest.raises(StorefrontClientError) as exc_info:
+        with pytest.raises(RefusalError) as exc_info:
             await c.resume_listing("no-source")
 
-        assert "409" in str(exc_info.value)
-        assert "listing_closed_by_reconciliation" in str(exc_info.value)
+        assert exc_info.value.status == 409
+        assert "listing_closed_by_reconciliation" in str(exc_info.value.body)
         assert (await db.load_listing(listing_id="no-source"))["status"] == "closed"
         assert (
             (await db.load_listing(listing_id="no-source"))["closed_by"]
@@ -421,9 +398,9 @@ class TestResumeListing:
 
     async def test_resume_unknown_listing_raises(self, client):
         c, _ = client
-        with pytest.raises(StorefrontClientError) as exc_info:
+        with pytest.raises(RefusalError) as exc_info:
             await c.resume_listing("ghost")
-        assert "404" in str(exc_info.value)
+        assert exc_info.value.status == 404
 
     async def test_legacy_invalid_listing_fails_without_clearing_pause(self, client):
         c, db = client
@@ -434,21 +411,18 @@ class TestResumeListing:
         )
         await db.set_listing_paused(listing_id="legacy-invalid", paused=True)
 
-        with pytest.raises(StorefrontClientError) as exc_info:
+        with pytest.raises(RefusalError) as exc_info:
             await c.resume_listing("legacy-invalid")
 
-        error = str(exc_info.value)
-        assert "409" in error
-        assert "invalid_listing_capacity_identity" in error
+        assert exc_info.value.status == 409
+        assert "invalid_listing_capacity_identity" in str(exc_info.value.body)
         assert await db.is_listing_paused(listing_id="legacy-invalid") is True
 
 
 # ---------------------------------------------------------------------------
 # Admin evaluate endpoints — evaluate-negotiate
 #
-# Uses both the buyer-facing router and the admin_router (which hosts the
-# /api/v1/admin/listings/* routes). ListingService is real; evaluate-negotiate
-# is a pure dry-run of the negotiation chain against a listing row.
+# ListingService is real; evaluate-negotiate is a pure dry-run of the negotiation chain against a listing row.
 # ---------------------------------------------------------------------------
 
 
@@ -456,8 +430,7 @@ class TestResumeListing:
 async def admin_client(
     db,
     monkeypatch,
-) -> AsyncIterator[tuple[StorefrontClient, SQLiteClient]]:
-    from market_storefront.controllers.listings_controller import admin_router
+) -> AsyncIterator[tuple[VmStorefrontClient, SQLiteClient]]:
     from market_storefront.services.listing_service import ListingService
     collaborators = vm_listing_collaborators(
         db.domain_registry,
@@ -511,18 +484,8 @@ async def admin_client(
         )
     )
 
-    app = FastAPI()
-    app.include_router(listings_router)
-    app.include_router(admin_router)
-    app = _configure_administrator_auth(app, db, monkeypatch)
-    transport = httpx.ASGITransport(app=app)
-    async with StorefrontClient(
-        "http://test",
-        signer=_TEST_ADMIN_SIGNER,
-        caller_role="admin",
-        expected_publishers=_TEST_PUBLISHERS,
-        transport=transport,
-    ) as c:
+    app = _administered_application(db, monkeypatch)
+    async with client_of(app, _TEST_ADMIN_SIGNER, "admin", publisher=_TEST_SELLER_PRINCIPAL) as c:
         yield c, db
 
     _container.resolved_sqlite_client = None
@@ -536,8 +499,7 @@ async def unsigned_admin_client(
     db,
     monkeypatch,
 ) -> AsyncIterator[httpx.AsyncClient]:
-    """Admin router exposed to an unsigned raw transport."""
-    from market_storefront.controllers.listings_controller import admin_router
+    """The application, reached by a transport that signs nothing."""
     from market_storefront.services.listing_service import ListingService
     collaborators = vm_listing_collaborators(
         db.domain_registry,
@@ -561,10 +523,7 @@ async def unsigned_admin_client(
     _container.resolved_listing_service = listing_svc
     _container.resolved_marketplace_signer = _TEST_MARKETPLACE_SIGNER
 
-    app = FastAPI()
-    app.include_router(listings_router)
-    app.include_router(admin_router)
-    app = _configure_administrator_auth(app, db, monkeypatch)
+    app = _administered_application(db, monkeypatch)
 
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(
@@ -620,16 +579,18 @@ class TestEvaluateNegotiate:
             "arkhai_vms_negotiation.storefront_round._load_storefront_chain",
             return_value=_bisection_chain(),
         ):
-            result = await c.evaluate_negotiate(
+            result = await c.evaluate_negotiation(
                 "neg-eval-1",
-                proposal={
-                    "chain_name": "anvil",
-                    "escrow_address": "0x" + "11" * 20,
-                    "fields": {"amount": 5000, "token": "0x" + "a" * 40},
-                    "expiration_unix": 2000000000,
+                {
+                    "proposal": {
+                        "chain_name": "anvil",
+                        "escrow_address": "0x" + "11" * 20,
+                        "fields": {"amount": 5000, "token": "0x" + "a" * 40},
+                        "expiration_unix": 2000000000,
+                    },
+                    "buyer_principal": _TEST_BUYER_SIGNER.identity.model_dump(mode="json"),
+                    "provision_terms": _VM_PROVISION_TERMS,
                 },
-                buyer_principal=_TEST_BUYER_SIGNER.identity,
-                provision_terms=_VM_PROVISION_TERMS,
             )
         assert isinstance(result.would_negotiate, bool)
 
@@ -641,20 +602,22 @@ class TestEvaluateNegotiate:
             "arkhai_vms_negotiation.storefront_round._load_storefront_chain",
             return_value=_bisection_chain(),
         ):
-            result = await c.evaluate_negotiate(
+            result = await c.evaluate_negotiation(
                 "neg-eval-2",
-                proposal={
-                    "chain_name": "anvil",
-                    "escrow_address": "0x" + "11" * 20,
-                    "fields": {"amount": 5000, "token": "0x" + "a" * 40},
-                    "expiration_unix": 2000000000,
+                {
+                    "proposal": {
+                        "chain_name": "anvil",
+                        "escrow_address": "0x" + "11" * 20,
+                        "fields": {"amount": 5000, "token": "0x" + "a" * 40},
+                        "expiration_unix": 2000000000,
+                    },
+                    "buyer_principal": _TEST_BUYER_SIGNER.identity.model_dump(mode="json"),
+                    "provision_terms": _VM_PROVISION_TERMS,
                 },
-                buyer_principal=_TEST_BUYER_SIGNER.identity,
-                provision_terms=_VM_PROVISION_TERMS,
             )
         assert result.decision in ("accept", "counter", "exit")
         assert result.direction == "maximize"
-        assert result.our_reference_amount > 0
+        assert int(result.our_reference_amount) > 0
         assert result.strategy  # non-empty string
 
     async def test_a_rated_selection_negotiates_from_its_own_rate(self, admin_client):
@@ -679,38 +642,42 @@ class TestEvaluateNegotiate:
             "arkhai_vms_negotiation.storefront_round._load_storefront_chain",
             return_value=_bisection_chain(),
         ):
-            result = await c.evaluate_negotiate(
+            result = await c.evaluate_negotiation(
                 "neg-eval-rated",
-                proposal={
-                    "settlement_selection": {
-                        "option_id": rated["option_id"],
-                        "settlement": {"schema": rated["settlement"]["schema"]},
-                        "expiration_unix": 2000000000,
+                {
+                    "proposal": {
+                        "settlement_selection": {
+                            "option_id": rated["option_id"],
+                            "settlement": {"schema": rated["settlement"]["schema"]},
+                            "expiration_unix": 2000000000,
+                        },
+                        # Below that rate, so the strategy counters from
+                        # it: accepting would build a settlement plan,
+                        # which this fixture composes no mechanism for.
+                        "fields": {"amount": 1000},
                     },
-                    # Below that rate, so the strategy counters from
-                    # it: accepting would build a settlement plan,
-                    # which this fixture composes no mechanism for.
-                    "fields": {"amount": 1000},
+                    "buyer_principal": _TEST_BUYER_SIGNER.identity.model_dump(mode="json"),
+                    "provision_terms": _VM_PROVISION_TERMS,
                 },
-                buyer_principal=_TEST_BUYER_SIGNER.identity,
-                provision_terms=_VM_PROVISION_TERMS,
             )
-        assert result.our_reference_amount == 1500
+        assert result.our_reference_amount == "1500"
 
     async def test_unknown_listing_is_reported_as_refused(self, admin_client):
         """An opening for a listing that does not exist is refused, as
         ``negotiate/new`` would refuse it."""
         c, _ = admin_client
-        result = await c.evaluate_negotiate(
+        result = await c.evaluate_negotiation(
             "ghost-listing",
-            proposal={
-                "chain_name": "anvil",
-                "escrow_address": "0x" + "11" * 20,
-                "fields": {"amount": 1000, "token": "0x" + "a" * 40},
-                "expiration_unix": 2000000000,
+            {
+                "proposal": {
+                    "chain_name": "anvil",
+                    "escrow_address": "0x" + "11" * 20,
+                    "fields": {"amount": 1000, "token": "0x" + "a" * 40},
+                    "expiration_unix": 2000000000,
+                },
+                "buyer_principal": _TEST_BUYER_SIGNER.identity.model_dump(mode="json"),
+                "provision_terms": _VM_PROVISION_TERMS,
             },
-            buyer_principal=_TEST_BUYER_SIGNER.identity,
-            provision_terms=_VM_PROVISION_TERMS,
         )
         assert result.refused is True
         assert result.would_negotiate is False
@@ -723,16 +690,18 @@ class TestEvaluateNegotiate:
             "arkhai_vms_negotiation.storefront_round._load_storefront_chain",
             return_value=_bisection_chain(),
         ):
-            await c.evaluate_negotiate(
+            await c.evaluate_negotiation(
                 "neg-eval-no-thread",
-                proposal={
-                    "chain_name": "anvil",
-                    "escrow_address": "0x" + "11" * 20,
-                    "fields": {"amount": 5000, "token": "0x" + "a" * 40},
-                    "expiration_unix": 2000000000,
+                {
+                    "proposal": {
+                        "chain_name": "anvil",
+                        "escrow_address": "0x" + "11" * 20,
+                        "fields": {"amount": 5000, "token": "0x" + "a" * 40},
+                        "expiration_unix": 2000000000,
+                    },
+                    "buyer_principal": _TEST_BUYER_SIGNER.identity.model_dump(mode="json"),
+                    "provision_terms": _VM_PROVISION_TERMS,
                 },
-                buyer_principal=_TEST_BUYER_SIGNER.identity,
-                provision_terms=_VM_PROVISION_TERMS,
             )
         threads = await db.get_active_negotiations_for_listing(
             listing_id="neg-eval-no-thread"
@@ -780,23 +749,14 @@ def _bisection_chain():
 
 @pytest_asyncio.fixture
 async def seller_auth_client(db):
-    """Listing router composed with an explicit Ed25519 seller signer."""
+    """The seller's client of an application whose listing service is never reached."""
     _container.resolved_marketplace_signer = _TEST_MARKETPLACE_SIGNER
     _container.resolved_sqlite_client = db
     _container.resolved_listing_service = None  # auth rejects before dispatch
 
-    app = FastAPI()
-    app.include_router(listings_router)
-    app = install_admission(app)
+    app = application()
 
-    transport = httpx.ASGITransport(app=app)
-    async with StorefrontClient(
-        "http://test",
-        signer=_TEST_MARKETPLACE_SIGNER,
-        caller_role="seller",
-        expected_publishers=_TEST_PUBLISHERS,
-        transport=transport,
-    ) as c:
+    async with client_of(app, _TEST_MARKETPLACE_SIGNER, "seller", publisher=_TEST_SELLER_PRINCIPAL) as c:
         yield c, db
 
     _container.resolved_sqlite_client = None
@@ -887,18 +847,9 @@ async def _full_client(db, *, readiness):
     _container.resolved_listing_service = listing_svc
     _container.resolved_marketplace_signer = _TEST_MARKETPLACE_SIGNER
 
-    app = FastAPI()
-    app.include_router(listings_router)
-    app = install_admission(app)
+    app = application()
 
-    transport = httpx.ASGITransport(app=app)
-    async with StorefrontClient(
-        "http://test",
-        signer=_TEST_MARKETPLACE_SIGNER,
-        caller_role="seller",
-        expected_publishers=_TEST_PUBLISHERS,
-        transport=transport,
-    ) as c:
+    async with client_of(app, _TEST_MARKETPLACE_SIGNER, "seller", publisher=_TEST_SELLER_PRINCIPAL) as c:
         yield c, db
 
     _container.resolved_sqlite_client = None
@@ -950,10 +901,12 @@ class TestCreateListing:
         """Valid request creates a listing and returns a listing_id."""
         c, db = seller_auth_full_client
         result = await c.create_listing(
-            listing_resource=_OFFER,
-            capacity_source=_CAPACITY_SOURCE,
-            accepted_escrows=_ACCEPTED_ESCROWS,
-            paused=True,
+            {
+                "listing_resource": _OFFER,
+                "capacity_source": _CAPACITY_SOURCE,
+                "accepted_escrows": _ACCEPTED_ESCROWS,
+                "paused": True,
+            },
         )
         assert hasattr(result, "listing_id") or (
             isinstance(result, dict) and "listing_id" in result
@@ -979,14 +932,16 @@ class TestCreateListing:
         offer_without_identity = {
             k: v for k, v in _OFFER.items() if k not in ("pool_id", "resource_id")
         }
-        with pytest.raises(StorefrontClientError) as exc_info:
+        with pytest.raises(RefusalError) as exc_info:
             await c.create_listing(
-                listing_resource=offer_without_identity,
-                capacity_source=_CAPACITY_SOURCE,
-                accepted_escrows=_ACCEPTED_ESCROWS,
-                paused=True,
+                {
+                    "listing_resource": offer_without_identity,
+                    "capacity_source": _CAPACITY_SOURCE,
+                    "accepted_escrows": _ACCEPTED_ESCROWS,
+                    "paused": True,
+                },
             )
-        assert "400" in str(exc_info.value)
+        assert exc_info.value.status == 400
 
     async def test_a_created_listing_holds_the_injected_instant(
         self, injected_source, seller_auth_full_client
@@ -995,10 +950,12 @@ class TestCreateListing:
         storefront's process source, never a read of the wall clock."""
         c, db = seller_auth_full_client
         result = await c.create_listing(
-            listing_resource=_OFFER,
-            capacity_source=_CAPACITY_SOURCE,
-            accepted_escrows=_ACCEPTED_ESCROWS,
-            paused=True,
+            {
+                "listing_resource": _OFFER,
+                "capacity_source": _CAPACITY_SOURCE,
+                "accepted_escrows": _ACCEPTED_ESCROWS,
+                "paused": True,
+            },
         )
 
         instant = datetime.fromtimestamp(injected_source.now(), timezone.utc)
@@ -1022,10 +979,12 @@ class TestCreateListing:
         c, _ = seller_auth_full_client
         assert "pool_id" not in _OFFER  # confirms this case is what's exercised
         result = await c.create_listing(
-            listing_resource=_OFFER,
-            capacity_source=_CAPACITY_SOURCE,
-            accepted_escrows=_ACCEPTED_ESCROWS,
-            paused=True,
+            {
+                "listing_resource": _OFFER,
+                "capacity_source": _CAPACITY_SOURCE,
+                "accepted_escrows": _ACCEPTED_ESCROWS,
+                "paused": True,
+            },
         )
         listing_id = (
             result.listing_id if hasattr(result, "listing_id") else result["listing_id"]
@@ -1040,13 +999,15 @@ class TestCreateListing:
             k: v for k, v in _OFFER.items() if k not in ("gpu_model", "gpu_count")
         } | {"vcpu_count": 8, "ram_gb": 32}
         result = await c.create_listing(
-            listing_resource=offer,
-            capacity_source={
-                **_CAPACITY_SOURCE,
-                "listing_shape": {"cpu": {"count": 8}, "memory": {"gib": 32}},
+            {
+                "listing_resource": offer,
+                "capacity_source": {
+                    **_CAPACITY_SOURCE,
+                    "listing_shape": {"cpu": {"count": 8}, "memory": {"gib": 32}},
+                },
+                "accepted_escrows": _ACCEPTED_ESCROWS,
+                "paused": True,
             },
-            accepted_escrows=_ACCEPTED_ESCROWS,
-            paused=True,
         )
 
         stored = json.loads(
@@ -1063,10 +1024,12 @@ class TestCreateListing:
         c, db = seller_auth_full_client
         assert "resource_type" not in _OFFER
         result = await c.create_listing(
-            listing_resource=_OFFER,
-            capacity_source=_CAPACITY_SOURCE,
-            accepted_escrows=_ACCEPTED_ESCROWS,
-            paused=True,
+            {
+                "listing_resource": _OFFER,
+                "capacity_source": _CAPACITY_SOURCE,
+                "accepted_escrows": _ACCEPTED_ESCROWS,
+                "paused": True,
+            },
         )
 
         stored = json.loads(
@@ -1079,33 +1042,37 @@ class TestCreateListing:
     ):
         c, _ = seller_auth_full_client
         offer = {k: v for k, v in _OFFER.items() if k not in ("gpu_model", "gpu_count")}
-        with pytest.raises(StorefrontClientError) as exc_info:
+        with pytest.raises(RefusalError) as exc_info:
             await c.create_listing(
-                listing_resource=offer,
-                capacity_source=_CAPACITY_SOURCE,
-                accepted_escrows=_ACCEPTED_ESCROWS,
-                paused=True,
+                {
+                    "listing_resource": offer,
+                    "capacity_source": _CAPACITY_SOURCE,
+                    "accepted_escrows": _ACCEPTED_ESCROWS,
+                    "paused": True,
+                },
             )
-        assert exc_info.value.status_code == 400
-        assert "a shape must name at least one family" in str(exc_info.value)
+        assert exc_info.value.status == 400
+        assert "a shape must name at least one family" in str(exc_info.value.body)
 
     async def test_rejects_capacity_source_that_disagrees_with_offer(
         self,
         seller_auth_full_client,
     ):
         c, _ = seller_auth_full_client
-        with pytest.raises(StorefrontClientError) as exc_info:
+        with pytest.raises(RefusalError) as exc_info:
             await c.create_listing(
-                listing_resource=_OFFER,
-                capacity_source={
-                    **_CAPACITY_SOURCE,
-                    "resource_id": "other-resource",
+                {
+                    "listing_resource": _OFFER,
+                    "capacity_source": {
+                        **_CAPACITY_SOURCE,
+                        "resource_id": "other-resource",
+                    },
+                    "accepted_escrows": _ACCEPTED_ESCROWS,
+                    "paused": True,
                 },
-                accepted_escrows=_ACCEPTED_ESCROWS,
-                paused=True,
             )
-        assert "400" in str(exc_info.value)
-        assert "must match the listing_resource resource" in str(exc_info.value)
+        assert exc_info.value.status == 400
+        assert "must match the listing_resource resource" in str(exc_info.value.body)
 
     async def test_listing_persisted_in_db(self, seller_auth_full_client):
         """Created listing returns a non-None listing_id in the response.
@@ -1117,10 +1084,12 @@ class TestCreateListing:
         """
         c, _ = seller_auth_full_client
         result = await c.create_listing(
-            listing_resource=_OFFER,
-            capacity_source=_CAPACITY_SOURCE,
-            accepted_escrows=_ACCEPTED_ESCROWS,
-            paused=True,
+            {
+                "listing_resource": _OFFER,
+                "capacity_source": _CAPACITY_SOURCE,
+                "accepted_escrows": _ACCEPTED_ESCROWS,
+                "paused": True,
+            },
         )
         listing_id = (
             result.listing_id
@@ -1142,10 +1111,12 @@ class TestCreateListing:
         """
         c, _ = seller_auth_full_client
         result = await c.create_listing(
-            listing_resource=_OFFER,
-            capacity_source=_CAPACITY_SOURCE,
-            accepted_escrows=_ACCEPTED_ESCROWS,
-            paused=True,
+            {
+                "listing_resource": _OFFER,
+                "capacity_source": _CAPACITY_SOURCE,
+                "accepted_escrows": _ACCEPTED_ESCROWS,
+                "paused": True,
+            },
         )
         listing_id = (
             result.listing_id
@@ -1164,12 +1135,14 @@ class TestCreateListing:
         raises TypeError and produces HTTP 500.
         """
         c, _ = seller_auth_full_client
-        # If the double-wrap bug is present this raises StorefrontClientError with '500'
+        # If the double-wrap bug is present this raises RefusalError with '500'
         result = await c.create_listing(
-            listing_resource=_OFFER,
-            capacity_source=_CAPACITY_SOURCE,
-            accepted_escrows=_ACCEPTED_ESCROWS,
-            paused=True,
+            {
+                "listing_resource": _OFFER,
+                "capacity_source": _CAPACITY_SOURCE,
+                "accepted_escrows": _ACCEPTED_ESCROWS,
+                "paused": True,
+            },
         )
         # StorefrontListingCreateResponse from the client — has listing_id
         assert result is not None
@@ -1188,10 +1161,12 @@ class TestCreateListingReleaseConditions:
     ):
         c, db = seller_auth_alkahest_ready_client
         result = await c.create_listing(
-            listing_resource=_OFFER,
-            capacity_source=_CAPACITY_SOURCE,
-            accepted_escrows=_ACCEPTED_ESCROWS,
-            paused=True,
+            {
+                "listing_resource": _OFFER,
+                "capacity_source": _CAPACITY_SOURCE,
+                "accepted_escrows": _ACCEPTED_ESCROWS,
+                "paused": True,
+            },
         )
 
         listing = await db.load_listing(listing_id=result.listing_id)
@@ -1207,10 +1182,12 @@ class TestCreateListingReleaseConditions:
     ):
         c, db = seller_auth_full_client
         result = await c.create_listing(
-            listing_resource=_OFFER,
-            capacity_source=_CAPACITY_SOURCE,
-            accepted_escrows=_ACCEPTED_ESCROWS,
-            paused=True,
+            {
+                "listing_resource": _OFFER,
+                "capacity_source": _CAPACITY_SOURCE,
+                "accepted_escrows": _ACCEPTED_ESCROWS,
+                "paused": True,
+            },
         )
 
         listing = await db.load_listing(listing_id=result.listing_id)
@@ -1220,17 +1197,19 @@ class TestCreateListingReleaseConditions:
         self, seller_auth_alkahest_ready_client
     ):
         c, _ = seller_auth_alkahest_ready_client
-        with pytest.raises(StorefrontClientError) as exc_info:
+        with pytest.raises(RefusalError) as exc_info:
             await c.create_listing(
-                listing_resource=_OFFER,
-                capacity_source=_CAPACITY_SOURCE,
-                accepted_escrows=_ACCEPTED_ESCROWS,
-                demands=[{
-                    "chain_name": "anvil",
-                    "arbiter": "0x" + "55" * 20,
-                    "demand_data": {"recipient": "0x" + "44" * 20},
-                }],
-                paused=True,
+                {
+                    "listing_resource": _OFFER,
+                    "capacity_source": _CAPACITY_SOURCE,
+                    "accepted_escrows": _ACCEPTED_ESCROWS,
+                    "demands": [{
+                        "chain_name": "anvil",
+                        "arbiter": "0x" + "55" * 20,
+                        "demand_data": {"recipient": "0x" + "44" * 20},
+                    }],
+                    "paused": True,
+                },
             )
-        assert exc_info.value.status_code == 400
-        assert "demands are derived" in str(exc_info.value)
+        assert exc_info.value.status == 400
+        assert "demands are derived" in str(exc_info.value.body)

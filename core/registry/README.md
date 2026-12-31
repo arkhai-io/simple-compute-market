@@ -109,15 +109,15 @@ descriptor serves the optional keys an entry states and omits the others.
 
 The descriptor read is a public operation: its request carries only a request
 identity, and the registry answers it signed over that identity. Any client can
-bootstrap from only an `https` URL with
-`RegistryClient.bootstrap_registry_descriptor()`, which verifies the response
-against the principals carried in the descriptor, and refuses a descriptor naming
-another base URL, before returning it; `allow_insecure_http=True` admits a plain
-`http` URL for a local or test registry. A normally constructed, externally
-pinned client uses `get_registry_descriptor()` instead. The endpoint does not
-require the registry read key, so a caller can discover the acquisition pointer
-first. Its signed response proves possession of the registry signing credential;
-it is not third-party endorsement of the operator or URL.
+bootstrap from only an `https` URL with the registry client package's
+`bootstrap_descriptor()`, which verifies the response against the principals
+carried in the descriptor, and refuses a descriptor naming another base URL,
+before returning it; `allow_insecure_http=True` admits a plain `http` URL for a
+local or test registry. A normally constructed, externally pinned client uses
+`read_descriptor()` instead. The endpoint does not require the registry read key,
+so a caller can discover the acquisition pointer first. Its signed response
+proves possession of the registry signing credential; it is not third-party
+endorsement of the operator or URL.
 
 Recorded outcomes answer an exact retry of a publication, update or deletion for
 `AUTHENTICATED_REQUESTS__RECORDED_OUTCOME_RETENTION_SECONDS` (a day when unset),

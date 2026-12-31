@@ -6,9 +6,9 @@ import dataclasses
 
 from compute_provisioning.jobs.submission import JobSubmissionService
 from compute_provisioning_contracts import JobSubmitResponse
-from vm_provisioning_operator.models import HostDiagnosticsRequest, VmActionRequest
 
-from vm_provisioning_adapter.models.vm_request_model import build_simple_params
+from vm_provisioning_adapter.models.host_diagnostics_model import HostDiagnosticsRequest
+from vm_provisioning_adapter.models.vm_request_model import VmActionRequest, build_simple_params
 from vm_provisioning_adapter.services.vm_operations_service import submit_vm_job
 
 

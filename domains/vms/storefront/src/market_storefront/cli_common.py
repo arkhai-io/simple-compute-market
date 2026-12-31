@@ -15,7 +15,7 @@ import httpx
 import typer
 from core_storefront.administrator_signing import AdministratorSigningError
 from market_identity import Signer, TrustedIdentitySet
-from storefront_client import StorefrontClientError, SyncStorefrontClient
+from vm_storefront_client import RefusalError, VmStorefrontClient, signed_client
 
 # parents[2]: market_storefront -> src -> storefront
 STOREFRONT_ROOT = Path(__file__).resolve().parents[2]
@@ -39,10 +39,13 @@ def _find_repo_root() -> Path:
 REPO_ROOT = _find_repo_root()
 
 #: What a command that calls the storefront reports and exits on, rather than
-#: a traceback: the storefront's refusal, or no storefront answering at all.
+#: a traceback: the storefront's refusal, no storefront answering at all, or a
+#: value the storefront's API specification does not admit, which its client
+#: raises as a ``ValueError``.
 STOREFRONT_FAILURES: tuple[type[Exception], ...] = (
-    StorefrontClientError,
+    RefusalError,
     httpx.TransportError,
+    ValueError,
 )
 
 
@@ -52,6 +55,8 @@ def storefront_failure_message(exc: Exception) -> str:
     A request no storefront answered names the scheme, host, and port it was
     sent to and the transport error's type.
     """
+    if isinstance(exc, RefusalError):
+        return f"Storefront error: HTTP {exc.status}: {exc.reason}"
     if not isinstance(exc, httpx.TransportError):
         return f"Storefront error: {exc}"
     try:
@@ -89,7 +94,7 @@ def _signing_refused(exc: Exception) -> typer.Exit:
     return typer.Exit(code=2)
 
 
-def admin_client(base_url: str) -> SyncStorefrontClient:
+def admin_client(base_url: str) -> VmStorefrontClient:
     """A client signing as the storefront's administrator.
 
     It signs with the operator's credential where `[Administrator.credential]`
@@ -106,11 +111,11 @@ def admin_client(base_url: str) -> SyncStorefrontClient:
         signing = resolve_administrator_signing()
     except AdministratorSigningError as exc:
         raise _signing_refused(exc) from exc
-    return SyncStorefrontClient(
+    return signed_client(
         base_url,
         signer=signing.signer,
-        caller_role="admin",
-        expected_publishers=signing.expected_publishers,
+        role="admin",
+        trusted=signing.expected_publishers,
     )
 
 
@@ -143,15 +148,15 @@ def refuse_in_operator_mode(command: str) -> None:
         raise _signing_refused(exc) from exc
 
 
-def seller_client(base_url: str, *, command: str) -> SyncStorefrontClient:
+def seller_client(base_url: str, *, command: str) -> VmStorefrontClient:
     """A client signing as the storefront's seller, for the seller command
     ``command``; see :func:`seller_signer`."""
     signer = seller_signer(command)
-    return SyncStorefrontClient(
+    return signed_client(
         base_url,
         signer=signer,
-        caller_role="seller",
-        expected_publishers=TrustedIdentitySet(identities=(signer.identity,)),
+        role="seller",
+        trusted=TrustedIdentitySet(identities=(signer.identity,)),
     )
 
 

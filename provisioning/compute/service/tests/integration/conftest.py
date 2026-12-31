@@ -15,7 +15,7 @@ asyncio.Event via this seam and await it instead of sleeping:
 
     job_dispatched = asyncio.Event()
     # ... fixture injects the event ...
-    response = await client.post("/api/v1/hosts/kvm1/vms/", json={...})
+    response = await client.post("/api/v1/hosts/kvm1/vms", json={...})
     await job_dispatched.wait()   # no sleep — fires exactly once per job
     # Now safe to inspect DB, assert on result, etc.
 
@@ -26,36 +26,36 @@ rationale.
 from __future__ import annotations
 
 import asyncio
-import json
-import re
 import shutil
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import AsyncIterator
+from typing import Any, AsyncIterator
 from unittest.mock import AsyncMock, MagicMock
 
+import httpx
 import injected_time
 import pytest
 import pytest_asyncio
-from arkhai_bare_metal import (
-    BARE_METAL_ACCESS_ACTIONS,
-    BARE_METAL_MOCK_OPERATION_PREFIX,
-    BARE_METAL_MOCK_ROUTE_PREFIX,
-)
+from arkhai_bare_metal import BARE_METAL_ACCESS_ACTIONS
 from cryptography.fernet import Fernet
-from httpx import ASGITransport, AsyncClient
+from httpx import ASGITransport, AsyncBaseTransport
+from pydantic import BaseModel
 from sqlalchemy.orm import Session, sessionmaker
 from market_authenticated_requests.sqlalchemy_support import sqlalchemy_replay_store
 from market_identity import (
     Ed25519Signer,
     MarketRequest,
     RequestBinding,
+    ResourceRefused,
     Signer,
     TrustedIdentitySet,
+    derive_resource,
     sign_market_request,
     verify_market_response,
 )
+from market_signed_http.fixtures.answer_check import AnswerCheck
+from market_signed_http.operations import Operations, UnknownOperation
 
 from compute_provisioning_service import container as _container_module
 from vm_provisioning_adapter.bundle import VM_JOB_ACTIONS, build_vm_adapter_bundle
@@ -84,7 +84,6 @@ from market_fulfillment import (
     SqlAlchemyFulfillmentUnitOfWork,
     SqlAlchemySchedulingUnitOfWork,
 )
-from vm_provisioning_operator import VM_MOCK_ROUTE_MOUNT, VmOperatorClient
 from bare_metal_provisioning_adapter.codec import BareMetalAnsibleCodec
 from bare_metal_provisioning_adapter.services.bare_metal_fulfillment_plan import (
     BareMetalFulfillmentPlan,
@@ -99,24 +98,15 @@ from compute_provisioning_service.db.database import (
     migrate_database,
 )
 
-from compute_provisioning_ansible.host_import import AnsibleHostImportClient
-from compute_provisioning_client import ComputeProvisioningClient, MockRuleClient
-from market_resource_pools import ResourcePoolFacts
-from market_resource_pools_client import ResourcePoolClient
-from market_site_client import SiteCapacityAdminClient, SiteCapacityClient
-from compute_provisioning_contracts import (
-    ConnectivityResult,
-    ProvisioningRouteMethodNotAllowed,
-    ProvisioningRouteNotFound,
-    ProvisioningRouteResourceUnbound,
-    MockJobEvaluation,
-    MockRouteMount,
-    MockRuleAdded,
-    MockRuleCreate,
-    MockRuleDeleted,
-    MockRuleResumed,
-    MockRuleView,
+from compute_provisioning_client import (
+    ComputeProvisioningClient,
+    ProvisioningSite,
+    RefusalError,
+    signed_client,
 )
+from compute_provisioning_client.generated.models import Job, PolicyTags, SystemStatus
+from market_resource_pools import ResourcePoolFacts
+from compute_provisioning_contracts import ConnectivityResult
 from compute_provisioning_service.identity import ProvisioningIdentityContext
 from compute_provisioning_service.services.lease_end_reports import LeaseEndReports
 from compute_provisioning_service.services.capacity_reservation_watchdog import (
@@ -152,111 +142,86 @@ SERVICE_AUTHORITIES = TrustedIdentitySet(
 
 
 
+def operator_client(transport: AsyncBaseTransport) -> ComputeProvisioningClient:
+    """The service's client over ``transport``, signing as the administrator."""
+
+    return signed_client(
+        "http://test", signer=ADMIN_SIGNER, role="admin", trusted=SERVICE_AUTHORITIES, transport=transport
+    )
+
+
+def seller_client(transport: AsyncBaseTransport) -> ComputeProvisioningClient:
+    """The service's client over ``transport``, signing as the storefront."""
+
+    return signed_client(
+        "http://test", signer=STOREFRONT_SIGNER, role="seller", trusted=SERVICE_AUTHORITIES, transport=transport
+    )
+
+
+def storefront_site(transport: AsyncBaseTransport) -> ProvisioningSite:
+    """The calls a storefront makes of the service, over ``transport``."""
+
+    return ProvisioningSite(
+        "http://test", signer=STOREFRONT_SIGNER, trusted=SERVICE_AUTHORITIES, transport=transport
+    )
+
+
 @dataclass(frozen=True)
 class ProvisioningClients:
-    """The canonical typed clients for every owner whose routes the service serves.
+    """The service's callers: its operator, signing as the administrator, and a storefront."""
 
-    Each signs as the administrator and verifies the service's signed responses.
-    ``family`` is the compute family's client, and the domain, implementation,
-    and pool clients wrap its transport; the site clients sign the site's
-    capacity routes from the site's own contracts.
+    operator: ComputeProvisioningClient
+    storefront: ProvisioningSite
+
+    async def close(self) -> None:
+        await self.operator.close()
+        await self.storefront.close()
+
+
+def provisioning_clients(transport: AsyncBaseTransport) -> ProvisioningClients:
+    """Both callers over one in-process transport."""
+
+    return ProvisioningClients(operator=operator_client(transport), storefront=storefront_site(transport))
+
+
+def stated(request: BaseModel) -> dict[str, Any]:
+    """The members ``request`` was given, as a client's caller states them. A pool's tags
+    are given as their class, which keeps a tag the specification does not name."""
+
+    members = request.model_dump(mode="json", exclude_unset=True)
+    if members.get("policy_tags") is not None:
+        members["policy_tags"] = PolicyTags.from_dict(members["policy_tags"])
+    return members
+
+
+async def finished_job(client: ComputeProvisioningClient, job_id: str, *, timeout: float = 10.0) -> Job:
+    """The job once it is over, however it ended."""
+
+    await client.wait_for_job(job_id, timeout=timeout)
+    return await client.get_job(job_id)
+
+
+async def system_status(client: ComputeProvisioningClient) -> SystemStatus:
+    """The service's status, whether it reads itself healthy or degraded.
+
+    A degraded status is a verified 503 whose body is the status, which the client raises.
     """
 
-    family: ComputeProvisioningClient
-    vm: VmOperatorClient
-    pools: ResourcePoolClient
-    host_import: AnsibleHostImportClient
-    site: SiteCapacityClient
-    site_admin: SiteCapacityAdminClient
+    try:
+        return await client.get_system_status()
+    except RefusalError as degraded:
+        if degraded.unverified is not None or degraded.status != 503:
+            raise
+        status = SystemStatus.from_dict(degraded.body)
+        assert status is not None
+        return status
 
-def provisioning_clients(transport) -> ProvisioningClients:
-    """Every canonical client over one in-process transport, signed as admin."""
 
-    family = ComputeProvisioningClient(
-        "http://test",
-        signer=ADMIN_SIGNER,
-        caller_role="admin",
-        expected_authorities=SERVICE_AUTHORITIES,
-        transport=transport,
-    )
-    return ProvisioningClients(
-        family=family,
-        vm=VmOperatorClient(family),
-        pools=ResourcePoolClient(family),
-        host_import=AnsibleHostImportClient(family),
-        site=SiteCapacityClient(
-            "http://test", ADMIN_SIGNER, SERVICE_AUTHORITIES, transport=transport, caller_role="admin"
-        ),
-        site_admin=SiteCapacityAdminClient(
-            "http://test", ADMIN_SIGNER, SERVICE_AUTHORITIES, transport=transport, caller_role="admin"
-        ),
-    )
-
-# The requests the harness's signing transport sends as they are.
-_UNAUTHENTICATED_PATHS = frozenset({"/health", "/docs", "/openapi.json", "/redoc"})
 # A raw request carrying this header is sent unsigned, the header removed: a
 # rejection-path test of a request with no request identity.
 UNSIGNED_MARKER = "X-Test-Unsigned"
 
 
-def _install_signed_asgi_transport(monkeypatch) -> None:
-    """Sign a test's raw request under the version 3 profile, as its route requires.
-
-    Each raw request is signed as the role its route requires -- the
-    administrator, or the storefront for a route admitting the seller first --
-    over the exact query and body bytes sent, naming the service as its
-    audience, with the operation and target its route binds. A request already
-    carrying a ``Signature`` field (one a typed client signed, or a test's own),
-    one to an unauthenticated path, one marked ``X-Test-Unsigned``, and one no
-    route serves are sent as they are.
-    """
-
-    original = ASGITransport.handle_async_request
-
-    async def signed(self, request):
-        if request.headers.pop(UNSIGNED_MARKER, None) is not None:
-            return await original(self, request)
-        if request.url.path in _UNAUTHENTICATED_PATHS or "signature" in request.headers:
-            return await original(self, request)
-        raw = await request.aread()
-        content_type = request.headers.get("content-type", "").split(";", 1)[0]
-        document = None
-        if raw and (content_type == "application/json" or content_type.endswith("+json")):
-            document = json.loads(raw)
-        try:
-            route, resource = provisioning_route_table.resolve(
-                request.method, request.url.path, document
-            )
-        except (
-            ProvisioningRouteNotFound,
-            ProvisioningRouteMethodNotAllowed,
-            ProvisioningRouteResourceUnbound,
-        ):
-            return await original(self, request)
-        signer = ADMIN_SIGNER if route.required_role == "admin" else STOREFRONT_SIGNER
-        # The process time source the service checks it against, so a test
-        # that moves that source signs at the instant it set.
-        now = injected_time.now()
-        query = request.url.query
-        authenticated = sign_market_request(
-            signer=signer,
-            request=MarketRequest(
-                method=request.method,
-                role=route.required_role,
-                operation=route.operation,
-                resource=resource,
-                request_id=uuid.uuid4().hex,
-                origin=now,
-            ),
-            body=raw,
-            created=now,
-            query="?" + query.decode("ascii") if query else "",
-            audience=SERVICE_AUTHORITIES,
-        )
-        request.headers.update(authenticated.headers)
-        return await original(self, request)
-
-    monkeypatch.setattr(ASGITransport, "handle_async_request", signed)
 
 def sign_raw(
     method: str,
@@ -315,129 +280,8 @@ def signed_by_the_service(response, binding: RequestBinding) -> bool:
     ).verified
 
 
-# ---------------------------------------------------------------------------
-# Async test client for /test/* endpoints (shared across integration tests)
-# ---------------------------------------------------------------------------
-
-class AsyncProvisioningTestClientError(Exception):
-    """Non-2xx response from the provisioning test controller."""
-    def __init__(self, method: str, path: str, status: int, body: str) -> None:
-        self.status_code = status
-        super().__init__(f"{method} {path} -> {status}: {body[:200]}")
-
-
-class AsyncProvisioningTestClient:
-    """Async typed client for the provisioning service /test/* endpoints.
-
-    Used by integration tests that need to call test-mode control endpoints
-    (mock rules, job evaluation). Follows the architecture rule that test
-    bodies must not contain raw HTTP calls — all calls go through named methods.
-    The rule and evaluate-job routes are the compute family's mock mechanism,
-    reached through the family's ``MockRuleClient`` with each domain's mount;
-    the shared ``/test/jobs/*`` routes are this client's own.
-    """
-
-    def __init__(self, transport: ASGITransport) -> None:
-        self._client = AsyncClient(transport=transport, base_url="http://test")
-        self._family = ComputeProvisioningClient(
-            "http://test",
-            signer=ADMIN_SIGNER,
-            caller_role="admin",
-            expected_authorities=SERVICE_AUTHORITIES,
-            transport=transport,
-        )
-        self.vm_rules = MockRuleClient(self._family, VM_MOCK_ROUTE_MOUNT)
-        self.bare_metal_rules = MockRuleClient(
-            self._family,
-            MockRouteMount(BARE_METAL_MOCK_ROUTE_PREFIX, BARE_METAL_MOCK_OPERATION_PREFIX),
-        )
-
-    async def close(self) -> None:
-        await self._family.close()
-        await self._client.aclose()
-
-    async def __aenter__(self) -> "AsyncProvisioningTestClient":
-        return self
-
-    async def __aexit__(self, *_) -> None:
-        await self.close()
-
-    async def _get(self, path: str, *, params: dict | None = None, timeout: float = 15.0) -> dict:
-        resp = await self._client.get(path, params=params or {}, timeout=timeout)
-        if resp.status_code >= 400:
-            raise AsyncProvisioningTestClientError("GET", path, resp.status_code, resp.text)
-        return resp.json()
-
-    async def add_mock_rule(self, **rule) -> MockRuleAdded:
-        """Install a VM mock rule; ``rule`` holds ``MockRuleCreate``'s fields."""
-        return await self.vm_rules.add_rule(MockRuleCreate(**rule))
-
-    async def list_mock_rules(self) -> list[MockRuleView]:
-        return await self.vm_rules.list_rules()
-
-    async def delete_mock_rule(self, rule_id: str) -> MockRuleDeleted:
-        return await self.vm_rules.delete_rule(rule_id)
-
-    async def resume_rule(self, rule_id: str) -> MockRuleResumed:
-        return await self.vm_rules.resume_rule(rule_id)
-
-    async def add_bare_metal_mock_rule(self, **rule) -> MockRuleAdded:
-        """Install a bare-metal mock rule; ``rule`` holds ``MockRuleCreate``'s fields."""
-        return await self.bare_metal_rules.add_rule(MockRuleCreate(**rule))
-
-    async def list_bare_metal_mock_rules(self) -> list[MockRuleView]:
-        return await self.bare_metal_rules.list_rules()
-
-    async def delete_bare_metal_mock_rule(self, rule_id: str) -> MockRuleDeleted:
-        return await self.bare_metal_rules.delete_rule(rule_id)
-
-    async def resume_bare_metal_rule(self, rule_id: str) -> MockRuleResumed:
-        return await self.bare_metal_rules.resume_rule(rule_id)
-
-    async def evaluate_bare_metal_job(self, host: str, *, action: str) -> MockJobEvaluation:
-        """Dry-run a bare-metal job, described as bare metal's evaluate route reads it."""
-        return await self.bare_metal_rules.evaluate_job({"host": host, "action": action})
-
-    async def job_summary(self) -> dict:
-        """GET /test/jobs/summary"""
-        return await self._get("/test/jobs/summary")
-
-    async def wait_for_job(self, job_id: str, *, timeout: float = 30.0) -> dict:
-        """GET /test/jobs/{job_id}/wait -- long-poll until terminal."""
-        return await self._get(
-            f"/test/jobs/{job_id}/wait",
-            params={"timeout": timeout},
-            timeout=timeout + 5.0,
-        )
-
-    async def drain(self, *, timeout: float = 60.0) -> dict:
-        """GET /test/jobs/drain"""
-        return await self._get(
-            "/test/jobs/drain",
-            params={"timeout": timeout},
-            timeout=timeout + 5.0,
-        )
-
-    async def evaluate_job(
-        self,
-        host: str,
-        *,
-        vm_target: str = "eval-target",
-        ssh_pubkey: str | None = None,
-        vm_action: str = "create",
-    ) -> MockJobEvaluation:
-        """Dry-run a VM job, described as VM's evaluate route reads it."""
-        job: dict = {"host": host, "vm_target": vm_target, "vm_action": vm_action}
-        if ssh_pubkey is not None:
-            job["ssh_pubkey"] = ssh_pubkey
-        return await self.vm_rules.evaluate_job(job)
-from compute_provisioning_service.main import (
-    _bare_metal_mock_router,
-    _vm_mock_router,
-    api,
-    app,
-    provisioning_route_table,
-)
+from compute_provisioning_service.main import create_application
+from compute_provisioning_service.routes import SPECIFICATION
 from compute_provisioning_ansible.runner import AnsibleRunner, MaterializedInventory
 from compute_provisioning_ansible.runner import AnsibleResult, AnsibleRun
 from compute_provisioning.jobs.queue import AsyncJobQueue
@@ -448,30 +292,98 @@ from vm_provisioning_adapter.codec import VmAnsibleCodec
 from compute_provisioning_ansible import MockAnsibleRunner
 from vm_provisioning_adapter.services.mock_output import vm_mock_output
 from compute_provisioning_service.services.system_status import SystemStatusService
-from fastapi import APIRouter, FastAPI
-from starlette.routing import Match
 
 
-def mount_unless_served(app: FastAPI, router: APIRouter) -> None:
-    """Include ``router`` in ``app`` unless the app already serves every route it declares.
+#: The suite's application: the service under injected time and with the mock profile, so
+#: it serves every operation of the specification however pytest is invoked. Under wall
+#: time its time-setting operation sets nothing. A test of a configuration that serves
+#: fewer builds its own.
+app = create_application({"injected-time": True, "mock-profile": True})
 
-    The suite's fixtures share the one module-level FastAPI application the
-    admission core wraps, and ``main.py`` mounts the test routers itself when
-    the mock profile is active at import. The core reads the application's
-    routes per request, so a router mounted here is served through it. Whether a
-    route is served is asked of the app's own routing, by matching a request for
-    each path and method the router declares: an included router is not listed
-    by its routes' paths in ``app.routes``, and every inclusion wraps the app's
-    lifespan once more, so a check by path would include the router again for
-    every test until entering the lifespan exhausts the stack.
+_OPERATIONS = Operations(SPECIFICATION.document, "http://test")
+
+
+def operation_of(request: httpx.Request) -> tuple[str, str | None, str]:
+    """The operation a request is signed for, its resource, and the role that signs it: the
+    storefront's where the operation admits the seller, else the administrator's. Raises
+    ``UnknownOperation`` or ``ResourceRefused`` where the specification gives it none."""
+
+    operation, values = _OPERATIONS.of(request)
+    declared = operation.stated["x-scm-operation"]
+    if operation.signed_operation is None:
+        raise UnknownOperation(f"{operation.operation_id} is not signed")
+    resource = None
+    if operation.resource is not None:
+        resource = derive_resource(
+            operation.resource,
+            path_params=values,
+            query=request.url.query.decode("ascii"),
+            body=request.content,
+        )
+    return operation.signed_operation, resource, "seller" if "seller" in declared["roles"] else "admin"
+
+
+class SigningTransport(AsyncBaseTransport):
+    """Signs a test's raw request under the version 3 profile, as its operation requires.
+
+    Each raw request is signed over the exact query and body bytes sent, naming the
+    service as its audience, with the operation, target and role ``operation_of`` gives.
+    A request already carrying a ``Signature`` field (one a typed client signed, or a
+    test's own), one marked ``X-Test-Unsigned``, and one the specification gives no
+    signed operation or no target are sent as they are.
     """
-    for route in router.routes:
-        path = re.sub(r"\{[^}]+\}", "x", route.path)
-        for method in sorted(route.methods):
-            scope = {"type": "http", "path": path, "method": method, "root_path": ""}
-            if not any(served.matches(scope)[0] is Match.FULL for served in app.routes):
-                app.include_router(router)
-                return
+
+    def __init__(self, inner: AsyncBaseTransport) -> None:
+        self._inner = inner
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        if request.headers.pop(UNSIGNED_MARKER, None) is not None or "signature" in request.headers:
+            return await self._inner.handle_async_request(request)
+        raw = await request.aread()
+        try:
+            operation, resource, role = operation_of(request)
+        except (UnknownOperation, ResourceRefused):
+            return await self._inner.handle_async_request(request)
+        # The process time source the service checks it against, so a test
+        # that moves that source signs at the instant it set.
+        now = injected_time.now()
+        query = request.url.query
+        authenticated = sign_market_request(
+            signer=ADMIN_SIGNER if role == "admin" else STOREFRONT_SIGNER,
+            request=MarketRequest(
+                method=request.method,
+                role=role,
+                operation=operation,
+                resource=resource,
+                request_id=uuid.uuid4().hex,
+                origin=now,
+            ),
+            body=raw,
+            created=now,
+            query="?" + query.decode("ascii") if query else "",
+            audience=SERVICE_AUTHORITIES,
+        )
+        request.headers.update(authenticated.headers)
+        return await self._inner.handle_async_request(request)
+
+    async def aclose(self) -> None:
+        await self._inner.aclose()
+
+
+def served(application=app) -> AnswerCheck:
+    """The transport to an application in this process, holding each answer to the
+    service's specification and signing a test's raw request."""
+
+    return AnswerCheck(SigningTransport(ASGITransport(app=application)), SPECIFICATION.document)
+
+
+@pytest_asyncio.fixture
+async def raw(client_and_queue) -> AsyncIterator[httpx.AsyncClient]:
+    """Raw requests to the suite's application, for a rejection path: each signed as its
+    operation requires unless its test signs it."""
+
+    async with httpx.AsyncClient(transport=served(), base_url="http://test") as http:
+        yield http
 
 
 # ---------------------------------------------------------------------------
@@ -735,7 +647,6 @@ async def client_and_queue(
 ) -> AsyncIterator[tuple[ProvisioningClients, AsyncJobQueue]]:
     """Yield an authenticated provisioning client and fresh async job queue."""
 
-    _install_signed_asgi_transport(monkeypatch)
     mock_settings = MagicMock(
         **job_retry_options,
         teardown_rerun_limit=teardown_rerun_limit,
@@ -1067,25 +978,25 @@ async def client_and_queue(
     )
 
     # Override container providers
-    api.container.vm_runtime.override(vm_runtime)
-    api.container.ansible_service.override(fake_ansible)
-    api.container.job_engine.override(job_engine)
-    api.container.system_status_service.override(system_status_service)
-    api.container.session_factory.override(session_factory)
-    api.container.host_authority.override(host_authority)
-    api.container.connectivity_probes.override(connectivity_probes)
-    api.container.site_authority.override(site_authority)
-    api.container.job_submission.override(job_submission)
-    api.container.lease_lifecycle_service.override(lease_lifecycle_service)
-    api.container.capacity_ledger_service.override(capacity_ledger_service)
-    api.container.resource_pool_service.override(resource_pool_service)
-    api.container.physical_settlement_scheduler.override(physical_settlement_scheduler)
-    api.container.capacity_reservation_watchdog.override(capacity_reservation_watchdog)
-    api.container.fulfillment_service.override(fulfillment_service)
+    app.container.vm_runtime.override(vm_runtime)
+    app.container.ansible_service.override(fake_ansible)
+    app.container.job_engine.override(job_engine)
+    app.container.system_status_service.override(system_status_service)
+    app.container.session_factory.override(session_factory)
+    app.container.host_authority.override(host_authority)
+    app.container.connectivity_probes.override(connectivity_probes)
+    app.container.site_authority.override(site_authority)
+    app.container.job_submission.override(job_submission)
+    app.container.lease_lifecycle_service.override(lease_lifecycle_service)
+    app.container.capacity_ledger_service.override(capacity_ledger_service)
+    app.container.resource_pool_service.override(resource_pool_service)
+    app.container.physical_settlement_scheduler.override(physical_settlement_scheduler)
+    app.container.capacity_reservation_watchdog.override(capacity_reservation_watchdog)
+    app.container.fulfillment_service.override(fulfillment_service)
 
-    api.container.identity_context.override(identity_context)
-    api.container.principal_authority.override(principal_authority)
-    api.container.authenticated_request_replay_store.override(replay_store)
+    app.container.identity_context.override(identity_context)
+    app.container.principal_authority.override(principal_authority)
+    app.container.authenticated_request_replay_store.override(replay_store)
     # Wire resolved module-level variables
     _container_module.resolved_job_engine = job_engine
     _container_module.resolved_session_factory = session_factory
@@ -1122,32 +1033,26 @@ async def client_and_queue(
     )
 
     _container_module.resolved_job_queue = job_queue
-    _container_module.resolved_vm_operations_service = api.container.vm_operations_service()
+    _container_module.resolved_vm_operations_service = app.container.vm_operations_service()
     executor_lease_service = ExecutorLeaseService(site_authority)
     _container_module.resolved_executor_lease_service = executor_lease_service
     _container_module.resolved_lease_route_service = LeaseRouteService(
         executor_lease_service, lease_lifecycle_service, reports=lease_end_reports.read
     )
-    _container_module.resolved_host_operations_service = api.container.host_operations_service()
+    _container_module.resolved_host_operations_service = app.container.host_operations_service()
 
     processing_task = asyncio.create_task(
         job_queue.start(job_engine.process_job),
         name="test-job-processing-loop",
     )
 
-    transport = ASGITransport(app=app)
-
-    # Mount each adapter's test routes unless ``main.py`` already did: it
-    # mounts them only when the mock profile is active at import, and the suite
-    # must behave the same however pytest is invoked.
-    for _test_router in (_vm_mock_router(), _bare_metal_mock_router()):
-        mount_unless_served(api, _test_router)
+    transport = served()
 
     clients = provisioning_clients(transport)
     try:
         yield clients, job_queue
     finally:
-        await clients.family.close()
+        await clients.close()
         for peer in storefront_peers:
             peer.close()
 
@@ -1157,38 +1062,34 @@ async def client_and_queue(
     except asyncio.CancelledError:
         pass
 
-    api.container.identity_context.reset_override()
-    api.container.principal_authority.reset_override()
-    api.container.authenticated_request_replay_store.reset_override()
+    app.container.identity_context.reset_override()
+    app.container.principal_authority.reset_override()
+    app.container.authenticated_request_replay_store.reset_override()
     # Reset container overrides
-    api.container.vm_runtime.reset_override()
-    api.container.ansible_service.reset_override()
-    api.container.job_engine.reset_override()
-    api.container.system_status_service.reset_override()
-    api.container.session_factory.reset_override()
-    api.container.host_authority.reset_override()
-    api.container.connectivity_probes.reset_override()
-    api.container.site_authority.reset_override()
-    api.container.job_submission.reset_override()
-    api.container.lease_lifecycle_service.reset_override()
-    api.container.capacity_ledger_service.reset_override()
-    api.container.fulfillment_service.reset_override()
+    app.container.vm_runtime.reset_override()
+    app.container.ansible_service.reset_override()
+    app.container.job_engine.reset_override()
+    app.container.system_status_service.reset_override()
+    app.container.session_factory.reset_override()
+    app.container.host_authority.reset_override()
+    app.container.connectivity_probes.reset_override()
+    app.container.site_authority.reset_override()
+    app.container.job_submission.reset_override()
+    app.container.lease_lifecycle_service.reset_override()
+    app.container.capacity_ledger_service.reset_override()
+    app.container.fulfillment_service.reset_override()
 
 
 @pytest_asyncio.fixture
-async def test_client(client_and_queue) -> AsyncIterator[AsyncProvisioningTestClient]:
-    """Yield an AsyncProvisioningTestClient connected to the in-process app.
-
-    Depends on client_and_queue to ensure the full service stack (including
-    the test controller router) is mounted and the container is wired.
-    """
+async def test_client(client_and_queue) -> AsyncIterator[ComputeProvisioningClient]:
+    """The operator's client of the application whose VM jobs' executor is the
+    programmable mock."""
     programmable_mock = MockAnsibleRunner(default_output=vm_mock_output)
 
     original_ansible = _container_module.resolved_ansible_service
     _container_module.resolved_ansible_service = programmable_mock
     try:
-        transport = ASGITransport(app=app)
-        async with AsyncProvisioningTestClient(transport) as tc:
-            yield tc
+        async with operator_client(served()) as operator:
+            yield operator
     finally:
         _container_module.resolved_ansible_service = original_ansible

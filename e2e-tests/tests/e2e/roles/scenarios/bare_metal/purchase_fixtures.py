@@ -3,8 +3,8 @@
 Each bare-metal purchase — the payment deal, the recurring purchase, the rate
 servicing, watchdog and dispute rows, and the live modules — buys through a
 purchase profile of its own (``purchase_cli``), which its module or conftest
-provides. Each re-exports the profile's fulfillment transport and registry
-client (``purchase_fulfillment``, ``purchase_registry``) and gives its driver
+provides. Each re-exports the profile's storefront and registry clients
+(``purchase_storefront``, ``purchase_registry``) and gives its driver
 a buyer configuration naming a fresh SSH public key (``buyer_ssh_config``).
 The rate servicing rows and the live modules also build their
 ``purchase_cleanup`` from ``purchase_cleanup_steps``; the others' cleanups
@@ -18,14 +18,13 @@ import os
 from typing import Any
 
 import pytest
-from arkhai_bare_metal_buyer.fulfillment import BareMetalFulfillmentTransport
 from market_identity import Ed25519Signer
 
 from tests.e2e.roles.helpers.cleanup import CleanupStep
 from tests.e2e.roles.helpers.recurring_purchase_stages import recurring_purchase_cleanup
 from tests.e2e.roles.scenarios.bare_metal.purchase_driver import (
-    purchase_fulfillment_transport,
     purchase_registry_client,
+    purchase_storefront_client,
 )
 
 #: The OpenSSH wire prefix of an Ed25519 public key: its length-prefixed type
@@ -34,17 +33,17 @@ _SSH_ED25519_PREFIX = b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20"
 
 
 @pytest.fixture(scope="module")
-def purchase_fulfillment(purchase_cli) -> BareMetalFulfillmentTransport:
-    """The purchase profile's own fulfillment transport."""
-    return purchase_fulfillment_transport(purchase_cli)
+def purchase_storefront(purchase_cli):
+    """The storefront's client, signed as the purchase profile rather than the lane buyer."""
+    with purchase_storefront_client(purchase_cli) as client:
+        yield client
 
 
 @pytest.fixture(scope="module")
 def purchase_registry(purchase_cli):
     """The registry, signed as the purchase profile rather than the lane buyer."""
-    client = purchase_registry_client(purchase_cli)
-    yield client
-    client.close()
+    with purchase_registry_client(purchase_cli) as client:
+        yield client
 
 
 def buyer_ssh_config() -> dict[str, str]:

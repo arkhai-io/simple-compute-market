@@ -245,6 +245,7 @@ from tests.e2e.roles.helpers.recurring_purchase_stages import (
     reach_lane_instant,
     transaction_snapshot,
 )
+from tests.helpers.provisioning import lease_view, service_status
 
 log = logging.getLogger(__name__)
 
@@ -608,7 +609,7 @@ def _recommendation(mediation_target: MediationTarget,
     run's target's identity, as the bought Agreement will pin it. A registry
     recommending no such authority is the topology's unmet requirement, a
     blocked skip naming it."""
-    recommendations = registry_client.get_registry_descriptor().recommended_dispute_authorities
+    recommendations = registry_client.read_descriptor_sync().recommended_dispute_authorities
     recommended = recommended_authority(mediation_target, recommendations or [])
     if recommended is None:
         pytest.skip(f"blocked: the buyer's registry recommends no dispute authority with the "
@@ -687,7 +688,7 @@ def mock_provisioning(provisioning_client) -> None:
     scenarios prove the payments authority, not delivery. Real provisioning is
     the topology's unmet requirement, a blocked skip naming it before the
     module's holds; ``Stage00e`` then asserts the same mode as a lane does."""
-    if not provisioning_client.get_system_status().execution.mocked:
+    if not service_status(provisioning_client).execution.mocked:
         pytest.skip("blocked: a live verification scenario runs with provisioning in its mock "
                     "mode, and the provisioning service reports real execution")
 
@@ -786,7 +787,7 @@ class Live00_LabelledLiveEvidence:
         skip naming the setting at the ``live_provenance`` fixture, which the
         module takes before any stage, so its observation is unproven."""
         provenance = live_provenance
-        mocked = provisioning_client.get_system_status().execution.mocked
+        mocked = service_status(provisioning_client).execution.mocked
         mediation = ("" if provenance.mediation_revision is None
                      else f", mediation authority revision {provenance.mediation_revision}")
         log.info("[l00] Live evidence: source revision %s, target %s, payments authority "
@@ -2164,7 +2165,7 @@ class LiveSiteEnd08_SiteEndsTheLeaseUnheard:
         terminate_the_lease_unheard(provisioning_client, storefront_admin_client, deal_driver,
                                     deal_state)
         reservation = deal_state.deal_lease.lease_id
-        lease = provisioning_client.get_lease(reservation)
+        lease = lease_view(provisioning_client, reservation)
         ends = [verify_site_report(report, reservation) for report in lease.end_reports]
         assert [end.cause for end in ends] == ["termination"], ends
         deal_state.site_ended_at = ends[0].effective_at
@@ -2385,14 +2386,14 @@ class LiveUndelivered05_NothingDeliveredAtTheStart:
         reach_lane_instant(lane_time, math.ceil(deal_state.agreement_start.timestamp()),
                            fixed_by_agreement=True, bound=live_settings.reach_bound)
         advance_storefront(storefront_admin_client, DELIVERY_RECOVERY)
-        status = provisioning_client.get_fulfillment_status(
-            deal_state.fulfillment_id).model_dump(mode="json")
+        status = provisioning_client.get_fulfillment_status_sync(
+            deal_state.fulfillment_id).to_dict()
         assert status.get("state") == "dispatching", status
-        lease_view, lease = lease_unavailable(deal_driver, deal_state, activated=False)
+        held, lease = lease_unavailable(deal_driver, deal_state, activated=False)
         terms = deal_driver.rate_terms
         rate = live_rate_part(_the_snapshot(payments_config, deal_state, terms), terms)
         assert rate.get("started") is None, rate
-        deal_state.deal_lease = lease_view
+        deal_state.deal_lease = held
         deal_state.lease_id = lease.get("id")
         deal_state.reserved_resource_id = deal_driver.reserved_resource_id
         deal_state._undelivered_at_start = True

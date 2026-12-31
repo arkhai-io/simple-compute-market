@@ -40,11 +40,10 @@ here.
 ### Entry-point drift
 
 Every `make` invocation in `config/phases/local.yaml` resolved against the
-Makefile in its declared `workdir`. Seventeen invocations, six directories:
+Makefile in its declared `workdir`. Seventeen invocations, five directories:
 
 | Workdir | Phases | State |
 |---|---|---|
-| `core/storefront-client` | `storefront_client_tests` | resolves |
 | `domains/vms/provisioning/iac` | `iac_contract_tests` | resolves |
 | `e2e-tests` | `e2e_marker_tests`, `full_integration_sweep`, `integration_harness_unit_tests` | resolves |
 | `buyer` | `buyer_tests` | **absent** |
@@ -68,10 +67,10 @@ the harness ever calls it.
 
 **Wider finding, not resolved here.** 16 of 33 projects with a `pyproject.toml`
 have no `reinit` target: `core`, `core/registry-client`,
-`core/storefront-client`, `domains/apicredits/middleware/python`,
+`arkhai-core-storefront-client`, `domains/apicredits/middleware/python`,
 `domains/vms/provisioning/iac`, and six of the eight `kit/*` packages have
 Makefiles without one; `domains/bare_metal/provisioning/adapter`,
-`domains/vms/domain`, `domains/vms/provisioning/client`, `provisioning/compute`,
+`domains/vms/domain`, `arkhai-vms-provisioning-operator-client`, `provisioning/compute`,
 and `tools/issue-discovery` have no Makefile at all.
 
 It is not a kit-versus-domains convention — `kit/config` and `kit/fulfillment`

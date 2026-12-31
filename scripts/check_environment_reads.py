@@ -59,6 +59,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from api_specifications import without_generated
+
 ROOT = Path(__file__).resolve().parents[1]
 
 _STOREFRONT = frozenset({"XDG_CONFIG_HOME"})
@@ -302,7 +304,7 @@ def _check_project(
     unmatched = {(file, key, value) for file, entry in declarations.items()
                  for key in ("names", "whole") for value in _declared(entry, key)}
     source = root / project / "src"
-    modules = sorted(source.rglob("*.py"))
+    modules = without_generated(root, sorted(source.rglob("*.py")))
     for module in modules:
         file = module.relative_to(source).as_posix()
         path = f"{project}/src/{file}"

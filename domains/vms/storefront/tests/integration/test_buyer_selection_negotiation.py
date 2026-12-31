@@ -23,7 +23,6 @@ import base64
 import contextlib
 import json
 import sqlite3
-from dataclasses import asdict
 
 import pytest
 
@@ -41,20 +40,23 @@ from arkhai_vms_buyer.settlement_composition import (
     buyer_settlement_registry,
     buyer_stage,
 )
+from arkhai_vms_buyer.storefront_calls import vm_storefront_calls
 from arkhai_vms_negotiation.amounts import rate_structure_digest
 from core_buyer.profile_service import PROFILE_STORE_ENV
 from core_buyer.settlement import SelectedSettlementOption
 from market_alkahest.dev_chain import anvil_address_book_path
 from market_core.schemas import Agreement, SettlementOption, SettlementSelection
 from market_identity import MarketRequest, TrustedIdentitySet, sign_market_request
+from market_policy.negotiation_middleware import NegotiationDecision
 from market_settlement_runtime.horizon import check_accepted_horizon
-from storefront_client import StorefrontClientError
+from vm_storefront_client import RefusalError
 
+from tests.admission import BASE_URL, open_negotiation, served
 from tests._settings_overrides import settings_overrides, replaced_setting
 from market_storefront.utils import config as storefront_config
 from tests.fake_site import TEST_MARKETPLACE_SIGNER
+from tests.buyer_transport import Recorded, buying_through
 from tests.introduction_deals import publish
-from tests.loopback import serving
 from tests.publication_app import BUYER_SIGNER, pool, publication_app, settlement_clause
 from tests.recurring_world import (
     APPROVAL_WINDOW_SECONDS,
@@ -191,17 +193,17 @@ def _interruptible_selection(listing: dict) -> SelectedSettlementOption:
 
 
 def _negotiate(
-    base_url: str, listing: dict, selected: SelectedSettlementOption, *,
-    opening: int | None = None, **kwargs,
+    listing: dict, selected: SelectedSettlementOption, *,
+    opening: int | None = None, capture=None, **kwargs,
 ):
     """The production buyer client's negotiation of ``selected`` for one hour, up
     to its listed hourly rate, opening at ``opening`` or at that rate."""
     option = selected.option
     hourly = int(option.price_rates[0].value)
     return negotiate_with_seller(
-        seller_url=base_url,
+        seller_url=BASE_URL,
         principal=BUYER_SIGNER.identity,
-        signer=BUYER_SIGNER,
+        storefront_calls=vm_storefront_calls(BUYER_SIGNER, capture=capture),
         listing_id=listing["listing_id"],
         listing=listing,
         resolve_seller_principals=lambda: TrustedIdentitySet(
@@ -243,9 +245,9 @@ async def test_a_buyer_selection_of_a_priced_alkahest_option_reaches_acceptance(
         assert bool(listing.get("rate_structure")) == shape_priced
         rounds: list[tuple[int, str | None]] = []
 
-        with serving(world.app) as base_url:
+        with buying_through(served(world.app)):
             outcome = await asyncio.to_thread(lambda: _negotiate(
-                base_url, listing, selected,
+                listing, selected,
                 on_round=lambda number, ours, theirs: rounds.append(
                     (number, theirs.get("action"))
                 ),
@@ -257,6 +259,33 @@ async def test_a_buyer_selection_of_a_priced_alkahest_option_reaches_acceptance(
     assert outcome.settlement_selection.option_id == option.option_id
     assert outcome.accepted_escrow_proposal is not None
     assert rounds[-1][1] == "accept"
+
+
+async def test_a_rejected_counter_ends_the_negotiation_with_the_policy_s_reason(
+    tmp_path, monkeypatch
+) -> None:
+    async with _priced_alkahest_world(tmp_path, monkeypatch, shape_priced=False) as (world, listing):
+        selected = _interruptible_selection(listing)
+        below_asking = int(selected.option.price_rates[0].value) * 9 // 10
+
+        def policy(history, context):
+            if history:
+                return NegotiationDecision(action="reject", reason="too_dear"), context
+            opening = {**context.our_escrow_proposal, "fields": {"amount": str(below_asking)}}
+            return NegotiationDecision(action="counter", proposal=opening), context
+
+        transport = Recorded(served(world.app))
+        with buying_through(transport):
+            outcome = await asyncio.to_thread(lambda: _negotiate(
+                listing, selected, chain=[policy],
+            ))
+        thread = await world.db.load_negotiation_thread_row(negotiation_id=outcome.negotiation_id)
+
+    [_, (path, left)] = transport.sent
+    assert path == f"/api/v1/negotiate/{outcome.negotiation_id}"
+    assert (left["action"], left["reason"]) == ("exit", "too_dear")
+    assert (outcome.status, outcome.reason) == ("exited", "too_dear")
+    assert thread["terminal_state"] == "failure"
 
 
 def _signed_replies(evidence) -> list[dict]:
@@ -275,14 +304,14 @@ async def test_the_signed_pricing_pin_binds_the_registry_publication_at_acceptan
     run does; a changed pin is refused, and a record that kept no publication
     proof fails closed."""
     monkeypatch.setenv(PROFILE_STORE_ENV, str(tmp_path / "profiles" / "profiles.json"))
-    async with _priced_alkahest_world(tmp_path, monkeypatch, shape_priced=True) as (world, served):
-        published = _registry_listing(world, served["listing_id"])
+    async with _priced_alkahest_world(tmp_path, monkeypatch, shape_priced=True) as (world, local):
+        published = _registry_listing(world, local["listing_id"])
         listing = domain_listing_record(published)
         selected = _interruptible_selection(listing)
         hourly = int(selected.option.price_rates[0].value)
-        with serving(world.app) as base_url:
+        with buying_through(served(world.app)):
             outcome = await asyncio.to_thread(lambda: _negotiate(
-                base_url, listing, selected, opening=hourly * 9 // 10,
+                listing, selected, opening=hourly * 9 // 10,
                 capture=evidence_store().capture,
             ))
     evidence = await evidence_store().read(outcome.agreement.negotiation_id)
@@ -331,7 +360,7 @@ async def _published(world) -> dict:
     await world.publish()
     (summary,) = (await world.app.client.list_listings(status="open")).listings
     listing = await world.app.client.get_listing(summary.listing_id)
-    return {**listing.extra, **{key: value for key, value in asdict(listing).items() if key != "extra"}}
+    return listing.to_dict()
 
 
 def _on_demand(listing: dict) -> dict:
@@ -359,13 +388,13 @@ async def test_an_omitted_horizon_is_accepted_at_the_default_bound_the_buyer_che
     async with recurring_world(tmp_path) as world:
         listing = await _published(world)
         option = _on_demand(listing)
-        reply = await world.app.buyer.negotiate_new(
+        reply = await open_negotiation(
+            world.app.buyer,
             listing_id=listing["listing_id"],
             # One period at the clause's 2.5 an hour, in base units.
             initial_amount=625_000,
             provision_terms=_NO_HORIZON,
             settlement_selection=_recurring_selection(option),
-            selection_only=True,
         )
 
     assert reply["action"] == "accept"
@@ -391,13 +420,13 @@ async def test_a_buyer_that_named_no_duration_verifies_the_accepted_pricing(tmp_
     async with recurring_world(tmp_path, pricing=SHAPE_PRICING, published=[on_demand]) as world:
         listing = _as_published(world.app, await _published(world))
         (option,) = listing["settlement_options"]
-        reply = await world.app.buyer.negotiate_new(
+        reply = await open_negotiation(
+            world.app.buyer,
             listing_id=listing["listing_id"],
             # The listed rates exactly, as basis points of them.
             initial_amount=10_000,
             provision_terms=_NO_HORIZON,
             settlement_selection=_recurring_selection(option),
-            selection_only=True,
         )
 
     assert listing.get("rate_structure")
@@ -458,22 +487,22 @@ async def test_a_horizon_leaving_no_runway_is_refused_naming_the_minimum_that_pa
         before = _negotiation_rows(world.app.db)
 
         async def propose(duration_seconds: int) -> dict:
-            return await world.app.buyer.negotiate_new(
+            return await open_negotiation(
+                world.app.buyer,
                 listing_id=listing["listing_id"],
                 initial_amount=625_000,
                 provision_terms=_horizon(duration_seconds),
                 settlement_selection=_recurring_selection(option),
-                selection_only=True,
             )
 
-        with pytest.raises(StorefrontClientError) as refused:
+        with pytest.raises(RefusalError) as refused:
             await propose(_MINIMUM_HORIZON - 1)
         refused_rows = _negotiation_rows(world.app.db)
         reply = await propose(_MINIMUM_HORIZON)
 
     assert (
         f"The horizon leaves no runway: minimum duration_seconds is {_MINIMUM_HORIZON}"
-        in str(refused.value)
+        in str(refused.value.body)
     )
     assert refused_rows == before
     assert reply["action"] == "accept"

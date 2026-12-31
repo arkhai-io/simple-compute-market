@@ -3,8 +3,8 @@
 Application integration on SQLite and on PostgreSQL: each request reaches the
 issuance routes as a caller's does, behind the administrator key, and the
 issuance's own engine over the test's database serves them, as startup opens it.
-The registry has no typed client for its administrator routes, so the requests
-are raw, as the other key routes' tests send them.
+The requests are the registry client's, but for the rejection-path tests of
+inputs its classes and signatures cannot hold.
 
 A first issuance mints one key and one record holding no secret; its lost reply
 is recovered by a repeat answering a receipt with no secret field, whatever has
@@ -26,23 +26,29 @@ import hashlib
 import logging
 import re
 from datetime import datetime, timezone
+from typing import Any
 
-import httpx
 import injected_time
 import pytest
 import pytest_asyncio
 from injected_time import InjectedTime
 from market_core import format_utc_instant
 from market_identity import principal_text
+from market_signed_http.fixtures.answer_check import rejection_test
+from registry_client import RegistryClient
+from registry_client.generated.models.api_key_create import ApiKeyCreate
+from registry_client.generated.models.api_key_issuance_request import ApiKeyIssuanceRequest
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import Session
 
 from core_registry.api.api_key_auth import verify_api_key
 from core_registry.config import settings
 from core_registry.db.database import get_issuance_db
-from core_registry.main import api, app, lifespan
+from core_registry.main import app, lifespan
 from tests.integration.conftest import (
     Registry,
+    answered,
+    client_of,
     configure_startup,
     signed_descriptor_principal,
 )
@@ -65,14 +71,37 @@ def authority(registry_authority) -> str:
 
 
 @pytest_asyncio.fixture
-async def client():
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
-    ) as made:
+async def client(maker_signer, registry_authority):
+    async with client_of(maker_signer, registry_authority, admin_key=ADMIN_KEY) as made:
         yield made
 
 
+async def _issue(
+    client: RegistryClient, authority: str, issuance_id: str, **changed: str
+) -> tuple[int, Any]:
+    """The status and body an issuance of ``WRITE``, with ``changed``, is answered with."""
+    request = ApiKeyIssuanceRequest(**(WRITE | changed))
+    return await answered(
+        client.issue_api_key_with_http_info(issuance_id, authority, request)
+    )
+
+
+async def _withdraw(
+    client: RegistryClient, authority: str, issuance_id: str
+) -> tuple[int, Any]:
+    return await answered(
+        client.withdraw_api_key_issuance_with_http_info(issuance_id, authority)
+    )
+
+
+async def _revoke(
+    client: RegistryClient, key_id: int, authority: str | None = None
+) -> tuple[int, Any]:
+    return await answered(client.revoke_api_key_with_http_info(key_id, authority))
+
+
 def _headers(authority: str | None, *, admin: str | None = ADMIN_KEY) -> dict[str, str]:
+    """The headers of a rejection-path test's raw request."""
     headers = {}
     if admin is not None:
         headers["Authorization"] = f"Bearer {admin}"
@@ -112,12 +141,9 @@ def _instant(text_value: str) -> datetime:
 async def test_a_first_issuance_mints_one_key_and_a_record_holding_no_secret(
     client, authority, db_session
 ):
-    answer = await client.put(
-        _issuance("case-first-01"), json=WRITE, headers=_headers(authority)
-    )
+    status, body = await _issue(client, authority, "case-first-01")
 
-    assert answer.status_code == 201, answer.text
-    body = answer.json()
+    assert status == 201, body
     assert set(body) == {
         "registry_authority",
         "issuance_id",
@@ -150,63 +176,42 @@ async def test_a_first_issuance_mints_one_key_and_a_record_holding_no_secret(
 async def test_a_lost_reply_is_recovered_by_a_receipt_with_no_secret(
     client, authority, db_session
 ):
-    minted = (
-        await client.put(
-            _issuance("case-lost-01"), json=WRITE, headers=_headers(authority)
-        )
-    ).json()
+    _, minted = await _issue(client, authority, "case-lost-01")
 
-    repeat = await client.put(
-        _issuance("case-lost-01"), json=WRITE, headers=_headers(authority)
-    )
+    status, repeat = await _issue(client, authority, "case-lost-01")
 
-    assert repeat.status_code == 200, repeat.text
-    assert "key" not in repeat.json()
-    assert repeat.json() == {
-        name: value for name, value in minted.items() if name != "key"
-    }
+    assert status == 200, repeat
+    assert "key" not in repeat
+    assert repeat == {name: value for name, value in minted.items() if name != "key"}
     assert len(_rows(db_session)["keys"]) == 1
 
 
 async def test_a_padded_name_repeats_the_issuance_its_stripped_name_minted(
     client, authority, db_session
 ):
-    await client.put(
-        _issuance("case-strip-01"), json=WRITE, headers=_headers(authority)
+    await _issue(client, authority, "case-strip-01")
+
+    status, repeat = await _issue(
+        client, authority, "case-strip-01", name="  storefront-a\n"
     )
 
-    repeat = await client.put(
-        _issuance("case-strip-01"),
-        json={"name": "  storefront-a\n", "scope": "write"},
-        headers=_headers(authority),
-    )
-
-    assert repeat.status_code == 200, repeat.text
-    assert repeat.json()["name"] == "storefront-a"
+    assert status == 200, repeat
+    assert repeat["name"] == "storefront-a"
     assert len(_rows(db_session)["keys"]) == 1
 
 
 async def test_a_repeat_after_the_key_is_revoked_reports_its_revocation(
     client, authority, db_session
 ):
-    minted = (
-        await client.put(
-            _issuance("case-revoked-01"), json=WRITE, headers=_headers(authority)
-        )
-    ).json()
-    revoked = await client.delete(
-        f"/admin/api-keys/{minted['id']}", headers=_headers(None)
-    )
-    assert revoked.status_code == 204
+    _, minted = await _issue(client, authority, "case-revoked-01")
+    await client.revoke_api_key(minted["id"])
 
-    repeat = await client.put(
-        _issuance("case-revoked-01"), json=WRITE, headers=_headers(authority)
-    )
+    status, repeat = await _issue(client, authority, "case-revoked-01")
 
-    assert repeat.status_code == 200, repeat.text
-    listed = (await client.get("/admin/api-keys", headers=_headers(None))).json()
-    assert repeat.json()["revoked_at"] is not None
-    assert _instant(repeat.json()["revoked_at"]) == _instant(listed[0]["revoked_at"])
+    assert status == 200, repeat
+    (listed,) = await client.list_api_keys()
+    assert repeat["revoked_at"] is not None
+    assert _instant(repeat["revoked_at"]) == _instant(listed.revoked_at)
     assert len(_rows(db_session)["keys"]) == 1
 
 
@@ -221,98 +226,96 @@ async def test_a_repeat_after_a_restart_answers_the_receipt(
 ):
     """The registry's own startup between the issuance and its repeat: the
     record, not the process, answers the repeat."""
-    minted = (
-        await client.put(
-            _issuance("case-restart-01"), json=WRITE, headers=_headers(authority)
-        )
-    ).json()
+    _, minted = await _issue(client, authority, "case-restart-01")
     configure_startup(tmp_path, monkeypatch, registry_database, registry_authority)
     monkeypatch.setattr(settings, "admin_api_key", ADMIN_KEY)
 
-    async with lifespan(api):
-        repeat = await client.put(
-            _issuance("case-restart-01"), json=WRITE, headers=_headers(authority)
-        )
+    async with lifespan(app):
+        status, repeat = await _issue(client, authority, "case-restart-01")
 
-    assert repeat.status_code == 200, repeat.text
-    assert repeat.json()["id"] == minted["id"] and "key" not in repeat.json()
+    assert status == 200, repeat
+    assert repeat["id"] == minted["id"] and "key" not in repeat
     assert len(_rows(db_session)["keys"]) == 1
 
 
 @pytest.mark.parametrize(
     "other",
     [
-        {"name": "storefront-b", "scope": "write"},
-        {"name": "storefront-a", "scope": "read"},
+        {"name": "storefront-b"},
+        {"scope": "read"},
     ],
 )
 async def test_other_input_under_an_issuance_id_is_a_conflict_writing_nothing(
     client, authority, db_session, other
 ):
-    await client.put(
-        _issuance("case-conflict-01"), json=WRITE, headers=_headers(authority)
-    )
+    await _issue(client, authority, "case-conflict-01")
     before = _rows(db_session)
 
-    answer = await client.put(
-        _issuance("case-conflict-01"), json=other, headers=_headers(authority)
-    )
+    status, refusal = await _issue(client, authority, "case-conflict-01", **other)
 
-    assert answer.status_code == 409, answer.text
-    assert answer.json() == {
+    assert status == 409, refusal
+    assert refusal == {
         "code": "issuance_conflict",
-        "detail": answer.json()["detail"],
+        "detail": refusal["detail"],
         "issuance_id": "case-conflict-01",
     }
     assert _rows(db_session) == before
 
 
-# Rejection-path tests: each request is one the registry's own request model or
-# path refuses, so each is sent as it is, and only its status is asserted. One
-# case per refusal; the model's and the pattern's edge cases are
+async def test_a_malformed_issuance_id_is_refused_writing_nothing(
+    client, authority, db_session
+):
+    issued, _ = await _issue(client, authority, "-case-malformed-01")
+    withdrawn, _ = await _withdraw(client, authority, "-case-malformed-01")
+
+    assert (issued, withdrawn) == (422, 422)
+    assert _rows(db_session) == {"keys": [], "issuances": []}
+
+
+# Rejection-path tests: each request has a body or lacks a header that the client's
+# request class and its required arguments refuse, so each is sent raw, and only its
+# status and code are asserted. One case per refusal; the model's edge cases are
 # ``tests/unit/test_key_issuance_request.py``'s.
 MALFORMED = {
-    "missing scope": (_issuance("case-malformed-01"), {"name": "storefront-a"}, True),
-    "unknown field": (
-        _issuance("case-malformed-01"),
-        {**WRITE, "signer": "ed25519:x"},
-        True,
-    ),
-    "malformed issuance id": (_issuance("-case-malformed-01"), WRITE, True),
-    "no authority header": (_issuance("case-malformed-01"), WRITE, False),
+    "missing scope": ({"name": "storefront-a"}, True),
+    "unknown field": ({**WRITE, "signer": "ed25519:x"}, True),
+    "no authority header": (WRITE, False),
 }
 
 
 @pytest.mark.parametrize(
-    "path, body, with_authority", MALFORMED.values(), ids=MALFORMED.keys()
+    "body, with_authority", MALFORMED.values(), ids=MALFORMED.keys()
 )
 async def test_a_malformed_request_is_refused_before_a_repeat_is_recognised(
-    client, authority, db_session, path, body, with_authority
+    client, raw, authority, db_session, body, with_authority
 ):
     """Under an issuance id that minted, a malformed request is refused 422, not
     answered as a repeat or a conflict, and writes nothing."""
-    await client.put(
-        _issuance("case-malformed-01"), json=WRITE, headers=_headers(authority)
-    )
+    await _issue(client, authority, "case-malformed-01")
     before = _rows(db_session)
 
-    answer = await client.put(
-        path, json=body, headers=_headers(authority if with_authority else None)
+    await raw.request(
+        "PUT",
+        _issuance("case-malformed-01"),
+        json=body,
+        headers=_headers(authority if with_authority else None),
+        extensions=rejection_test(422),
     )
 
-    assert answer.status_code == 422, answer.text
     assert _rows(db_session) == before
 
 
-async def test_a_malformed_withdrawal_is_refused_writing_nothing(
-    client, authority, db_session
+async def test_a_withdrawal_stating_no_authority_is_refused_writing_nothing(
+    raw, db_session
 ):
-    for path, headers in (
-        (_issuance("-case-malformed-02"), _headers(authority)),
-        (_issuance("case-malformed-02"), _headers(None)),
-    ):
-        answer = await client.delete(path, headers=headers)
-        assert answer.status_code == 422, answer.text
+    """Rejection path: the client's withdrawal requires the authority."""
+    await raw.request(
+        "DELETE",
+        _issuance("case-malformed-02"),
+        headers=_headers(None),
+        extensions=rejection_test(422),
+    )
+
     assert _rows(db_session) == {"keys": [], "issuances": []}
 
 
@@ -333,46 +336,56 @@ def no_database_work():
         finally:
             session.close()
 
-    api.dependency_overrides[get_issuance_db] = sessions
+    app.dependency_overrides[get_issuance_db] = sessions
     yield
-    api.dependency_overrides.pop(get_issuance_db, None)
+    app.dependency_overrides.pop(get_issuance_db, None)
     refusing.dispose()
 
 
-@pytest.mark.parametrize("operation", ["issue", "withdraw", "revoke"])
-async def test_the_administrator_key_then_the_form_then_the_authority_each_before_any_database_work(
-    client, authority, no_database_work, operation
-):
-    """The issuance, the withdrawal, and the revoke stating an authority."""
-    wrong = "ed25519:" + "A" * 43
-    malformed_path, path = {
-        "issue": (_issuance("-case-order-01"), _issuance("case-order-01")),
-        "withdraw": (_issuance("-case-order-01"), _issuance("case-order-01")),
-        "revoke": ("/admin/api-keys/not-a-key-id", "/admin/api-keys/42"),
-    }[operation]
+WRONG_AUTHORITY = "ed25519:" + "A" * 43
 
-    def send(path: str, headers: dict[str, str], body=None):
-        if operation == "issue":
-            return client.put(
-                path,
-                json=body if body is not None else {"name": "storefront-a"},
-                headers=headers,
-            )
-        return client.delete(path, headers=headers)
 
-    unauthorized = await send(malformed_path, _headers(wrong, admin=None))
-    wrong_key = await send(malformed_path, _headers(wrong, admin="not-the-admin-key"))
-    malformed = await send(malformed_path, _headers(wrong))
-    mismatched = await send(path, _headers(wrong), WRITE)
-
-    assert (unauthorized.status_code, wrong_key.status_code) == (401, 401)
-    assert malformed.status_code == 422
-    assert mismatched.status_code == 412, mismatched.text
-    assert mismatched.json() == {
+def _is_a_mismatch(status: int, refusal: Any, authority: str) -> bool:
+    return status == 412 and refusal == {
         "code": "authority_mismatch",
-        "detail": mismatched.json()["detail"],
+        "detail": refusal["detail"],
         "registry_authority": authority,
     }
+
+
+@pytest.mark.parametrize("send", [_issue, _withdraw], ids=["issue", "withdraw"])
+async def test_the_administrator_key_then_the_form_then_the_authority_each_before_any_database_work(
+    client, maker_signer, registry_authority, authority, no_database_work, send
+):
+    async with (
+        client_of(maker_signer, registry_authority) as keyless,
+        client_of(maker_signer, registry_authority, admin_key="not-the-admin-key") as misled,
+    ):
+        unauthorized, _ = await send(keyless, WRONG_AUTHORITY, "-case-order-01")
+        wrong_key, _ = await send(misled, WRONG_AUTHORITY, "-case-order-01")
+    malformed, _ = await send(client, WRONG_AUTHORITY, "-case-order-01")
+    mismatched = await send(client, WRONG_AUTHORITY, "case-order-01")
+
+    assert (unauthorized, wrong_key, malformed) == (401, 401, 422)
+    assert _is_a_mismatch(*mismatched, authority), mismatched
+
+
+async def test_a_revoke_stating_an_authority_is_judged_in_the_same_order(
+    client, raw, authority, no_database_work
+):
+    """Rejection path but for the last: the client's revoke takes only a whole
+    number as the key's id."""
+    for admin, status in ((None, 401), ("not-the-admin-key", 401), (ADMIN_KEY, 422)):
+        await raw.request(
+            "DELETE",
+            "/admin/api-keys/not-a-key-id",
+            headers=_headers(WRONG_AUTHORITY, admin=admin),
+            extensions=rejection_test(status),
+        )
+
+    mismatched = await _revoke(client, 42, WRONG_AUTHORITY)
+
+    assert _is_a_mismatch(*mismatched, authority), mismatched
 
 
 @pytest.mark.parametrize(
@@ -380,39 +393,42 @@ async def test_the_administrator_key_then_the_form_then_the_authority_each_befor
     [("application/json", 422), (None, 422), ("text/plain", 401)],
     ids=["sent as JSON", "no content type", "sent as text"],
 )
-@pytest.mark.parametrize("route", ["issuance", "manual"])
+@pytest.mark.parametrize(
+    "method, path",
+    [("PUT", _issuance("case-order-02")), ("POST", "/admin/api-keys")],
+    ids=["issuance", "manual"],
+)
 async def test_an_unparsable_body_read_as_json_is_refused_before_the_administrator_key(
-    client, authority, no_database_work, route, content_type, status
+    raw, authority, no_database_work, method, path, content_type, status
 ):
-    """The framework parses a body it reads as JSON, one sent as JSON or with no
-    content type, before any dependency runs, so one that does not parse is
-    refused 422 whether or not the administrator key is sent. A body of another
-    type, and a JSON body that parses, are refused 401 without the key."""
-    headers = {} if content_type is None else {"content-type": content_type}
-    unparsable = {"content": b"{not json", "headers": headers}
+    """Rejection path. The framework parses a body it reads as JSON, one sent as
+    JSON or with no content type, before any dependency runs, so one that does not
+    parse is refused 422 whether or not the administrator key is sent. A body of
+    another type, and a JSON body that parses though it names no key, are refused
+    401 without the key."""
+    keyless = _headers(authority, admin=None)
+    typed = {} if content_type is None else {"content-type": content_type}
 
-    async def send(**request):
-        if route == "issuance":
-            return await client.put(
-                _issuance("case-order-02"),
-                headers={**_headers(authority, admin=None), **request.pop("headers", {})},
-                **request,
-            )
-        return await client.post(
-            "/admin/api-keys", headers=request.pop("headers", {}), **request
-        )
-
-    without_key = await send(**unparsable)
-    with_json = await send(json={"name": "storefront-a"})
-
-    assert without_key.status_code == status
-    assert with_json.status_code == 401
+    await raw.request(
+        method,
+        path,
+        content=b"{not json",
+        headers=keyless | typed,
+        extensions=rejection_test(status),
+    )
+    await raw.request(
+        method,
+        path,
+        json={"scope": "write"},
+        headers=keyless,
+        extensions=rejection_test(401),
+    )
 
 
 @pytest.mark.parametrize(
     "stated",
     [
-        "ed25519:" + "A" * 43,
+        WRONG_AUTHORITY,
         "{identifier}",
         "ED25519:{identifier}",
         "ed25519:{swapped}",
@@ -425,43 +441,31 @@ async def test_only_the_registrys_own_authority_exactly_proceeds(
     identifier = registry_authority.identity.identifier
     stated = stated.format(identifier=identifier, swapped=identifier.swapcase())
 
-    issued = await client.put(
-        _issuance("case-authority-01"), json=WRITE, headers=_headers(stated)
-    )
-    withdrawn = await client.delete(
-        _issuance("case-authority-01"), headers=_headers(stated)
-    )
+    issued = await _issue(client, stated, "case-authority-01")
+    withdrawn = await _withdraw(client, stated, "case-authority-01")
 
-    assert (issued.status_code, withdrawn.status_code) == (412, 412)
-    assert (
-        issued.json()["registry_authority"]
-        == withdrawn.json()["registry_authority"]
-        == authority
-    )
+    assert _is_a_mismatch(*issued, authority), issued
+    assert _is_a_mismatch(*withdrawn, authority), withdrawn
     assert _rows(db_session) == {"keys": [], "issuances": []}
 
 
 async def test_a_withdrawal_with_no_key_closes_the_id(client, authority, db_session):
-    withdrawn = await client.delete(
-        _issuance("case-withdrawn-01"), headers=_headers(authority)
-    )
+    status, withdrawn = await _withdraw(client, authority, "case-withdrawn-01")
 
-    assert withdrawn.status_code == 200, withdrawn.text
-    assert set(withdrawn.json()) == {
+    assert status == 200, withdrawn
+    assert set(withdrawn) == {
         "registry_authority",
         "issuance_id",
         "withdrawn_at",
         "key",
     }
-    assert withdrawn.json()["registry_authority"] == authority
-    assert withdrawn.json()["key"] is None
-    later = await client.put(
-        _issuance("case-withdrawn-01"), json=WRITE, headers=_headers(authority)
-    )
-    assert later.status_code == 409, later.text
-    assert later.json() == {
+    assert withdrawn["registry_authority"] == authority
+    assert withdrawn["key"] is None
+    status, later = await _issue(client, authority, "case-withdrawn-01")
+    assert status == 409, later
+    assert later == {
         "code": "issuance_withdrawn",
-        "detail": later.json()["detail"],
+        "detail": later["detail"],
         "issuance_id": "case-withdrawn-01",
     }
     rows = _rows(db_session)
@@ -486,14 +490,8 @@ async def test_an_answers_instants_are_canonical_utc_text(
     clock.set(1_797_000_000)
     instant = datetime.fromtimestamp(clock.now(), timezone.utc)
 
-    minted = (
-        await client.put(
-            _issuance("case-instant-01"), json=WRITE, headers=_headers(authority)
-        )
-    ).json()
-    withdrawn = (
-        await client.delete(_issuance("case-instant-01"), headers=_headers(authority))
-    ).json()
+    _, minted = await _issue(client, authority, "case-instant-01")
+    _, withdrawn = await _withdraw(client, authority, "case-instant-01")
 
     assert minted["created_at"] == format_utc_instant(instant)
     assert minted["created_at"].endswith("Z")
@@ -504,30 +502,22 @@ async def test_an_answers_instants_are_canonical_utc_text(
 async def test_a_withdrawal_reports_the_key_minted_and_leaves_it_usable(
     client, authority, db_session, clock
 ):
-    minted = (
-        await client.put(
-            _issuance("case-minted-01"), json=WRITE, headers=_headers(authority)
-        )
-    ).json()
+    _, minted = await _issue(client, authority, "case-minted-01")
     clock.set(clock.now() + 60)
 
-    withdrawn = await client.delete(
-        _issuance("case-minted-01"), headers=_headers(authority)
-    )
+    status, withdrawn = await _withdraw(client, authority, "case-minted-01")
 
-    assert withdrawn.status_code == 200, withdrawn.text
-    assert withdrawn.json()["key"] == {
+    assert status == 200, withdrawn
+    assert withdrawn["key"] == {
         name: minted[name]
         for name in ("id", "name", "scope", "created_at", "revoked_at")
     }
-    assert _instant(withdrawn.json()["withdrawn_at"]) == datetime.fromtimestamp(
+    assert _instant(withdrawn["withdrawn_at"]) == datetime.fromtimestamp(
         clock.now(), timezone.utc
     )
     assert verify_api_key(db_session, minted["key"]) is not None
-    repeat = await client.put(
-        _issuance("case-minted-01"), json=WRITE, headers=_headers(authority)
-    )
-    assert repeat.status_code == 200 and repeat.json()["id"] == minted["id"]
+    status, repeat = await _issue(client, authority, "case-minted-01")
+    assert status == 200 and repeat["id"] == minted["id"]
     assert len(_rows(db_session)["keys"]) == 1
 
 
@@ -536,60 +526,45 @@ async def test_a_repeated_withdrawal_answers_the_same_record(
     client, authority, db_session, clock, minting
 ):
     if minting:
-        await client.put(
-            _issuance("case-again-01"), json=WRITE, headers=_headers(authority)
-        )
-    first = await client.delete(_issuance("case-again-01"), headers=_headers(authority))
+        await _issue(client, authority, "case-again-01")
+    first = await _withdraw(client, authority, "case-again-01")
     before = _rows(db_session)
     clock.set(clock.now() + 60)
 
-    again = await client.delete(_issuance("case-again-01"), headers=_headers(authority))
+    again = await _withdraw(client, authority, "case-again-01")
 
-    assert again.status_code == 200 and again.json() == first.json()
+    assert again[0] == 200 and again == first
     assert _rows(db_session) == before
 
 
 async def test_no_issuance_route_answers_404(client, authority):
     """An id the registry never saw is minted or withdrawn, never 404: a 404
     means only that a registry serves no issuance."""
-    assert (
-        await client.put(
-            _issuance("case-unseen-01"), json=WRITE, headers=_headers(authority)
-        )
-    ).status_code == 201
-    assert (
-        await client.delete(_issuance("case-unseen-02"), headers=_headers(authority))
-    ).status_code == 200
-    assert (
-        await client.delete(_issuance("case-unseen-01"), headers=_headers(authority))
-    ).status_code == 200
+    assert (await _issue(client, authority, "case-unseen-01"))[0] == 201
+    assert (await _withdraw(client, authority, "case-unseen-02"))[0] == 200
+    assert (await _withdraw(client, authority, "case-unseen-01"))[0] == 200
 
 
 async def test_the_manual_mint_and_the_list_answer_as_before_beside_issuances(
     client, authority
 ):
-    issued = (
-        await client.put(
-            _issuance("case-manual-01"), json=WRITE, headers=_headers(authority)
-        )
-    ).json()
+    _, issued = await _issue(client, authority, "case-manual-01")
 
-    manual = await client.post(
-        "/admin/api-keys", json={"name": "ops-laptop"}, headers=_headers(None)
+    status, manual = await answered(
+        client.create_api_key_with_http_info(ApiKeyCreate(name="ops-laptop"))
     )
-    listed = await client.get("/admin/api-keys", headers=_headers(None))
+    listed = [row.to_dict() for row in await client.list_api_keys()]
 
-    assert manual.status_code == 201
-    assert set(manual.json()) == {"id", "name", "scope", "key", "created_at"}
-    assert manual.json()["scope"] == "read"
-    assert listed.status_code == 200
-    assert {row["id"]: row["name"] for row in listed.json()} == {
+    assert status == 201
+    assert set(manual) == {"id", "name", "scope", "key", "created_at"}
+    assert manual["scope"] == "read"
+    assert {row["id"]: row["name"] for row in listed} == {
         issued["id"]: "storefront-a",
-        manual.json()["id"]: "ops-laptop",
+        manual["id"]: "ops-laptop",
     }
     assert all(
         set(row) == {"id", "name", "scope", "created_at", "revoked_at"}
-        for row in listed.json()
+        for row in listed
     )
 
 
@@ -598,20 +573,12 @@ async def test_each_issuance_line_is_logged_with_no_secret_or_hash(
 ):
     caplog.set_level(logging.INFO, logger=KEY_LINES)
 
-    minted = (
-        await client.put(
-            _issuance("case-log-01"), json=WRITE, headers=_headers(authority)
-        )
-    ).json()
-    await client.put(_issuance("case-log-01"), json=WRITE, headers=_headers(authority))
-    await client.put(
-        _issuance("case-log-01"),
-        json={**WRITE, "scope": "read"},
-        headers=_headers(authority),
-    )
-    await client.delete(_issuance("case-log-01"), headers=_headers(authority))
-    await client.delete(_issuance("case-log-02"), headers=_headers(authority))
-    await client.put(_issuance("case-log-02"), json=WRITE, headers=_headers(authority))
+    _, minted = await _issue(client, authority, "case-log-01")
+    await _issue(client, authority, "case-log-01")
+    await _issue(client, authority, "case-log-01", scope="read")
+    await _withdraw(client, authority, "case-log-01")
+    await _withdraw(client, authority, "case-log-02")
+    await _issue(client, authority, "case-log-02")
 
     lines = [
         record.getMessage() for record in caplog.records if record.name == KEY_LINES
@@ -638,13 +605,11 @@ async def two_registries(client, registry_pair):
     key_ids = []
     for registry in registries:
         with serving(registry):
-            minted = await client.put(
-                _issuance("case-collision-01"),
-                json=WRITE,
-                headers=_headers(registry.authority),
+            status, minted = await _issue(
+                client, registry.authority, "case-collision-01"
             )
-            assert minted.status_code == 201, minted.text
-            key_ids.append(minted.json()["id"])
+            assert status == 201, minted
+            key_ids.append(minted["id"])
     assert key_ids[0] == key_ids[1]
     yield registries, serving, key_ids[0]
 
@@ -657,18 +622,16 @@ async def test_two_registries_answer_one_key_id_naming_their_own_authority(
     answers = []
     for registry in registries:
         with serving(registry):
-            answer = await client.put(
-                _issuance("case-collision-01"),
-                json=WRITE,
-                headers=_headers(registry.authority),
+            status, answer = await _issue(
+                client, registry.authority, "case-collision-01"
             )
-            assert answer.status_code == 200, answer.text
+            assert status == 200, answer
             assert (
-                answer.json()["registry_authority"]
+                answer["registry_authority"]
                 == await signed_descriptor_principal()
                 == registry.authority
             )
-            answers.append(answer.json())
+            answers.append(answer)
 
     assert [answer["id"] for answer in answers] == [key_id, key_id]
     assert answers[0]["registry_authority"] != answers[1]["registry_authority"]
@@ -683,19 +646,14 @@ async def test_a_request_stating_the_other_registrys_authority_is_refused_before
     before = [each.rows() for each in registries]
 
     with serving(registry):
-        stated = _headers(other.authority)
         refused = [
-            await client.put(
-                _issuance("case-collision-02"), json=WRITE, headers=stated
-            ),
-            await client.delete(_issuance("case-collision-01"), headers=stated),
-            await client.delete(f"/admin/api-keys/{key_id}", headers=stated),
+            await _issue(client, other.authority, "case-collision-02"),
+            await _withdraw(client, other.authority, "case-collision-01"),
+            await _revoke(client, key_id, other.authority),
         ]
 
-    for answer in refused:
-        assert answer.status_code == 412, answer.text
-        assert answer.json()["code"] == "authority_mismatch"
-        assert answer.json()["registry_authority"] == registry.authority
+    for refusal in refused:
+        assert _is_a_mismatch(*refusal, registry.authority), refusal
     assert [each.rows() for each in registries] == before
 
 
@@ -708,40 +666,30 @@ async def test_after_its_credential_is_replaced_a_withdrawal_names_an_issuances_
     (former, other), serving = registry_pair
     replaced = Registry(other.signer, former.database)
     with serving(former):
-        minted = await client.put(
-            _issuance("case-replaced-01"), json=WRITE, headers=_headers(former.authority)
+        minted_status, minted = await _issue(
+            client, former.authority, "case-replaced-01"
         )
-        unrelated = await client.put(
-            _issuance("case-replaced-02"), json=WRITE, headers=_headers(former.authority)
+        unrelated_status, unrelated = await _issue(
+            client, former.authority, "case-replaced-02"
         )
-    assert (minted.status_code, unrelated.status_code) == (201, 201)
+    assert (minted_status, unrelated_status) == (201, 201)
 
     with serving(replaced):
         assert await signed_descriptor_principal() == replaced.authority
         before = replaced.rows()
-        stale = await client.delete(
-            _issuance("case-replaced-01"), headers=_headers(former.authority)
-        )
-        assert stale.status_code == 412, stale.text
-        assert stale.json()["registry_authority"] == replaced.authority
+        stale = await _withdraw(client, former.authority, "case-replaced-01")
+        assert _is_a_mismatch(*stale, replaced.authority), stale
         assert replaced.rows() == before
 
-        withdrawn = await client.delete(
-            _issuance("case-replaced-01"), headers=_headers(replaced.authority)
+        status, withdrawn = await _withdraw(
+            client, replaced.authority, "case-replaced-01"
         )
-        assert withdrawn.status_code == 200, withdrawn.text
-        assert withdrawn.json()["registry_authority"] == replaced.authority
-        assert withdrawn.json()["key"]["id"] == minted.json()["id"]
+        assert status == 200, withdrawn
+        assert withdrawn["registry_authority"] == replaced.authority
+        assert withdrawn["key"]["id"] == minted["id"]
 
-        revoked = await client.delete(
-            f"/admin/api-keys/{withdrawn.json()['key']['id']}",
-            headers=_headers(replaced.authority),
-        )
-        assert revoked.status_code == 204, revoked.text
+        await client.revoke_api_key(withdrawn["key"]["id"], replaced.authority)
 
-    revocations = {
-        key["id"]: key["revoked_at"]
-        for key in (await client.get("/admin/api-keys", headers=_headers(None))).json()
-    }
-    assert revocations[minted.json()["id"]] is not None
-    assert revocations[unrelated.json()["id"]] is None
+    revocations = {key.id: key.revoked_at for key in await client.list_api_keys()}
+    assert revocations[minted["id"]] is not None
+    assert revocations[unrelated["id"]] is None

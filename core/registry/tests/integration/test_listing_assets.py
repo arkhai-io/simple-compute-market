@@ -1,7 +1,6 @@
-"""Listing assets and the SLA lower bound, through the canonical `RegistryClient`.
+"""Listing assets and the SLA lower bound, through the registry's client.
 
-The real registry app and its database, with `RegistryClient` over
-`ASGITransport` signing as the maker. A listing's asking-rate asset is a code --
+The real registry app and its database, with its client signing as the maker. A listing's asking-rate asset is a code --
 a currency code, a ticker or a `0x` address -- so a publication naming free text
 there is refused by the registry's own schema, naming the field, while a listing
 stored before the bound is served as stored. Rate-structure and settlement
@@ -14,8 +13,9 @@ from __future__ import annotations
 
 import pytest
 
-from registry_client import ListingRequest, RegistryClientError
+from registry_client import RefusalError
 from core_registry.db.models import Listing, OrderStatusEnum
+from tests.integration.conftest import publication, read_listing, search_listings
 
 pytestmark = pytest.mark.asyncio
 
@@ -24,17 +24,16 @@ _OPTION = {"option_id": "a" * 64, "settlement": {"schema": "example.payment.v1"}
 _TOKEN = "0x" + "22" * 20
 
 
-def _listing(listing_id: str, *, sla: float | None = None, pricing=None, options=None) -> ListingRequest:
+def _listing(listing_id: str, *, sla: float | None = None, pricing=None, options=None) -> dict:
     resource: dict = {"region": "example", "offering_mode": "vm"}
     if sla is not None:
         resource["sla"] = sla
-    return ListingRequest(
-        listing_id=listing_id,
+    return publication(
+        listing_id,
         listing_resource=resource,
-        accepted_escrows=[],
         settlement_options=options or [_OPTION],
         storefront_url="http://localhost:8001/",
-        extra={} if pricing is None else {"pricing": pricing},
+        **({} if pricing is None else {"pricing": pricing}),
     )
 
 
@@ -50,27 +49,26 @@ def _priced_option(asset: str) -> dict:
     }
 
 
-async def _refusal(registry_client, request: ListingRequest) -> str:
-    with pytest.raises(RegistryClientError) as caught:
+async def _refusal(registry_client, request: dict) -> str:
+    with pytest.raises(RefusalError) as caught:
         await registry_client.publish_listing(request)
-    assert caught.value.status_code == 422
-    return caught.value.body
+    assert caught.value.status == 422
+    return str(caught.value.body)
 
 
 async def test_free_text_in_an_asking_rate_asset_is_refused_naming_the_field(registry_client):
     body = await _refusal(registry_client, _listing("prose-rate", pricing=_rate("US dollars, negotiable")))
 
     assert "pricing.asking_rate.asset" in body
-    page = await registry_client.list_listings(limit=100)
-    assert "prose-rate" not in {str(row.id) for row in page.listings}
+    assert await search_listings(registry_client, limit=100) == []
 
 
 @pytest.mark.parametrize("asset", ["USD", _TOKEN])
 async def test_a_code_or_an_address_is_accepted_as_an_asking_rate_asset(registry_client, asset):
     await registry_client.publish_listing(_listing("coded", pricing=_rate(asset)))
 
-    fetched = await registry_client.get_listing("coded")
-    assert fetched.extra["pricing"]["asking_rate"]["asset"] == asset
+    fetched = await read_listing(registry_client, "coded")
+    assert fetched["pricing"]["asking_rate"]["asset"] == asset
 
 
 async def test_mechanism_assets_in_a_scaled_code_are_accepted_and_served_unchanged(registry_client):
@@ -83,13 +81,12 @@ async def test_mechanism_assets_in_a_scaled_code_are_accepted_and_served_unchang
 
     await registry_client.publish_listing(request)
 
-    fetched = await registry_client.get_listing("scaled")
-    assert fetched.extra["pricing"]["rate_structure"] == structure
-    assert fetched.settlement_options[0]["price"]["asset"] == "USD/6"
-    page = await registry_client.list_listings(limit=100)
-    (searched,) = [row for row in page.listings if str(row.id) == "scaled"]
-    assert searched.extra["pricing"]["rate_structure"] == structure
-    assert searched.settlement_options[0]["price"]["asset"] == "USD/6"
+    fetched = await read_listing(registry_client, "scaled")
+    assert fetched["pricing"]["rate_structure"] == structure
+    assert fetched["settlement_options"][0]["price"]["asset"] == "USD/6"
+    (searched,) = await search_listings(registry_client, limit=100)
+    assert searched["pricing"]["rate_structure"] == structure
+    assert searched["settlement_options"][0]["price"]["asset"] == "USD/6"
 
 
 async def test_sla_min_returns_listings_at_or_above_the_bound(registry_client):
@@ -99,9 +96,9 @@ async def test_sla_min_returns_listings_at_or_above_the_bound(registry_client):
     await registry_client.publish_listing(_listing("sla-unstated"))
     spec = await registry_client.get_filter_spec()
 
-    page = await registry_client.list_listings(limit=100, etag=spec.etag, sla_min="99.5")
+    found = await search_listings(registry_client, limit=100, filter_spec_etag=spec.etag, filters={"sla_min": "99.5"})
 
-    assert {str(row.id) for row in page.listings} == {"sla-high", "sla-at"}
+    assert {listing["listing_id"] for listing in found} == {"sla-high", "sla-at"}
 
 
 async def test_a_listing_stored_before_the_asset_bound_is_still_served(
@@ -109,7 +106,7 @@ async def test_a_listing_stored_before_the_asset_bound_is_still_served(
 ):
     """A listing the registry accepted while assets were open text keeps being
     served by read and search as stored; only its next publication must fit."""
-    stored = _listing("kept-prose", pricing=_rate("US dollars, negotiable")).to_dict()
+    stored = _listing("kept-prose", pricing=_rate("US dollars, negotiable"))
     db_session.add(
         Listing(
             listing_id="kept-prose",
@@ -122,9 +119,8 @@ async def test_a_listing_stored_before_the_asset_bound_is_still_served(
     )
     db_session.commit()
 
-    detail = await registry_client.get_listing("kept-prose")
-    page = await registry_client.list_listings(limit=100)
+    detail = await read_listing(registry_client, "kept-prose")
+    (searched,) = await search_listings(registry_client, limit=100)
 
-    (searched,) = [row for row in page.listings if str(row.id) == "kept-prose"]
     for listing in (detail, searched):
-        assert listing.extra["pricing"]["asking_rate"]["asset"] == "US dollars, negotiable"
+        assert listing["pricing"]["asking_rate"]["asset"] == "US dollars, negotiable"

@@ -76,6 +76,8 @@ from tests.e2e.roles.scenarios.vms.host_registry import (
 )
 from tests.e2e.roles.scenarios.vms.payment_deal import commit, lifecycle_read
 from tests.e2e.roles.scenarios.vms.test_full_deal import OFFER_RESOURCE
+from tests.helpers.provisioning import lease_view
+from tests.helpers.storefront import open_negotiation
 
 #: This scenario's own resource, the canonical deal's shape under another id. A
 #: listing's binding to its resource outlives the listing, so whichever scenario
@@ -151,7 +153,7 @@ def _instant(value: datetime) -> int:
 
 
 def _dispatches(storefront_admin_client, negotiation_id: str, since_id: int) -> list:
-    events = storefront_admin_client.get_events(
+    events = storefront_admin_client.get_events_sync(
         stage="provision", negotiation_id=negotiation_id, since_id=since_id, limit=500,
     )
     return [event for event in events.events if event.event == "job_submitted"]
@@ -173,24 +175,26 @@ def test_01_a_deal_starting_later_is_committed_with_its_accepted_deadline(
     accepted_deadline = delivery_deadline_seconds()
     resource = {**OFFER_RESOURCE, "resource_id": LAPSE_RESOURCE_ID}
     deal_driver.seed_supply()
-    listing_id = storefront_seller_client.create_listing(
-        listing_resource=resource, capacity_source=capacity_source_for(resource),
-        max_duration_seconds=3600,
-        settlements=[payments_settlement(
+    listing_id = storefront_seller_client.create_listing_sync({
+        "listing_resource": resource, "capacity_source": capacity_source_for(resource),
+        "max_duration_seconds": 3600,
+        "settlements": [payments_settlement(
             seller_account=str(payment_setting("SELLER_ACCOUNT")),
             dispute_window=str(payment_setting("DISPUTE_WINDOW", "P7D")),
         )],
-    ).listing_id
-    (option,) = registry_client.get_listing(listing_id).settlement_options
+    }).listing_id
+    listing = registry_client.get_listing_sync(listing_id).listing
+    (option,) = listing.additional_properties["settlement_options"]
     assert option["settlement"]["schema"] == "arkhai.payments.v1", option
     assert option["lifecycle"]["delivery_deadline_seconds"] == accepted_deadline, option
 
     asked = injected_time.now_datetime() + START_LEAD
     terms = deal_driver.provision_terms()
     terms["payload"]["start_utc"] = asked.isoformat().replace("+00:00", "Z")
-    opened = storefront_client.negotiate_new(
+    opened = open_negotiation(
+        storefront_client,
         listing_id=listing_id, initial_amount=1000000, provision_terms=terms,
-        selection_only=True, settlement_selection={
+        settlement_selection={
             "option_id": option["option_id"],
             "settlement": {"schema": "arkhai.payments.v1",
                            "payer_account": str(payment_setting("BUYER_ACCOUNT"))},
@@ -200,7 +204,10 @@ def test_01_a_deal_starting_later_is_committed_with_its_accepted_deadline(
     negotiation_id = opened["negotiation_id"]
     accepted = opened
     if opened["action"] == "counter":
-        accepted = storefront_client.negotiate_continue(negotiation_id, action="accept")
+        accepted = storefront_client.negotiate_continue_sync(negotiation_id, {
+            "buyer_principal": storefront_client.principal.model_dump(mode="json"),
+            "action": "accept",
+        }).to_dict()
     assert accepted["action"] == "accept", accepted
     raw = base64.b64decode(accepted["agreement_bytes"], validate=True)
     agreement = json.loads(raw)
@@ -212,7 +219,7 @@ def test_01_a_deal_starting_later_is_committed_with_its_accepted_deadline(
         payments_config, str(payment_setting("BUYER_ACCOUNT")),
         client_for_owner=lambda owner: buyer_payments_client(payments_config, owner),
     )
-    assert storefront_client.settle_agreement(negotiation_id).status == "pending"
+    assert storefront_client.settle_agreement_sync(negotiation_id).status == "pending"
     assert approval.approve(raw, data.to_wire()) == data.transaction_id
     mark = latest_stage_event_id(storefront_admin_client, negotiation_id=negotiation_id)
     committed = commit(negotiation_id, data.transaction_id)
@@ -230,12 +237,12 @@ def test_01_a_deal_starting_later_is_committed_with_its_accepted_deadline(
     (reservation,) = site_capacity.reservations_for_negotiation(negotiation_id)
     assert reservation["state"] == "leased", reservation
     reservation_id = reservation["capacity_reservation_id"]
-    lease = provisioning_client.get_lease(reservation_id)
+    lease = lease_view(provisioning_client, reservation_id)
     deadline = start + timedelta(seconds=accepted_deadline)
     assert lease.activation_deadline_utc == deadline, (lease, deadline)
     assert lease.activated_at_utc is None, lease
     assert lease.status.value == "active", lease
-    assert storefront_client.get_settle_status(negotiation_id).fulfillment_id is None
+    assert storefront_client.get_settle_status_sync(negotiation_id).fulfillment_id is None
     assert _dispatches(storefront_admin_client, negotiation_id, mark) == []
     lapse.negotiation_id, lapse.reservation_id = negotiation_id, reservation_id
     lapse.deadline, lapse.events_since = deadline, mark
@@ -260,7 +267,7 @@ def _released_events(storefront_admin_client, reservation_id: str) -> list:
     its cursor."""
     found, mark = [], 0
     while True:
-        page = storefront_admin_client.get_events(stage="fulfillment", since_id=mark, limit=500)
+        page = storefront_admin_client.get_events_sync(stage="fulfillment", since_id=mark, limit=500)
         found += [event for event in page.events if event.event == "capacity_released"
                   and event.data.get("capacity_reservation_id") == reservation_id]
         mark = max((event.id for event in page.events), default=mark)
@@ -276,8 +283,8 @@ def test_02_the_watchdog_leaves_the_lease_short_of_its_deadline(
     _blocked_on_wall_time(lane_time)
     assert_lease_watchdog_held(provisioning_client)
     reach_agreement_instant(lane_time, lapse.deadline - timedelta(seconds=1))
-    provisioning_client.check_leases()
-    lease = provisioning_client.get_lease(lapse.reservation_id)
+    provisioning_client.check_leases_sync()
+    lease = lease_view(provisioning_client, lapse.reservation_id)
     assert lease.status.value == "active" and not lease.end_reports, lease
 
 
@@ -296,9 +303,9 @@ def test_03_at_its_deadline_the_site_reclaims_the_undelivered_lease(
     _blocked_on_wall_time(lane_time)
     assert_lease_watchdog_held(provisioning_client)
     deadline = reach_agreement_instant(lane_time, lapse.deadline)
-    provisioning_client.check_leases()
+    provisioning_client.check_leases_sync()
 
-    lease = provisioning_client.get_lease(lapse.reservation_id)
+    lease = lease_view(provisioning_client, lapse.reservation_id)
     assert lease.status.value == "released", lease
     (report,) = lease.end_reports
     event = verify_lease_end(
@@ -310,7 +317,7 @@ def test_03_at_its_deadline_the_site_reclaims_the_undelivered_lease(
     assert event.claimed_deadline == _instant(deadline) == event.effective_at, event
     (reservation,) = site_capacity.reservations_for_negotiation(lapse.negotiation_id)
     assert reservation["state"] == "released", reservation
-    assert storefront_client.get_settle_status(lapse.negotiation_id).fulfillment_id is None
+    assert storefront_client.get_settle_status_sync(lapse.negotiation_id).fulfillment_id is None
     assert _dispatches(storefront_admin_client, lapse.negotiation_id, lapse.events_since) == []
     lapse.report = report
 
@@ -328,7 +335,7 @@ def test_04_the_report_reaches_the_storefront_and_is_the_seller_s_failure(
     callback marks the deal released, once.
     """
     require_state(lapse, "negotiation_id", "reservation_id", "deadline", "report")
-    provisioning_client.run_event_delivery_cycle()
+    provisioning_client.run_event_delivery_cycle_sync()
     assert len(_released_events(storefront_admin_client, lapse.reservation_id)) == 1
     view = lifecycle_read(lapse.negotiation_id)
     (kept,) = view.delivery.site_reports

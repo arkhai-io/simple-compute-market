@@ -20,6 +20,8 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
+from market_storefront.controllers.listings_controller import create_listing
+from market_storefront.generated.models import ListingCreation
 from market_storefront.services.listing_service import (
     ListingService as _RealService,
     ListingSourceAlreadyBound,
@@ -111,8 +113,7 @@ class TestDescribingTheConflict:
 
 class TestTheStatusCode:
     async def test_a_bound_source_is_a_409_not_a_500(self):
-        """The controller's mapping is the contract callers see."""
-        from market_storefront.controllers import listings_controller as lc
+        """The handler's mapping is the contract callers see."""
 
         class _Svc:
             async def create_listing(self, _body):
@@ -121,11 +122,17 @@ class TestTheStatusCode:
                     "listing 'other': {...}"
                 )
 
-        controller = object.__new__(lc.ListingsController)
-        controller._listing_svc = _Svc()
-
         with pytest.raises(HTTPException) as raised:
-            await lc.ListingsController.create_listing(controller, object())
+            await create_listing(
+                ListingCreation(
+                    listing_resource={"offering_mode": "vm"},
+                    capacity_source={"site_id": "default", "pool_id": "gpu-pool", "listing_shape": {}},
+                    settlements=[
+                        {"mechanism": "arkhai.payments.v1", "asset": "USD/6", "rate": "1.25", "per": "hour"}
+                    ],
+                ),
+                _Svc(),
+            )
 
         assert raised.value.status_code == 409, (
             "a caller publishing an already-bound source made a conflicting "

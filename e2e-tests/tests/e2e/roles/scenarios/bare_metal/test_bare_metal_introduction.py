@@ -3,16 +3,15 @@
 Against a mock-profile site, the bare-metal storefront, and its registry: the
 site's operator declares one pool with two whole hosts, and a storefront pool
 override offers that pool by introduction alone. A buyer discovers each
-listing, negotiates it, and reveals the introduction through the
-contact-exchange kit's buyer client over the buyer's storefront client, the
-pair the production buyer's commands use, reading the retention window on the
-storefront's public readiness before committing a contact and again in the
-reveal. An operator then deletes the first introduction's payloads, and the
-scenario ends with the buyer ending the second: the storefront deletes both
-parties' contacts and a further read answers the deleted outcome. The held
-retention sweep is defined by its window passing, which no stage waits for: the
-storefronts' integration tests prove it, back-dating a reveal and stepping the
-held sweep (`domains/bare_metal/storefront/tests/test_http_introductions.py`).
+listing, negotiates it, and reveals the introduction through the storefront's
+client, reading the retention window on the storefront's public readiness
+before committing a contact and again in the reveal. An operator then deletes
+the first introduction's payloads, and the scenario ends with the buyer ending
+the second: the storefront deletes both parties' contacts and a further read
+answers the deleted outcome. The held retention sweep is defined by its window
+passing, which no stage waits for: the storefronts' integration tests prove it,
+back-dating a reveal and stepping the held sweep
+(`domains/bare_metal/storefront/tests/test_http_introductions.py`).
 
 Two hosts rather than one listing taken twice: each whole host is one exclusive
 unit, so each introduction gets a listing of its own. Re-delivery is a command
@@ -22,29 +21,25 @@ after deletion is proven by the storefront's own tests.
 
 from __future__ import annotations
 
-import asyncio
 import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
 import injected_time
 import pytest
-from market_contact_exchange import (
-    INTRODUCTION_PAYLOADS_DELETED,
-    IntroductionPayloadsDeleted,
-    SyncIntroductionAdminClient,
-    SyncIntroductionBuyerClient,
-)
+from bare_metal_storefront_client import BareMetalStorefrontClient, RefusalError
+from market_contact_exchange import INTRODUCTION_PAYLOADS_DELETED
 from market_identity import Identity, TrustedIdentitySet, create_signer
-from market_pool_overrides import SyncPoolOverrideClient
 from market_settlement_runtime import derive_obligation_ref
-from storefront_client import SyncStorefrontClient
+from registry_client.generated.models import Listing
 from market_resource_pools_contracts import PoolCreate
 
-from tests.e2e.roles.helpers.compute_deal import assert_storefront_loops_held
-from tests.e2e.roles.helpers.domain_deal import kept_transport, require_state
+from tests.e2e.roles.helpers.compute_deal import advance_storefront, assert_storefront_loops_held
+from tests.e2e.roles.helpers.domain_deal import require_state
 from tests.e2e.roles.helpers.hosts import register_e2e_host
 from tests.e2e.roles.scenarios.bare_metal.conftest import lane_setting
+from tests.helpers.provisioning import stated
+from tests.helpers.storefront import checked_bare_metal_storefront_client
 
 pytestmark = [
     # Listed first, so the holds are taken before, and released after, every
@@ -92,21 +87,29 @@ def state() -> IntroductionState:
 @pytest.fixture(scope="module")
 def buyer_storefront():
     """The buyer's storefront client, negotiating as the lane's buyer."""
-    client = SyncStorefrontClient(
+    with checked_bare_metal_storefront_client(
         lane_setting("storefront_url"),
-        create_signer(lane_setting("buyer_scheme"), lane_setting("buyer_credential")),
-        caller_role="buyer",
-        expected_publishers=_storefront_principals(),
-        transport=kept_transport(),
-    )
-    yield client
-    client.close()
+        signer=create_signer(lane_setting("buyer_scheme"), lane_setting("buyer_credential")),
+        role="buyer",
+        trusted=_storefront_principals(),
+    ) as client:
+        yield client
 
 
-@pytest.fixture(scope="module")
-def introductions(buyer_storefront) -> SyncIntroductionBuyerClient:
-    """The buyer's introduction client, over the buyer's storefront client."""
-    return SyncIntroductionBuyerClient(buyer_storefront)
+def _reveal(buyer: BareMetalStorefrontClient, obligation_ref: str, negotiation_id: str) -> Any:
+    return buyer.start_introduction_sync({
+        "negotiation_id": negotiation_id,
+        "obligation_ref": obligation_ref,
+        "contact_payload": BUYER_CONTACT,
+    })
+
+
+def _deleted_at(refusal: RefusalError) -> str:
+    """When the contacts were deleted, as the refusal of a further read or start says."""
+    assert refusal.status == 410, refusal
+    detail = refusal.body["detail"]
+    assert detail["code"] == INTRODUCTION_PAYLOADS_DELETED, detail
+    return detail["payloads_deleted_at"]
 
 
 def _storefront_principals() -> TrustedIdentitySet:
@@ -141,13 +144,12 @@ def _whole_host(resource_id: str) -> dict[str, Any]:
     }
 
 
-def _introduction_option(listing: Any) -> dict[str, Any]:
+def _introduction_option(listing: Listing) -> dict[str, Any]:
+    published = listing.additional_properties["settlement_options"]
     options = [
-        dict(option)
-        for option in listing.settlement_options
-        if dict(option)["settlement"].get("schema") == CONTACT_MECHANISM
+        option for option in published if option["settlement"].get("schema") == CONTACT_MECHANISM
     ]
-    assert len(options) == 1, listing.settlement_options
+    assert len(options) == 1, published
     return options[0]
 
 
@@ -159,7 +161,7 @@ class TestStage00_DisclosureBeforeCommitment:
         """A buyer reads the retention window before handing over a contact;
         the module's loops are held, so every publication is a stepped one."""
         assert_storefront_loops_held(bare_metal_storefront_admin)
-        health = bare_metal_storefront_public.get_health()
+        health = bare_metal_storefront_public.get_health_sync()
         disclosure = health.disclosures.get("introduction_retention")
         assert disclosure == _expected_disclosure(), health.disclosures
         state.disclosure = disclosure
@@ -176,8 +178,8 @@ class TestStage01_OfferIntroduction:
     ):
         state.pool_id = f"bm-intro-{state.run}"
         state.resources = [f"bm-intro-host-{state.run}-{index}" for index in (1, 2)]
-        bare_metal_site_operator.create_pool(
-            PoolCreate(
+        bare_metal_site_operator.create_pool_sync(
+            stated(PoolCreate(
                 id=state.pool_id,
                 label=state.pool_id,
                 provider="bare_metal.ansible",
@@ -188,33 +190,32 @@ class TestStage01_OfferIntroduction:
                     "region": REGION,
                 },
                 provider_config={},
-            )
+            ))
         )
 
-        async def declare() -> None:
-            for resource_id in state.resources:
-                # The pool is backed and its provider delivers through a host,
-                # so each machine is offered only while its host is registered
-                # and enabled. Nothing connects to it under the mock profile.
-                register_e2e_host(
-                    provisioning_client,
-                    name=f"machine-{resource_id}",
-                    pool_id=state.pool_id,
-                )
-                await bare_metal_site_capacity.register_resource(
-                    resource_id,
-                    pool_id=state.pool_id,
-                    host_id=f"machine-{resource_id}",
-                    capacity=dict(WHOLE_HOST_CAPACITY),
-                    attributes=_whole_host(resource_id),
-                )
-
-        asyncio.run(declare())
+        for resource_id in state.resources:
+            # The pool is backed and its provider delivers through a host,
+            # so each machine is offered only while its host is registered
+            # and enabled. Nothing connects to it under the mock profile.
+            register_e2e_host(
+                provisioning_client,
+                name=f"machine-{resource_id}",
+                pool_id=state.pool_id,
+            )
+            bare_metal_site_capacity.register_resource_sync(
+                resource_id,
+                {
+                    "pool_id": state.pool_id,
+                    "host_id": f"machine-{resource_id}",
+                    "capacity": dict(WHOLE_HOST_CAPACITY),
+                    "attributes": _whole_host(resource_id),
+                },
+            )
         # The held poller does not see the new pool; one step of it does.
-        bare_metal_storefront_admin.admin_run_lifecycle_cycle(SITE_PROJECTIONS)
+        advance_storefront(bare_metal_storefront_admin, SITE_PROJECTIONS)
         # Only this pool offers introduction: the lane's configured clauses are
         # Alkahest-only, so every other scenario's listings are untouched.
-        SyncPoolOverrideClient(bare_metal_storefront_admin).put_pool_override(
+        bare_metal_storefront_admin.put_pool_override_sync(
             {
                 "site_id": lane_setting("site_id"),
                 "pool_id": state.pool_id,
@@ -229,7 +230,7 @@ class TestStage01_OfferIntroduction:
             }
         )
 
-        report = bare_metal_storefront_admin.admin_run_lifecycle_cycle(PUBLICATION)
+        report = advance_storefront(bare_metal_storefront_admin, PUBLICATION)
 
         published = {
             item["source"]["physical_resource_id"]: str(item["listing_id"])
@@ -246,37 +247,36 @@ class TestStage02_Reveal:
         self,
         bare_metal_registry,
         buyer_storefront,
-        introductions: SyncIntroductionBuyerClient,
         state: IntroductionState,
     ):
         require_state(state, "listing_ids")
         for listing_id in state.listing_ids:
-            option = _introduction_option(bare_metal_registry.get_listing(listing_id))
-            accepted = buyer_storefront.negotiate_new(
-                listing_id=listing_id,
-                initial_amount=None,
-                provision_terms={
+            option = _introduction_option(
+                bare_metal_registry.get_listing_sync(listing_id).listing
+            )
+            accepted = buyer_storefront.negotiate_new_sync({
+                "listing_id": listing_id,
+                "buyer_principal": buyer_storefront.principal.model_dump(mode="json"),
+                "provision_terms": {
                     "kind": "bare_metal.v2",
                     "version": 1,
                     "payload": {"duration_seconds": 3600, "access_method": "none"},
                 },
-                proposal_fields={},
-                settlement_selection={
+                # An introduction has no escrow and no amount to offer.
+                "proposal": {"fields": {}},
+                "settlement_selection": {
                     "option_id": option["option_id"],
                     "settlement": {"schema": CONTACT_MECHANISM},
                     "expiration_unix": injected_time.now() + 3600,
                 },
-                selection_only=True,
-                buyer_agent_url=BUYER_AGENT_URL,
-            )
+                "buyer_agent_url": BUYER_AGENT_URL,
+            }).to_dict()
             assert accepted["action"] == "accept", accepted
             negotiation_id = accepted["negotiation_id"]
             obligation_ref = derive_obligation_ref(
                 negotiation_id, 0, accepted["settlement_plan"]["obligations"][0]
             )
-            revealed = introductions.start_introduction(
-                obligation_ref, negotiation_id=negotiation_id, contact_payload=BUYER_CONTACT
-            )
+            revealed = _reveal(buyer_storefront, obligation_ref, negotiation_id)
             assert revealed.revealed is True
             assert revealed.counterparty_contact == _seller_contact()
             # The reveal discloses the same window readiness did.
@@ -290,34 +290,31 @@ class TestStage03_OperatorDeletion:
     def test_03_an_operator_deletes_one_introduction(
         self,
         bare_metal_storefront_admin,
-        introductions: SyncIntroductionBuyerClient,
+        buyer_storefront,
         state: IntroductionState,
     ):
         require_state(state, "revealed")
         first = state.obligation_refs[0]
 
-        deleted = SyncIntroductionAdminClient(
-            bare_metal_storefront_admin
-        ).delete_introduction_payloads(first)
+        deleted = bare_metal_storefront_admin.delete_introduction_payloads_sync(first)
 
         assert deleted.obligation_ref == first
         assert deleted.redacted is True
         assert deleted.payloads_deleted_at
-        with pytest.raises(IntroductionPayloadsDeleted) as on_read:
-            introductions.read_introduction(first)
-        assert on_read.value.payloads_deleted_at == deleted.payloads_deleted_at
+        with pytest.raises(RefusalError) as on_read:
+            buyer_storefront.read_introduction_sync(first)
+        assert _deleted_at(on_read.value) == deleted.payloads_deleted_at
         # A fresh start, not an exact replay, reveals nothing either.
-        with pytest.raises(IntroductionPayloadsDeleted):
-            introductions.start_introduction(
-                first, negotiation_id=state.negotiations[0], contact_payload=BUYER_CONTACT
-            )
+        with pytest.raises(RefusalError) as on_start:
+            _reveal(buyer_storefront, first, state.negotiations[0])
+        assert _deleted_at(on_start.value) == deleted.payloads_deleted_at
         state.operator_deleted = True
 
 
 class TestStage04_BuyerEnd:
     def test_04_the_buyer_ends_the_other_introduction_for_both_parties(
         self,
-        introductions: SyncIntroductionBuyerClient,
+        buyer_storefront,
         state: IntroductionState,
     ):
         """The buyer ends contact access to the introduction the operator left
@@ -327,15 +324,14 @@ class TestStage04_BuyerEnd:
         require_state(state, "operator_deleted")
         negotiation_id, obligation_ref = state.negotiations[1], state.obligation_refs[1]
         # Deleting the first introduction left this one revealed.
-        assert introductions.read_introduction(obligation_ref).revealed is True
+        assert buyer_storefront.read_introduction_sync(obligation_ref).revealed is True
 
-        ended = introductions.end_introduction(obligation_ref, negotiation_id=negotiation_id)
+        ended = buyer_storefront.end_introduction_sync(obligation_ref, {"negotiation_id": negotiation_id})
 
         assert ended.code == INTRODUCTION_PAYLOADS_DELETED, ended
         assert ended.payloads_deleted_at, ended
-        with pytest.raises(IntroductionPayloadsDeleted) as on_read:
-            introductions.read_introduction(obligation_ref)
-        assert on_read.value.obligation_ref == obligation_ref
-        assert on_read.value.payloads_deleted_at == ended.payloads_deleted_at
-        again = introductions.end_introduction(obligation_ref, negotiation_id=negotiation_id)
+        with pytest.raises(RefusalError) as on_read:
+            buyer_storefront.read_introduction_sync(obligation_ref)
+        assert _deleted_at(on_read.value) == ended.payloads_deleted_at
+        again = buyer_storefront.end_introduction_sync(obligation_ref, {"negotiation_id": negotiation_id})
         assert again.payloads_deleted_at == ended.payloads_deleted_at, again

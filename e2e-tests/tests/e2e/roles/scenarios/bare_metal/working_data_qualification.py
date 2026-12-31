@@ -15,6 +15,7 @@ from _pytest.mark.expression import Expression
 
 from e2e_harness.real_provisioning_target import BareMetalHost
 from tests.e2e.roles.helpers.ssh_access import SshEndpoint, SshKey, SshSession
+from tests.helpers.provisioning import operator_events
 
 log = logging.getLogger(__name__)
 
@@ -158,17 +159,18 @@ class WorkingDataQualification:
                                    besides=(deal_state.create_job_id,), context=f"cleanup refusal {state}")
         deadline = driver.jobs.clock() + driver.jobs.bound
         while True:
-            observation = driver.provisioning_client.get_job(job.job_id)
+            observation = driver.provisioning_client.get_job_sync(job.job_id)
             if retryable_refusal(observation):
                 break
             assert driver.jobs.clock() < deadline, "no retryable cleanup refusal observed within bound"
             driver.jobs.sleep(min(1.0, max(0.0, deadline - driver.jobs.clock())))
-        logs = driver.provisioning_client.get_job_logs(job.job_id).logs or ""
+        logs = driver.provisioning_client.get_job_logs_sync(job.job_id).logs or ""
         assert "foreign descendant" in logs, "failed attempt did not prove the intended unsafe-tree refusal"
         # The operator is told of the refusal by the event the attempt held for
         # repair records, which their routes push to their sinks, read here
         # through the typed event API beside the job's record.
-        held = held_attempt_event(driver.provisioning_client.list_events(
+        held = held_attempt_event(operator_events(
+            driver.provisioning_client,
             kind=TEARDOWN_ATTEMPT_HELD, subject=f"job:{job.job_id}").events, observation)
         log.info("Reclaim job %s of reservation %s refused: %s, retry %s of %s, next at %s; "
                  "event %s %s observed through the provisioning event API", job.job_id,

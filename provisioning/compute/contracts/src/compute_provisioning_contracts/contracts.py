@@ -130,20 +130,28 @@ class LeaseListResponse(BaseModel):
 class LeaseReleaseOversight(VersionedContractModel):
     """Hand a leased reservation to an operator: the lifecycle stops releasing it."""
 
+    model_config = ConfigDict(strict=True)
+
     reason: str = Field(min_length=1)
 
 
 class LeaseTermination(VersionedContractModel):
+    model_config = ConfigDict(strict=True)
+
     reason: str | None = None
     max_retries: int | None = Field(default=None, ge=0)
 
 
 class LeaseRetryRelease(VersionedContractModel):
+    model_config = ConfigDict(strict=True)
+
     reason: str | None = None
     max_retries: int | None = Field(default=None, ge=0)
 
 
 class LeaseForceRelease(VersionedContractModel):
+    model_config = ConfigDict(strict=True)
+
     reason: str = Field(min_length=1)
     evidence: str | None = None
 
@@ -174,6 +182,8 @@ class LifecycleEvent(VersionedContractModel):
 
 
 class FulfillmentScheduleRequest(VersionedContractModel):
+    model_config = ConfigDict(strict=True)
+
     capacity_reservation_id: str = Field(min_length=1)
     market: str = Field(min_length=1)
     requirements: dict[str, Any] = Field(default_factory=dict)

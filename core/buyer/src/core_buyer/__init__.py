@@ -24,7 +24,6 @@ from core_buyer.explanation import (
     build_buyer_explanation,
     format_buyer_explanation,
 )
-from core_buyer.orchestration import signed_storefront_json
 from core_buyer.orchestrator import (
     DEFAULT_HTTP_TIMEOUT,
     BuyConfig,
@@ -100,5 +99,4 @@ __all__ = [
     "resolve_registry_authorities",
     "resolve_buyer_action_policy",
     "run_buy",
-    "signed_storefront_json",
 ]

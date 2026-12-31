@@ -1,111 +1,46 @@
-"""System controller — health, liveness, and stage events."""
+"""The handlers of the storefront's health and status."""
 
 from __future__ import annotations
 
-import logging
-from typing import Annotated
-
 import injected_time
-from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi_utils.cbv import cbv
-from market_authenticated_requests import Admitted
-from market_identity import ExactRetry
-from market_storefront_kit import (
-    DealControlRouteError,
-    StageEventRouteService,
-    StorefrontTimeRouteService,
-)
+from fastapi import Depends
+from fastapi.responses import JSONResponse
+from market_authenticated_requests import answer
+from market_storefront_kit import StorefrontTimeRouteService
 
 import market_storefront.container as _container
-from market_storefront.admission import (
-    ADMIN_ROLE,
-    SERVICE_ROLE,
-    admission,
-    inactive_configured_principals,
-)
-from core_storefront.models.system_models import (
-    STAGE_EVENT_PAGE_CAP,
-    STAGE_EVENT_WAIT_CAP_SECONDS,
-    HealthResponse,
-)
-from market_storefront.models.system_status_models import VmSystemStatusResponse
+from market_storefront.admission import inactive_configured_principals
+from market_storefront.generated.models import Health, SystemStatus
 from market_storefront.lifecycle import trading_pause
-
-logger = logging.getLogger(__name__)
-
-router = APIRouter(tags=["system"])
+from market_storefront.services.system_service import SystemService
 
 
-@cbv(router)
-class SystemController:
-    def __init__(
-        self,
-        db=Depends(lambda: _container.resolved_sqlite_client),
-        system_svc=Depends(lambda: _container.resolved_system_service),
-    ) -> None:
-        self._db = db
-        self._svc = system_svc
+def _system_service() -> SystemService:
+    """The service the lifespan resolved, read per request."""
 
-    @router.get(
-        "/health", response_model=HealthResponse, summary="Kubernetes liveness probe"
-    )
-    async def health_bare(self) -> HealthResponse:
-        return HealthResponse(**(await self._svc.get_health()))
+    return _container.resolved_system_service
 
-    @router.get(
-        "/api/v1/system/health",
-        response_model=HealthResponse,
-        summary="Versioned health alias",
-    )
-    async def health_versioned(self) -> HealthResponse:
-        return HealthResponse(**(await self._svc.get_health()))
 
-    @router.get(
-        "/api/v1/system/status",
-        response_model=VmSystemStatusResponse,
-        summary="Full diagnostic status (includes registry + pause state)",
-    )
-    async def system_status(
-        self,
-        _admitted: Admitted = admission(
-            "admin_system_status", roles=(ADMIN_ROLE, SERVICE_ROLE), exact_retry=ExactRetry.RERUN
-        ),
-    ) -> VmSystemStatusResponse:
-        body = await self._svc.get_health(include_registry=True)
-        body["paused"] = trading_pause().paused
-        body["time"] = StorefrontTimeRouteService().status()
-        body["identity"] = {
+async def get_health(service: SystemService = Depends(_system_service)) -> JSONResponse:
+    return answer(Health(**await service.get_health()))
+
+
+async def get_system_health(service: SystemService = Depends(_system_service)) -> JSONResponse:
+    return answer(Health(**await service.get_health()))
+
+
+async def get_system_status(service: SystemService = Depends(_system_service)) -> JSONResponse:
+    status = {
+        **await service.get_health(include_registry=True),
+        "paused": trading_pause().paused,
+        "time": StorefrontTimeRouteService().status(),
+        "identity": {
             "inactive_configured": [
                 entry.as_status()
                 for entry in inactive_configured_principals(now=injected_time.now())
             ]
-        }
-        return VmSystemStatusResponse(**body)
-
-    @router.get("/api/v1/system/events", summary="Stage event log, one page")
-    async def stage_events(
-        self,
-        since_id: Annotated[int, Query(ge=0)] = 0,
-        limit: Annotated[int, Query(ge=1, le=STAGE_EVENT_PAGE_CAP)] = 100,
-        stream: Annotated[str | None, Query()] = None,
-        stage: Annotated[str | None, Query()] = None,
-        listing_id: Annotated[str | None, Query()] = None,
-        negotiation_id: Annotated[str | None, Query()] = None,
-        wait_seconds: Annotated[float, Query(ge=0, le=STAGE_EVENT_WAIT_CAP_SECONDS)] = 0.0,
-        _admitted: Admitted = admission(
-            "admin_system_events", roles=(ADMIN_ROLE,), exact_retry=ExactRetry.RERUN
-        ),
-    ):
-        """One page of the log after ``since_id``, chosen by the signed query alone."""
-        try:
-            StageEventRouteService.check_stream(stream)
-        except DealControlRouteError as exc:
-            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-        return await StageEventRouteService(self._db).page(
-            since_id=since_id,
-            limit=limit,
-            stage=stage,
-            listing_id=listing_id,
-            negotiation_id=negotiation_id,
-            wait_seconds=wait_seconds,
-        )
+        },
+    }
+    # The service reports more than the operation answers; only what the specification names
+    # leaves the storefront.
+    return answer(SystemStatus(**{name: status[name] for name in SystemStatus.model_fields if name in status}))

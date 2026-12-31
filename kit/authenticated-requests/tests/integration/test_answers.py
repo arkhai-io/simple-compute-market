@@ -1,6 +1,6 @@
 """The core's answers after admission, and its renewal around a recorded handler.
 
-Library integration in each form, as the admission tests are. A handler's lease
+Library integration, as the admission tests are. A handler's lease
 renewal is stepped by the test through the core's injected ``sleep``, never slept.
 """
 
@@ -137,7 +137,7 @@ def test_the_signed_outcome_hook_receives_both_records_and_both_bodies(world: Wo
 
 
 def test_the_signed_outcome_hook_runs_off_the_event_loop_before_the_answer_is_sent(
-    tmp_path: Path, form: str, caller_signer: Signer
+    tmp_path: Path, caller_signer: Signer
 ) -> None:
     # A hook writing evidence to a database waits on its lock; run on the event
     # loop it would stall every other request meanwhile.
@@ -150,7 +150,7 @@ def test_the_signed_outcome_hook_runs_off_the_event_loop_before_the_answer_is_se
         hook_threads.append(threading.get_ident())
         sent_before_hook.append(bool(received))
 
-    world = make_world(tmp_path, form, caller_signer, on_signed_outcome=hook)
+    world = make_world(tmp_path, caller_signer, on_signed_outcome=hook)
 
     async def scenario(caller: Caller) -> None:
         loop_threads.append(threading.get_ident())
@@ -178,9 +178,9 @@ class LosesItsRecord:
 
 
 def test_an_outcome_never_recorded_is_outcome_unknown_and_never_dispatched_again(
-    tmp_path: Path, form: str, caller_signer: Signer
+    tmp_path: Path, caller_signer: Signer
 ) -> None:
-    world = make_world(tmp_path, form, caller_signer, wrap_store=LosesItsRecord)
+    world = make_world(tmp_path, caller_signer, wrap_store=LosesItsRecord)
 
     async def scenario(caller: Caller) -> None:
         answered = await caller.send("POST", "/items/a/set", operation="item_set", resource="a", body={"value": 5})
@@ -201,10 +201,10 @@ def test_an_outcome_never_recorded_is_outcome_unknown_and_never_dispatched_again
 
 
 def test_a_recorded_handler_running_past_its_lease_is_renewed_then_answers(
-    tmp_path: Path, form: str, caller_signer: Signer
+    tmp_path: Path, caller_signer: Signer
 ) -> None:
     sleep = SteppedSleep()
-    world = make_world(tmp_path, form, caller_signer, sleep=sleep)
+    world = make_world(tmp_path, caller_signer, sleep=sleep)
 
     async def scenario(caller: Caller) -> None:
         first = asyncio.create_task(caller.send("POST", "/slow", operation="slow_recorded"))
@@ -248,13 +248,13 @@ class RefusesEveryRenewal:
 
 
 def test_a_recorded_handler_whose_renewals_all_fail_loses_its_lease_while_it_runs(
-    tmp_path: Path, form: str, caller_signer: Signer, caplog: pytest.LogCaptureFixture
+    tmp_path: Path, caller_signer: Signer, caplog: pytest.LogCaptureFixture
 ) -> None:
     # The residual case of a live attempt losing its lease: its retry is told the
     # outcome is unknown, the loss is logged as an error, and the attempt still
     # answers and records its outcome.
     sleep = SteppedSleep()
-    world = make_world(tmp_path, form, caller_signer, sleep=sleep, wrap_store=RefusesEveryRenewal)
+    world = make_world(tmp_path, caller_signer, sleep=sleep, wrap_store=RefusesEveryRenewal)
     lost = "lost its lease while its handler runs"
 
     async def scenario(caller: Caller) -> None:
@@ -310,10 +310,10 @@ UNAVAILABLE = {"code": "admission_unavailable", "detail": ADMISSION_UNAVAILABLE_
     ids=["recorded", "rerun"],
 )
 def test_a_reservation_the_store_refuses_is_a_signed_503_and_nothing_is_dispatched(
-    tmp_path: Path, form: str, caller_signer: Signer, path: str, operation: str, resource: str,
+    tmp_path: Path, caller_signer: Signer, path: str, operation: str, resource: str,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    world = make_world(tmp_path, form, caller_signer, wrap_store=RefusesToReserve)
+    world = make_world(tmp_path, caller_signer, wrap_store=RefusesToReserve)
 
     async def scenario(caller: Caller) -> None:
         with caplog.at_level(logging.ERROR, logger="market_authenticated_requests"):
@@ -353,7 +353,7 @@ class RefusesRenewalsThenWrites:
 # skew reads the row and meets it at the concluding write.
 @pytest.mark.parametrize("later", [0, SKEW], ids=["within-the-skew", "older-than-the-skew"])
 def test_a_store_refusing_renewals_then_writes_answers_the_retry_503_then_the_outcome(
-    tmp_path: Path, form: str, caller_signer: Signer, caplog: pytest.LogCaptureFixture, later: int
+    tmp_path: Path, caller_signer: Signer, caplog: pytest.LogCaptureFixture, later: int
 ) -> None:
     sleep = SteppedSleep()
     stores: list[RefusesRenewalsThenWrites] = []
@@ -362,7 +362,7 @@ def test_a_store_refusing_renewals_then_writes_answers_the_retry_503_then_the_ou
         stores.append(RefusesRenewalsThenWrites(store))
         return stores[-1]
 
-    world = make_world(tmp_path, form, caller_signer, sleep=sleep, wrap_store=wrap)
+    world = make_world(tmp_path, caller_signer, sleep=sleep, wrap_store=wrap)
     lost = "lost its lease while its handler runs"
 
     async def scenario(caller: Caller) -> None:
@@ -401,7 +401,7 @@ def test_a_store_refusing_renewals_then_writes_answers_the_retry_503_then_the_ou
 @pytest.mark.parametrize("store_kind", ["sqlite3", "sqlalchemy"])
 @pytest.mark.parametrize("waited", [LEASE, SKEW + 1], ids=["within-the-skew", "older-than-the-skew"])
 def test_a_retry_while_the_handler_holds_the_database_is_concluded_only_after_its_commit(
-    tmp_path: Path, form: str, caller_signer: Signer, store_kind: str, waited: int
+    tmp_path: Path, caller_signer: Signer, store_kind: str, waited: int
 ) -> None:
     # The replay store meets the handler's write lock with no busy timeout, so the
     # retry is answered at once rather than after a wait; and the lease is never
@@ -409,7 +409,7 @@ def test_a_retry_while_the_handler_holds_the_database_is_concluded_only_after_it
     # lock at its claim; one older than the skew reads the row, which on the
     # SQLAlchemy store passes the lock, and meets it at the concluding write.
     world = make_world(
-        tmp_path, form, caller_signer, store_kind=store_kind, busy_timeout=0, sleep=SteppedSleep()
+        tmp_path, caller_signer, store_kind=store_kind, busy_timeout=0, sleep=SteppedSleep()
     )
 
     async def scenario(caller: Caller) -> None:
@@ -446,10 +446,10 @@ def test_a_retry_while_the_handler_holds_the_database_is_concluded_only_after_it
 
 
 def test_a_cancelled_recorded_handler_stops_renewing_its_lease(
-    tmp_path: Path, form: str, caller_signer: Signer
+    tmp_path: Path, caller_signer: Signer
 ) -> None:
     sleep = SteppedSleep()
-    world = make_world(tmp_path, form, caller_signer, sleep=sleep)
+    world = make_world(tmp_path, caller_signer, sleep=sleep)
 
     async def scenario(caller: Caller) -> None:
         first = asyncio.create_task(caller.send("POST", "/slow", operation="slow_recorded"))
@@ -466,12 +466,12 @@ def test_a_cancelled_recorded_handler_stops_renewing_its_lease(
 
 
 def test_a_trust_that_fails_while_admitting_is_a_signed_500_and_nothing_is_dispatched(
-    tmp_path: Path, form: str, caller_signer: Signer
+    tmp_path: Path, caller_signer: Signer
 ) -> None:
     def failing_trust(role: str) -> TrustedIdentitySet:
         raise LookupError("the trust store is unreachable")
 
-    world = make_world(tmp_path, form, caller_signer, trust=failing_trust)
+    world = make_world(tmp_path, caller_signer, trust=failing_trust)
 
     async def scenario(caller: Caller) -> None:
         response = await caller.send("POST", "/items/a/set", operation="item_set", resource="a", body={"value": 5})

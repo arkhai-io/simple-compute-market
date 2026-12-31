@@ -16,7 +16,9 @@ import logging
 from collections.abc import Awaitable, Callable, Collection, Mapping
 from typing import Any
 
-from market_site_client import SiteCapacityAuthenticationError, SiteCapacityClientError
+import httpx
+from market_signed_http import RefusalError
+from pydantic import ValidationError
 
 from market_pool_overrides.contribution import PoolOverrideContribution
 from market_pool_overrides.records import PoolOverrideAddress, PoolOverrideRecord
@@ -106,13 +108,17 @@ class PoolOverrideService:
     async def replace(self, record: PoolOverrideRecord) -> dict[str, Any]:
         """Check ``record`` against its site's live projection, then store it.
 
-        Refuses, in order and before anything is stored: an unconfigured site, a
-        mode no market serves, vocabulary its market cannot read, or clauses
-        that do not compile (422, with no site call); a site that cannot be
+        Refuses, in order and before anything is stored: a record stating nothing, an
+        unconfigured site, a mode no market serves, vocabulary its market cannot read,
+        or clauses that do not compile (422, with no site call); a site that cannot be
         reached or whose answer is unusable (503, retryable); a pool the live
         projection does not hold (404); terms incompatible with that projection
         (422). A shape no member is feasible for is reported, not refused.
         """
+        if not record.states_something:
+            raise PoolOverrideRefused(
+                422, "an override must state listing shapes, settlements, asking rates, or terms"
+            )
         if record.site_id not in self._site_ids():
             raise PoolOverrideRefused(
                 422, f"site {record.site_id!r} is not a configured capacity site"
@@ -164,16 +170,20 @@ class PoolOverrideService:
         """
         try:
             answer = await self._site_client(site_id).resource_pool_projection()
-        except SiteCapacityAuthenticationError as exc:
+        except RefusalError as exc:
+            if exc.unverified is not None:
+                raise PoolOverrideRefused(
+                    503, f"site {site_id!r} answered, but its answer did not verify: {exc}"
+                ) from exc
             raise PoolOverrideRefused(
-                503, f"site {site_id!r} answered, but its answer did not verify: {exc}"
+                503, f"site {site_id!r} answered HTTP {exc.status}: {exc.reason}"
             ) from exc
-        except SiteCapacityClientError as exc:
-            if exc.status_code is None:
-                raise PoolOverrideRefused(503, f"site {site_id!r} is unreachable: {exc}") from exc
+        except (httpx.DecodingError, ValidationError) as exc:
             raise PoolOverrideRefused(
-                503, f"site {site_id!r} answered HTTP {exc.status_code}: {exc}"
+                503, f"site {site_id!r} returned an unusable resource-pool projection"
             ) from exc
+        except httpx.RequestError as exc:
+            raise PoolOverrideRefused(503, f"site {site_id!r} is unreachable: {exc!r}") from exc
         revision = answer.get("revision") if isinstance(answer, Mapping) else None
         digest = answer.get("digest") if isinstance(answer, Mapping) else None
         pools = answer.get("resource_pools") if isinstance(answer, Mapping) else None

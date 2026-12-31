@@ -1,8 +1,8 @@
 """The RFQ as its buyer posts, reads, searches, lists, extends and closes it.
 
 Application integration: the running registry, in process, over a database its
-migration chain built, driven through the typed client signing as a buyer, with
-the routes mounted as a registry started with RFQs on mounts them
+migration chain built, driven through the registry's client signing as a buyer, with
+RFQs offered as a registry started with them on offers them
 (``rfqs_offered``) and the clock held by an injected time source. Two cases are
 library integration instead: the races of a create at the cap and of a deadline
 move with a close drive the registry's RFQ service module from two independent
@@ -15,25 +15,36 @@ from __future__ import annotations
 
 import json
 import threading
+import uuid
 from datetime import datetime, timezone
 
-import httpx
 import injected_time
 import pytest
 from injected_time import InjectedTime
 from market_authenticated_requests.sqlalchemy_support import sqlalchemy_replay_store
 from market_core import format_utc_instant
-from market_identity import Ed25519Signer, TrustedIdentitySet, principal_text, verify_request_evidence
-from registry_client import RegistryClient, RegistryClientError, sign_registry_request
+from market_identity import (
+    Ed25519Signer,
+    MarketRequest,
+    RequestRecord,
+    SignedRequest,
+    TrustedIdentitySet,
+    principal_text,
+    sign_market_request,
+    verify_request_evidence,
+)
+from market_signed_http.fixtures.answer_check import rejection_test
+from registry_client import RefusalError, RegistryClient, request_identity
+from registry_client.generated.models import RfqClose, RfqDeadlineMove, RfqDetail, RfqSummary
 from sqlalchemy import create_engine
 
 from core_registry.api import admission
 from core_registry.api.filter_eval import build_criteria, evaluate_all
 from core_registry.config import settings
 from core_registry.db.models import Rfq, RfqWriteRecord
-from core_registry.main import app
 from core_registry.rfq_declaration import current_rfq_declaration
 from core_registry.rfqs import RfqLimits, RfqRefused, Rfqs
+from tests.integration.conftest import RawClient, client_of, full_app, search_listings
 from tests.integration.test_capacity_backing_filter import _listing
 
 T = 1_794_822_300
@@ -71,16 +82,8 @@ def held_time():
     injected_time.install(before)
 
 
-def _buyer(registry_authority, signer: Ed25519Signer = OWNER, *, api_key: str | None = None) -> RegistryClient:
-    return RegistryClient(
-        "http://test",
-        transport=httpx.ASGITransport(app=app),
-        signer=signer,
-        caller_role="buyer",
-        expected_registries=TrustedIdentitySet(identities=(registry_authority.identity,)),
-        registry_authority="test-registry",
-        api_key=api_key,
-    )
+def _buyer(registry_authority, signer: Ed25519Signer = OWNER) -> RegistryClient:
+    return client_of(signer, registry_authority, role="buyer", application=full_app)
 
 
 @pytest.fixture
@@ -95,8 +98,10 @@ async def other(registry_authority, rfqs_offered):
         yield client
 
 
-def _refusal(refused: pytest.ExceptionInfo[RegistryClientError]) -> dict:
-    return json.loads(refused.value.body)
+def _stated(rfq: RfqDetail | RfqSummary) -> dict:
+    """What a served RFQ's buyer asked for, its deadline included: the specification
+    names the deadline alone, and the rest is the RFQ declaration's."""
+    return {"respond_by": rfq.respond_by} | rfq.additional_properties
 
 
 # -- Create -------------------------------------------------------------------
@@ -110,7 +115,7 @@ async def test_an_empty_rfq_is_created_with_the_default_deadline(owner) -> None:
     assert created.respond_by == _at(T + 30 * DAY)
     assert created.latest_respond_by == _at(T + 90 * DAY)
     assert created.note is None
-    assert created.request == {"respond_by": _at(T + 30 * DAY)}
+    assert _stated(created) == {"respond_by": _at(T + 30 * DAY)}
     assert created.registry == "test-registry"
 
 
@@ -120,7 +125,7 @@ async def test_every_field_round_trips(owner) -> None:
 
     assert read == created
     assert read.note == WHOLE_RFQ["note"]
-    assert read.request == {key: value for key, value in WHOLE_RFQ.items() if key != "note"}
+    assert _stated(read) == {key: value for key, value in WHOLE_RFQ.items() if key != "note"}
 
 
 @pytest.mark.parametrize(
@@ -141,11 +146,11 @@ async def test_every_field_round_trips(owner) -> None:
     ids=lambda value: value if isinstance(value, str) else None,
 )
 async def test_each_field_bound_is_refused_naming_the_field(owner, db_session, body, field) -> None:
-    with pytest.raises(RegistryClientError) as refused:
+    with pytest.raises(RefusalError) as refused:
         await owner.create_rfq(body)
 
-    assert refused.value.status_code == 422
-    refusal = _refusal(refused)
+    assert refused.value.status == 422
+    refusal = refused.value.body
     assert refusal["code"] == "rfq_invalid"
     assert any(problem.startswith(f"{field}:") for problem in refusal["problems"]), refusal
     assert db_session.query(Rfq).count() == 0
@@ -161,17 +166,23 @@ async def test_each_field_bound_is_refused_naming_the_field(owner, db_session, b
     ],
     ids=["region", "note", "requirement", "key"],
 )
-async def test_a_text_holding_a_lone_surrogate_is_refused(owner, db_session, body) -> None:
+async def test_a_text_holding_a_lone_surrogate_is_refused(registry_authority, rfqs_offered, db_session, body) -> None:
     """A lone surrogate, which JSON's escapes admit and the declaration's check
     passes in a region or the note, is refused wherever it is, since no answer
     serving the RFQ could carry it."""
-    with pytest.raises(RegistryClientError) as refused:
-        await owner.create_rfq(body)
+    # Rejection-path test: the client writes a body's text as UTF-8, which has no lone
+    # surrogate, so the test escapes it and signs the body itself.
+    escaped = json.dumps(body).encode()
+    async with RawClient(registry_authority, full_app) as raw:
+        response = await raw.request(
+            "POST",
+            "/rfqs",
+            content=escaped,
+            headers={"Content-Type": "application/json", **_signed_create(registry_authority, escaped).headers},
+            extensions=rejection_test(422, "rfq_invalid"),
+        )
 
-    assert refused.value.status_code == 422
-    refusal = _refusal(refused)
-    assert refusal["code"] == "rfq_invalid"
-    assert refusal["problems"] == ["<root>: a text holds a lone surrogate"]
+    assert response.status_code == 422
     assert db_session.query(Rfq).count() == 0
 
 
@@ -179,11 +190,11 @@ async def test_a_text_holding_a_lone_surrogate_is_refused(owner, db_session, bod
     "respond_by", [_at(T), _at(T - 60), _at(T + 90 * DAY + 1)], ids=["now", "past", "past-the-horizon"]
 )
 async def test_a_deadline_outside_the_horizon_is_refused(owner, respond_by) -> None:
-    with pytest.raises(RegistryClientError) as refused:
+    with pytest.raises(RefusalError) as refused:
         await owner.create_rfq({"respond_by": respond_by})
 
-    assert refused.value.status_code == 422
-    assert _refusal(refused)["code"] == "rfq_deadline_out_of_range"
+    assert refused.value.status == 422
+    assert refused.value.code == "rfq_deadline_out_of_range"
 
 
 @pytest.mark.parametrize(
@@ -197,8 +208,8 @@ async def test_a_deadline_outside_the_horizon_is_refused(owner, respond_by) -> N
     ids=["nan", "infinity", "utf-16", "lone-surrogate"],
 )
 def test_a_body_no_json_answer_can_carry_is_refused(registry_authority, db_sessions, body) -> None:
-    """Library integration: the RFQ service over a session, given bodies the
-    typed client never sends; each is refused before anything is kept."""
+    """Library integration: the RFQ service over a session, given the exact
+    bytes of a body; each is refused before anything is kept."""
 
     with db_sessions() as session:
         with pytest.raises(RfqRefused) as refused:
@@ -232,13 +243,13 @@ async def test_the_open_rfq_cap_refuses_a_create_past_it(owner, monkeypatch) -> 
     monkeypatch.setattr(settings, "rfq_max_open_per_principal", 1)
     first = await owner.create_rfq({})
 
-    with pytest.raises(RegistryClientError) as refused:
+    with pytest.raises(RefusalError) as refused:
         await owner.create_rfq({})
-    assert refused.value.status_code == 409
-    assert _refusal(refused) | {"detail": None} == {"code": "rfq_open_limit_reached", "limit": 1, "detail": None}
+    assert refused.value.status == 409
+    assert refused.value.body | {"detail": None} == {"code": "rfq_open_limit_reached", "limit": 1, "detail": None}
 
     # Closing frees the slot.
-    await owner.close_rfq(first.rfq_id)
+    await owner.close_rfq(first.rfq_id, RfqClose())
     await owner.create_rfq({})
 
 
@@ -298,15 +309,28 @@ def _service(session, *, max_open: int = 100, pause: _Pause | None = None) -> Rf
     return _PausingRfqs(session, pause=pause, **arguments)
 
 
-def _create_record(registry_authority, body: bytes = b"{}"):
-    return sign_registry_request(
+def _signed_create(registry_authority, body: bytes) -> SignedRequest:
+    """The owner's create of ``body``, signed as its client signs one."""
+    now = injected_time.now()
+    return sign_market_request(
         signer=OWNER,
-        role="buyer",
-        method="POST",
-        path="/rfqs",
+        request=MarketRequest(
+            method="POST",
+            role="buyer",
+            operation="rfq.create",
+            resource=None,
+            request_id=uuid.uuid4().hex,
+            origin=now,
+        ),
         body=body,
+        created=now,
         audience=TrustedIdentitySet(identities=(registry_authority.identity,)),
-    ).record
+    )
+
+
+def _create_record(registry_authority, body: bytes = b"{}") -> RequestRecord:
+    """The signed record of the owner's create of ``body``, which the service keeps."""
+    return _signed_create(registry_authority, body).record
 
 
 def _race(first, second, pause: _Pause) -> dict:
@@ -376,11 +400,12 @@ def test_two_creates_racing_at_the_cap_create_exactly_one(registry_authority, db
 # -- Read and search ----------------------------------------------------------------
 
 
-async def _search(client: RegistryClient, **filters):
-    """A search as a typed client makes one: under the ETag of the declaration it
-    has just read."""
+async def _search(client: RegistryClient, *, limit: int | None = None, offset: int | None = None, **filters: str):
+    """A search under the ETag of the declaration its searcher has just read."""
     declaration = await client.get_rfq_filter_spec()
-    return await client.search_rfqs(etag=declaration.etag, **filters)
+    return await client.search_rfqs(
+        limit=limit, offset=offset, filter_spec_etag=declaration.etag, filters=filters
+    )
 
 
 async def _search_ids(client: RegistryClient, **filters) -> list[str]:
@@ -394,8 +419,8 @@ async def test_search_carries_no_note_and_the_detail_does(owner, other) -> None:
     detail = await other.get_rfq(created.rfq_id)
 
     assert found.rfq_id == created.rfq_id
-    assert "note" not in found.request and "buyer_reference" not in found.request
-    assert found.request == {key: value for key, value in WHOLE_RFQ.items() if key != "note"}
+    assert "note" not in _stated(found) and "buyer_reference" not in _stated(found)
+    assert _stated(found) == {key: value for key, value in WHOLE_RFQ.items() if key != "note"}
     assert detail.note == WHOLE_RFQ["note"]
     assert detail.buyer_reference == created.buyer_reference
 
@@ -410,8 +435,8 @@ async def test_each_projected_filter_searches_in_a_seller_s_direction(owner, oth
     open_ended = await owner.create_rfq({})
     b300 = await owner.create_rfq({"requirements": {"gpu_model": "B300"}})
 
-    assert await _search_ids(other, sla_min=90.0) == [high_sla.rfq_id]
-    assert low_sla.rfq_id not in await _search_ids(other, sla_min=90.0)
+    assert await _search_ids(other, sla_min="90.0") == [high_sla.rfq_id]
+    assert low_sla.rfq_id not in await _search_ids(other, sla_min="90.0")
     assert await _search_ids(other, target_rate="18.00", target_rate_asset="USD", target_rate_period="hour") == [
         paying.rfq_id
     ]
@@ -459,7 +484,7 @@ async def test_a_search_answers_what_the_evaluator_passes_over_every_open_rfq(ow
 
     found = await _search(other, **asked)
 
-    expected = [item.rfq_id for item in every_open if evaluate_all(item.request, criteria)]
+    expected = [item.rfq_id for item in every_open if evaluate_all(_stated(item), criteria)]
     assert [item.rfq_id for item in found.items] == expected
     assert found.count == len(expected) == 3
 
@@ -500,40 +525,41 @@ async def test_a_listing_query_beside_rfq_search_answers_the_listings_its_filter
     wanted = await owner.create_rfq({"requirements": {"capacity_backing": "backed"}})
 
     assert await _search_ids(other, capacity_backing="backed") == [wanted.rfq_id]
-    page = await registry_client.list_listings(limit=100, capacity_backing="backed")
-    assert {str(row.id) for row in page.listings} == {"backed-1"}
+    listings = await search_listings(registry_client, limit=100, filters={"capacity_backing": "backed"})
+    assert {listing["listing_id"] for listing in listings} == {"backed-1"}
 
 
 async def test_a_stale_filter_spec_etag_is_answered_412(owner, other) -> None:
     await owner.create_rfq({})
     declaration = await other.get_rfq_filter_spec()
 
-    assert (await other.search_rfqs(etag=declaration.etag)).count == 1
-    with pytest.raises(RegistryClientError) as refused:
-        await other.search_rfqs(etag="0" * 64)
-    assert refused.value.status_code == 412
-    assert _refusal(refused)["current_etag"] == declaration.etag
+    assert (await other.search_rfqs(filter_spec_etag=declaration.etag)).count == 1
+    with pytest.raises(RefusalError) as refused:
+        await other.search_rfqs(filter_spec_etag="0" * 64)
+    assert refused.value.status == 412
+    assert refused.value.body["current_etag"] == declaration.etag
 
 
-async def test_a_search_carrying_no_etag_is_evaluated_under_the_current_declaration(owner, db_sessions) -> None:
-    """Library integration: the RFQ service answering a search that carries no
-    declaration ETag, which the typed client never sends, under the current
-    declaration, as listing search does; a stale one is refused."""
+async def test_a_search_carrying_no_etag_is_evaluated_under_the_current_declaration(owner, other) -> None:
+    """Only a search naming another declaration is refused."""
     created = await owner.create_rfq({"regions": ["DE"]})
+    await owner.create_rfq({"regions": ["JP"]})
 
-    with db_sessions() as session:
-        found = _service(session).search({"region": "DE"}, etag=None, limit=50, offset=0)
-        assert [item["rfq_id"] for item in found["items"]] == [created.rfq_id]
-        with pytest.raises(RfqRefused) as refused:
-            _service(session).search({"region": "DE"}, etag="0" * 64, limit=50, offset=0)
-        assert refused.value.status == 412
+    found = await other.search_rfqs(filters={"region": "DE"})
+
+    assert [item.rfq_id for item in found.items] == [created.rfq_id]
+    with pytest.raises(RefusalError) as refused:
+        await other.search_rfqs(filter_spec_etag="0" * 64, filters={"region": "DE"})
+    assert refused.value.status == 412
 
 
-async def test_a_search_sending_if_match_is_refused(rfqs_offered) -> None:
-    # Rejection-path test: the typed client never sends If-Match, so the raw call,
-    # signed by the suite's raw-request signer, asserts the status code alone.
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as http:
-        response = await http.get("/rfqs", headers={"If-Match": '"etag"'})
+async def test_a_search_sending_if_match_is_refused(registry_authority, rfqs_offered) -> None:
+    # Rejection-path test: the specification gives a search no If-Match, so the
+    # client has no parameter for it.
+    async with RawClient(registry_authority, full_app) as raw:
+        response = await raw.request(
+            "GET", "/rfqs", headers={"If-Match": '"etag"'}, extensions=rejection_test(400)
+        )
 
     assert response.status_code == 400
 
@@ -547,11 +573,11 @@ async def test_two_rfqs_by_one_owner_carry_different_buyer_references(owner, oth
 
 async def test_a_closed_rfq_is_unknown_to_a_non_party_and_closed_to_its_owner(owner, other) -> None:
     created = await owner.create_rfq({})
-    await owner.close_rfq(created.rfq_id)
+    await owner.close_rfq(created.rfq_id, RfqClose())
 
-    with pytest.raises(RegistryClientError) as refused:
+    with pytest.raises(RefusalError) as refused:
         await other.get_rfq(created.rfq_id)
-    assert refused.value.status_code == 404
+    assert refused.value.status == 404
     assert (await owner.get_rfq(created.rfq_id)).state == "closed"
     assert await _search_ids(other) == []
 
@@ -560,9 +586,9 @@ async def test_an_expired_rfq_is_unknown_to_a_non_party(owner, other, held_time)
     created = await owner.create_rfq({"respond_by": _at(T + DAY)})
     held_time.set(T + DAY)
 
-    with pytest.raises(RegistryClientError) as refused:
+    with pytest.raises(RefusalError) as refused:
         await other.get_rfq(created.rfq_id)
-    assert refused.value.status_code == 404
+    assert refused.value.status == 404
     assert (await owner.get_rfq(created.rfq_id)).state == "expired"
     assert await _search_ids(other) == []
 
@@ -572,12 +598,12 @@ async def test_with_the_read_gate_on_a_read_needs_a_read_key(owner, monkeypatch)
     declaration = await owner.get_rfq_filter_spec()
     monkeypatch.setattr(settings, "require_read_api_key", True)
 
-    with pytest.raises(RegistryClientError) as refused:
+    with pytest.raises(RefusalError) as refused:
         await owner.get_rfq(created.rfq_id)
-    assert refused.value.status_code == 401
-    with pytest.raises(RegistryClientError) as refused_search:
-        await owner.search_rfqs(etag=declaration.etag)
-    assert refused_search.value.status_code == 401
+    assert refused.value.status == 401
+    with pytest.raises(RefusalError) as refused_search:
+        await owner.search_rfqs(filter_spec_etag=declaration.etag)
+    assert refused_search.value.status == 401
 
 
 # -- The owner's list ----------------------------------------------------------------
@@ -601,6 +627,7 @@ async def test_an_uncertain_create_is_resolved_by_its_request_id(
     owner, other, registry_authority, registry_database, held_time
 ) -> None:
     earlier = await owner.create_rfq({"node_count": 4})
+    identity = request_identity(request_id="uncertain-create", origin=T)
     engine = create_engine(registry_database)
     admission.bind(
         signer=registry_authority,
@@ -608,15 +635,15 @@ async def test_an_uncertain_create_is_resolved_by_its_request_id(
         account_issuers=(),
     )
     try:
-        answered = await owner.create_rfq({"node_count": 4}, request_id="uncertain-create", origin=T)
+        answered = await owner.create_rfq({"node_count": 4}, _headers=identity)
         held_time.set(T + 31)
-        with pytest.raises(RegistryClientError) as unknown:
-            await owner.create_rfq({"node_count": 4}, request_id="uncertain-create", origin=T)
+        with pytest.raises(RefusalError) as unknown:
+            await owner.create_rfq({"node_count": 4}, _headers=identity)
     finally:
         engine.dispose()
 
-    assert unknown.value.status_code == 409
-    assert _refusal(unknown)["code"] == "exact_retry_outcome_unknown"
+    assert unknown.value.status == 409
+    assert unknown.value.code == "exact_retry_outcome_unknown"
     mine = await owner.list_own_rfqs()
     assert mine.count == 2
     (entry,) = [item for item in mine.items if item.request_id == "uncertain-create"]
@@ -624,14 +651,14 @@ async def test_an_uncertain_create_is_resolved_by_its_request_id(
     assert (entry.state, entry.version, entry.respond_by) == ("open", 1, answered.respond_by)
     # No other reader is served a request ID.
     (found,) = [item for item in (await _search(other)).items if item.rfq_id == answered.rfq_id]
-    assert "request_id" not in found.request
-    assert "request_id" not in (await other.get_rfq(answered.rfq_id)).request
+    assert "request_id" not in _stated(found)
+    assert "request_id" not in _stated(await other.get_rfq(answered.rfq_id))
     assert (await other.list_own_rfqs()).count == 0
 
 
 async def test_the_owner_s_list_holds_every_state_paged(owner, held_time) -> None:
     closed = await owner.create_rfq({})
-    await owner.close_rfq(closed.rfq_id)
+    await owner.close_rfq(closed.rfq_id, RfqClose())
     held_time.set(T + 1)
     expiring = await owner.create_rfq({"respond_by": _at(T + 10)})
     held_time.set(T + 20)
@@ -655,23 +682,23 @@ async def test_the_owner_s_list_holds_every_state_paged(owner, held_time) -> Non
 async def test_a_deadline_moved_past_the_horizon_is_refused_unchanged(owner) -> None:
     created = await owner.create_rfq({})
 
-    with pytest.raises(RegistryClientError) as refused:
-        await owner.move_rfq_deadline(created.rfq_id, version=1, respond_by=_at(T + 90 * DAY + 1))
+    with pytest.raises(RefusalError) as refused:
+        await owner.move_rfq_deadline(created.rfq_id, RfqDeadlineMove(version=1, respond_by=_at(T + 90 * DAY + 1)))
 
-    assert refused.value.status_code == 422
-    assert _refusal(refused)["code"] == "rfq_deadline_out_of_range"
+    assert refused.value.status == 422
+    assert refused.value.code == "rfq_deadline_out_of_range"
     assert await owner.get_rfq(created.rfq_id) == created
 
 
 async def test_a_stale_deadline_move_is_refused(owner) -> None:
     created = await owner.create_rfq({})
-    await owner.move_rfq_deadline(created.rfq_id, version=1, respond_by=_at(T + 40 * DAY))
+    await owner.move_rfq_deadline(created.rfq_id, RfqDeadlineMove(version=1, respond_by=_at(T + 40 * DAY)))
 
-    with pytest.raises(RegistryClientError) as refused:
-        await owner.move_rfq_deadline(created.rfq_id, version=1, respond_by=_at(T + 50 * DAY))
+    with pytest.raises(RefusalError) as refused:
+        await owner.move_rfq_deadline(created.rfq_id, RfqDeadlineMove(version=1, respond_by=_at(T + 50 * DAY)))
 
-    assert refused.value.status_code == 409
-    assert _refusal(refused) | {"detail": None} == {"code": "rfq_version_stale", "version": 2, "detail": None}
+    assert refused.value.status == 409
+    assert refused.value.body | {"detail": None} == {"code": "rfq_version_stale", "version": 2, "detail": None}
     assert (await owner.get_rfq(created.rfq_id)).respond_by == _at(T + 40 * DAY)
 
 
@@ -679,7 +706,9 @@ async def test_a_deadline_move_naming_the_version_read_applies(owner) -> None:
     created = await owner.create_rfq({})
     read = await owner.get_rfq(created.rfq_id)
 
-    moved = await owner.move_rfq_deadline(created.rfq_id, version=read.version, respond_by=_at(T + 60 * DAY))
+    moved = await owner.move_rfq_deadline(
+        created.rfq_id, RfqDeadlineMove(version=read.version, respond_by=_at(T + 60 * DAY))
+    )
 
     assert (moved.version, moved.respond_by, moved.latest_respond_by) == (2, _at(T + 60 * DAY), _at(T + 90 * DAY))
 
@@ -688,45 +717,53 @@ async def test_a_passed_deadline_is_terminal(owner, held_time) -> None:
     created = await owner.create_rfq({"respond_by": _at(T + DAY)})
     held_time.set(T + DAY)
 
-    with pytest.raises(RegistryClientError) as refused:
-        await owner.move_rfq_deadline(created.rfq_id, version=1, respond_by=_at(T + 2 * DAY))
+    with pytest.raises(RefusalError) as refused:
+        await owner.move_rfq_deadline(created.rfq_id, RfqDeadlineMove(version=1, respond_by=_at(T + 2 * DAY)))
 
-    assert refused.value.status_code == 409
-    assert _refusal(refused)["state"] == "expired"
+    assert refused.value.status == 409
+    assert refused.value.body["state"] == "expired"
 
 
 async def test_closing_names_a_replacement_the_owner_holds(owner, other) -> None:
     replaced = await owner.create_rfq({})
     replacement = await owner.create_rfq({"node_count": 50})
 
-    closed = await owner.close_rfq(replaced.rfq_id, replacement=replacement.rfq_id)
+    closed = await owner.close_rfq(replaced.rfq_id, RfqClose(replacement=replacement.rfq_id))
 
     assert (closed.state, closed.version, closed.replacement) == ("closed", 2, replacement.rfq_id)
     assert (await owner.get_rfq(replaced.rfq_id)).replacement == replacement.rfq_id
+
+
+async def test_a_close_leaving_out_the_replacement_names_none(owner) -> None:
+    created = await owner.create_rfq({})
+
+    closed = await owner.close_rfq(created.rfq_id, RfqClose())
+
+    assert (closed.state, closed.replacement) == ("closed", None)
 
 
 async def test_a_close_naming_another_principal_s_rfq_is_refused(owner, other) -> None:
     mine = await owner.create_rfq({})
     theirs = await other.create_rfq({})
 
-    with pytest.raises(RegistryClientError) as refused:
-        await owner.close_rfq(mine.rfq_id, replacement=theirs.rfq_id)
+    with pytest.raises(RefusalError) as refused:
+        await owner.close_rfq(mine.rfq_id, RfqClose(replacement=theirs.rfq_id))
 
-    assert refused.value.status_code == 422
-    assert _refusal(refused)["code"] == "rfq_replacement_refused"
+    assert refused.value.status == 422
+    assert refused.value.code == "rfq_replacement_refused"
     assert (await owner.get_rfq(mine.rfq_id)).state == "open"
 
 
 async def test_a_non_owner_s_close_and_move_are_refused(owner, other) -> None:
     created = await owner.create_rfq({})
 
-    with pytest.raises(RegistryClientError) as refused_close:
-        await other.close_rfq(created.rfq_id)
-    with pytest.raises(RegistryClientError) as refused_move:
-        await other.move_rfq_deadline(created.rfq_id, version=1, respond_by=_at(T + 40 * DAY))
+    with pytest.raises(RefusalError) as refused_close:
+        await other.close_rfq(created.rfq_id, RfqClose())
+    with pytest.raises(RefusalError) as refused_move:
+        await other.move_rfq_deadline(created.rfq_id, RfqDeadlineMove(version=1, respond_by=_at(T + 40 * DAY)))
 
-    assert refused_close.value.status_code == refused_move.value.status_code == 403
-    assert _refusal(refused_close)["code"] == "rfq_not_owner"
+    assert refused_close.value.status == refused_move.value.status == 403
+    assert refused_close.value.code == "rfq_not_owner"
     assert await owner.get_rfq(created.rfq_id) == created
 
 
@@ -762,22 +799,22 @@ def test_a_deadline_move_racing_a_close_cannot_change_the_closed_rfq(registry_au
 
 
 async def test_each_write_s_exact_retry_is_answered_from_its_recorded_outcome(owner, db_session) -> None:
-    created = await owner.create_rfq({"node_count": 2}, request_id="create-1", origin=T)
-    again = await owner.create_rfq({"node_count": 2}, request_id="create-1", origin=T)
+    creating = request_identity(request_id="create-1", origin=T)
+    created = await owner.create_rfq({"node_count": 2}, _headers=creating)
+    again = await owner.create_rfq({"node_count": 2}, _headers=creating)
     assert again == created
     assert db_session.query(Rfq).count() == 1
 
-    moved = await owner.move_rfq_deadline(
-        created.rfq_id, version=1, respond_by=_at(T + 40 * DAY), request_id="move-1", origin=T
-    )
-    await owner.move_rfq_deadline(created.rfq_id, version=2, respond_by=_at(T + 50 * DAY))
-    retried_move = await owner.move_rfq_deadline(
-        created.rfq_id, version=1, respond_by=_at(T + 40 * DAY), request_id="move-1", origin=T
-    )
+    moving = request_identity(request_id="move-1", origin=T)
+    move = RfqDeadlineMove(version=1, respond_by=_at(T + 40 * DAY))
+    moved = await owner.move_rfq_deadline(created.rfq_id, move, _headers=moving)
+    await owner.move_rfq_deadline(created.rfq_id, RfqDeadlineMove(version=2, respond_by=_at(T + 50 * DAY)))
+    retried_move = await owner.move_rfq_deadline(created.rfq_id, move, _headers=moving)
     assert retried_move == moved
     assert (await owner.get_rfq(created.rfq_id)).respond_by == _at(T + 50 * DAY)
 
-    closed = await owner.close_rfq(created.rfq_id, request_id="close-1", origin=T)
-    retried_close = await owner.close_rfq(created.rfq_id, request_id="close-1", origin=T)
+    closing = request_identity(request_id="close-1", origin=T)
+    closed = await owner.close_rfq(created.rfq_id, RfqClose(), _headers=closing)
+    retried_close = await owner.close_rfq(created.rfq_id, RfqClose(), _headers=closing)
     assert retried_close == closed
     assert (await owner.get_rfq(created.rfq_id)).version == 4

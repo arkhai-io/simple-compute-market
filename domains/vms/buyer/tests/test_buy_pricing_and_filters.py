@@ -20,7 +20,8 @@ from market_core.schemas import (
     EscrowProposal,
     SettlementPlan,
 )
-from registry_client import FilterSpecResponse
+from registry_client.fixtures.filter_specifications import build_filter_specification
+from registry_client.fixtures.listings import build_listing, build_listing_page
 
 from arkhai_vms_buyer.buy_orchestrator import (
     BuyConfig,
@@ -231,7 +232,7 @@ class TestExtractSellerMinPrice:
 
 
 class TestQueryRegistryResources:
-    def _patch_client(self, monkeypatch, items=()):
+    def _patch_client(self, monkeypatch, listing_ids=()):
         captured = {}
 
         class FakeRegistryClient:
@@ -244,50 +245,28 @@ class TestQueryRegistryResources:
             def __exit__(self, *_args):
                 return False
 
-            def get_filter_spec(self):
-                return FilterSpecResponse.from_dict(
+            def get_filter_spec_sync(self):
+                return build_filter_specification(
+                    {"name": "gpu_model"},
                     {
-                        "version": 1,
-                        "etag": "vm-v1",
-                        "filters": [
-                            {
-                                "name": "gpu_model",
-                                "op": "in",
-                                "value_type": "string",
-                            },
-                            {
-                                "name": "gpu_count_min",
-                                "query_name": "gpu_count",
-                                "query_aliases": ["gpu_count_min"],
-                                "op": "range",
-                                "value_type": "integer",
-                                "alias_kind": "lower_bound",
-                            },
-                            {
-                                "name": "datacenter_grade",
-                                "op": "in",
-                                "value_type": "boolean",
-                            },
-                            {
-                                "name": "static_ip",
-                                "op": "in",
-                                "value_type": "boolean",
-                            },
-                        ],
-                    }
+                        "name": "gpu_count_min",
+                        "query_name": "gpu_count",
+                        "query_aliases": ["gpu_count_min"],
+                        "op": "range",
+                        "value_type": "integer",
+                        "alias_kind": "lower_bound",
+                    },
+                    {"name": "datacenter_grade", "value_type": "boolean"},
+                    {"name": "static_ip", "value_type": "boolean"},
+                    etag="vm-v1",
                 )
 
-            def list_listings(self, **kwargs):
+            def list_listings_sync(self, **kwargs):
                 captured["params"] = kwargs
-                return SimpleNamespace(
-                    listings=[
-                        SimpleNamespace(to_dict=lambda item=item: item)
-                        for item in items
-                    ]
-                )
+                return build_listing_page(map(build_listing, listing_ids))
 
         monkeypatch.setattr(
-            "core_buyer.orchestrator.SyncRegistryClient",
+            "core_buyer.orchestrator.signed_client",
             FakeRegistryClient,
         )
         return captured
@@ -310,7 +289,8 @@ class TestQueryRegistryResources:
             "status": "open",
             "limit": 100,
             "offset": 0,
-            "etag": None,
+            "filter_spec_etag": None,
+            "filters": None,
         }
 
     def test_resource_query_is_compiled_to_typed_parameters(self, monkeypatch):
@@ -324,17 +304,18 @@ class TestQueryRegistryResources:
             "status": "open",
             "limit": 100,
             "offset": 0,
-            "etag": "vm-v1",
-            "gpu_model": "H200",
-            "gpu_count_min": "4",
-            "datacenter_grade": "true",
-            "static_ip": "false",
+            "filter_spec_etag": "vm-v1",
+            "filters": {
+                "gpu_model": "H200",
+                "gpu_count_min": "4",
+                "datacenter_grade": "true",
+                "static_ip": "false",
+            },
         }
 
     def test_returns_items_list(self, monkeypatch):
-        items = [{"listing_id": "a"}, {"listing_id": "b"}]
-        self._patch_client(monkeypatch, items)
-        assert self._query() == items
+        self._patch_client(monkeypatch, ("a", "b"))
+        assert [listing["listing_id"] for listing in self._query()] == ["a", "b"]
 
 
 # ---------------------------------------------------------------------------

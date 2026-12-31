@@ -18,28 +18,29 @@ and bare metal's ``deal_driver``.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from contextlib import ExitStack
 from dataclasses import dataclass
 from typing import Any, Optional
 
 import pytest
-from arkhai_bare_metal_buyer.fulfillment import BareMetalFulfillmentTransport
 from market_identity import Identity, TrustedIdentitySet, create_signer
-from market_site_client import SiteCapacityAdminClient
-from registry_client import SyncRegistryClient
-from storefront_client import SyncStorefrontClient
-from compute_provisioning_client import SyncComputeProvisioningClient
-from market_resource_pools_client import SyncResourcePoolClient
+from compute_provisioning_client import ComputeProvisioningClient
 
 from e2e_harness.provisioning_test_client import ProvisioningTestClient
 from e2e_harness.settings import settings
 from tests.e2e.roles.helpers import compute_deal
 from tests.e2e.roles.helpers.compute_deal import SiteCapacity
 from tests.e2e.roles.helpers.compute_deal_stages import ComputeDealState
-from tests.e2e.roles.helpers.domain_deal import kept_transport
 from tests.e2e.roles.helpers.lane_time import lane_time_settings, registry_admins_from
 from tests.e2e.roles.scenarios.bare_metal.compute_deal_driver import (
     BareMetalComputeDealDriver,
+)
+from tests.helpers.provisioning import checked_provisioning_client
+from tests.helpers.registry import checked_registry_client
+from tests.helpers.storefront import (
+    checked_bare_metal_storefront_client,
+    public_bare_metal_storefront_client,
 )
 
 
@@ -69,73 +70,58 @@ def _pinned(role: str) -> TrustedIdentitySet:
 @pytest.fixture(scope="module")
 def bare_metal_storefront_admin():
     """The storefront's administrator: publication steps and system reads."""
-    client = SyncStorefrontClient(
-        lane_setting("storefront_url"),
-        _signer("storefront_admin"),
-        caller_role="admin",
-        expected_publishers=_pinned("storefront"),
-        transport=kept_transport(),
-    )
-    yield client
-    client.close()
+    with checked_bare_metal_storefront_client(
+        lane_setting("storefront_url"), signer=_signer("storefront_admin"), role="admin",
+        trusted=_pinned("storefront"),
+    ) as client:
+        yield client
 
 
 @pytest.fixture(scope="module")
 def bare_metal_storefront_public():
     """Unauthenticated reads a buyer makes of the storefront."""
-    client = SyncStorefrontClient(
-        lane_setting("storefront_url"), transport=kept_transport())
-    yield client
-    client.close()
+    with public_bare_metal_storefront_client(lane_setting("storefront_url")) as client:
+        yield client
 
 
 @pytest.fixture(scope="module")
 def bare_metal_registry():
     """Buyer-role registry reads: discovery, as a buyer performs it."""
-    client = SyncRegistryClient(
+    with checked_registry_client(
         lane_setting("registry_url"),
         signer=_signer("buyer"),
-        caller_role="buyer",
-        expected_registries=_pinned("registry"),
-        registry_authority=lane_setting("registry_authority_id"),
-        transport=kept_transport(),
-    )
-    yield client
-    client.close()
+        role="buyer",
+        trusted=_pinned("registry"),
+    ) as client:
+        yield client
 
 
 @pytest.fixture(scope="module")
 def bare_metal_site_operator():
-    """The site's administrator, which declares and changes resource pools.
-
-    Pool administration is the resource-pool authority's typed client over the
-    provisioning service's family client, signed as that service's admin.
-    """
-    client = SyncComputeProvisioningClient(
-        lane_setting("site_url"),
-        _signer("site_admin"),
-        "admin",
-        _pinned("site_authority"),
-        transport=kept_transport(),
-    )
-    yield SyncResourcePoolClient(client)
-    client.close()
+    """The site's administrator, which declares and changes resource pools."""
+    with checked_provisioning_client(
+        lane_setting("site_url"), signer=_signer("site_admin"), role="admin",
+        trusted=_pinned("site_authority"),
+    ) as client:
+        yield client
 
 
 @pytest.fixture(scope="module")
-def bare_metal_site_capacity() -> SiteCapacityAdminClient:
+def bare_metal_site_capacity() -> Iterator[ComputeProvisioningClient]:
     """Capacity declarations, signed as the storefront the site serves.
 
     Declaring sellable capacity is a seller's act, and the site binds its
     seller role to the one storefront principal it is configured to serve.
     """
-    return SiteCapacityAdminClient(
+    with checked_provisioning_client(
         lane_setting("site_url"),
-        create_signer(
+        signer=create_signer(
             lane_setting("storefront_scheme"), lane_setting("storefront_credential")
         ),
-        _pinned("site_authority"),
-    )
+        role="seller",
+        trusted=_pinned("site_authority"),
+    ) as client:
+        yield client
 
 
 # ---------------------------------------------------------------------------
@@ -177,17 +163,18 @@ def storefront_admin_client(bare_metal_storefront_admin):
 
 
 @pytest.fixture(scope="module")
-def storefront_client():
+def bare_metal_storefront_buyer():
     """Buyer-role storefront client: the buyer settling its own deal."""
-    client = SyncStorefrontClient(
-        lane_setting("storefront_url"),
-        _signer("buyer"),
-        caller_role="buyer",
-        expected_publishers=_pinned("storefront"),
-        transport=kept_transport(),
-    )
-    yield client
-    client.close()
+    with checked_bare_metal_storefront_client(
+        lane_setting("storefront_url"), signer=_signer("buyer"), role="buyer",
+        trusted=_pinned("storefront"),
+    ) as client:
+        yield client
+
+
+@pytest.fixture(scope="module")
+def storefront_client(bare_metal_storefront_buyer):
+    return bare_metal_storefront_buyer
 
 
 @pytest.fixture(scope="module")
@@ -197,37 +184,28 @@ def registry_client(bare_metal_registry):
 
 @pytest.fixture(scope="module")
 def provisioning_client():
-    """The site's family client, signed as its administrator."""
-    client = SyncComputeProvisioningClient(
-        lane_setting("site_url"),
-        _signer("site_admin"),
-        "admin",
-        _pinned("site_authority"),
-        transport=kept_transport(),
-    )
-    yield client
-    client.close()
-
-
-@pytest.fixture(scope="module")
-def provisioning_test_client():
-    """The site's ``/test/*`` controls, present in its mock profile."""
-    with ProvisioningTestClient(
-        lane_setting("site_url"),
-        signer=_signer("site_admin"),
-        expected_authorities=_pinned("site_authority"),
-        timeout=20.0,
-        transport=kept_transport(),
+    """The site's client, signed as its administrator."""
+    with checked_provisioning_client(
+        lane_setting("site_url"), signer=_signer("site_admin"), role="admin",
+        trusted=_pinned("site_authority"),
     ) as client:
         yield client
 
 
 @pytest.fixture(scope="module")
-def site_capacity() -> SiteCapacity:
+def provisioning_test_client():
+    """The site's ``/test/*`` controls, present in its mock profile."""
+    with checked_provisioning_client(
+        lane_setting("site_url"), signer=_signer("site_admin"), role="admin",
+        trusted=_pinned("site_authority"), timeout=20.0,
+    ) as client:
+        yield ProvisioningTestClient(client)
+
+
+@pytest.fixture(scope="module")
+def site_capacity(provisioning_client) -> SiteCapacity:
     """The site's capacity reads, release, and lease truncation, as its admin."""
-    return SiteCapacity(
-        lane_setting("site_url"), _signer("site_admin"), _pinned("site_authority")
-    )
+    return SiteCapacity(provisioning_client)
 
 
 def buyer_wallet_config(ssh_public_key: str) -> dict[str, str]:
@@ -258,25 +236,13 @@ def buyer_principal():
 
 
 @pytest.fixture(scope="module")
-def buyer_fulfillment() -> BareMetalFulfillmentTransport:
-    """The production bare-metal buyer's own fulfillment transport."""
-    signer = _signer("buyer")
-    return BareMetalFulfillmentTransport(
-        seller_url=lane_setting("storefront_url"),
-        principal=signer.identity,
-        signer=signer,
-        resolve_seller_principals=lambda: _pinned("storefront"),
-    )
-
-
-@pytest.fixture(scope="module")
 def deal_driver(
     bare_metal_site_operator,
     bare_metal_site_capacity,
     provisioning_client,
     provisioning_test_client,
     storefront_admin_client,
-    buyer_fulfillment,
+    storefront_client,
     site_capacity,
     buyer_config,
 ) -> BareMetalComputeDealDriver:
@@ -287,7 +253,7 @@ def deal_driver(
         provisioning_client=provisioning_client,
         provisioning_test_client=provisioning_test_client,
         storefront_admin_client=storefront_admin_client,
-        fulfillment=buyer_fulfillment,
+        storefront_client=storefront_client,
         site_capacity=site_capacity,
         buyer_config=buyer_config,
         site_id=lane_setting("site_id"),

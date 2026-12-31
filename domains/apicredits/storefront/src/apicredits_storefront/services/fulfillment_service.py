@@ -17,9 +17,7 @@ from market_core import SettlementEvidence
 from market_settlement_runtime import FailurePolicy
 
 import apicredits_storefront.container as _container
-from apicredits_storefront.services.credits_service_client import (
-    get_credits_service_client,
-)
+from apicredits_storefront.services.credits_service_client import get_credits_service
 from apicredits_storefront.listing_binding import api_credit_listing_binding
 from apicredits_storefront.services.capacity_client import build_capacity_runtime
 from apicredits_storefront.services.publication_service import (
@@ -205,7 +203,7 @@ async def fulfill_credit_obligation(
         held_reservation.setdefault("capacity_reservation_id", hold.get("capacity_reservation_id"))
     result = await fulfill_api_credits_obligation(
         evidence=evidence, retry_uncertain=retry_uncertain,
-        credits_client=credits_client or get_credits_service_client(),
+        credits_client=credits_client or get_credits_service(),
         stage_event=stage_event, apply_failure_policy=_apply_fulfillment_failure_policy_adapter,
         held_reservation=held_reservation,
     )

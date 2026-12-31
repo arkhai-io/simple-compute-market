@@ -28,7 +28,7 @@ lane_time:
   target: "the bare-metal Compose lane"
   parties:
     - name: bare-metal-storefront
-      kind: storefront
+      kind: bare-metal-storefront
       url: "http://bare-metal-storefront:8000"
       admin_scheme: eip191
       admin_credential: "0x92db14e403b83dfe3df233f83dfa3a0d7096f21ca9b0d6d6b8d88b2b4ec1564e"
@@ -44,7 +44,6 @@ lane_time:
     - name: bare-metal-registry
       kind: registry
       url: "http://bare-metal-registry:8080"
-      authority_id: bare-metal-registry
       authority_scheme: eip191
       authority_identifier: "0x90f79bf6eb2c4f870365e785982e1f101e93b906"
       caller_scheme: eip191

@@ -19,17 +19,17 @@ one settlement is a recurring option, on-demand or spot,
 
 from __future__ import annotations
 
-import asyncio
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import pytest
 from market_core.schemas import SettlementOption, compute_rate_total
-from market_deal_lifecycle_client import LifecycleClient
 from market_deal_lifecycle_contracts.models import LifecycleRead
-from storefront_client import StorefrontClientError
+from registry_client import RegistryClient
+from registry_client.generated.models import Listing
+from vm_storefront_client import RefusalError
 
 from e2e_harness.settings import settings
 from tests.e2e.roles.buyer_cli import BuyerCli, _toml_quote, create_profiled_buyer_cli
@@ -61,7 +61,7 @@ from tests.e2e.roles.scenarios.vms.composed_listing import (
     delivery_deadline_seconds,
     payments_settlement,
 )
-from tests.e2e.roles.scenarios.vms.conftest import _buyer_signer, _publisher_trust
+from tests.helpers.storefront import lifecycle_read
 
 #: The listed price of an hour of the purchase's VM, in USD/6 base units:
 #: ``payments_settlement``'s rate of 1.00 USD an hour.
@@ -153,8 +153,8 @@ class VmPurchaseParts:
         """The typed discovery query only the purchase's listing answers."""
         raise NotImplementedError
 
-    def discover(self, listing_id: str) -> Any:
-        return self.purchase_registry.get_listing(listing_id)
+    def discover(self, listing_id: str) -> Listing:
+        return self.purchase_registry.get_listing_sync(listing_id).listing
 
     def check_payments_option(self, option: SettlementOption) -> None:
         """What a VM listing's payments option states: an hour in USD/6 at
@@ -203,8 +203,10 @@ class VmPurchaseParts:
             self.storefront_admin_client, "provision", "job_submitted",
             negotiation_id=negotiation_id, timeout=15.0,
         )
-        # The typed client's settle status is a dataclass, not a pydantic model.
-        return asdict(self.storefront_client.get_settle_status(negotiation_id))
+        status: dict[str, Any] = self.storefront_client.get_settle_status_sync(
+            negotiation_id
+        ).to_dict()
+        return status
 
     def check_run_ended(self, ended: dict[str, Any], deal_state: Any) -> None:
         """The run ended with its settlement ready, which it polled by the
@@ -219,7 +221,7 @@ class VmPurchaseDriver(VmPurchaseParts, VmComputeDealDriver):
     one hour of a VM through ``market buy``."""
 
     #: The registry, read as the buyer discovers.
-    purchase_registry: Any
+    purchase_registry: RegistryClient
     seller_account: str
     #: The payments option's dispute window, as the lane's seller states it.
     dispute_window: str
@@ -269,16 +271,17 @@ class VmPurchaseDriver(VmPurchaseParts, VmComputeDealDriver):
             if rule.rule_id in ours and rule.paused:
                 rules.resume_rule(rule.rule_id)
 
-    def check_purchase_option(self, listing: Any, option: SettlementOption) -> None:
-        assert listing.listing_resource["gpu_model"] == self.gpu_model, listing
+    def check_purchase_option(self, listing: Listing, option: SettlementOption) -> None:
+        published = listing.additional_properties
+        assert published["listing_resource"]["gpu_model"] == self.gpu_model, listing
         # The listing states the payments settlement alone.
-        assert len(listing.settlement_options) == 1, listing.settlement_options
+        assert len(published["settlement_options"]) == 1, listing
         self.check_payments_option(option)
 
     def assert_delivery(self, deal_state: Any) -> None:
         """VM delivers through the settlement status the buyer reads, by the
         purchase's negotiation, naming the fulfillment its commit began."""
-        status = self.storefront_client.get_settle_status(deal_state.negotiation_id)
+        status = self.storefront_client.get_settle_status_sync(deal_state.negotiation_id)
         assert status.status == "ready", status
         assert status.tenant_credentials, f"tenant_credentials missing from settlement status: {status}"
         assert status.fulfillment_id == deal_state.fulfillment_id, status
@@ -310,12 +313,13 @@ class VmRecurringPurchaseDriver(VmPurchaseDriver):
     def create_listing(self, storefront_seller_client: Any, **listing: Any) -> Any:
         """Create the module's listing through the seller's client, as the
         rate listing stage asks; the lanes' storefront declares what it needs."""
-        return storefront_seller_client.create_listing(**listing)
+        return storefront_seller_client.create_listing_sync(listing)
 
-    def check_purchase_option(self, listing: Any, option: SettlementOption) -> None:
-        assert listing.listing_resource["gpu_model"] == self.gpu_model, listing
+    def check_purchase_option(self, listing: Listing, option: SettlementOption) -> None:
+        published = listing.additional_properties
+        assert published["listing_resource"]["gpu_model"] == self.gpu_model, listing
         # The listing states the recurring payments settlement alone.
-        assert len(listing.settlement_options) == 1, listing.settlement_options
+        assert len(published["settlement_options"]) == 1, listing
         check_recurring_option(option, delivery_deadline_seconds=delivery_deadline_seconds(),
                                payee_notice_seconds=self.payee_notice_seconds,
                                terms=self.rate_terms)
@@ -324,12 +328,7 @@ class VmRecurringPurchaseDriver(VmPurchaseDriver):
         return ["delivery", "--from", run_id]
 
     def lifecycle_read(self, negotiation_id: str) -> LifecycleRead:
-        async def read() -> LifecycleRead:
-            async with LifecycleClient(
-                str(settings.SELLER.API_URL), _buyer_signer(), _publisher_trust(),
-            ) as peer:
-                return await peer.read(negotiation_id)
-        return asyncio.run(read())
+        return lifecycle_read(self.storefront_client, negotiation_id)
 
 
 @dataclass(kw_only=True)
@@ -356,21 +355,11 @@ class VmLiveRatePurchaseDriver(VmRecurringPurchaseDriver):
         unproven rather than failed. Any other refusal fails the stage."""
         try:
             return super().create_listing(storefront_seller_client, **listing)
-        except StorefrontClientError as error:
-            detail = _refusal_detail(error)
-            if error.status_code == 400 and RATE_SERVICING_UNDECLARED in detail:
+        except RefusalError as error:
+            if error.status == 400 and RATE_SERVICING_UNDECLARED in error.reason:
                 pytest.skip(f"blocked: {LIVE_SERVICING_REQUIREMENT}; the storefront "
-                            f"refuses the module's listing: {detail}")
+                            f"refuses the module's listing: {error.reason}")
             raise
-
-
-def _refusal_detail(error: StorefrontClientError) -> str:
-    """A refusal's detail: the storefront's signed answer where the client
-    verified it, its message otherwise."""
-    body = error.body
-    if isinstance(body, dict) and isinstance(body.get("detail"), str):
-        return body["detail"]
-    return str(error)
 
 
 def _ssh_endpoint(connection_details: Any) -> tuple[str, int]:
@@ -398,10 +387,9 @@ class VmRateWatchdogDriver(VmRecurringPurchaseDriver):
 
     def disclosed_endpoint(self, negotiation_id: str) -> tuple[str, int]:
         # The connection details the settlement status discloses to the
-        # purchase's buyer, which this storefront client signs as; the typed
-        # status keeps them among the fields it does not model.
-        status = self.storefront_client.get_settle_status(negotiation_id)
-        return _ssh_endpoint(status.extra.get("connection_details"))
+        # purchase's buyer, which this storefront client signs as.
+        status = self.storefront_client.get_settle_status_sync(negotiation_id)
+        return _ssh_endpoint(status.connection_details)
 
     def probed_endpoint(self, built_for: Any) -> tuple[str, int]:
         return _ssh_endpoint(built_for)

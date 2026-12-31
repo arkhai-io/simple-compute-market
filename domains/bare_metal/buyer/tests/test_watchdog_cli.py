@@ -2,9 +2,9 @@
 
 Unit: the command module's own seams are replaced (``end_target``,
 ``watchdog_journal``, ``watchdog_probe``, ``wait_clock`` and
-``_recovered_transports``, whose fulfillment transport serves the deal's
-access), with a buyer lifecycle double whose storefront answers what each test
-scripts, an in-memory watchdog journal and a fake clock that sleeping advances.
+``_recovered_delivery``, whose delivery reads serve the deal's access), with a buyer
+lifecycle double whose storefront answers what each test scripts, an in-memory
+watchdog journal and a fake clock that sleeping advances.
 The read composes its status through the buyer half's real ``BuyerLifecycle``
 over a storefront double, on the same fake clock.
 """
@@ -26,6 +26,7 @@ from market_deal_lifecycle_contracts.models import (
     Accepted, AuthorityView, DeliveryView, LifecycleRead, RecordedEnd, Rejected,
 )
 from market_identity import Ed25519Signer
+from market_signed_http import RefusalError
 from typer.testing import CliRunner
 
 from arkhai_bare_metal_buyer import cli
@@ -85,15 +86,15 @@ ENDED = DeliveryView(progress="end_recorded", recorded_end=RecordedEnd(
 
 
 def disclosing(monkeypatch, access):
-    """The run's fulfillment transport serves ``access``; return the deals read."""
+    """The run's delivery reads serve ``access``; return the deals read."""
     read = []
 
     def access_of(negotiation_id):
         read.append(negotiation_id)
         return dict(access)
 
-    monkeypatch.setattr(cli, "_recovered_transports", lambda run_id, config: (
-        SimpleNamespace(negotiation_id="deal"), None, SimpleNamespace(access=access_of),
+    monkeypatch.setattr(cli, "_recovered_delivery", lambda run_id, config: (
+        SimpleNamespace(negotiation_id="deal"), SimpleNamespace(access=access_of),
     ))
     return read
 
@@ -101,7 +102,7 @@ def disclosing(monkeypatch, access):
 def install(monkeypatch, journal, clock, *, reads=(ACTIVE,), answers=(False,), built=None):
     """Replace the seams. The storefront answers ``reads`` in turn, then the last
     one again; ``reads`` of ``None`` is an unreadable storefront. The run's
-    transport serves ``ACCESS``; each probe answers the next of ``answers``, and
+    delivery reads serve ``ACCESS``; each probe answers the next of ``answers``, and
     each probe built is given an access, appended to ``built`` when given."""
     stopped = EndDeliveryProgress(negotiation_id="deal", observed_at=1, mode="normal_stop", payment=Accepted())
     remaining = list(reads)
@@ -191,6 +192,29 @@ def test_a_disclosure_naming_no_endpoint_leaves_the_deal_unmonitored(monkeypatch
     assert probes == [] and events == []
     lifecycle.end.assert_not_awaited()
     assert journal.state("deal").last_probe_at is None
+
+
+def test_a_refused_delivery_read_ends_the_command_with_its_reason_and_watches_nothing(monkeypatch):
+    journal = Journal()
+    journal.opt_in("deal", IMMEDIATE)
+    lifecycle, events, probes = install(monkeypatch, journal, Clock())
+
+    def refused(_negotiation_id):
+        raise RefusalError(
+            "refused", operation_id="get_fulfillment_access", status=409,
+            body={"detail": "the lease has ended"},
+        )
+
+    monkeypatch.setattr(cli, "_recovered_delivery", lambda run_id, config: (
+        SimpleNamespace(negotiation_id="deal"), SimpleNamespace(access=refused),
+    ))
+
+    result = CliRunner().invoke(cli.bare_metal_app, ["buy", "--from", "run"])
+
+    assert result.exit_code == 1, result.output
+    assert "Delivery read failed" in result.stderr and "the lease has ended" in result.stderr
+    assert probes == [] and events == []
+    lifecycle.end.assert_not_awaited()
 
 
 def test_a_deal_never_available_is_left_unmonitored_and_the_bound_is_never_stated(monkeypatch):

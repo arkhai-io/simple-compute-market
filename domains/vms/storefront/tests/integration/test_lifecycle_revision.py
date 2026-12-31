@@ -20,7 +20,6 @@ from market_arkhai_mediation.contract import INTERFACE
 from market_arkhai_mediation.fixtures.authority import MediationContractFake
 from market_deal_lifecycle.adapters import DeliveryEndIntent, DisputeAdapterTable, DisputeBinding, submit_dispute
 from market_deal_lifecycle.terms import DisputeAuthority
-from market_deal_lifecycle_client import LifecycleClient, SellerLifecycleClient
 from market_deal_lifecycle_contracts.models import LifecycleCommand
 from market_deal_servicing import EndSession
 from market_deal_servicing.evidence import transaction
@@ -29,7 +28,7 @@ from pydantic import SecretStr
 
 from market_storefront import container
 from tests.integration.test_lifecycle_cycle import ReleasingSite, _dispute_credential
-from tests.integration.test_payment_settlement import BUYER, LISTING, NEGOTIATION, SELLER
+from tests.integration.test_payment_settlement import BUYER, LISTING, NEGOTIATION, _client
 from tests.integration.test_payment_settlement import make as make
 
 SITE = Ed25519Signer(b"\x51" * 32)
@@ -99,9 +98,8 @@ async def test_a_payee_revision_after_the_buyer_s_case_is_filed_and_its_ruling_r
     try:
         # The buyer ends delivery and files its case.
         injected_source.set(delivered_at + 60)
-        async with LifecycleClient("http://test", BUYER, TrustedIdentitySet(identities=(SELLER.identity,)),
-                                   transport=h.transport) as buyer:
-            ack = await buyer.end_delivery(NEGOTIATION, operation_key="end")
+        async with _client(BUYER, "buyer", h.transport) as buyer:
+            ack = await buyer.lifecycle_end_delivery(NEGOTIATION, operation_key="end")
         agreement, _ = h.lifecycle.accepted(NEGOTIATION)
         with transaction(h.lifecycle.path) as conn:
             commitment_ref = EndSession(conn).read(NEGOTIATION).commitment_ref
@@ -121,8 +119,7 @@ async def test_a_payee_revision_after_the_buyer_s_case_is_filed_and_its_ruling_r
         await h.lifecycle.cycle()
         await h.lifecycle.cycle()
 
-        seller = SellerLifecycleClient(h.administrator)
-        [summary] = (await seller.list()).deals
+        [summary] = (await h.administrator.lifecycle_list()).deals
         filed = [record["entry"] for record in peer.entries if record["entry"]["kind"] == "filed"]
         assert [(entry["filing"]["request"]["cause"], entry["filing"]["request"]["ended_at"]) for entry in filed] == [
             ("payer", ack.receipt_at), ("payee", failed_at),
@@ -138,7 +135,7 @@ async def test_a_payee_revision_after_the_buyer_s_case_is_filed_and_its_ruling_r
         }])
         injected_source.set(delivered_at + 120)
         await h.lifecycle.cycle()
-        read = await seller.read(NEGOTIATION)
+        read = await h.administrator.lifecycle_seller_read(NEGOTIATION)
         assert read.authority.outcome.status == "accepted"
         assert next(case for case in read.authority.cases if case.case_ref == revision).state == "closed"
         with transaction(h.lifecycle.path) as conn:

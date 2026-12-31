@@ -499,7 +499,7 @@ before counting guests. libvirtd is socket-activated, so the count's `virsh`
 call starts the daemon if it had exited while idle: the read reports libvirtd as
 it found it, and a later read may see the generation this one started. A failed
 `systemctl` or `virsh` call fails the job. The provisioning service submits it
-as `GET /api/v1/hosts/{host}/diagnostics`, the operator client as
+as `GET /api/v1/hosts/{host}/diagnostics`, the service's client as
 `diagnose_host`.
 
 ```bash
@@ -511,7 +511,7 @@ ansible-playbook -i inventory/ playbooks/single-tenant/vm-operations.yaml \
 ```
 
 - `management_unit` (optional): one more systemd service to report, such as the
-  operator's own management client. The service and the operator client refuse
+  operator's own management client. The service refuses
   a value that is not a systemd service unit name before any job is queued: only
   a service has the main PID and restart count the fact reports.
 
@@ -530,7 +530,7 @@ reads the host):
 
 A unit's `invocation_id` changes each time it starts, so two reads with the same
 one saw the same run. A number systemd does not report, such as `NRestarts` on a
-systemd too old to count restarts, is printed as text, and the operator client's
+systemd too old to count restarts, is printed as text, and the client's
 `HostDiagnostics.from_job_result` refuses it by name.
 
 **Note**: This Quick Start guide provides the essential steps to get you up and running quickly. It covers setting up an FRP server for secure remote access, configuring your Host Kit infrastructure, creating and monitoring Guest VMs within the Host Kit. For complete documentation of all available features and advanced configurations, refer to the Usage Examples and Infrastructure Architecture sections below.

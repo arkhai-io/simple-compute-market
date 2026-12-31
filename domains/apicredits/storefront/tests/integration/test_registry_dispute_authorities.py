@@ -23,10 +23,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+from apicredits_storefront_client import RefusalError
 from core_storefront import multi_registry_client
 from market_core import RegistryDescriptor
 from market_identity import Ed25519Signer
-from storefront_client.client import StorefrontClientError
 
 from tests.integration.credit_negotiation import PAYEE_ACCOUNT, payment_authority
 from tests.integration.test_alkahest_release_conditions import (  # noqa: F401
@@ -160,7 +160,7 @@ async def test_a_storefront_that_started_before_its_registry_offers_payments_onc
     registry = _Registry(urls)
     with _publishing_to(registry):
         async with _started(_payments_settlement()) as (listings, public, admin):
-            with pytest.raises(StorefrontClientError) as refused:
+            with pytest.raises(RefusalError) as refused:
                 await listings.publish_from_quota(_request())
             status = await admin.get_system_status()
 
@@ -170,13 +170,13 @@ async def test_a_storefront_that_started_before_its_registry_offers_payments_onc
             listing = await public.get_listing(created.listing_id)
 
     # Unread, the payments clause composes no option, so the create is refused.
-    assert refused.value.status_code == 400
-    (payments,) = [item for item in status.settlement if item["mechanism"] == _PAYMENTS]
-    assert payments["ready"] is True and payments["blockers"] == []
+    assert refused.value.status == 400
+    (payments,) = [item for item in status.settlement if item.mechanism == _PAYMENTS]
+    assert payments.ready is True and payments.blockers == []
     assert [entry["registry"] for entry in
-            payments["public_details"]["dispute_authorities_unread"]] == urls
+            payments.public_details["dispute_authorities_unread"]] == urls
     assert created.status == "created"
-    (option,) = listing.extra["settlement_options"]
+    (option,) = listing.settlement_options
     assert option["settlement"]["schema"] == _PAYMENTS
     assert option["lifecycle"]["adjudication"]["dispute"]["account"] == (
         payment_authority()["account"]
@@ -204,7 +204,7 @@ async def test_a_listing_takes_its_rule_system_and_window_from_the_recommended_e
             created = await listings.publish_from_quota(_request(_windowless_clause()))
             listing = await public.get_listing(created.listing_id)
 
-    (option,) = listing.extra["settlement_options"]
+    (option,) = listing.settlement_options
     adjudication = option["lifecycle"]["adjudication"]
     assert adjudication["rule_system"] == "mechanical-only"
     assert (adjudication["dispute_window_seconds"], adjudication["case_hold_max_seconds"]) == (1209600, 2592000)
@@ -232,14 +232,14 @@ async def test_a_payments_clause_with_no_window_anywhere_is_refused_and_its_peer
     registry.descriptors[_REGISTRY_URL] = _descriptor(_REGISTRY_URL)
     with _publishing_to(registry), patch.dict("os.environ", {"XDG_CACHE_HOME": _token_cache(tmp_path)}):
         async with _started(_payments_settlement()) as (listings, public, _admin):
-            with pytest.raises(StorefrontClientError) as refused:
+            with pytest.raises(RefusalError) as refused:
                 await listings.publish_from_quota(_request(_windowless_clause()))
             created = await listings.publish_from_quota(_request(ALKAHEST_CLAUSE, _windowless_clause()))
             listing = await public.get_listing(created.listing_id)
 
-    assert refused.value.status_code == 400
-    assert "dispute_window_seconds in the payments clause" in str(refused.value)
-    assert "[[Dispute]] entry of" in str(refused.value)
-    assert listing.extra["accepted_escrows"]
-    assert [option for option in listing.extra.get("settlement_options") or []
+    assert refused.value.status == 400
+    assert "dispute_window_seconds in the payments clause" in refused.value.reason
+    assert "[[Dispute]] entry of" in refused.value.reason
+    assert listing.accepted_escrows
+    assert [option for option in listing.settlement_options or []
             if option["settlement"]["schema"] == _PAYMENTS] == []

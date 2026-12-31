@@ -1,7 +1,6 @@
 """SystemService — business logic for storefront health and connectivity checks.
 
-Extracted from SystemController so that the logic is independently testable
-without an HTTP request/response cycle.
+Its handlers answer what it reports, so it is tested without a request.
 """
 
 from __future__ import annotations

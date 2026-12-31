@@ -16,7 +16,6 @@ from pathlib import Path
 
 import pytest
 from market_arkhai_payments import ArkhaiPaymentsConfig
-from market_pool_overrides import SyncPoolOverrideClient
 
 from tests.e2e.roles.buyer_cli import BuyerCli
 from tests.e2e.roles.helpers.cleanup import run_cleanup
@@ -32,8 +31,8 @@ from tests.e2e.roles.scenarios.bare_metal.purchase_driver import (
 )
 from tests.e2e.roles.scenarios.bare_metal.purchase_fixtures import buyer_ssh_config
 from tests.e2e.roles.scenarios.bare_metal.purchase_fixtures import (  # noqa: F401
-    purchase_fulfillment,
     purchase_registry,
+    purchase_storefront,
 )
 
 
@@ -91,7 +90,7 @@ def purchase_driver_type() -> type[BareMetalRecurringPurchaseDriver]:
 
 @pytest.fixture(scope="module")
 def deal_driver(
-    payments_config, purchase_cli, purchase_fulfillment, purchase_registry,
+    payments_config, purchase_cli, purchase_storefront, purchase_registry,
     bare_metal_site_operator, bare_metal_site_capacity, provisioning_client,
     provisioning_test_client, storefront_admin_client, site_capacity,
     purchase_driver_type: type[BareMetalRecurringPurchaseDriver],
@@ -104,12 +103,11 @@ def deal_driver(
         provisioning_client=provisioning_client,
         provisioning_test_client=provisioning_test_client,
         storefront_admin_client=storefront_admin_client,
-        fulfillment=purchase_fulfillment,
+        storefront_client=purchase_storefront,
         site_capacity=site_capacity,
         buyer_config=buyer_ssh_config(),
         site_id=lane_setting("site_id"),
         purchase_registry=purchase_registry,
-        pool_overrides=SyncPoolOverrideClient(storefront_admin_client),
         storefront_pins=_pinned("storefront"),
         config_path=str(purchase_cli.config_path),
         seller_account=str(payment_setting("SELLER_ACCOUNT")),

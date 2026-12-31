@@ -15,7 +15,7 @@ import pytest
 from market_identity.credential_file import CredentialFileError
 
 from core_registry.config import settings
-from core_registry.main import api, lifespan
+from core_registry.main import app, lifespan
 from tests.integration.conftest import configure_startup
 
 
@@ -29,7 +29,7 @@ async def test_a_credential_file_holding_another_key_refuses_startup(
     monkeypatch.setattr(settings, "registry_authority_credential_file", str(credential_file))
 
     with pytest.raises(CredentialFileError, match="another principal") as refused:
-        async with lifespan(api):
+        async with lifespan(app):
             pass
 
     message = str(refused.value)

@@ -1,7 +1,7 @@
 """Every re-run mutation the VM storefront serves has a double-dispatch case.
 
-The re-run mutations are read from the application's own route table: each route
-admitting a non-read request under a re-run declaration. The dry runs write
+The re-run mutations are read from the storefront's specification: each operation
+that is no read and whose exact retry runs again. The dry runs write
 nothing and owe no case. The lifecycle routes and the introduction start and end
 are the storefront kits' route services, whose cases their kits' suites hold
 (``kit/deal-servicing``'s ``test_route_double_dispatch.py``,
@@ -14,14 +14,9 @@ from __future__ import annotations
 
 import importlib
 
-import injected_time
-from fastapi.routing import APIRoute
-from market_authenticated_requests import RouteAdmission
-from market_authenticated_requests.application import served_routes
 from market_identity import ExactRetry
 
-import market_storefront.server as server
-from market_storefront.domain_runtime import build_vm_storefront_domain, build_vm_storefront_registry
+from market_storefront.routes import SPECIFICATION
 
 #: Re-run operations that write nothing.
 DRY_RUNS = {
@@ -49,23 +44,11 @@ CASES = {
 
 
 def _rerun_mutations() -> set[str]:
-    previous = injected_time.installed()
-    # The time-setting route is mounted only under injected time.
-    injected_time.install(injected_time.InjectedTime(1_800_000_000))
-    try:
-        app = server.build_vm_storefront_app(registry=build_vm_storefront_registry(build_vm_storefront_domain()))
-    finally:
-        injected_time.install(previous)
-    operations = set()
-    for route in served_routes(app.wrapped):
-        original = getattr(route, "original_route", route)
-        if not isinstance(original, APIRoute) or set(route.methods or ()) <= {"GET", "HEAD"}:
-            continue
-        for dependency in original.dependant.dependencies:
-            admission = dependency.call
-            if isinstance(admission, RouteAdmission) and admission.exact_retry is ExactRetry.RERUN:
-                operations.add(admission.operation)
-    return operations
+    return {
+        operation.signed_operation
+        for operation in SPECIFICATION.operations
+        if operation.exact_retry is ExactRetry.RERUN and operation.method != "GET"
+    }
 
 
 def test_every_rerun_mutation_has_a_double_dispatch_case() -> None:

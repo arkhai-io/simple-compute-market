@@ -14,6 +14,8 @@ from typing import Any, Optional
 
 from market_core.schemas import SettlementOption
 from market_identity import TrustedIdentitySet
+from registry_client import RegistryClient
+from registry_client.generated.models import Listing
 
 from tests.e2e.roles.helpers.payment_compensation import fulfillment_or_none
 from tests.e2e.roles.scenarios.bare_metal.purchase_driver import BareMetalPurchaseParts
@@ -28,7 +30,7 @@ class RealBareMetalPurchaseDriver(BareMetalPurchaseParts, RealBareMetalComputeDe
     """Bare metal's ``PurchaseDriver`` on a real machine, with no mock gate."""
 
     #: The registry, signed as the buyer's purchase profile.
-    purchase_registry: Any
+    purchase_registry: RegistryClient
     #: The storefront principal every listing and response is pinned to.
     storefront_pins: TrustedIdentitySet
     #: The purchase profile's buyer configuration file.
@@ -38,8 +40,8 @@ class RealBareMetalPurchaseDriver(BareMetalPurchaseParts, RealBareMetalComputeDe
     def declared_host_id(self) -> str:
         return self.target.host_id
 
-    def check_purchase_option(self, listing: Any, option: SettlementOption) -> None:
-        resource = listing.listing_resource
+    def check_purchase_option(self, listing: Listing, option: SettlementOption) -> None:
+        resource = listing.additional_properties["listing_resource"]
         assert resource.get("host_id") == self.target.host_id, resource
         assert resource.get("physical_host_id") == self.physical_host_id, resource
         # The terms are the deployment's storefront's, which this run did not
@@ -51,7 +53,9 @@ class RealBareMetalPurchaseDriver(BareMetalPurchaseParts, RealBareMetalComputeDe
     def purchase_status(self, negotiation_id: str) -> Optional[Any]:
         """The purchase's fulfillment, for its compensation; ``None`` where no
         host was delivered (``fulfillment_or_none``)."""
-        return fulfillment_or_none(self.fulfillment.status, negotiation_id)
+        return fulfillment_or_none(
+            lambda deal: self.storefront_client.get_fulfillment_status_sync(deal).to_dict(), negotiation_id,
+        )
 
     def end_purchase(self, negotiation_id: str, status: Any, known: Any) -> None:
         """End a failed purchase's tenancy through its lease's own reclaim, as

@@ -2,9 +2,10 @@
 
 The real `main.app`, composed fresh from configuration written for each test,
 as `composition` composes it, with ``time.source`` stated through the
-loader's override layer: an injected composition mounts the time route, a wall
-one mounts none. Every request goes through the storefront's credits client,
-signed as the operator's `admin` or as another role. The client and the service
+loader's override layer: an injected composition serves the time operation, a wall
+one serves none. Requests go through the service's generated client, signed as the
+operator's `admin` or as another role, but for those it cannot send: of an invalid
+time, or signed at another instant than its process's. The client and the service
 read this process's one time source, so a setting moves both, and the answer,
 signed at the instant set, verifies.
 
@@ -24,23 +25,20 @@ from typing import Any
 import httpx
 import injected_time
 import pytest
-from arkhai_apicredits.settlement.credits_client import (
-    ADMIN_ROLE,
-    SYSTEM_STATUS_OPERATION,
-    SYSTEM_TIME_OPERATION,
-    CreditsServiceClient,
-    CreditsServiceError,
-)
+from apicredits_service_client import RefusalError
+from fastapi.testclient import TestClient
 from injected_time import InjectedTime
 from market_identity import MarketRequest, canonical_json, sign_market_request
 
 from .composition import (
     AUTHORITY,
     BASE_URL,
-    GATED_SIGNER,
     OPERATOR_SIGNER,
     compose,
     forget_modules,
+    gated_client,
+    operator_client,
+    served,
 )
 
 T = 1794822300
@@ -63,71 +61,70 @@ def composed(tmp_path: Path, monkeypatch):
     injected_time.install(before)
 
 
-def _client(app, *, signer, role: str) -> CreditsServiceClient:
-    return CreditsServiceClient(
-        BASE_URL,
-        transport=httpx.ASGITransport(app=app),
-        signer=signer,
-        expected_authorities=AUTHORITY,
-        caller_role=role,
-    )
-
-
 async def test_an_injected_service_is_set_by_its_administrator_and_reports_it(composed):
     """`api-credits`' "The lane sets the credits service's time"."""
     main = composed("injected")
-    # The composition installed an injected source frozen at the wall instant
-    # it started and mounted the route; the scenario's own source, at T,
-    # replaces it, read by the route and the client alike.
+    # The composition installed an injected source frozen at the wall instant it
+    # started; the scenario's own source, at T,
+    # replaces it, read by the service and the client alike.
     injected_time.install(InjectedTime(start=T))
-    admin = _client(main.app, signer=OPERATOR_SIGNER, role=ADMIN_ROLE)
+    admin = operator_client(main.app)
 
     before = await admin.get_system_status()
-    answer = await admin.set_time(T + 900)
+    answer = await admin.set_time({"now": T + 900})
     after = await admin.get_system_status()
-    with pytest.raises(CreditsServiceError) as backward:
-        await admin.set_time(T)
-    with pytest.raises(CreditsServiceError) as invalid:
-        await admin.set_time(True)  # type: ignore[arg-type]
+    with pytest.raises(RefusalError) as backward:
+        await admin.set_time({"now": T})
+    invalid = await _setting(main.app, {"now": True}, at=T + 900)
     held = await admin.get_system_status()
 
-    assert before == {"time": {"source": "injected", "now": T}}
-    assert answer == {"source": "injected", "now": T + 900}
-    assert after == {"time": {"source": "injected", "now": T + 900}}
-    assert (backward.value.status_code, backward.value.reason) == (409, "time_moves_forward")
-    assert (invalid.value.status_code, invalid.value.reason) == (422, "invalid_time")
-    assert held == {"time": {"source": "injected", "now": T + 900}}
+    assert before.to_dict() == {"time": {"source": "injected", "now": T}}
+    assert answer.to_dict() == {"source": "injected", "now": T + 900}
+    assert after.to_dict() == {"time": {"source": "injected", "now": T + 900}}
+    assert (backward.value.status, backward.value.code) == (409, "time_moves_forward")
+    assert (invalid.status_code, invalid.json()["code"]) == (422, "invalid_time")
+    assert held == after
 
 
 async def test_a_gated_service_cannot_set_the_time(composed):
     """`api-credits`' "A gated service tries to set the time"."""
     main = composed("injected")
     injected_time.install(InjectedTime(start=T))
-    gated = _client(main.app, signer=GATED_SIGNER, role="service")
+    gated = gated_client(main.app)
 
-    with pytest.raises(CreditsServiceError) as refused:
-        await gated.set_time(T + 900)
-    with pytest.raises(CreditsServiceError) as unread:
+    with pytest.raises(RefusalError) as refused:
+        await gated.set_time({"now": T + 900})
+    with pytest.raises(RefusalError) as unread:
         await gated.get_system_status()
 
-    assert refused.value.status_code == 403
-    assert unread.value.status_code == 403
+    assert refused.value.status == 403
+    assert unread.value.status == 403
     assert injected_time.now() == T
 
 
 def _skewed_admin_request(operation: str, body: bytes, at: int) -> dict[str, str]:
     """A request signed by the operator at ``at``, as a harness that has moved
-    its own source signs it: the canonical client signs at this process's
+    its own source signs it: the generated client signs at this process's
     instant, the service's own, and cannot sign at another."""
     request = MarketRequest(
         method="POST" if body else "GET",
-        role=ADMIN_ROLE,
+        role="admin",
         operation=operation,
         request_id=f"skewed-{operation}",
         origin=at,
     )
     signed = sign_market_request(signer=OPERATOR_SIGNER, request=request, body=body, created=at, audience=AUTHORITY)
     return {**signed.headers, **({"Content-Type": "application/json"} if body else {})}
+
+
+async def _setting(app: Any, body: dict[str, Any], *, at: int) -> httpx.Response:
+    """A time setting the generated client cannot send: of an invalid time, or signed
+    at another instant than this process's."""
+    content = canonical_json(body)
+    async with httpx.AsyncClient(transport=served(app), base_url=BASE_URL) as raw:
+        return await raw.post(
+            "/api/v1/system/time", content=content, headers=_skewed_admin_request("credits_system_time", content, at)
+        )
 
 
 async def test_the_composed_service_admits_the_time_setting_alone_outside_the_skew(
@@ -139,17 +136,13 @@ async def test_the_composed_service_admits_the_time_setting_alone_outside_the_sk
     Raw requests, as a rejection-path test's are, asserting statuses only."""
     main = composed("injected")
     injected_time.install(InjectedTime(start=T))
-    setting_body = canonical_json({"now": T + 900})
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url=BASE_URL) as raw:
+    async with httpx.AsyncClient(transport=served(main.app), base_url=BASE_URL) as raw:
         status = await raw.get(
             "/api/v1/system/status",
-            headers=_skewed_admin_request(SYSTEM_STATUS_OPERATION, b"", T + 900),
+            headers=_skewed_admin_request("credits_system_status", b"", T + 900),
         )
-        setting = await raw.post(
-            "/api/v1/system/time",
-            content=setting_body,
-            headers=_skewed_admin_request(SYSTEM_TIME_OPERATION, setting_body, T + 900),
-        )
+
+    setting = await _setting(main.app, {"now": T + 900}, at=T + 900)
 
     assert status.status_code == 401
     assert setting.status_code == 200
@@ -158,20 +151,20 @@ async def test_the_composed_service_admits_the_time_setting_alone_outside_the_sk
 
 async def test_a_wall_time_service_serves_no_time_route_and_reports_wall(composed):
     main = composed(None)
-    admin = _client(main.app, signer=OPERATOR_SIGNER, role=ADMIN_ROLE)
+    admin = operator_client(main.app)
 
     status = await admin.get_system_status()
-    with pytest.raises(CreditsServiceError) as missing:
-        await admin.set_time(T)
+    with pytest.raises(RefusalError) as missing:
+        await admin.set_time({"now": T})
 
-    assert status == {"time": {"source": "wall"}}
-    assert missing.value.status_code == 404
+    assert status.to_dict() == {"time": {"source": "wall"}}
+    assert (missing.value.status, missing.value.code) == (404, "operation_not_served")
 
 
-async def test_an_injected_service_announces_its_time_at_startup(composed, caplog):
+def test_an_injected_service_announces_its_time_at_startup(composed, caplog):
     main = composed("injected")
     with caplog.at_level(logging.INFO, logger=main.logger.name):
-        async with main.api.router.lifespan_context(main.api):
+        with TestClient(main.app):
             pass
 
     assert any(

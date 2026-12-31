@@ -134,8 +134,9 @@ default. The layers above prove only what they add.
   core own the commit route (`kit/site/tests/integration/test_capacity_routes.py`): the
   ceiling's refusal answering 409 with the reservation `reserved` and no deadline,
   malformed deadlines answering 422, and the verified answer carrying
-  `activation_deadline_utc`. `kit/site-client`'s unit tests own its pass-through: the
-  accepted deadline sent, omitted when none, and the answer's deadline returned.
+  `activation_deadline_utc`. The provisioning client's unit tests
+  (`provisioning/compute/client/tests/unit/test_site.py`) own its pass-through: the
+  accepted deadline sent, and the reservation returned as the site answered it.
 - `kit/site` library integration tests own the due read and the claim
   (`kit/site/tests/integration/test_lease_due_claim.py`), over one ledger, as the
   provisioning service composes one, on a file its chain built, with the event recorder
@@ -168,7 +169,7 @@ default. The layers above prove only what they add.
 - The delivery path's library integration tests own the two anchors under clock
   doubles (`domains/compute/delivery/tests/integration/test_commit_clocks.py`): the
   path commits through the production aggregate and site clients over an in-memory
-  transport to `kit/site`'s capacity router over a real ledger, the storefront and the
+  transport to `kit/site`'s capacity handlers over a real ledger, the storefront and the
   site reading clocks set apart by offsets either way. With the start passed at
   commit, the site's deadline falls after the delivery record's in real time for every
   offset; with a future start, it falls before the record's by exactly the site's

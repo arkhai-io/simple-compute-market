@@ -337,6 +337,23 @@ async def test_an_activation_refused_by_its_site_is_not_hidden_by_a_later_not_fo
 
 
 @pytest.mark.asyncio
+async def test_a_refusal_carrying_its_status_as_status_is_ranked_the_same():
+    """A client generated from a site's specification raises one, a signed 409 here."""
+
+    class Refused(Exception):
+        status = 409
+
+    class RefusingSite(FakeSite):
+        async def activate_lease(self, *, capacity_reservation_id):
+            raise Refused(capacity_reservation_id)
+
+    client = AggregateCapacityClient({"dc-a": RefusingSite("res-a", 1), "dc-b": FakeSite("res-b", 1)})
+
+    with pytest.raises(Refused):
+        await client.activate_lease(capacity_reservation_id="released-at-a")
+
+
+@pytest.mark.asyncio
 async def test_an_activation_at_an_unreachable_site_is_not_hidden_by_a_later_not_found():
     """An unreachable site may hold the reservation, so its failure, not the
     other site's 404, is what the caller sees."""

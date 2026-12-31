@@ -49,6 +49,8 @@ jobs:
           - domains-test-compute-delivery
           - domains-test-vms-domain
           - domains-test-vms-buyer
+          - domains-test-vms-storefront-client
+          - domains-test-bare-metal-storefront-client
           - domains-test-apicredits
           - domains-test-provisioning-adapter
           - domains-test-provisioning-iac
@@ -69,6 +71,7 @@ jobs:
           - test-injected-time
           - test-build-inventory
           - test-drawio-svg
+          - test-openapi-build
           - test-keyset-aead
           - test-request-replay
           - test-eventing
@@ -120,13 +123,18 @@ jobs:
           export PATH="$HOME/.local/bin:$PATH"
           make install-gitleaks GITLEAKS_INSTALL_DIR="$HOME/.local/bin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      # The build tool's own tests also run oasdiff and the TypeScript compiler.
+      - uses: ./.github/actions/api-code-cache
+        with:
+          holds: ${{ matrix.target == 'test-openapi-build' && 'openapi-build' || 'wheels' }}
       - name: Build the repository's wheels
         run: make dist-ci
-      # Where the script suites run, a real-gitleaks, real-Helm, real-Compose, or
-      # stand-in packing image case that would skip fails instead, and pytest's
-      # summary names each skip and its reason beside the failures and errors it
-      # lists by default, whose lines the CI evidence reads failing tests from. `-v`
-      # cancels the target's `-q`, so the log names each test file as it runs.
+      # Where the script suites run, a real-gitleaks, real-Helm, real-Compose,
+      # stand-in packing image, or service environment case that would skip fails
+      # instead, and pytest's summary names each skip and its reason beside the failures
+      # and errors it lists by default, whose lines the CI evidence reads failing tests
+      # from. `-v` cancels the target's `-q`, so the log names each test file as it runs.
+      # The API build tool's suite fails in the same way without the generators it runs.
       - name: make ${{ matrix.target }}
         env:
           PYTEST_ADDOPTS: ${{ matrix.target == 'test-deployment-packaging' && '-rfEs -v' || '' }}
@@ -134,6 +142,8 @@ jobs:
           HELM_REQUIRED: ${{ matrix.target == 'test-deployment-packaging' && '1' || '' }}
           COMPOSE_REQUIRED: ${{ matrix.target == 'test-deployment-packaging' && '1' || '' }}
           HELM_PACK_REQUIRED: ${{ matrix.target == 'test-deployment-packaging' && '1' || '' }}
+          API_GENERATORS_REQUIRED: ${{ matrix.target == 'test-openapi-build' && '1' || '' }}
+          SERVICE_WHEELS_REQUIRED: ${{ matrix.target == 'test-deployment-packaging' && '1' || '' }}
           ARKHAI_TEST_POSTGRES_URL: ${{ matrix.target == 'test-registry-postgres' && 'postgresql://test:test@127.0.0.1:5432/test' || '' }}
           POSTGRES_REQUIRED: ${{ matrix.target == 'test-registry-postgres' && '1' || '' }}
         run: make ${{ matrix.target }}
@@ -166,6 +176,7 @@ jobs:
       - uses: astral-sh/setup-uv@v3
         with:
           version: "0.12.22"
+      - uses: ./.github/actions/api-code-cache
       - name: Build repository wheels
         run: make dist-ci
       - name: Build the portable wheel
@@ -181,6 +192,38 @@ jobs:
           version: "0.12.22"
       - name: Check package architecture
         run: make check-architecture
+
+  # Each service's specification: that it can be served and generated from, that its
+  # version says when it differs incompatibly from `dev`'s or the newest release's, and
+  # that a TypeScript client of it compiles.
+  api-specifications:
+    name: check · api specifications
+    runs-on: ubuntu-latest
+    steps:
+      # The comparison reads `dev` and the release tags.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Use the repository's declared Python version
+        run: echo "UV_PYTHON=$(cat .python-version)" >> "$GITHUB_ENV"
+      - uses: astral-sh/setup-uv@v3
+        with:
+          version: "0.12.22"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: ./.github/actions/api-code-cache
+        with:
+          holds: specifications
+      - name: Check every specification
+        run: make check-api-specifications
+      # Run whatever the check before it concluded, so one run reports all three.
+      - name: Compare every specification with dev's and the newest release's
+        if: ${{ !cancelled() }}
+        run: make compare-api-specifications CHANGE_BASE=dev
+      - name: Compile a TypeScript client of every specification
+        if: ${{ !cancelled() }}
+        run: make check-typescript-clients
 
   # Reads only the tree: no wheels, no environments.
   environment-reads:

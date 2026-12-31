@@ -111,9 +111,14 @@ harmless forward reference: it is how work from another branch, or from an earli
 plan, gets treated as inherited without anyone deciding to inherit it. Treat an
 unresolvable citation as a blocking defect rather than a stale link to fix later.
 
-A record of one piece of work, such as a tracker item, an attachment, or a change's
-own documents, is not held to this. It describes the system as it stood when it was
-written, and is never reworded to follow a later removal. A tool that copies or moves
+While a piece of work is open, the citations of its own documents, such as a change's
+design and task list, resolve too, since whoever carries on the work reads what they
+cite. A file the work is yet to create is cited as one that does not exist yet. When the work moves a file they name, the path is updated, and nothing the
+documents say was done is reworded.
+
+A record of finished work, such as a closed tracker item, an attachment, or an archived
+change's documents, is not held to this. It describes the system as it stood when the
+work ended, and is never reworded to follow a later removal. A tool that copies or moves
 such a record still keeps its links resolving, as "Relative links work where they sit"
 says.
 
@@ -128,5 +133,5 @@ A tool that copies a document's text into another file, or moves a document to a
 depth, rewrites each relative link the text carries so it names the same target from
 its new place, and stops with an error naming any link it cannot keep, rather than
 leaving it broken for a reader to find. A record of one piece of work is held to this
-as a permanent document is: its exemption from following a later removal does not
-exempt the tool that copies or moves it.
+as a permanent document is: a finished record's exemption from following a later removal
+does not exempt the tool that copies or moves it.

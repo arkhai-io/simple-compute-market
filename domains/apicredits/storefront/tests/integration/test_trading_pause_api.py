@@ -1,8 +1,7 @@
 """The API-credit trading pause, the event read and the skewed time-set, over HTTP.
 
-Pause and resume are the storefront kit's route service, bound at the paths the
-canonical storefront client calls; these tests sign with that client and verify
-the storefront's signed responses. While paused, the negotiation runtime refuses
+These tests sign with the storefront's client and verify the storefront's signed
+answers. While paused, the negotiation runtime refuses
 a new negotiation. The negotiation runs through the real API-credit runtime over
 a temporary SQLite database, with the capacity snapshot and key lookups faked as
 in the other integration tests.
@@ -19,26 +18,15 @@ from apicredits_storefront.domain_runtime import get_market_domain_contract
 from apicredits_storefront.negotiation_runtime import (
     build_api_credit_negotiation_runtime,
 )
+from apicredits_storefront_client import CreditsStorefrontClient, RefusalError
 from core_storefront import stage_log
 from core_storefront.stage_log import set_stage_event_db_path, stage_event
-from fastapi import FastAPI
-from market_authenticated_requests import Admitted
-from market_identity import Ed25519Signer, TrustedIdentitySet
+from market_identity import Ed25519Signer, MarketRequest, TrustedIdentitySet, sign_market_request
 from market_negotiation_runtime import StorefrontPausedError
-from storefront_client import StorefrontClient
-from storefront_client.auth import build_authenticated_request
-from storefront_client.client import StorefrontClientError
+from market_signed_http.fixtures.answer_check import rejection_test
 
 import apicredits_storefront.container as container
-from apicredits_storefront.admission import admission
-
-from apicredits_storefront.controllers.system_controller import (
-    router as system_router,
-)
-from apicredits_storefront.controllers.trading_pause_controller import (
-    router as trading_pause_router,
-)
-from tests.admission import admitted, trust_administrators
+from tests.admission import BASE_URL, application, client_of, served, trust_administrators, verify_answer
 from tests._settings_overrides import settings_overrides
 from tests.integration.credit_negotiation import (
     BUYER_PRINCIPAL,
@@ -77,38 +65,14 @@ async def storefront(db, fake_capacity, key_records, monkeypatch):
     monkeypatch.setattr(container, "resolved_marketplace_signer", SELLER_SIGNER)
     trust_administrators(monkeypatch, ADMIN_SIGNER.identity)
     container.trading_pause.resume()
-    app = FastAPI()
-    app.include_router(trading_pause_router)
-    app.include_router(system_router)
-    _add_time_stand_in(app)
     try:
-        yield admitted(app), db, runtime
+        yield application(injected_time=True), db, runtime
     finally:
         container.trading_pause.resume()
 
 
-def _add_time_stand_in(app: FastAPI) -> list[int]:
-    """A stand-in for the time route behind its declared admission, counting its
-    calls, since the admission is what is under test."""
-    calls: list[int] = []
-    app.state.time_calls = calls
-
-    async def set_time(admitted: Admitted = admission("admin_time")) -> dict[str, int]:
-        calls.append(1)
-        return {"set": len(calls)}
-
-    app.add_api_route("/api/v1/admin/time", set_time, methods=["POST"])
-    return calls
-
-
-def _admin(app) -> StorefrontClient:
-    return StorefrontClient(
-        "http://seller",
-        signer=ADMIN_SIGNER,
-        caller_role="admin",
-        expected_publishers=TrustedIdentitySet(identities=(SELLER_PRINCIPAL,)),
-        transport=httpx.ASGITransport(app=app),
-    )
+def _admin(app) -> CreditsStorefrontClient:
+    return client_of(app, ADMIN_SIGNER, "admin", publisher=SELLER_PRINCIPAL)
 
 
 async def _open(runtime, db) -> dict:
@@ -144,16 +108,10 @@ async def test_a_paused_storefront_refuses_openings_until_resumed(storefront):
 async def test_a_signed_stream_request_is_refused_signed_before_the_log_is_read(storefront):
     app, _db, _runtime = storefront
     async with _admin(app) as admin:
-        with pytest.raises(StorefrontClientError) as refused:
-            # The typed client's event read always polls, so the stream request
-            # goes through its generic signed request, which verifies the answer.
-            await admin.authenticated_request(
-                "GET", "/api/v1/system/events", role="admin",
-                operation="admin_system_events", params={"since_id": 0, "stream": "true"},
-            )
+        with pytest.raises(RefusalError) as refused:
+            await admin.get_events(since_id=0, stream="true")
 
-    assert refused.value.status_code == 400
-    assert "returned 400" in str(refused.value)
+    assert (refused.value.status, refused.value.unverified) == (400, None)
     assert container.resolved_sqlite_client.pages == 0
 
 
@@ -172,9 +130,9 @@ async def test_a_held_read_is_answered_by_the_event_it_waits_for(storefront, mon
     monkeypatch.setattr(log, "list_stage_events_page", written_after_the_first_read)
 
     async with _admin(app) as admin, asyncio.timeout(10):
-        event = await admin.wait_for_stage_event("provision", "job_submitted")
+        read = await admin.get_events(stage="provision", wait_seconds=30)
 
-    assert event.stage == "provision"
+    assert [event.event for event in read.events] == ["job_submitted"]
 
 
 class _Rewriting(httpx.AsyncBaseTransport):
@@ -182,21 +140,15 @@ class _Rewriting(httpx.AsyncBaseTransport):
     an intermediary between the administrator and the storefront would."""
 
     def __init__(self, app, rewrite) -> None:
-        self._inner = httpx.ASGITransport(app=app)
+        self._inner = served(app)
         self._rewrite = rewrite
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         return await self._inner.handle_async_request(self._rewrite(request))
 
 
-def _rewriting_admin(app, rewrite) -> StorefrontClient:
-    return StorefrontClient(
-        "http://seller",
-        signer=ADMIN_SIGNER,
-        caller_role="admin",
-        expected_publishers=PUBLISHERS,
-        transport=_Rewriting(app, rewrite),
-    )
+def _rewriting_admin(app, rewrite) -> CreditsStorefrontClient:
+    return client_of(app, ADMIN_SIGNER, "admin", publisher=SELLER_PRINCIPAL, transport=_Rewriting(app, rewrite))
 
 
 def _with_header(name: str, value: str):
@@ -237,50 +189,32 @@ async def test_an_event_read_ignores_last_event_id_and_pages_from_its_signed_que
 async def test_an_event_read_whose_query_was_altered_after_signing_is_refused(storefront):
     app, _db, _runtime = storefront
     async with _rewriting_admin(app, _altering_query(b"since_id=40", b"since_id=0")) as admin:
-        with pytest.raises(StorefrontClientError) as refused:
+        with pytest.raises(RefusalError) as refused:
             await admin.get_events(since_id=40, limit=5)
 
-    # The client verified the signed refusal before raising for its status.
-    assert refused.value.status_code == 401
-    assert "returned 401" in str(refused.value)
+    assert (refused.value.status, refused.value.unverified) == (401, None)
     assert container.resolved_sqlite_client.pages == 0
 
 
-async def _skewed_admin_requests(
-    app, *, at: int
-) -> tuple[httpx.Response, httpx.Response, list[int]]:
-    """A time setting and a pause, each signed by the administrator at ``at``.
+async def _send_signed_at(app, at: int, *, path: str, operation: str, body: bytes = b"", refused: bool) -> None:
+    """The administrator's request signed at ``at``.
 
-    Raw requests, as a rejection-path test's are: the canonical client signs at
-    the process's instant, the storefront's own, and cannot send a request
-    signed at another, so these are built with its request builder and only
-    their statuses are asserted.
+    Raw, for a rejection path: the typed client signs at the process's instant, the
+    storefront's own, and cannot send a request signed at another.
     """
-    setting = build_authenticated_request(
-        signer=ADMIN_SIGNER,
-        role="admin",
-        method="POST",
-        operation="admin_time",
-        audience=PUBLISHERS,
-        body={"now": at},
-        created=at,
+    request = MarketRequest(
+        method="POST", role="admin", operation=operation, resource=None, request_id=f"{operation}-{at}", origin=at
     )
-    pause = build_authenticated_request(
-        signer=ADMIN_SIGNER,
-        role="admin",
-        method="POST",
-        operation="admin_pause",
-        audience=PUBLISHERS,
-        created=at,
-    )
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://seller"
-    ) as raw:
-        set_response = await raw.post(
-            "/api/v1/admin/time", content=setting.content, headers=setting.headers
+    signed = sign_market_request(signer=ADMIN_SIGNER, request=request, body=body, created=at, audience=PUBLISHERS)
+    async with httpx.AsyncClient(transport=served(app), base_url=BASE_URL) as raw:
+        response = await raw.post(
+            path,
+            content=body or None,
+            headers={**signed.headers, "Content-Type": "application/json"},
+            extensions=rejection_test(401) if refused else None,
         )
-        pause_response = await raw.post("/api/v1/admin/pause", headers=pause.headers)
-    return set_response, pause_response, app.state.time_calls
+    assert refused or response.status_code == 200, response.text
+    verify_answer(response, request=request.binding, publisher=SELLER_PRINCIPAL)
 
 
 @pytest.mark.parametrize("skew", (900, -900))
@@ -288,20 +222,19 @@ async def test_under_injected_time_the_time_setting_operation_alone_is_admitted_
     storefront, injected_source, skew
 ):
     app, _db, _runtime = storefront
-    setting, pause, calls = await _skewed_admin_requests(
-        app, at=injected_source.now() + skew
-    )
+    at, ahead = injected_source.now() + skew, injected_source.now() + 900
+    body = b'{"now": %d}' % ahead
 
-    assert setting.status_code == 200, setting.text
-    assert setting.headers["Signature"]
-    assert calls == [1]
-    assert pause.status_code == 401
+    await _send_signed_at(app, at, path="/api/v1/admin/pause", operation="admin_pause", refused=True)
     assert container.trading_pause.paused is False
+    await _send_signed_at(app, at, path="/api/v1/admin/time", operation="admin_time", body=body, refused=False)
+    assert injected_source.now() == ahead
 
 
 async def test_under_wall_time_the_time_setting_operation_keeps_its_freshness(storefront):
     app, _db, _runtime = storefront
-    setting, _, calls = await _skewed_admin_requests(app, at=injected_time.now() + 900)
+    ahead = injected_time.now() + 900
 
-    assert setting.status_code == 401
-    assert calls == []
+    await _send_signed_at(
+        app, ahead, path="/api/v1/admin/time", operation="admin_time", body=b'{"now": %d}' % ahead, refused=True
+    )

@@ -6,6 +6,7 @@ from collections.abc import Callable, Collection
 from typing import Any
 
 from core_storefront import multi_registry_client
+from core_storefront.registry_publication import listing_body, listing_update
 from core_storefront.stage_log import stage_event
 from market_identity import Identity, Signer
 from arkhai_vms_listings.models import Listing
@@ -23,7 +24,6 @@ from market_capacity_publication import (
     PublicationRuntime,
     ReconciliationPlan,
 )
-from registry_client import ListingRequest, UpdateListingRequest
 
 import market_storefront.container as container
 from market_storefront.services.shape_feasibility import vm_shape_feasibility
@@ -113,8 +113,8 @@ def build_publication_runtime(
         enabled=True,
         registry_urls=tuple(settings.registry.urls),
         registry_client_factory=registry_client_factory,
-        listing_request_factory=ListingRequest,
-        update_listing_request_factory=UpdateListingRequest,
+        listing_request_factory=listing_body,
+        update_listing_request_factory=listing_update,
         storefront_url=BASE_URL_OVERRIDE,
         on_published=_record_listing_published_stage_event,
     )

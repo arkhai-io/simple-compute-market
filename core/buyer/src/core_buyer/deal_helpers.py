@@ -926,7 +926,12 @@ def load_negotiation_resume_point(
             our_action = our.get("action") or "initial"
             our_proposal = our.get("proposal")
             if isinstance(our_proposal, dict):
-                raw_buyer_selection = our_proposal.get("settlement_selection")
+                # A message states its selection beside the proposal; a run log
+                # whose messages have none there holds it inside. The policy
+                # chain reads it inside.
+                raw_buyer_selection = our.get("settlement_selection") or our_proposal.get(
+                    "settlement_selection"
+                )
                 if raw_buyer_selection is not None:
                     if not isinstance(raw_buyer_selection, dict):
                         raise typer.BadParameter(
@@ -940,6 +945,7 @@ def load_negotiation_resume_point(
                             f"Run-log {run_id!r} has conflicting settlement selections."
                         )
                     settlement_selection = raw_buyer_selection
+                    our_proposal = {**our_proposal, "settlement_selection": raw_buyer_selection}
             transcript.append(
                 NegotiationRound(
                     round_number=round_idx,

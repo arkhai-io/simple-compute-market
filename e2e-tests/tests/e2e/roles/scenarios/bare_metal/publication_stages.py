@@ -1,8 +1,9 @@
 """Bare-metal publication and evidence stages shared by mock and real execution."""
 from __future__ import annotations
 
+import json
 import logging
-from arkhai_bare_metal.evidence_routes import SyncBareMetalEvidenceClient
+from arkhai_bare_metal.evidence_routes import signed_lease_ready_evidence
 from tests.e2e.roles.helpers.compute_deal import advance_storefront, dry_run_storefront
 from tests.e2e.roles.helpers.compute_deal_stages import ComputeDealState
 from tests.e2e.roles.helpers.domain_deal import require_state
@@ -35,19 +36,19 @@ class BareMetalPublicationClosesListing:
         assert _with_listing(preview, listing_id) == [
             {"action": "close", "listing_id": listing_id, "reason": "unavailable"}
         ], preview
-        assert storefront_admin_client.get_listing(listing_id).status == "open"
+        assert storefront_admin_client.get_listing_sync(listing_id).status == "open"
 
         report = advance_storefront(storefront_admin_client, PUBLICATION)
         assert _with_listing(report, listing_id) == [
             {"action": "close", "listing_id": listing_id, "reason": "unavailable"}
         ], report
-        assert registry_client.get_listing(listing_id).status == "closed"
+        assert registry_client.get_listing_sync(listing_id).listing.status == "closed"
         deal_state._listing_reconciled = True
 
 
 class BareMetalEvidencePublished:
     def test_09bb_servicing_publishes_the_lease_ready_evidence(
-        self, storefront_client, storefront_admin_client, buyer_fulfillment,
+        self, storefront_client, storefront_admin_client,
         buyer_config, deal_state: ComputeDealState,
     ):
         """One servicing step publishes the deal's evidence on chain.
@@ -65,7 +66,7 @@ class BareMetalEvidencePublished:
         result = advance_storefront(storefront_admin_client, "settlement-servicing")
         assert result.get("loop") == "settlement_servicing", result
 
-        status = buyer_fulfillment.status(deal_state.negotiation_id)
+        status = storefront_client.get_fulfillment_status_sync(deal_state.negotiation_id).to_dict()
         digest = status.get("evidence_digest")
         assert digest, f"no lease-ready evidence was stored: {status}"
         attestation_uid = status.get("evidence_attestation_uid")
@@ -82,15 +83,15 @@ class BareMetalEvidencePublished:
         assert published["item"] == digest, published
         assert not published["revoked"], published
 
-        signed = SyncBareMetalEvidenceClient(
-            storefront_client, role="buyer"
-        ).lease_ready_evidence(digest)
-        evidence = signed.evidence
+        # The evidence is signed over its canonical form, so it is read from the answer's own
+        # body: a generated answer states each member it lacks as null.
+        answer = storefront_client.get_lease_ready_evidence_sync_with_http_info(digest)
+        evidence = signed_lease_ready_evidence(json.loads(answer.raw_data), digest).evidence
         assert evidence.evidence_digest == digest
         assert evidence.agreement_ref == deal_state.negotiation_id
         assert evidence.condition_anchor == deal_state.real_escrow_uid
 
-        system = storefront_admin_client.get_system_status()
+        system = storefront_admin_client.get_system_status_sync()
         assert system.settlement_manual_required == 0, system
         log.info(
             "[09bb] Evidence %s published as %s for %s",
