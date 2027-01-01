@@ -1,11 +1,10 @@
 # API-credits seller in the API-credit end-to-end lane: storefront.credits.toml,
-# the full local stack's profile, plus payments settled against the lane's
+# the development overlay's profile, plus payments settled against the lane's
 # payments double and a payment publication clause, so the seeded listing offers
 # a payment option beside its Alkahest one. The two files differ only in those
 # additions, which e2e-tests/tests/unit/test_domain_stack_configuration.py holds
 # them to, so a change to one is made to both. compose.apicredits-lane.yml mounts
-# this file in place of storefront.credits.toml, which the full local stack
-# keeps.
+# this file in place of storefront.credits.toml.
 #
 # Anvil default account #3; deterministic local chain. DO NOT use these
 # keys on any public network. Every payments value below is likewise a public
@@ -140,8 +139,8 @@ identities = [
 #
 # Public half of dev-env/identities/api-credits-service.ed25519. Setting
 # this is half of the signed-authentication flip; the other half is
-# APICREDITS_SITE_SIGNING_KEY_FILE on the service in
-# domains/apicredits/compose.yml.
+# site_signing_key_file in the service's profile,
+# dev-env/apicredits/config-stack.yml.
 identities = [
   { scheme = "ed25519", identifier = "MheGyI4OZPRUijPSgdBucxha4zXw5mJ5hSELYon6x_c" },
 ]

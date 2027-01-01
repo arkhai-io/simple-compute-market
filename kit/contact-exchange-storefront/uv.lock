@@ -55,7 +55,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-core-storefront-client"
-version = "0.33.0"
+version = "0.35.0"
 source = { registry = "../../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -63,7 +63,7 @@ dependencies = [
     { name = "httpx" },
 ]
 wheels = [
-    { path = "arkhai_core_storefront_client-0.33.0-py3-none-any.whl" },
+    { path = "arkhai_core_storefront_client-0.35.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -104,7 +104,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-contact-exchange"
-version = "0.6.3"
+version = "0.6.4"
 source = { registry = "../../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -115,7 +115,7 @@ dependencies = [
     { name = "typer" },
 ]
 wheels = [
-    { path = "arkhai_kit_contact_exchange-0.6.3-py3-none-any.whl" },
+    { path = "arkhai_kit_contact_exchange-0.6.4-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -171,7 +171,7 @@ dev = [
 
 [[package]]
 name = "arkhai-kit-deal-lifecycle"
-version = "0.6.0"
+version = "0.7.0"
 source = { registry = "../../.dist" }
 dependencies = [
     { name = "arkhai-kit-deal-lifecycle-contracts" },
@@ -179,7 +179,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_deal_lifecycle-0.6.0-py3-none-any.whl" },
+    { path = "arkhai_kit_deal_lifecycle-0.7.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -245,7 +245,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-settlement-runtime"
-version = "0.9.3"
+version = "0.10.0"
 source = { registry = "../../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -256,7 +256,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_settlement_runtime-0.9.3-py3-none-any.whl" },
+    { path = "arkhai_kit_settlement_runtime-0.10.0-py3-none-any.whl" },
 ]
 
 [[package]]

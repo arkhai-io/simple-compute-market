@@ -16,17 +16,20 @@ port = 8082
 log_level = "info"
 
 # Database
-# Defaults to SQLite so a fresh checkout works without any setup.
+# Defaults to SQLite so a fresh checkout works without any setup. A deployment's
+# profile states its own database, as dev-env/apicredits/config-stack.yml does.
 database_url = "sqlite:///apicredits.db"
 
-# Shared secret gating the routes that have not yet moved to marketplace
-# signatures. Production deployments select storefront_admin_key_file; an
-# inline value remains an explicit local-process option and cannot be
-# combined with the file.
+# The service uses fallback authentication when it lacks a site signing
+# credential or has no trusted principals. When this shared secret is set,
+# clients send it as X-Admin-Key. The fallback exempts /health and the OpenAPI
+# documentation routes. It requires the key on versioned health and version
+# routes. An empty key disables the fallback gate.
 #
-# No longer the gate for issuance, keys, consume/verify or capacity: those
-# authenticate marketplace signatures per caller role. Retained only so a
-# deployment that has not yet provisioned identities can still start.
+# The signed path authenticates callers by role and uses its own exemptions.
+# The shared secret has two forms: the content of the file storefront_admin_key_file
+# names, which a deployment uses, or storefront_admin_key inline, for a local
+# process. The two are mutually exclusive, and it is read from no other source.
 storefront_admin_key = ""
 storefront_admin_key_file = ""
 
@@ -76,7 +79,8 @@ max_timestamp_skew = 300
 # Dynaconf merges rather than replaces, so a principal listed here is *added*
 # to whatever a deployment configures and cannot be removed by overriding it --
 # a committed trust entry would be un-narrowable in every environment. Real
-# principals are supplied per deployment; see domains/apicredits/compose.yml.
+# principals are supplied by a deployment's profile, as
+# dev-env/apicredits/config-stack.yml supplies the stacks'.
 #
 # Each entry is a scheme/identifier pair. The scheme matters: the credits
 # storefront signs eip191 while the gated application signs ed25519, so a bare

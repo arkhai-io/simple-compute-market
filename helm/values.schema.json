@@ -40,8 +40,21 @@
               "maximum": 65535
             }
           }
+        },
+        "podLabels": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
         }
       }
+    },
+    "podLabels": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "default": {}
     },
     "registry": {
       "$ref": "#/definitions/registryInstance"
@@ -2278,6 +2291,15 @@
           }
         },
         "^[cC][lL][aA][iI][mM][sS]_[sS][wW][eE][eE][pP]_[iI][nN][tT][eE][rR][vV][aA][lL]$": false,
+        "^[nN][eE][gG][oO][tT][iI][aA][tT][iI][oO][nN]$": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "patternProperties": {
+            "^[sS][eE][lL][lL][eE][rR]_[mM][oO][dD][eE][lL]_[pP][aA][tT][hH]$": false
+          }
+        },
         "^[eE][nN][aA][bB][lL][eE]_[rR][eE][gG][iI][sS][tT][rR][yY]_[dD][iI][sS][cC][oO][vV][eE][rR][yY]$": false,
         "^[pP][rR][oO][vV][iI][sS][iI][oO][nN][iI][nN][gG]$": {
           "type": [

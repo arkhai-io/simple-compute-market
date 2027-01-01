@@ -28,10 +28,11 @@ what the part kept, and the seller's list shows the deal ended with both cases
 closed. The VM lane's twin is ``vms/rate_dispute/test_site_end_unheard.py``, on
 the same stages: the recurring purchase's through its accepted money, then
 ``rate_dispute_stages.py``'s. This row's driver seeds a pool and machine of its
-own. No published trace rules a stop on a part the payer stopped first, so the
-revision's reversal is the mediation double's stop rule over the payments
-engine, unqualified against the dispute authority. Lane-double evidence; mock
-access is never evidence of real SSH.
+own. No published trace rules a stop on a part the payer stopped first; the VM
+row's live twin, ``e2e_vm_live_dispute``'s ``test_site_end_unheard.py``,
+qualifies the mediation double's reversal there against the dispute authority,
+through the same assertion. Lane-double evidence; mock access is never evidence
+of real SSH.
 """
 
 from __future__ import annotations

@@ -36,6 +36,7 @@ from e2e_harness.settings import settings
 from tests.e2e.roles.helpers import compute_deal
 from tests.e2e.roles.helpers.compute_deal import SiteCapacity
 from tests.e2e.roles.helpers.compute_deal_stages import ComputeDealState
+from tests.e2e.roles.helpers.domain_deal import kept_transport
 from tests.e2e.roles.helpers.lane_time import lane_time_settings, registry_admins_from
 from tests.e2e.roles.scenarios.bare_metal.compute_deal_driver import (
     BareMetalComputeDealDriver,
@@ -73,6 +74,7 @@ def bare_metal_storefront_admin():
         _signer("storefront_admin"),
         caller_role="admin",
         expected_publishers=_pinned("storefront"),
+        transport=kept_transport(),
     )
     yield client
     client.close()
@@ -81,7 +83,8 @@ def bare_metal_storefront_admin():
 @pytest.fixture(scope="module")
 def bare_metal_storefront_public():
     """Unauthenticated reads a buyer makes of the storefront."""
-    client = SyncStorefrontClient(lane_setting("storefront_url"))
+    client = SyncStorefrontClient(
+        lane_setting("storefront_url"), transport=kept_transport())
     yield client
     client.close()
 
@@ -95,6 +98,7 @@ def bare_metal_registry():
         caller_role="buyer",
         expected_registries=_pinned("registry"),
         registry_authority=lane_setting("registry_authority_id"),
+        transport=kept_transport(),
     )
     yield client
     client.close()
@@ -112,6 +116,7 @@ def bare_metal_site_operator():
         _signer("site_admin"),
         "admin",
         _pinned("site_authority"),
+        transport=kept_transport(),
     )
     yield SyncResourcePoolClient(client)
     client.close()
@@ -179,6 +184,7 @@ def storefront_client():
         _signer("buyer"),
         caller_role="buyer",
         expected_publishers=_pinned("storefront"),
+        transport=kept_transport(),
     )
     yield client
     client.close()
@@ -197,6 +203,7 @@ def provisioning_client():
         _signer("site_admin"),
         "admin",
         _pinned("site_authority"),
+        transport=kept_transport(),
     )
     yield client
     client.close()
@@ -210,6 +217,7 @@ def provisioning_test_client():
         signer=_signer("site_admin"),
         expected_authorities=_pinned("site_authority"),
         timeout=20.0,
+        transport=kept_transport(),
     ) as client:
         yield client
 

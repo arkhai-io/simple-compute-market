@@ -4,18 +4,19 @@ A run naming no mediation target has its case stages blocked and its buyers
 written without a dispute credential. Once a target is named, a missing setting
 fails rather than hiding a broken configuration behind a skip, and an unready
 target blocks the stages unless it is the lane's own (LANE_OWNED), which fails
-them, naming it. A live verification scenario refuses a lane-owned target
-with a blocked skip naming it, and fails a run stating no buyer token; an
-Agreement pinning another authority than the run's target is named with both.
-The registry's recommendation of the run's authority is found whole, and its
-advertisement read as the buyer through the kit's client.
-The harness's buyer filing carries the evidence the buyer kept, each item as
-its exact bytes in the contract's envelope. The buyer's credential names its
-token's variable, and the harness hands the token over under it. A target
-reached through MEDIATION.PROXY_URL is probed and read through that proxy
-alone, and the buyer processes receive it as their HTTPS_PROXY with loopback
-excluded. Every value below is a development
-fixture, never used on any network.
+them, naming it. A live verification scenario refuses a lane-owned target with
+a blocked skip naming it, and fails a run stating no buyer token; an Agreement
+pinning another authority than the run's target is named with both. The
+registry's recommendation of the run's authority is found whole, and its
+advertisement read as the buyer through the kit's client. The rule system a
+deal's case takes is read from the authority's description. The harness's buyer
+filing carries the evidence the buyer kept, and the payments-signed snapshot of
+its transaction, each item as its exact bytes in the contract's envelope. The
+buyer's credential names its token's variable, and the harness hands the token
+over under it. A target reached through MEDIATION.PROXY_URL is probed and read
+through that proxy alone, and the buyer processes receive it as their
+HTTPS_PROXY with loopback excluded. Every value below is a development fixture,
+never used on any network.
 """
 
 from __future__ import annotations
@@ -34,12 +35,15 @@ import httpx
 import pytest
 from market_arkhai_mediation.fixtures.authority import MediationContractFake
 from market_arkhai_mediation.records import RecordVerificationError
+from market_arkhai_mediation.rule_systems import rule_system_taken
+from market_arkhai_payments import agreement_hash, verify_snapshot
 from market_deal_lifecycle.configuration import AuthorityIdentity, dispute_config
 from market_deal_lifecycle.terms import DisputeAuthority
 from market_deal_lifecycle_contracts.models import EvidenceItem
 from market_identity import canonical_json
 
 from tests.e2e.roles.helpers import mediation
+from tests.unit.payments_engine import PAYER, PRICE, SIGNER, T0, Engine
 
 Failed = pytest.fail.Exception
 Skipped = pytest.skip.Exception
@@ -229,7 +233,7 @@ def test_the_buyer_credential_binds_the_authority_and_resolves_the_handed_token(
 
 # The buyer's filing, against the mediation kit's in-process contract peer: its
 # published authority, Agreement and transaction, and its fixture payer token.
-# The claim's end is a fixed past instant, since the adapter refuses a future one.
+# The claim's end is a fixed past instant.
 _ENDED_AT = 1_700_000_000
 
 
@@ -271,6 +275,27 @@ def test_the_buyer_files_the_delivery_end_claim_through_the_adapter(tmp_path) ->
     assert outcome.filing.parts
 
 
+def test_the_buyers_repeated_filing_is_the_identical_request_under_its_one_key(tmp_path) -> None:
+    peer = MediationContractFake()
+    answered = peer.transport()
+    sent: list[httpx.Request] = []
+
+    def unavailable_once(request: httpx.Request) -> httpx.Response:
+        if request.method != "POST":
+            return answered.handle_request(request)
+        sent.append(request)
+        return httpx.Response(503) if len(sent) == 1 else answered.handle_request(request)
+
+    transport = httpx.MockTransport(unavailable_once)
+    outcomes = [_file(peer, tmp_path, transport).status for _ in range(2)]
+
+    assert outcomes == ["pending", "accepted"]
+    first, second = sent
+    assert first.content == second.content
+    assert first.headers["idempotency-key"] == second.headers["idempotency-key"]
+    assert len(peer.cases) == 1
+
+
 #: The buyer's identity an item it kept names as its producer; a development fixture.
 _BUYER = {"scheme": "ed25519", "identifier": "B" * 42 + "A"}
 
@@ -290,7 +315,7 @@ def test_the_buyers_filing_carries_its_kept_evidence_in_contract_envelopes(tmp_p
     outcome = mediation.file_as_buyer(
         _peer_target(peer), negotiation_id="negotiation-fixture",
         transaction=request["transaction"], agreement=request["agreement"], store=tmp_path,
-        ended_at=_ENDED_AT, items=[mediation.market_evidence(item, _BUYER)],
+        ended_at=_ENDED_AT, items=[mediation.kept_evidence(item, _BUYER)],
         transport=peer.transport(),
     )
 
@@ -304,6 +329,89 @@ def test_the_buyers_filing_carries_its_kept_evidence_in_contract_envelopes(tmp_p
     assert raw == canonical_json(item)
     assert EvidenceItem.model_validate_json(raw) == item
     assert outcome.status == "accepted" and outcome.filing is not None, outcome
+
+
+def test_a_filed_signed_snapshot_parses_back_to_one_that_verifies(tmp_path) -> None:
+    """The bytes hold the whole signed object as the payments service sent it, so
+    a reader that parses them verifies the proof over the snapshot it holds; the
+    snapshot without its proof does not verify."""
+    peer = MediationContractFake()
+    request = peer.data["filing"]["request"]
+    engine = Engine(funds=10 * PRICE)
+    transaction = engine.approve_and_start(
+        payee_notice_seconds=None, deal=agreement_hash(request["agreement"]))
+    engine.now = T0 + 60
+    engine.stop(transaction, PAYER)
+
+    outcome = mediation.file_as_buyer(
+        _peer_target(peer), negotiation_id="negotiation-fixture",
+        transaction=request["transaction"], agreement=request["agreement"], store=tmp_path,
+        ended_at=_ENDED_AT,
+        items=[mediation.snapshot_evidence(engine.authority.snapshot(transaction))],
+        transport=peer.transport(),
+    )
+
+    assert outcome.status == "accepted", outcome
+    (filing,) = [sent for sent in peer.requests if sent.method == "POST"]
+    (envelope,) = json.loads(filing.content)["items"]
+    raw = base64.urlsafe_b64decode(envelope["bytes"] + "=" * (-len(envelope["bytes"]) % 4))
+    assert envelope == {
+        "kind": "arkhai.payments.signed-snapshot.v1",
+        "producer": f"ed25519:{SIGNER.identity.identifier}", "at": T0 + 60,
+        "sha256": hashlib.sha256(raw).hexdigest(), "bytes": envelope["bytes"],
+    }
+    signed = json.loads(raw)
+    assert set(signed) == {"snapshot", "proof"}
+    assert raw == canonical_json(signed)
+    bound = {"mandate": engine.mandate, "agreement_json": request["agreement"],
+             "livemode": False}
+    assert verify_snapshot(signed, SIGNER.identity, **bound)
+    assert not verify_snapshot(signed["snapshot"], SIGNER.identity, **bound)
+
+
+def _adjudicated_peer() -> tuple[MediationContractFake, dict[str, str]]:
+    """The contract peer describing, beside its own, a rule system whose chain
+    ends in the adjudicator of a payer's contested case; and that adjudicator."""
+    peer = MediationContractFake()
+    adjudicator = {"id": mediation.CONTESTED_PAYER_END, "key": "ed25519:" + "A" * 43}
+    mechanical = next(entry for entry in peer.description["rule_systems"] if entry["chain"])
+    peer.description["rule_systems"].append({
+        **mechanical, "id": "with-adjudicator",
+        "chain": [*mechanical["chain"], adjudicator]})
+    return peer, adjudicator
+
+
+def _naming(agreement: dict[str, Any], rule_system: str | None) -> dict[str, Any]:
+    """``agreement`` naming ``rule_system``, or none."""
+    named = json.loads(json.dumps(agreement))
+    adjudication = named["settlement"]["lifecycle"]["adjudication"]
+    adjudication.pop("rule_system", None)
+    if rule_system is not None:
+        adjudication["rule_system"] = rule_system
+    return named
+
+
+@pytest.mark.parametrize(("named", "taken"), [
+    ("with-adjudicator", "with-adjudicator"), (None, "mechanical-only"),
+    ("not-held", "mechanical-only"),
+], ids=["named", "none named", "one the authority does not hold"])
+def test_the_rule_system_a_deals_case_takes_is_the_agreements_or_the_default(named, taken) -> None:
+    peer, adjudicator = _adjudicated_peer()
+    agreement = _naming(peer.data["filing"]["request"]["agreement"], named)
+
+    rule_system = mediation.agreement_rule_system(_peer_target(peer), agreement,
+                                                  transport=peer.transport())
+
+    assert rule_system.id == taken
+    assert mediation.adjudicator_of(rule_system, mediation.CONTESTED_PAYER_END) == (
+        adjudicator if taken == "with-adjudicator" else None)
+
+
+@pytest.mark.parametrize("named", ["with-adjudicator", None])
+def test_the_rule_system_an_agreement_names_is_read_as_it_names_it(named) -> None:
+    agreement = _naming(MediationContractFake().data["filing"]["request"]["agreement"], named)
+
+    assert mediation.named_rule_system(agreement) == named
 
 
 def _read(peer: MediationContractFake, *, page_size: int) -> list[dict[str, Any]]:
@@ -498,24 +606,30 @@ def test_the_pinned_authority_s_description_is_read_as_the_buyer_at_its_root() -
     description = _describe(peer, peer.data["description"], requests)
 
     assert description == peer.data["description"]
-    assert "revisions" in description["automatic_rulings"]["delivery_end"]
+    rules = rule_system_taken(description, None).mechanical_rules
+    assert rules is not None and "revisions" in rules["delivery_end"]
     assert [(request.method, request.url.path) for request in requests] == [("GET", "/")]
     assert requests[0].headers["authorization"] == "Bearer fixture-payer"
 
 
 
-def test_the_registry_s_recommendation_of_the_run_s_authority_is_found_whole() -> None:
+@pytest.mark.parametrize("rule_system", ["with-adjudicator", None], ids=["named", "none named"])
+def test_the_registry_s_recommendation_of_the_run_s_authority_is_found_whole(rule_system) -> None:
     """The recommendation naming the target's identity, among others, gives
-    the authority with its parameters, as an Agreement pins it."""
+    the authority with its parameters, as an Agreement pins it, and the rule
+    system the recommendation names, if any."""
     peer = MediationContractFake()
     other = {**peer.authority, "account": "00000000-0000-4000-8000-0000000000d9"}
     ours = {**peer.authority, "params": {"queue": "fixture"},
             "advertisement": {"mechanisms": ["arkhai.payments.v1"]}}
+    if rule_system is not None:
+        ours["rule_system"] = rule_system
 
     found = mediation.recommended_authority(_peer_target(peer), [other, ours])
 
-    assert found == DisputeAuthority.model_validate(
-        {**peer.authority, "params": {"queue": "fixture"}})
+    assert found == mediation.RecommendedAuthority(
+        DisputeAuthority.model_validate({**peer.authority, "params": {"queue": "fixture"}}),
+        rule_system)
 
 
 def test_recommendations_naming_another_authority_find_none() -> None:

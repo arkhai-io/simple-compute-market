@@ -1118,6 +1118,9 @@ implementation of a control it binds. The stage-event read's route service MUST 
 one page of the log and MUST NOT serve an event stream: it MUST refuse, with 400 after
 admission and before reading the log, a request whose `stream` parameter is other than
 `false`, and MUST choose the page from the signed query alone, reading no request header.
+A read whose page is empty MUST be held for the seconds its signed `wait_seconds` states,
+none by default and at most 30, and answered as soon as the storefront's process writes an
+event the read's filters match; one still empty when they end MUST be answered empty.
 Force-accept MUST answer a listing-source refusal as every negotiation route does: 409
 for a declared mismatch or taken capacity, 503 for a source that cannot be confirmed.
 
@@ -1144,6 +1147,13 @@ for a declared mismatch or taken capacity, 503 for a source that cannot be confi
 
 - **WHEN** an administrator's signed stage-event read carries `stream=true`
 - **THEN** every storefront refuses it with a signed 400 before reading the log
+
+#### Scenario: An event read waits for its event
+
+- **WHEN** an administrator's signed stage-event read finds no event after its `since_id`
+  and carries `wait_seconds=30`, and the storefront writes a matching event two seconds
+  later
+- **THEN** every storefront answers the read with that event then, not when the wait ends
 
 #### Scenario: An event read carries a Last-Event-ID header
 

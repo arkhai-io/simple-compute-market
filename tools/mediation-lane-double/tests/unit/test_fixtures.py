@@ -37,6 +37,21 @@ def test_a_record_key_its_seed_does_not_yield_is_refused() -> None:
         parse_authority(document)
 
 
+def test_a_default_rule_system_the_fixture_does_not_list_is_refused() -> None:
+    document = committed_authority() | {"default_rule_system": "mechanical-only"}
+
+    with pytest.raises(FixtureError, match="default_rule_system"):
+        parse_authority(document)
+
+
+def test_a_rule_system_outside_the_contract_is_refused() -> None:
+    document = committed_authority()
+    document["rule_systems"][0]["accepted_dispute_types"] = ["refund"]
+
+    with pytest.raises(FixtureError, match="does not fit the contract"):
+        parse_authority(document)
+
+
 def test_a_control_token_that_is_also_a_callers_token_is_refused() -> None:
     document = committed_authority()
     document["control_token"] = document["accounts"]["buyer"]["token"]

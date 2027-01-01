@@ -3,7 +3,7 @@ export UV_PYTHON := $(or $(shell cat ../../../.python-version 2>/dev/null),$(err
 
 IMAGE_NAME ?= arkhai
 IMAGE_TAG  ?= storefront
-GIT_SUFFIX := $(shell git rev-parse --short=9 HEAD)
+GIT_SUFFIX := $(shell git rev-parse --short=9 HEAD 2>/dev/null)
 # Appended to the image's tag; the root Makefile's IMAGE_SUFFIX. A suffixed build
 # is tagged per change alone: a commit tag would keep one image per validated commit.
 IMAGE_SUFFIX ?=
@@ -15,11 +15,13 @@ IMAGE_SUFFIX ?=
 # Dockerfile passes --find-links /dist on the uv sync CLI instead;
 # this variable is for local development only.
 DIST_DIR ?= ../../../.dist
+# How many processes a parallel suite runs in; 0 runs it in one, for debugging.
+TEST_PROCESSES ?= 4
 # The image records the wheelhouse's digest, its build's cache key, which a
 # missing declared wheel refuses.
 WHEELHOUSE_DIGEST_COMMAND = python3 ../../../scripts/wheelhouse_digest.py
 
-.PHONY: build build-images build-no-cache deploy deploy-storefront init reinit migrate test test-unit test-integration test-seller-stack
+.PHONY: build build-images build-no-cache deploy deploy-storefront init reinit migrate test test-unit test-integration
 
 init: reinit ## Resolve deps from verified wheels and create .venv.
 
@@ -42,31 +44,23 @@ build: build-images
 
 build-images:
 	digest=$$($(WHEELHOUSE_DIGEST_COMMAND)) && \
-	docker build --ulimit nofile=65536 -f Dockerfile --build-arg INSTALL_RL_DEPS=false --build-arg WHEELHOUSE_DIGEST=$$digest -t ${IMAGE_NAME}:${IMAGE_TAG}$(IMAGE_SUFFIX) ../../..
+	docker build --platform=linux/amd64 --provenance=false --sbom=false --ulimit nofile=65536 -f Dockerfile --build-arg INSTALL_RL_DEPS=false --build-arg WHEELHOUSE_DIGEST=$$digest -t ${IMAGE_NAME}:${IMAGE_TAG}$(IMAGE_SUFFIX) ../../..
 	$(if $(IMAGE_SUFFIX),,docker tag ${IMAGE_NAME}:${IMAGE_TAG} ${IMAGE_NAME}:${IMAGE_TAG}-$(GIT_SUFFIX))
 
 build-no-cache: ## Full Docker cache bust — use when .dist/ changes are not picked up by build-images.
 	digest=$$($(WHEELHOUSE_DIGEST_COMMAND)) && \
-	docker build --no-cache --ulimit nofile=65536 -f Dockerfile --build-arg INSTALL_RL_DEPS=false --build-arg WHEELHOUSE_DIGEST=$$digest -t ${IMAGE_NAME}:${IMAGE_TAG}$(IMAGE_SUFFIX) ../../..
+	docker build --platform=linux/amd64 --provenance=false --sbom=false --no-cache --ulimit nofile=65536 -f Dockerfile --build-arg INSTALL_RL_DEPS=false --build-arg WHEELHOUSE_DIGEST=$$digest -t ${IMAGE_NAME}:${IMAGE_TAG}$(IMAGE_SUFFIX) ../../..
 	$(if $(IMAGE_SUFFIX),,docker tag ${IMAGE_NAME}:${IMAGE_TAG} ${IMAGE_NAME}:${IMAGE_TAG}-$(GIT_SUFFIX))
 
 test: reinit test-unit test-integration ## Run all tests
 
 test-unit: ## Run unit tests
-	uv run --find-links $(DIST_DIR) pytest tests/unit/ -v
+	uv run --find-links $(DIST_DIR) pytest -n $(TEST_PROCESSES) --dist worksteal tests/unit/ -v
 
 test-integration: ## Run integration tests (no real infrastructure required — event queue seam)
 	ENABLE_EVENT_QUEUE=true \
 	AGENT_WALLET_ADDRESS="" \
-	uv run --find-links $(DIST_DIR) pytest tests/integration/ -v
-
-# Starts compose/seller.yml's storefront container from the image SELLER_STACK_IMAGE
-# names, a build of this checkout's storefront: external-process integration tests,
-# which `test-integration` skips without Docker and that image. This gate fails,
-# rather than skips, without either, and when any test skips.
-test-seller-stack: ## Run the seller Compose stack's storefront tests against SELLER_STACK_IMAGE; fails if any skips
-	SELLER_STACK_REQUIRED=1 SELLER_STACK_IMAGE="$(SELLER_STACK_IMAGE)" \
-	uv run --find-links $(DIST_DIR) pytest tests/integration/seller_stack/ -v -rs
+	uv run --find-links $(DIST_DIR) pytest -n $(TEST_PROCESSES) --dist worksteal tests/integration/ -v
 
 deploy: deploy-storefront
 

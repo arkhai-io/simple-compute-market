@@ -11,13 +11,13 @@ mapping from an image's published name to its local name is applied here alone.
 
 - `pull` pulls each declared release image as `<registry>/arkhai:<name><suffix>`
   and tags it `arkhai:<local><suffix>`. Docker keeps the repo digest it pulled
-  across the retag, which is what `record` reads. The registry is passed in, as
-  the push targets take it.
+  across the retag, which is what `record` reads. The registry is passed in and
+  never committed.
 - `check`, before a lane builds or starts anything, fails naming each declared
   release image the lane's Compose files run that is missing locally, and each
   they name without the suffix, which would run whatever image holds the bare tag.
 - `record`, once the lane's stack is up, writes
-  `.snapshot/e2e-release-images-<lane>.json`, and prints it: each release image the
+  `.artifacts/e2e-release-images-<lane>.json`, and prints it: each release image the
   lane's running containers run, by its published name, with the manifest digest
   of its one repo digest from a registry. It fails when a release image the
   Compose files run has no running container, when an image has no repo digest
@@ -50,7 +50,7 @@ from release_components import DECLARATION_PATH, REPO_ROOT, DeclarationError, Im
 
 Run = Callable[..., subprocess.CompletedProcess]
 
-SNAPSHOT_DIR = ".snapshot"
+ARTIFACTS_DIR = ".artifacts"
 # The repository every image a lane runs is named in locally.
 LOCAL_REPOSITORY = "arkhai"
 
@@ -155,7 +155,7 @@ def record(lane: str, images: tuple[Image, ...], compose: str, suffix: str, root
 
 
 def record_path(root: Path, lane: str) -> Path:
-    return root / SNAPSHOT_DIR / f"e2e-release-images-{lane}.json"
+    return root / ARTIFACTS_DIR / f"e2e-release-images-{lane}.json"
 
 
 def main(argv: list[str] | None = None, run: Run = subprocess.run,

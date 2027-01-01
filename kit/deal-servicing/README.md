@@ -82,7 +82,9 @@ Every delivery-end effect is journaled before its record cursor advances. A
 counterparty case at a respondent-capable authority is left to `RespondentPoller`,
 which signs matching facts or contests them from durable evidence. Its cursor
 waits until that exact answer is journaled or the case is confirmed closed.
-Authorities without respondent discovery use a stable evidence append. Never-attempted appends to confirmed closed cases are skipped;
+Authorities without respondent discovery use a stable evidence append, whose items
+name the Agreement's seller as their producer. Never-attempted appends to confirmed
+closed cases are skipped;
 uncertain attempts replay the original key first so an earlier acknowledgement
 survives a closed-case race. Payment-stop classification is an injected,
 evidence/entitlement-based hook: without it the correction remains pending,

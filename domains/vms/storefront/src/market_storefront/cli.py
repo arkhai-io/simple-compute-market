@@ -17,8 +17,8 @@ Subcommands:
                  Read one account's balance from the payments service with the
                  storefront's own configuration, credential and trust.
     check-mediation
-                 Read a dispute authority's respondent listing with the
-                 storefront's own dispute credential and trust.
+                 Check a dispute authority's access with the storefront's own
+                 credential and trust, and the rule system its options name.
     check        Check the storefront's readiness from its configuration,
                  writing nothing, and print every check's result.
     network      Join the operator's ZeroTier network and list peers.
@@ -69,7 +69,14 @@ from market_arkhai_mediation.contract import INTERFACE as MEDIATION_INTERFACE
 from market_arkhai_payments import ArkhaiPaymentsConfig, check_configured_payments_access
 from market_arkhai_payments.models import AccountId
 from market_config.explicit_layers import StorefrontLayerError, StorefrontLayers
-from market_deal_lifecycle.configuration import DisputeCredential, dispute_config
+from market_deal_lifecycle.configuration import (
+    DisputeConfig,
+    DisputeCredential,
+    DisputeEntry,
+    dispute_config,
+)
+from market_deal_lifecycle.terms import DisputeAuthority
+from market_storefront_kit.dispute_configuration import offered_entry
 from pydantic import ValidationError
 from storefront_client import StorefrontClientError, SyncStorefrontClient
 
@@ -212,23 +219,42 @@ def check_payments_cmd(
 
 
 # ---------------------------------------------------------------------------
-# check-mediation — prove the storefront's dispute authority access from its
-# own process
+# check-mediation — prove the storefront's dispute authority access, and the rule
+# system its options name there, from its own process
 # ---------------------------------------------------------------------------
 
 
-def dispute_credentials(source: Any = None) -> list[DisputeCredential]:
-    """The storefront's ``[[DisputeCredential]]`` entries, read from ``source``,
-    else from the configuration ``serve`` reads, its secret overlay included.
-
-    A configuration that cannot be read raises ``ValueError``.
+def dispute_preferences() -> DisputeConfig:
+    """The storefront's dispute preferences and credentials, read from the
+    configuration ``serve`` reads, its secret overlay included.
     """
     # Imported when the command runs, after the root `--config` option: the
     # storefront's settings resolve when its config module is first imported.
     from market_storefront.utils.config import settings
 
-    active = settings if source is None else source
-    return list(dispute_config(active.as_dict(), role="seller").credentials)
+    return dispute_config(settings.as_dict(), role="seller")
+
+
+def dispute_credentials() -> list[DisputeCredential]:
+    """The storefront's ``[[DisputeCredential]]`` entries."""
+    return list(dispute_preferences().credentials)
+
+
+def registry_client() -> Any:
+    """The client publication reads the storefront's registries through, signed as
+    the storefront. A configuration it cannot be built from raises ``ValueError``."""
+    # Imported only where a registry is read: publication's module loads the
+    # storefront's listing code.
+    from market_storefront.services.publication_service import build_registry_client
+    # Imported when the command runs, as `dispute_preferences` imports the settings.
+    from market_storefront.utils.config import resolve_marketplace_signer
+
+    return build_registry_client(resolve_marketplace_signer())
+
+
+async def offered_dispute_entry(authority: DisputeAuthority) -> DisputeEntry | None:
+    """The entry the storefront's options under ``authority`` take."""
+    return await offered_entry(dispute_preferences(), authority, registry_client)
 
 
 def mediation_transport() -> httpx.AsyncBaseTransport | None:
@@ -246,17 +272,24 @@ def check_mediation_cmd(
         "credential for it names it.",
     ),
 ) -> None:
-    """Read the authority's respondent listing with the storefront's credential.
+    """Check the storefront's access to a dispute authority, and which of its rule
+    systems a case under the storefront's options takes.
 
-    Prints one JSON outcome, which never carries the credential, and exits 1
-    naming the failing step: configuration, credential, transport, or the
-    authority's refusal. The read changes nothing at the authority, and its
-    answer is not judged: any listing is access. Starts no server, opens no
-    database, and contacts nothing but the authority.
+    Prints one JSON outcome, which never carries a credential, and exits 1
+    naming the failing step: configuration, credential, transport, the
+    authority's refusal, registry, or rule_system. Reads the authority's
+    respondent listing with the storefront's own credential, where any listing
+    is access, then its public description. The rule system is the one the
+    storefront's [[Dispute]] entry names or, without an entry of its own, the
+    one its registries recommend, which it reads as the storefront does at
+    startup. Fails at rule_system where the authority does not hold the name.
+    Starts no server, opens no database, changes nothing, and contacts nothing
+    but the authority and, where no entry of its own settles it, the registries.
     """
     try:
         outcome = check_configured_mediation_access(
-            dispute_credentials, origin, transport=mediation_transport()
+            dispute_credentials, offered_dispute_entry, origin,
+            transport=mediation_transport(),
         )
     except ValueError as exc:
         raise typer.BadParameter("not an authority origin", param_hint="--origin") from exc
@@ -322,7 +355,7 @@ def _mediation_check(source: Any) -> CheckOperation:
 
     def run() -> CheckResult:
         try:
-            credentials = dispute_credentials(source)
+            credentials = dispute_config(source.as_dict(), role="seller").credentials
         except ValueError:
             return CheckResult.failed(
                 "mediation", CONFIGURATION,

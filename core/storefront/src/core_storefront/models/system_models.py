@@ -185,6 +185,11 @@ class AdminPauseResponse(BaseModel):
 #: and it is only meaningful if the cap has a single definition.
 STAGE_EVENT_PAGE_CAP = 500
 
+#: The longest `GET /api/v1/system/events` holds a read that finds nothing, and the
+#: bound its `wait_seconds` query parameter is validated against. A reader waiting
+#: longer asks again.
+STAGE_EVENT_WAIT_CAP_SECONDS = 30.0
+
 
 class StageEventResponse(BaseModel):
     events: list[dict[str, Any]]

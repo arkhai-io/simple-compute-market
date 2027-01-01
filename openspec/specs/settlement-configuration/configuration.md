@@ -185,11 +185,15 @@ setup = false              # whether a setup charge beside the rate is serviced
 Absent or empty means no rate servicing, so no recurring option publishes; that is
 every storefront's default. The VM storefront chart's production example,
 `helm/charts/storefront/examples/production-values.yaml`, declares `charged` and
-`returned` with `setup = false` beside an on-demand and a spot recurring clause: the
-supported seller configuration for on-demand and spot VM, which the
-[seller quickstart](../../../docs/seller-quickstart.md#offering-on-demand-and-spot)
-describes. The compute end-to-end lanes' storefront configurations declare the same
-two treatments, as a lane fixture. Publication omits
+`returned` with `setup = false`, and the bare-metal storefront chart's payments example,
+`helm/charts/bare-metal-storefront/examples/payments-values.yaml`, the same two with
+`setup = true`, each beside an on-demand and a spot recurring clause, the bare-metal
+ones pricing a `setup_amount`. On-demand and spot, with or without a setup charge, are
+supported seller configurations in both domains, which the
+[VM](../../../docs/seller-quickstart.md#offering-on-demand-and-spot) and
+[bare-metal](../../../docs/bare-metal-seller-quickstart.md#offering-on-demand-and-spot)
+seller quickstarts describe. The compute end-to-end lanes' storefront configurations
+declare the two treatments and `setup = true`, as a lane fixture. Publication omits
 an option naming an undeclared treatment or an undeclared setup charge, a cached
 selection of one is refused before acceptance, and materialization refuses it with
 `settlement_option_withdrawn_refetch`, so its mandate is never derived. Withdrawing a
@@ -201,15 +205,10 @@ payments section lacks its servicing fields while it holds open payment deals st
 and reports them repair required
 ([storefront publication, "The servicing declaration and its three doors"](../storefront-publication/architecture.md#the-servicing-declaration-and-its-three-doors)).
 Declaring any treatment also presupposes that the payment authority executes the
-dispute authority's `chosen` stop. The VM live verification against the hosted
-authorities, in mock provisioning, showed the hosted payments authority's outputs
-agreeing with the lane doubles' for the buyer's stop under `charged`, funds running
-out at the funded boundary, a spot seller's preemption and the term end under
-`returned`, and the hosted dispute authority's mechanical ruling of a seller's
-`delivery_end` filing, its authority stop through the `chosen` entry returning its
-period with the capped penalty; an operator's ruling of a buyer's contested case is
-unproven there, since no topology applied a ruling policy
-([live verification summary](../../../docs/attachments/switch-on-hosted-per-period-vm/live-verification.md)).
+dispute authority's `chosen` stop, and declaring a setup charge that the dispute
+authority returns it for a deal never delivered. Live verification has shown hosted
+authorities, in test mode, doing both
+([test compatibility, "Payment evidence ownership"](../test-compatibility/architecture.md#payment-evidence-ownership)).
 
 A compute option's delivery deadline, once or recurring, is the payments clause's
 `delivery_deadline_seconds` capped at the delivery deadline the candidate's pool
@@ -218,7 +217,9 @@ option carries no deadline, and a default buyer refuses it
 ([storefront publication, "One per-clause step for both compute domains"](../storefront-publication/architecture.md#one-per-clause-step-for-both-compute-domains)).
 A lowered clause value is reported in the storefront's derivation log as
 `delivery_deadline_capped_by_pool`. Publication refuses an option whose
-`dispute_window_seconds` does not cover its published deadline plus the dispute
+dispute window, its clause's or its authority's entry's
+(["Dispute authority preferences"](#dispute-authority-preferences)),
+does not cover its published deadline plus the dispute
 authority's advertised minimum window (`dispute_window_before_delivery_deadline`),
 that option alone. The storefront enforces the deadline, recording a deal undelivered
 by then as the seller's non-delivery; the site reclaims a lease never activated by the
@@ -382,6 +383,39 @@ minimum_dispute_window_seconds = 60
 minimum_case_hold_seconds = 3600
 ```
 
+An entry may also state three terms of the role's deals under that authority:
+
+```toml
+rule_system = "example-rules"
+dispute_window_seconds = 86400
+case_hold_max_seconds = 7200
+```
+
+| Key | What it states | Left out |
+|---|---|---|
+| `rule_system` | The rule system of the authority that a seller's options name, or that a buyer insists on. A name in the form the dispute contract admits, `^[a-z0-9][a-z0-9_-]{0,63}$`; any other is refused when configuration loads | A seller's options name none, and their cases take the authority's default; a buyer accepts any, and is shown it |
+| `dispute_window_seconds` | The dispute window of a seller's options whose payments clause states none | Each payments clause states its own |
+| `case_hold_max_seconds` | The case hold that goes with that window. Refused beside no `dispute_window_seconds` | The hold is unbounded |
+
+The window and the case hold are one pair. A payments clause stating
+`dispute_window_seconds` uses its own pair, its case hold unbounded where it states
+none, and takes neither value from the entry; a clause stating no window, by leaving it
+out or as an explicit null, takes both from the entry of the authority its option names.
+A clause stating a case hold and no window is refused. Where neither states a window
+the option is refused, `dispute_window_unstated`, naming both places, and the
+candidate's options under other mechanisms publish. The rule system has no clause
+form.
+
+A buyer whose entry, its own or a registry's recommendation it accepts, states a
+`rule_system` refuses an option naming another or none. It ignores the entry's window
+and case hold, which are what a seller offers, and holds options to the advertised
+minimums.
+
+The authority refuses no rule system's name, so a name's form is all configuration can
+check. A storefront's `check-mediation` command reads the authority's public
+description and holds the name to it
+([operator handbook, "Payments access"](../../../docs/operator-handbook.md#payments-access)).
+
 An omitted `minimum_case_hold_seconds` means the authority requires an unbounded
 case hold; JSON descriptors may express that as `null`. TOML has no null literal.
 An entry marked `not_offered` is excluded from the seller's offered list; one
@@ -391,11 +425,18 @@ registry repeating that authority, and a registry copy cannot replace locally
 accepted parameters. A different origin or record key is a different authority,
 even when its payment account matches.
 
+A storefront publishing through several registries offers an authority only where every
+registry's resolved entry for it is equal. Where two recommend one authority with
+entries that differ in any key, it offers no option under it and warns at startup,
+naming the authority and the registries; a local entry for the authority, which stands
+in for every recommendation of it, settles the difference.
+
 A role with an empty resolved list logs **No dispute authority is available**,
 naming both remedies: configure `[[Dispute]]`, or enable
 `use_registry_dispute_authorities` and arrange a registry recommendation. Merely
 configuring a payments service chooses no dispute authority. The selected
-option names its authority under `lifecycle.adjudication.dispute`; mandate
+option names its authority under `lifecycle.adjudication.dispute`, and a rule system,
+where one is stated, beside it as `lifecycle.adjudication.rule_system`; mandate
 derivation reads that accepted authority, not a service-wide default.
 `[Settlement.arkhai_payments].dispute_authority` is rejected, including when its
 value is null in a JSON overlay. Remove it and configure preferences instead;

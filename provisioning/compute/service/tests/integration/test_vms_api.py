@@ -252,11 +252,11 @@ class TestCreateVmViaClient:
     async def test_a_relay_bearing_job_does_not_publish_its_token(
         self, client_and_queue
     ):
-        """The job endpoints are where the token used to be readable.
+        """The job endpoints never expose the token.
 
-        Asserted over the whole serialized status, not one field: the failure
-        was a credential surviving inside a parameters blob, which a field-by-
-        field check would have walked straight past.
+        Asserted over the whole serialized status, not one field: a credential
+        can survive inside a parameters blob, which a field-by-field check
+        would walk straight past.
         """
         client, job_queue = client_and_queue
         _relay_holding(6142)

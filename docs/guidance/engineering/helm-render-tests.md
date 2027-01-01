@@ -5,8 +5,11 @@ tags: [engineering, testing, helm]
 # Helm chart render tests
 
 A chart render test runs `helm template` against a chart with chosen values and
-asserts on the manifests it produces, or on its refusal to produce them. It is a
-static configuration test: it needs Helm, not a cluster.
+asserts on the manifests it produces, or on its refusal to produce them. It needs
+Helm, not a cluster. It is external-process integration of the chart
+([Test levels](test-levels.md), "Integration tests"): the chart is the product under
+test and Helm the real process the test starts, so it is skipped where Helm is absent
+and run in a gate that fails on that skip.
 
 **What they cover:** what a deployment's manifests contain for a given set of values
 — which documents render into a ConfigMap, which files mount, which settings the

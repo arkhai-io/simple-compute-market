@@ -376,11 +376,8 @@ class TestBeginPersistsPreparedCreateInput:
         # A conflicting retry (different requirements) is rejected rather
         # than silently redispatched or overwriting the accepted request.
         #
-        # Named as the service's own rejection. This previously expected an
-        # AssertionError — which came from the test helper's internal status
-        # check, not from the service, and would equally have been raised by
-        # any other non-200. Going through the canonical client means the
-        # rejection itself is what is asserted.
+        # Read the service's rejection through the canonical client so this
+        # test can assert its specific error rather than just a non-200.
         with pytest.raises(ComputeProvisioningError) as excinfo:
             await fulfillment.begin(
                 capacity_reservation_id, "vms", _fulfillment_request(vm_ram=16384)

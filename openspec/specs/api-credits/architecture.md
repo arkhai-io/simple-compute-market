@@ -178,6 +178,7 @@ API credits intentionally has no compute-provisioning capability. A non-physical
 
 ## Related contracts
 
+- [API-credit service configuration](configuration.md): the shared admin key's forms and refusals
 - [Market composition](../market-composition/spec.md)
 - [Negotiation protocol](../negotiation-protocol/spec.md)
 - [Settlement servicing](../settlement-servicing/spec.md)

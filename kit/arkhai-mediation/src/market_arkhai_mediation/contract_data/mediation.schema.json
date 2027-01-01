@@ -30,6 +30,10 @@
               "type": "null"
             }
           ]
+        },
+        "rule_system": {
+          "description": "The rule system the parties ask the authority to process their cases under; the authority honours it while it holds that rule system.",
+          "$ref": "#/$defs/RuleSystemId"
         }
       },
       "required": [
@@ -39,6 +43,116 @@
         "case_hold_max_seconds"
       ],
       "additionalProperties": {}
+    },
+    "AdjudicatorIdentity": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/LinkId"
+        },
+        "key": {
+          "$ref": "#/$defs/AdjudicatorKey"
+        }
+      },
+      "required": [
+        "id",
+        "key"
+      ],
+      "additionalProperties": false,
+      "description": "The link whose ruling was accepted: its id in the case's rule system and its key."
+    },
+    "AdjudicatorKey": {
+      "type": "string",
+      "pattern": "^ed25519:[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$",
+      "description": "ed25519: followed by the canonical unpadded base64url public key the adjudicator signs under."
+    },
+    "AdjudicatorLinkEntry": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/LinkId"
+        },
+        "key": {
+          "$ref": "#/$defs/AdjudicatorKey"
+        }
+      },
+      "required": [
+        "id",
+        "key"
+      ],
+      "additionalProperties": false,
+      "description": "An adjudicator outside mediation, deciding under its key."
+    },
+    "AdjudicatorRuledEntry": {
+      "type": "object",
+      "properties": {
+        "agreement": {
+          "$ref": "#/$defs/Sha256Hex"
+        },
+        "transaction": {
+          "$ref": "#/$defs/Sha256Hex"
+        },
+        "case_ref": {
+          "$ref": "#/$defs/CaseRef"
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "Per Agreement across ALL cases; starts at 1. Never a per-case cursor."
+        },
+        "record_ref": {
+          "$ref": "#/$defs/RecordRef"
+        },
+        "actor": {
+          "$ref": "#/$defs/AccountId"
+        },
+        "at": {
+          "$ref": "#/$defs/MediationTime"
+        },
+        "parts": {
+          "minItems": 1,
+          "maxItems": 64,
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartProtection"
+          }
+        },
+        "issuer": {
+          "$ref": "#/$defs/Identity"
+        },
+        "kind": {
+          "type": "string",
+          "const": "ruled"
+        },
+        "basis": {
+          "type": "string",
+          "const": "adjudicator"
+        },
+        "adjudicator": {
+          "$ref": "#/$defs/AdjudicatorIdentity"
+        },
+        "outcome": {
+          "$ref": "#/$defs/Outcome"
+        }
+      },
+      "required": [
+        "agreement",
+        "transaction",
+        "case_ref",
+        "sequence",
+        "record_ref",
+        "actor",
+        "at",
+        "parts",
+        "issuer",
+        "kind",
+        "basis",
+        "adjudicator",
+        "outcome"
+      ],
+      "additionalProperties": false,
+      "description": "An adjudicator's accepted ruling; its actor is mediation's account, which applies the effects."
     },
     "AgreementProjection": {
       "type": "object",
@@ -210,7 +324,7 @@
         }
       },
       "additionalProperties": false,
-      "description": "The claim kinds ruled without a person, keyed by kind. A kind absent is ruled by an operator."
+      "description": "The claim kinds the mechanical link rules, keyed by kind. A kind absent goes on along the rule system's chain."
     },
     "AwardEffect": {
       "type": "object",
@@ -570,8 +684,15 @@
         "record_retention": {
           "$ref": "#/$defs/RecordRetentionPolicy"
         },
-        "automatic_rulings": {
-          "$ref": "#/$defs/AutomaticRulings"
+        "default_rule_system": {
+          "$ref": "#/$defs/RuleSystemId"
+        },
+        "rule_systems": {
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RuleSystemEntry"
+          }
         },
         "default_outcome": {
           "type": "null"
@@ -592,12 +713,13 @@
         "case_concurrency",
         "case_dismissal",
         "record_retention",
-        "automatic_rulings",
+        "default_rule_system",
+        "rule_systems",
         "default_outcome",
         "agreement_projection"
       ],
       "additionalProperties": false,
-      "description": "Public advertisement. Null minimum case-hold cap requires unbounded holds in new offers. No default ruling on silence; operator review unless a mechanical rule applies."
+      "description": "Public advertisement. Null minimum case-hold cap requires unbounded holds in new offers. No default ruling on silence. An Agreement may name one of rule_systems in its adjudication terms; a case is assigned it while the authority holds it, and otherwise default_rule_system."
     },
     "DisputeAuthority": {
       "type": "object",
@@ -635,6 +757,14 @@
       ],
       "additionalProperties": false,
       "description": "The authority pinned in the selected option's lifecycle.adjudication.dispute."
+    },
+    "DisputeType": {
+      "type": "string",
+      "enum": [
+        "delivery_end",
+        "effects"
+      ],
+      "description": "A filing's request kind."
     },
     "Duration": {
       "type": "string",
@@ -1036,6 +1166,33 @@
       ],
       "additionalProperties": false
     },
+    "Health": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "const": "ok"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "HealthUnavailable": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "const": "unavailable"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "additionalProperties": false,
+      "description": "GET /health with HTTP 503: the service cannot yet do its work."
+    },
     "HeldPart": {
       "type": "object",
       "properties": {
@@ -1081,6 +1238,21 @@
       ],
       "additionalProperties": false,
       "description": "Canonical unpadded base64url of a 32-byte Ed25519 public key."
+    },
+    "LinkEntry": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MechanicalLinkEntry"
+        },
+        {
+          "$ref": "#/$defs/AdjudicatorLinkEntry"
+        }
+      ]
+    },
+    "LinkId": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+      "description": "A link of a rule system's chain: mechanical, mediation's own, or an adjudicator's id."
     },
     "MappedTerms": {
       "type": "object",
@@ -1301,6 +1473,24 @@
         }
       ]
     },
+    "MechanicalLinkEntry": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "const": "mechanical"
+        },
+        "rules": {
+          "$ref": "#/$defs/AutomaticRulings"
+        }
+      },
+      "required": [
+        "id",
+        "rules"
+      ],
+      "additionalProperties": false,
+      "description": "The link mediation evaluates itself, ruling by the mechanical rules it states."
+    },
     "MediationFailure": {
       "type": "object",
       "properties": {
@@ -1327,7 +1517,61 @@
         "message"
       ],
       "additionalProperties": false,
-      "description": "Mediation's error, not a relayed payments response. Retry an uncertain operation with its original key, never a new one."
+      "description": "Mediation's error, not a relayed payments response, answered with HTTP 200 inside a filing or append answer. Retry an uncertain operation with its original key, never a new one."
+    },
+    "MediationRefusal": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "const": "error"
+        },
+        "code": {
+          "type": "string",
+          "enum": [
+            "authentication_required",
+            "permission_required",
+            "invalid_request",
+            "not_found",
+            "method_not_allowed",
+            "temporarily_unavailable"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "permission": {
+          "type": "string",
+          "enum": [
+            "transactions:read",
+            "transactions:approve",
+            "transactions:attach",
+            "events:start",
+            "events:stop",
+            "events:reverse",
+            "events:extend",
+            "events:lift",
+            "balances:read",
+            "withdrawals",
+            "top-ups",
+            "auto-recharge",
+            "connect",
+            "payout-readiness:read",
+            "webhooks",
+            "faucet",
+            "cases:read",
+            "cases:file",
+            "cases:append"
+          ]
+        }
+      },
+      "required": [
+        "status",
+        "code",
+        "message"
+      ],
+      "additionalProperties": false,
+      "description": "A request a party route refused, answered outside 2xx: 400 invalid_request; 401 authentication_required; 403 permission_required, naming the permission the credential lacks; 404 invalid_request for a case or Agreement the caller cannot read; 503 temporarily_unavailable. The webhook routes answer 401 and 403 in this form. An authenticated request no route serves is answered in it too: 404 not_found for a path the service does not serve, and 405 method_not_allowed, with an Allow header naming the methods the path takes, for a served path asked with another method."
     },
     "MediationTime": {
       "type": "integer",
@@ -1489,6 +1733,80 @@
         {
           "$ref": "#/$defs/NotHeldPart"
         }
+      ]
+    },
+    "PartyRuledEntry": {
+      "type": "object",
+      "properties": {
+        "agreement": {
+          "$ref": "#/$defs/Sha256Hex"
+        },
+        "transaction": {
+          "$ref": "#/$defs/Sha256Hex"
+        },
+        "case_ref": {
+          "$ref": "#/$defs/CaseRef"
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "Per Agreement across ALL cases; starts at 1. Never a per-case cursor."
+        },
+        "record_ref": {
+          "$ref": "#/$defs/RecordRef"
+        },
+        "actor": {
+          "$ref": "#/$defs/AccountId"
+        },
+        "at": {
+          "$ref": "#/$defs/MediationTime"
+        },
+        "parts": {
+          "minItems": 1,
+          "maxItems": 64,
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartProtection"
+          }
+        },
+        "issuer": {
+          "$ref": "#/$defs/Identity"
+        },
+        "kind": {
+          "type": "string",
+          "const": "ruled"
+        },
+        "basis": {
+          "$ref": "#/$defs/PartyRulingBasis"
+        },
+        "outcome": {
+          "$ref": "#/$defs/Outcome"
+        }
+      },
+      "required": [
+        "agreement",
+        "transaction",
+        "case_ref",
+        "sequence",
+        "record_ref",
+        "actor",
+        "at",
+        "parts",
+        "issuer",
+        "kind",
+        "basis",
+        "outcome"
+      ],
+      "additionalProperties": false,
+      "description": "A mechanical ruling on the payee's endorsement, or an operator's."
+    },
+    "PartyRulingBasis": {
+      "type": "string",
+      "enum": [
+        "payee_filed",
+        "payee_signed",
+        "operator"
       ]
     },
     "PenaltyEffect": {
@@ -1758,76 +2076,54 @@
       "additionalProperties": false
     },
     "RuledEntry": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PartyRuledEntry"
+        },
+        {
+          "$ref": "#/$defs/AdjudicatorRuledEntry"
+        }
+      ]
+    },
+    "RuleSystemEntry": {
       "type": "object",
       "properties": {
-        "agreement": {
-          "$ref": "#/$defs/Sha256Hex"
+        "id": {
+          "$ref": "#/$defs/RuleSystemId"
         },
-        "transaction": {
-          "$ref": "#/$defs/Sha256Hex"
-        },
-        "case_ref": {
-          "$ref": "#/$defs/CaseRef"
-        },
-        "sequence": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 9007199254740991,
-          "description": "Per Agreement across ALL cases; starts at 1. Never a per-case cursor."
-        },
-        "record_ref": {
-          "$ref": "#/$defs/RecordRef"
-        },
-        "actor": {
-          "$ref": "#/$defs/AccountId"
-        },
-        "at": {
-          "$ref": "#/$defs/MediationTime"
-        },
-        "parts": {
-          "minItems": 1,
-          "maxItems": 64,
+        "accepted_dispute_types": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/PartProtection"
+            "$ref": "#/$defs/DisputeType"
           }
         },
-        "issuer": {
-          "$ref": "#/$defs/Identity"
-        },
-        "kind": {
-          "type": "string",
-          "const": "ruled"
-        },
-        "basis": {
-          "$ref": "#/$defs/RulingBasis"
-        },
-        "outcome": {
-          "$ref": "#/$defs/Outcome"
+        "chain": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LinkEntry"
+          }
         }
       },
       "required": [
-        "agreement",
-        "transaction",
-        "case_ref",
-        "sequence",
-        "record_ref",
-        "actor",
-        "at",
-        "parts",
-        "issuer",
-        "kind",
-        "basis",
-        "outcome"
+        "id",
+        "accepted_dispute_types",
+        "chain"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "A chain of adjudicators in order of precedence, and the dispute types it takes. A case none of its chain rules waits for the authority's operator, who presides over every rule system."
+    },
+    "RuleSystemId": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+      "description": "A rule system the authority runs, as its Description names it."
     },
     "RulingBasis": {
       "type": "string",
       "enum": [
         "payee_filed",
         "payee_signed",
-        "operator"
+        "operator",
+        "adjudicator"
       ]
     },
     "Sha256Hex": {
@@ -2033,6 +2329,32 @@
       "items": {
         "$ref": "#/$defs/WebhookEndpoint"
       }
+    },
+    "WebhookError": {
+      "type": "object",
+      "properties": {
+        "error": {
+          "type": "string",
+          "enum": [
+            "authentication_required",
+            "permission_required",
+            "invalid_request",
+            "webhook_url_refused",
+            "webhook_endpoint_limit",
+            "webhook_endpoint_not_found",
+            "webhook_store_unavailable"
+          ]
+        },
+        "permission": {
+          "type": "string",
+          "const": "webhooks"
+        }
+      },
+      "required": [
+        "error"
+      ],
+      "additionalProperties": false,
+      "description": "A refusal the webhook endpoint routes write: 400 invalid_request or webhook_url_refused, 401 authentication_required, 403 permission_required naming the webhooks permission, 404 webhook_endpoint_not_found, 409 webhook_endpoint_limit, 503 webhook_store_unavailable."
     },
     "WebhookSecret": {
       "type": "string",

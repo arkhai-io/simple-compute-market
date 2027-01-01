@@ -17,6 +17,7 @@ import os
 import subprocess
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
 from typing import Any, Optional
 
@@ -97,7 +98,10 @@ class AnsibleReadinessDetail(BaseModel):
 
     ansible_version: Optional[str] = Field(
         default=None,
-        description="ansible --version first line (None if ansible not on PATH)",
+        description=(
+            "ansible --version first line (None if ansible is not on PATH, or "
+            "unread because every executor is mocked)"
+        ),
     )
     playbooks: list[AnsiblePlaybookInfo] = Field(default_factory=list)
     ssh_keys: list[SshKeyInfo] = Field(default_factory=list)
@@ -138,11 +142,10 @@ def ansible_readiness_component(
     no entry and goes unreported. ``execution_hosts`` lists the
     enabled hosts with their full connection envelopes, and ``ssh_codec`` is
     the codec execution decrypts embedded keys with. ``version_probe`` reports
-    Ansible's version, ``None`` without it; it runs ``ansible --version`` unless
-    given. This performs filesystem and subprocess I/O; an async caller runs it
+    Ansible's version, ``None`` without it, and is asked only when an executor is
+    real; it is ``ansible_version`` unless given. This performs filesystem and subprocess I/O; an async caller runs it
     in a thread.
     """
-    version = (version_probe or ansible_version)()
     playbooks: list[AnsiblePlaybookInfo] = []
     for offering_mode, executors in executors_by_offering_mode.items():
         for executor in executors:
@@ -166,6 +169,7 @@ def ansible_readiness_component(
         hosts = []
         readable = False
     real = any(not playbook.mocked for playbook in playbooks)
+    version = (version_probe or ansible_version)() if real else None
     report = collect_ssh_keys_from_hosts(hosts, ssh_codec, check_pins=real)
     ssh_keys = report.ssh_keys
     reasons = _not_ready_reasons(
@@ -232,17 +236,22 @@ def sha256_file(path: Path) -> Optional[str]:
         return None
 
 
+@cache
+def _installed_ansible_version() -> str:
+    """The first line of ``ansible --version``, read once: a running service's
+    installation does not change. A failure raises, so it is not remembered."""
+    result = subprocess.run(
+        ["ansible", "--version"], capture_output=True, text=True, timeout=10, check=True
+    )
+    return result.stdout.splitlines()[0].strip()
+
+
 def ansible_version() -> Optional[str]:
-    """The first line of ``ansible --version``, or ``None`` without Ansible."""
+    """The installed Ansible's version line, or ``None`` when it cannot be read."""
     try:
-        result = subprocess.run(
-            ["ansible", "--version"], capture_output=True, text=True, timeout=10
-        )
-        if result.returncode == 0:
-            return result.stdout.splitlines()[0].strip()
-    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
-        pass
-    return None
+        return _installed_ansible_version()
+    except (OSError, subprocess.SubprocessError):
+        return None
 
 
 @dataclass(frozen=True)

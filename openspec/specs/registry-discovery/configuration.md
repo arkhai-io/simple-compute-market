@@ -33,6 +33,13 @@ An operator may also supply `REGISTRY_DESCRIPTOR_RECOMMENDED_DISPUTE_AUTHORITIES
 an authority's full identity, interface-owned `params`, and an `advertisement`
 copy as described under
 [`settlement-configuration`'s "Dispute authority preferences"](../settlement-configuration/configuration.md#dispute-authority-preferences).
+An item may also state the entry's `rule_system`, `dispute_window_seconds` and
+`case_hold_max_seconds`, which the sellers and buyers taking the recommendation then
+take with it; startup refuses an item the entry model refuses, and the descriptor
+serves only the keys an item states. The authority refuses no rule system's name, and
+the registry never reads the authority, so an operator copies the name from
+`rule_systems` in the authority's public description
+([operator handbook, "Naming a rule system"](../../../docs/operator-handbook.md#naming-a-rule-system)).
 The signed descriptor exposes them in preference order as
 `recommendedDisputeAuthorities`; an empty or unconfigured list is omitted.
 No registry code or chart ships an authority. Recommendations are public
@@ -91,11 +98,12 @@ never in a Secret: the registry trusts a key because its own configuration names
 ([`messaging.md`, "Trust comes from configured public keys"](../../../docs/guidance/engineering/messaging.md#trust-comes-from-configured-public-keys)),
 and verifies every certificate offline, never against a key set fetched from the
 issuer's `jwks_uri`, which would let the issuer change what the registry trusts
-without its configuration changing. An issuer rotates its key by overlap: it announces
-the next key, the operator lists it beside the current one, the issuer signs with it,
-and the operator removes the old key once the longest certificate lifetime has passed;
-a compromised key is removed by the operator's own edit
-([the operator handbook, "Registry account issuers"](../../../docs/operator-handbook.md#registry-account-issuers)).
+without its configuration changing. The registry trusts exactly the keys its
+configuration lists, so rotating an issuer's key and removing a compromised one are
+edits to that list
+([`spec.md`, "A registry pins the keys of the account issuers it trusts"](spec.md#requirement-a-registry-pins-the-keys-of-the-account-issuers-it-trusts));
+the operator's task is
+[the operator handbook, "Registry account issuers"](../../../docs/operator-handbook.md#registry-account-issuers).
 
 The registry chart renders the setting into its ConfigMap's profile from
 `config.accountIssuers`, a map from each issuer URL to its entry without `issuer`,
@@ -127,6 +135,5 @@ starts frozen at the wall instant it started, logs that at startup, and mounts
 `POST /admin/time` beside `/admin/api-keys`, behind the same administrator bearer
 key, `REGISTRY_ADMIN_API_KEY`; `GET /admin/status`, behind that key too, reports
 the time section in either mode. Publisher authentication and listing decisions
-read that source. No chart default, production Compose stack or example env file
-sets it; only the lanes' registry profile, `dev-env/registry/config-payments-lane.env`,
+read that source. No chart default or example values file sets it; only the lanes' registry profile, `dev-env/registry/config-payments-lane.env`,
 does ([injected time](../injected-time/architecture.md)).

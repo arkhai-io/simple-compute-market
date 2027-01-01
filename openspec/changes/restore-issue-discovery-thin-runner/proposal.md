@@ -87,6 +87,10 @@ harness is permitted to execute.
   have no `reinit` target, and the absence follows no consistent convention —
   two `kit/*` packages define one and six do not. This change fixes only
   `kit/policy`, which a repaired phase needs.
+- Found by `check-storefront-environment-reads` and left here: the
+  `storefront_volume_chown` workaround and the volume resets act on storefront
+  data volumes that `domains/vms/compose.yml` does not mount, and
+  `docs/development/ISSUE_DISCOVERY.md` still offers them.
 - Related but separate: the capacity scenario contract, the actor model, and the
   finding schema are later changes against this restored base. This change makes
   no claim about them and adds no seam for them.

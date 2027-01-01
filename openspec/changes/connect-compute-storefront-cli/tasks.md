@@ -1104,13 +1104,20 @@ section 11's. Touches `core/storefront`, `core/registry-client`, and both seller
 
 ## 6. The VM Compose stack's secret overlay
 
+> **Retired by the merge of `dev` (2027-01-01).** `dev` retired the operator Compose
+> stacks in favour of the charts, so the VM Compose stack this section delivered
+> into, its static configuration test and its seller-stack tests and Make target are
+> deleted. The committed `storefront.secrets.toml.example` stays. The notes below
+> record what was built. The design and proposal still name the Compose stack, and
+> task 8c.1 its one-off run: they are to be amended before more is built on them.
+
 Delivers the secret overlay's read-only mount for the VM Compose seller's storefront, from
-a gitignored copy of a committed `.example` (D1, D14). Touches `compose/seller.yml`, the
+a gitignored copy of a committed `.example` (D1, D14). Touches seller.yml, the
 stack's configuration directory and `.gitignore`.
 
 - [x] 6.1 Commit `storefront.secrets.toml.example` beside the stack's configuration,
   naming every field the overlay may hold, with no value; gitignore its copy; mount the
-  copy read-only at `/etc/arkhai/storefront.secrets.toml` in `compose/seller.yml` through a
+  copy read-only at `/etc/arkhai/storefront.secrets.toml` in seller.yml through a
   long-form bind with `create_host_path: false`, its source a variable that must be set
   (`${SELLER_SECRETS_FILE:?…}`, as `SELLER_IDENTITY_CREDENTIAL_FILE` is), so a missing
   variable or file refuses the stack's start naming it and never mounts an empty
@@ -1118,9 +1125,9 @@ stack's configuration directory and `.gitignore`.
   the mount is read-only, a missing variable is refused naming it, and the `.example`
   holds no value.
   Done: `storefront.secrets.toml.example` at the repository root, beside
-  `config.registry.env.example`, since the stack's own configuration,
+  the registry's example environment file, since the stack's own configuration,
   `config.seller.toml`, is an operator's file there (`../config.seller.toml` from
-  `compose/`) with no committed example; its copy, `/storefront.secrets.toml`, is
+  the Compose directory) with no committed example; its copy, `/storefront.secrets.toml`, is
   gitignored. Every field is commented out with an empty value, so the file parses as an
   empty document: `[registry.auth]`, `[Wallet] private_key`, `[Settlement.arkhai_payments]
   api_key`, `[[DisputeCredential]]` with its four binding fields, `api_key` and
@@ -1136,7 +1143,7 @@ stack's configuration directory and `.gitignore`.
   stack's header documents the file and `SELLER_SECRETS_FILE`. Until the seller
   quickstart is updated in section 12, its bring-up command, which sets no
   `SELLER_SECRETS_FILE`, is refused for want of it, as D14 accepts. Evidence:
-  `scripts/tests/test_seller_compose.py`, static configuration (`docker compose config`
+  test_seller_compose.py, static configuration (`docker compose config`
   and `tomllib`), 4 passed through `make test-release-tooling TESTS=…`: the overlay a
   read-only bind of `SELLER_SECRETS_FILE`'s file at the target; `create_host_path` false,
   shown by reading the committed YAML, since the render leaves the key out whether it is
@@ -1151,13 +1158,13 @@ stack's configuration directory and `.gitignore`.
   starting the stack's storefront service alone, with a synthetic overlay holding an
   installed marker and the stack's other services absent or doubled, reads its status
   through the administrator client and finds the connection id. It starts no VM.
-  Done: `domains/vms/storefront/tests/integration/seller_stack/test_seller_stack_secret_overlay.py`,
+  Done: test_seller_stack_secret_overlay.py,
   in a directory of its own among the integration tests, gated as
   the real-frp tests are: its `conftest.py` takes the image from `SELLER_STACK_IMAGE`,
   which nothing defaults, and skips without it, Docker or the image, and
   `SELLER_STACK_REQUIRED=1`, set by `make test-seller-stack` (root and the storefront's
   Makefile), turns each skip into a failure and fails a run in which any test skipped or
-  none ran. It runs `compose/seller.yml`'s `seller-storefront` with its volume's init
+  none ran. It runs seller.yml's `seller-storefront` with its volume's init
   container, under a project of its own, provisioning never started, from public
   configuration, a credential and an overlay it generates, every dependency a refused
   loopback port. A test override replaces only the image, the published port (a loopback
@@ -1172,7 +1179,7 @@ stack's configuration directory and `.gitignore`.
   SELLER_STACK_IMAGE=arkhai:storefront-connect-compute-storefront-cli`, 2 passed; the
   target without `SELLER_STACK_IMAGE` fails, naming it, and the directory run bare skips
   both. Run once from this branch's image against a temporary copy of
-  `compose/seller.yml` without the overlay's mount, outside the worktree, the status case
+  seller.yml without the overlay's mount, outside the worktree, the status case
   fails at its connection assertion: the marker reaches the storefront only through the
   mount. The evidence image was built with the legacy builder from this checkout's
   wheelhouse (`make dist-release-set`) by a copy of the Dockerfile without its BuildKit
@@ -1181,8 +1188,8 @@ stack's configuration directory and `.gitignore`.
   791 passed.
 - [x] 6.3 Verify the section: 6.1–6.2's tests pass, and `change-workflow run pre-commit
   connect-compute-storefront-cli` reports no failure.
-  End-to-end: none; the pipeline's lanes do not run `compose/seller.yml`.
-  Done: `make test-release-tooling TESTS=scripts/tests/test_seller_compose.py`, 4 passed;
+  End-to-end: none; the pipeline's lanes do not run seller.yml.
+  Done: `make test-release-tooling TESTS=test_seller_compose.py`, 4 passed;
   `make test-seller-stack SELLER_STACK_IMAGE=arkhai:storefront-connect-compute-storefront-cli`,
   2 passed, locally only; `change-workflow run pre-commit connect-compute-storefront-cli
   --base origin/dev`: the relock, the packaging check, the whole of `make test` and the
@@ -1205,7 +1212,7 @@ stack's configuration directory and `.gitignore`.
   - 50 F1: the seller quickstart's bring-up creates the directory and overlay and sets
     `SELLER_SECRETS_FILE`; 12.1 keeps the connection procedures.
   - 50 F6 and 48 O13: the stack tests are external-process integration tests at
-    `domains/vms/storefront/tests/integration/seller_stack/` (`test-levels.md`,
+    the seller_stack integration tests (`test-levels.md`,
     "Integration tests"; `testing-python.md`, "Test layout"; `test-placement.md`, "Test
     file layout"), skipped in the default suite without Docker and the image, and required
     by `make test-seller-stack`, which fails a skip. No CI job builds the image; the

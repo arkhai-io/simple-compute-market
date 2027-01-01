@@ -5,11 +5,11 @@ tags: [engineering, implementation]
 # Implementation
 
 How production code is written: what it guards against, what it builds rather than
-reuses, how shared behaviour is composed, which reading of shared data is definitive,
-how classes are related, how a service's layers divide the work, which operations are
-safe to repeat, where a process reads the time, and how a long-running worker is
-driven by hand. What an operational
-command does when run with no arguments is
+reuses, how shared behaviour is composed, how an external program or service is
+reached, which reading of shared data is definitive, how classes are related, how a
+service's layers and its functions divide the work, which operations are safe to
+repeat, where a process reads the time, and how a long-running worker is driven by
+hand. What an operational command does when run with no arguments is
 [Operational commands](operational-commands.md).
 
 ## No speculative guard code
@@ -23,7 +23,10 @@ a guard is code no test defends.
 Use an existing open-source library or tool wherever one meets the requirements, and
 build your own only when none does. Before building something to get a property from
 a tool the system already uses, such as reproducible output, check whether that
-tool's current version provides it.
+tool's current version provides it. Where a tool the system uses falls short, look
+first for an established solution at that tool's own level, such as one of its
+features, a plugin, or a companion tool of its ecosystem, before building a mechanism
+beside it: a limit one project meets, others have usually met and solved.
 
 ## Generic infrastructure is a standalone component
 
@@ -35,6 +38,16 @@ interface — a specification, a test vector, a pins file — and domain code co
 to it, and may check its own copies against it: the consumer reads the producer, and
 the component never reads domain code or names a domain concept.
 
+The test of such a component is whether another organization could adopt it as an
+open-source library as it stands. What is particular to the system or the
+organization that built it, such as a registry host, a naming scheme or a repository
+layout, is supplied by its consumer as a parameter or configuration, never built in
+as a constant or a default, and its documentation serves a reader who knows nothing
+of that system. It may carry its publisher's name in identifiers of its own, such as
+its package name or the namespace of a format it defines. The test is of the design:
+it does not ask that the component be published, nor that it serve needs no consumer
+has.
+
 ## Composition from one component
 
 Where two parts of a system handle one concern differently and nothing their own
@@ -45,6 +58,24 @@ example, share one retry policy from the library both import; each keeps only wh
 its own source needs, such as its file format. Before adding behaviour to one of two
 parts that handle one concern, check whether the other has it or needs it, so the
 difference is not introduced in the first place.
+
+## An external program or service is reached through one component
+
+Within a component that is installed as a whole, such as a service or a library, each
+external program or service it uses is reached through one wrapper, which the parts
+that need it are given. The wrapper offers what its callers need by name, such as the
+branch checked out, and keeps to itself how the program is started: its arguments,
+environment and time limit, how its output is read, and the error raised when it
+fails. Those are then settled once, a test has one place to put a stand-in, and a
+question asked repeatedly shows where it can be answered once.
+
+A media service that converts uploads with a command-line encoder, for example, has
+one encoder class with a method for each conversion; no request handler builds the
+encoder's command line itself.
+
+Two components installed separately may each have their own wrapper, and share one
+where [Composition from one component](#composition-from-one-component) calls for it.
+A standalone script that asks a program a question or two needs none.
 
 ## One interpreter is definitive
 
@@ -82,6 +113,35 @@ the refusal off; both implement one store interface, and the writable store adds
 Within a service, controllers stay thin: routing, request and response schemas, and
 translating errors into responses. Business rules, orchestration, and I/O
 composition live in the service layer beneath them.
+
+## Separate creation from use
+
+A function generally does one of three things:
+
+1. **Creates** a data structure: builds it, parses it, or fetches it from a database,
+   a file or another service.
+2. **Calculates** over data structures it is given, and returns the result.
+3. **Coordinates**: calls functions of the first two kinds and passes the results
+   between them.
+
+A function that does more than one of these is split. A calculation that fetches its
+own input can be tested only with the source of that input in place, and changes
+whenever the source does; one that is given its input is tested by itself, on
+structures the test writes out directly.
+
+A shop deciding whether an order may be refunded, for example, has functions that
+load the order, its delivery status and its payment; one that takes all three and
+answers with the refund or the reason for refusing it; and one that calls the
+loaders, passes what they return to the decision, and has the result stored. A test
+of the refund rules needs no database, carrier or payment service.
+
+What each level of test proves of each kind is
+[Test levels, "What each level proves of each kind of function"](test-levels.md#what-each-level-proves-of-each-kind-of-function).
+
+The separation is between functions, not between moments in time. A coordinating
+function may fetch one structure, calculate on it, and only then decide whether to
+fetch the next, and it keeps the fetch, the calculation and the write that follows in
+one transaction where the result depends on the data not changing.
 
 ## Route contracts and their HTTP binding
 

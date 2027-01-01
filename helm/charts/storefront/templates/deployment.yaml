@@ -55,6 +55,10 @@ spec:
       labels:
         {{- include "storefront.selectorLabels" $ | nindent 8 }}
         app.kubernetes.io/component: {{ $agent.component | default $agent.name | quote }}
+        {{- $selector := merge (include "storefront.selectorLabels" $ | fromYaml) (dict "app.kubernetes.io/component" ($agent.component | default $agent.name)) }}
+        {{- with include "storefront.podLabels" (dict "root" $ "selector" $selector) }}
+        {{- . | nindent 8 }}
+        {{- end }}
       annotations:
         # Force pod rollout when either config source changes. ConfigMap
         # and Secret have independent checksums so non-sensitive edits

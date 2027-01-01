@@ -4,8 +4,12 @@ A rebuilt internal wheel keeps its version, so uv keeps both an environment's
 installed copy of it and the dependencies a lock recorded for it unless told
 otherwise. `--reinstall-package` replaces the installed code;
 `--upgrade-package` makes uv re-read the wheel's metadata and rewrite the
-dependencies the lock records. This script derives the internal packages from
-the project's `uv.lock` when it runs, so no caller lists them:
+dependencies the lock records. Each upgrade names the version the repository
+declares (`--upgrade-package <name>==<version>`), which is the version the
+wheelhouse holds: a bare name would free uv to take a package index's newer
+release of the same distribution, such as one a later marketplace release
+published, over the wheelhouse's. This script derives the internal packages
+from the project's `uv.lock` when it runs, so no caller lists them:
 
 - `reinit` syncs the project environment, upgrading and reinstalling every
   internal package. It may rewrite the lock; that rewrite is what to commit.
@@ -142,16 +146,24 @@ def _each(flag: str, values: Sequence[str]) -> list[str]:
     return [arg for value in values for arg in (flag, value)]
 
 
+def held_upgrade(name: str, versions: dict[str, str]) -> str:
+    """The upgrade of ``name`` held to the version the repository declares,
+    or the bare name for a distribution no repository project declares."""
+    version = versions.get(name)
+    return f"{name}=={version}" if version is not None else name
+
+
 def reinit_command(project: Path, root: Path) -> list[str]:
     wheelhouse = root / WHEELHOUSE_NAME
     internal = wheelhouse_packages(project, wheelhouse)
+    versions = repository_versions(root)
     command = [
         "uv", "sync",
         "--python", declared_python(root),
         "--find-links", relative_wheelhouse(project, wheelhouse),
     ]
     for name in internal:
-        command += ["--upgrade-package", name, "--reinstall-package", name]
+        command += ["--upgrade-package", held_upgrade(name, versions), "--reinstall-package", name]
     return command
 
 
@@ -177,7 +189,7 @@ def install_wheel_command(project: Path, root: Path, environment: Path) -> list[
     ]
 
 
-def lock_command(project: Path, root: Path, repository: set[str]) -> list[str]:
+def lock_command(project: Path, root: Path, repository: dict[str, str]) -> list[str]:
     wheelhouse = root / WHEELHOUSE_NAME
     # A project's first lock resolves everything afresh, so there is nothing
     # an earlier lock holds to upgrade. The project must declare itself: uv
@@ -187,11 +199,11 @@ def lock_command(project: Path, root: Path, repository: set[str]) -> list[str]:
         return ["uv", "lock", "--find-links", relative_wheelhouse(project, wheelhouse)]
     internal = set(wheelhouse_packages(project, wheelhouse))
     named = {normalise(p["name"]) for p in _read_toml(project / "uv.lock").get("package", [])}
-    upgrade = sorted(internal | (named & repository) - {own})
+    upgrade = sorted(internal | (named & set(repository)) - {own})
     return [
         "uv", "lock",
         "--find-links", relative_wheelhouse(project, wheelhouse),
-        *_each("--upgrade-package", upgrade),
+        *_each("--upgrade-package", [held_upgrade(name, repository) for name in upgrade]),
     ]
 
 
@@ -244,7 +256,7 @@ def main(argv: Sequence[str] | None = None, *, root: Path = ROOT,
     try:
         if args.command == "lock":
             projects = [p.resolve() for p in args.projects] or locked_projects(root)
-            repository = set(repository_versions(root))
+            repository = repository_versions(root)
             planned = [(project, lock_command(project, root, repository)) for project in projects]
         else:
             project = args.project.resolve()

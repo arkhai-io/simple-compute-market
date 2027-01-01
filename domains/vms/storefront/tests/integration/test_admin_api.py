@@ -12,6 +12,7 @@ directly (same as production).
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import sqlite3
 from unittest.mock import patch
@@ -23,6 +24,7 @@ import pytest
 import pytest_asyncio
 from fastapi import FastAPI
 from market_identity import Ed25519Signer, ExactRetry, Identity, TrustedIdentitySet
+from core_storefront import stage_log
 from core_storefront.admission import ADMIN_TIME_OPERATION
 from core_storefront.models.system_models import STAGE_EVENT_PAGE_CAP
 from core_storefront.service_peers import ServicePeerTrust
@@ -1325,6 +1327,24 @@ class TestStageEventRead:
         assert response.status_code == 400
         assert verified
         assert reads == []
+
+    async def test_a_held_read_is_answered_by_the_event_it_waits_for(self, client, monkeypatch):
+        c, db = client
+        monkeypatch.setattr(stage_log, "_db_path", db.db_path)
+        page = db.list_stage_events_page
+
+        async def written_after_the_first_read(**kwargs):
+            monkeypatch.setattr(db, "list_stage_events_page", page)
+            found = await page(**kwargs)
+            stage_log.stage_event("provision", "job_submitted", negotiation_id="neg-1")
+            return found
+
+        monkeypatch.setattr(db, "list_stage_events_page", written_after_the_first_read)
+
+        async with asyncio.timeout(10):
+            event = await c.wait_for_stage_event("provision", "job_submitted", negotiation_id="neg-1")
+
+        assert event.stage == "provision"
 
     async def test_a_last_event_id_header_does_not_move_the_page(self, admin_app, db):
         _seed_stage_events(db, 100)

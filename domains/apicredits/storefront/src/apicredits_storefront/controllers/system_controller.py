@@ -18,6 +18,7 @@ import apicredits_storefront.container as _container
 from apicredits_storefront.admission import admission
 from core_storefront.models.system_models import (
     STAGE_EVENT_PAGE_CAP,
+    STAGE_EVENT_WAIT_CAP_SECONDS,
     HealthResponse,
     LoopStatus,
     SystemStatusResponse,
@@ -96,6 +97,7 @@ class SystemController:
         stage: Annotated[str | None, Query()] = None,
         listing_id: Annotated[str | None, Query()] = None,
         negotiation_id: Annotated[str | None, Query()] = None,
+        wait_seconds: Annotated[float, Query(ge=0, le=STAGE_EVENT_WAIT_CAP_SECONDS)] = 0.0,
     ):
         # One page, chosen from the signed query alone; a stream request is
         # refused, since a signed answer is held whole before it is sent.
@@ -109,4 +111,5 @@ class SystemController:
             stage=stage,
             listing_id=listing_id,
             negotiation_id=negotiation_id,
+            wait_seconds=wait_seconds,
         )

@@ -30,6 +30,15 @@ that its reader is unused: retained terminal evidence and recovery a client stil
 supports may require it. The rule calls for no inventory of every stored artifact,
 nor for automatic measurement of when a reader retires.
 
+A migration may take the place of a compatible reader: it rewrites each retained
+record to the representation current writers produce, and the reader then serves
+that representation alone. Two kinds of record are not rewritten. A record whose
+identity or signature is taken over its bytes keeps those bytes, as "Accepted
+representations and application views" asks, and a migration changes only the
+application view stored beside them. A record its store cannot change, such as an
+entry in an append-only ledger, keeps its reader, which is then a compatibility path
+with a stated retirement ([Retiring compatibility](retiring-compatibility.md)).
+
 ## State kept for notification or audit is retained by time
 
 State a service keeps to notify others or to audit what it did — the events it has

@@ -62,6 +62,13 @@ def test_descriptor_derives_authority_schema_and_public_posture() -> None:
             "minimum_case_hold_seconds": None,
         },
     }
+    # The optional keys an operator states are served beside the rest, and a
+    # recommendation stating none carries no key for them, not even a null one.
+    stating = recommendation | {
+        "account": "acct_other", "rule_system": "mechanical-only",
+        "dispute_window_seconds": 1_296_000, "case_hold_max_seconds": 86_400,
+    }
+    unbounded = {**stating, "account": "acct_third", "case_hold_max_seconds": None}
     recommended = build_registry_descriptor(
         base_url="https://registry.example/credits/",
         display_name="API Credits Registry",
@@ -75,9 +82,12 @@ def test_descriptor_derives_authority_schema_and_public_posture() -> None:
         require_write_api_key=False,
         rfqs_enabled=False,
         introduction_retention_seconds=2_592_000,
-        recommended_dispute_authorities=[recommendation],
+        recommended_dispute_authorities=[recommendation, stating, unbounded],
     )
-    assert recommended.to_wire()["recommendedDisputeAuthorities"] == [recommendation]
+    served_unbounded = {k: v for k, v in unbounded.items() if k != "case_hold_max_seconds"}
+    assert recommended.to_wire()["recommendedDisputeAuthorities"] == [
+        recommendation, stating, served_unbounded,
+    ]
 
 
 def test_key_gated_descriptor_requires_acquisition_pointer() -> None:

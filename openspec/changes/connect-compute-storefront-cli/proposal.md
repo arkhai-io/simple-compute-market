@@ -152,7 +152,7 @@ proposal.
   backup, the guarded removal, and the explicit-layers resolution both storefronts'
   settings sources accept), and both storefront compositions (the `payout-status-probe`
   loop, the acceptance gate, and the refusal's answer).
-- Deployment: the VM Compose stack, `compose/seller.yml`, gains a read-only secret overlay
+- Deployment: the VM Compose stack, seller.yml, gains a read-only secret overlay
   mount for its storefront from a gitignored copy of a committed `.example`, which an
   operator updating the stack creates and names (D1, D14). A paid connection also needs the
   host's clock proof readable from the storefront's container, under Compose and the charts

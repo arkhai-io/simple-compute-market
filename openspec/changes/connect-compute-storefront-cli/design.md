@@ -27,7 +27,7 @@ Facts the design rests on, read on this branch:
 - **Where the deployments keep the storefront's files.** On the bare-metal Compose stack the
   storefront's credential and its secret overlay are the operator's own files on the host,
   under `/run/operator/` in the bare-metal quickstart, mounted read-only into the container.
-  The VM Compose stack, `compose/seller.yml`, mounts the public configuration and the
+  The VM Compose stack, seller.yml, mounts the public configuration and the
   credential (`SELLER_IDENTITY_CREDENTIAL_FILE`) read-only, and no secret overlay at all,
   though the VM quickstart tells the seller to supply secrets through one. The chart renders
   its public configuration as `storefront.json` into a ConfigMap and mounts the overlay and
@@ -188,7 +188,7 @@ credential_file`, or `--credential-file`) as explicit paths:
 - **Compose, VM and bare metal alike:** the host files the stack mounts read-only, through a
   documented one-off `docker compose run --rm` of the storefront's service that mounts the
   overlay writable. Nothing is copied: they are the files the deployment reads. The VM
-  stack, `compose/seller.yml`, gains the secret overlay's read-only mount for its storefront,
+  stack, seller.yml, gains the secret overlay's read-only mount for its storefront,
   from a copy of a committed `storefront.secrets.toml.example` in `seller-secrets/`, a
   gitignored directory private to the seller, owned by the image's user (uid 1000) at 0700
   and holding only the overlay and what is kept beside it. The running service mounts the

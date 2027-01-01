@@ -151,6 +151,35 @@ def test_reinit_upgrades_and_reinstalls_each_internal_package(tmp_path):
     ], project.resolve())]
 
 
+def test_reinit_holds_each_declared_internal_package_to_its_declared_version(tmp_path):
+    """A package index may hold a newer release of an internal distribution than
+    the wheelhouse, such as one a later marketplace release published; a bare
+    ``--upgrade-package`` would let uv take it, so the upgrade names the version
+    the repository declares, the one the wheelhouse holds."""
+    root = _repository(tmp_path)
+    _project(root, "core", name="arkhai-core", version="0.7.0")
+    project = _project(root, sources={"arkhai-core": WHEELHOUSE, "arkhai-kit-site": WHEELHOUSE})
+    run = _Recorder()
+
+    uv_project.main(["reinit", "--project", str(project)], root=root, run=run, uv_problem=_uv_ok)
+    assert run.calls[0][0][6:] == [
+        "--upgrade-package", "arkhai-core==0.7.0", "--reinstall-package", "arkhai-core",
+        "--upgrade-package", "arkhai-kit-site", "--reinstall-package", "arkhai-kit-site",
+    ]
+
+
+def test_lock_holds_each_declared_internal_package_to_its_declared_version(tmp_path):
+    root = _repository(tmp_path)
+    _project(root, "core", name="arkhai-core", version="0.7.0")
+    project = _project(root, "kit/first", sources={"arkhai-core": WHEELHOUSE})
+    run = _Recorder()
+
+    uv_project.main(["lock", str(project)], root=root, run=run, uv_problem=_uv_ok)
+    assert run.calls[0][0] == [
+        "uv", "lock", "--find-links", "../../.dist", "--upgrade-package", "arkhai-core==0.7.0",
+    ]
+
+
 def test_reinit_passes_the_wheelhouse_relative_to_the_project(tmp_path):
     root = _repository(tmp_path)
     project = _project(root, "domains/vms/storefront",
@@ -217,7 +246,7 @@ def test_lock_also_upgrades_repository_distributions_resolved_elsewhere(tmp_path
     uv_project.main(["lock", str(project)], root=root, run=run, uv_problem=_uv_ok)
     assert run.calls[0][0] == [
         "uv", "lock", "--find-links", "../../.dist",
-        "--upgrade-package", "arkhai-core", "--upgrade-package", "arkhai-kit-config",
+        "--upgrade-package", "arkhai-core", "--upgrade-package", "arkhai-kit-config==0.2.0",
     ]
 
 

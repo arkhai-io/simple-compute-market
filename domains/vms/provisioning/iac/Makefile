@@ -20,12 +20,12 @@ validate-playbooks:
 native-ansible-gate:
 	scripts/native_ansible_gate.sh
 
-# uv-managed venv + pytest, consistent with every other package's test
-# target in this repository -- previously ran through the bare system
-# ``python3`` interpreter, the one test invocation in the repo that
-# didn't go through ``uv run``.
+# How many processes a parallel suite runs in; 0 runs it in one, for debugging.
+TEST_PROCESSES ?= 4
+
+# Run the tests through the project's uv-managed environment.
 test:
-	uv run pytest tests -q
+	uv run pytest -n $(TEST_PROCESSES) --dist worksteal tests -q
 
 validate-tests: test
 

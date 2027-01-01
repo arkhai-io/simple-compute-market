@@ -16,9 +16,15 @@ from __future__ import annotations
 import functools
 import logging
 import warnings
+from pathlib import Path
 from typing import Any
 
 from arkhai_vms_negotiation.amounts import BASIS_POINTS, multiplier_floor
+from arkhai_vms_negotiation.rl.settings import (
+    DEFAULT_NODE_TYPES,
+    DEFAULT_SELLER_MODEL_PATH,
+    RlPolicySettings,
+)
 from core_storefront.admission import (
     AUTHENTICATED_REQUESTS_SECTION,
     authenticated_requests_settings,
@@ -557,6 +563,48 @@ def reported_storefront_connection(source: Dynaconf | None = None) -> str | None
             "Settlement": active.get("Settlement") or {},
             "DisputeCredential": active.get("DisputeCredential") or [],
         },
+    )
+
+
+def negotiation_rl_settings(source: Dynaconf | None = None) -> RlPolicySettings:
+    """`[negotiation.rl]`: what the `rl` policy's seller checkpoint is and how
+    many GPU node-type slots it was trained with; the packaged checkpoint and
+    its five slots unless stated.
+
+    Refused by key, whether or not a configured policy names `rl`: a count that
+    is not an integer of 1 or more, a path that is not an absolute one, and any
+    key but these two. A path naming no file is not refused here: the policy
+    logs it and ends the negotiation.
+    """
+
+    active = settings if source is None else source
+    section = _plain_config_value(active.get("negotiation.rl"))
+    if section is None:
+        return RlPolicySettings()
+    if not isinstance(section, dict):
+        raise ValueError("[negotiation.rl] must be a table")
+    unknown = sorted(section.keys() - {"node_types", "seller_model_path"})
+    if unknown:
+        raise ValueError(
+            "; ".join(f"[negotiation.rl].{key} is not a setting" for key in unknown)
+            + ": the section holds node_types and seller_model_path"
+        )
+    node_types = section.get("node_types", DEFAULT_NODE_TYPES)
+    if isinstance(node_types, bool) or not isinstance(node_types, int) or node_types < 1:
+        raise ValueError("[negotiation.rl].node_types must be an integer of 1 or more")
+    seller_model_path = section.get("seller_model_path", "")
+    if not isinstance(seller_model_path, str) or (
+        seller_model_path and not Path(seller_model_path).is_absolute()
+    ):
+        raise ValueError(
+            "[negotiation.rl].seller_model_path must be an absolute path, or empty "
+            "for the packaged checkpoint"
+        )
+    return RlPolicySettings(
+        node_types=node_types,
+        seller_model_path=(
+            Path(seller_model_path) if seller_model_path else DEFAULT_SELLER_MODEL_PATH
+        ),
     )
 
 

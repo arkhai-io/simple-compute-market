@@ -1,7 +1,7 @@
 # Every uv command in this Makefile uses the repository's declared Python version.
 export UV_PYTHON := $(or $(shell cat ../../.python-version 2>/dev/null),$(error ../../.python-version not found))
 
-GIT_SUFFIX := $(shell git rev-parse --short=9 HEAD)
+GIT_SUFFIX := $(shell git rev-parse --short=9 HEAD 2>/dev/null)
 # Appended to the image's tag; the root Makefile's IMAGE_SUFFIX. A suffixed build
 # is tagged per change alone: a commit tag would keep one image per validated commit.
 IMAGE_SUFFIX ?=
@@ -11,6 +11,9 @@ IMAGE_SUFFIX ?=
 # (arkhai-core-registry-client).  The Dockerfile passes --find-links /dist on the
 # uv sync CLI instead; this variable is for local development only.
 DIST_DIR ?= ../../.dist
+
+# How many processes a parallel suite runs in; 0 runs it in one, for debugging.
+TEST_PROCESSES ?= 4
 
 # ==============================================================================
 # Installation & Setup
@@ -30,7 +33,7 @@ build: reinit build-images
 # The image records the wheelhouse's digest, which a missing declared wheel refuses.
 build-images:
 	digest=$$(python3 ../../scripts/wheelhouse_digest.py) && \
-	docker build --ulimit nofile=65536:65536 -f Dockerfile --build-arg WHEELHOUSE_DIGEST=$$digest -t arkhai:registry$(IMAGE_SUFFIX) ../..
+	docker build --platform=linux/amd64 --provenance=false --sbom=false --ulimit nofile=65536:65536 -f Dockerfile --build-arg WHEELHOUSE_DIGEST=$$digest -t arkhai:registry$(IMAGE_SUFFIX) ../..
 	$(if $(IMAGE_SUFFIX),,docker tag arkhai:registry arkhai:registry-$(GIT_SUFFIX))
 
 deploy:
@@ -124,12 +127,12 @@ test-unit:
 	uv run pytest tests/unit/ -v
 
 test-integration:
-	uv run pytest tests/integration/ -v
+	uv run pytest -n $(TEST_PROCESSES) --dist worksteal tests/integration/ -v
 
 # The integration suite's PostgreSQL variants alone, against the server
 # ARKHAI_TEST_POSTGRES_URL names; the root Makefile's test-registry-postgres runs it.
 test-integration-postgres:
-	uv run pytest tests/integration/ -m postgresql -v
+	uv run pytest -n $(TEST_PROCESSES) --dist worksteal tests/integration/ -m postgresql -v
 
 # Run code quality checks
 lint:

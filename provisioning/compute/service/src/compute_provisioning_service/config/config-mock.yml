@@ -6,8 +6,9 @@
 # and access facts are deterministic fakes.
 #
 # Usage:
-#   ACTIVE_PROFILES=mock  (docker-compose e2e tests without real hardware)
-#   ACTIVE_PROFILES=docker,mock  (Docker container, mock Ansible)
+#   ACTIVE_PROFILES=mock  (the service's own tests)
+#   ACTIVE_PROFILES=docker,mock  (Docker container, mock Ansible); a lane's
+#     container adds its site's profile and the lane's time between the two
 #
 # The agent always calls the provisioning service HTTP API regardless of
 # this profile — mock mode is a provisioning service concern, not an agent

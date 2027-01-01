@@ -43,7 +43,11 @@ from starlette.testclient import TestClient
 from core_registry.api import admission
 from core_registry.api.validate_routes import router as validate_router
 from core_registry.config import settings as registry_settings
-from core_registry.db.database import get_db
+from core_registry.db.database import (
+    close_issuance_database,
+    get_db,
+    open_issuance_database,
+)
 from core_registry.db.migrations import migrate_database
 from core_registry.main import api, app
 from core_storefront.connection.checks import (
@@ -149,7 +153,10 @@ def bound_registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[
     monkeypatch.setattr(registry_settings, "registry_authority_id", "test-registry")
     monkeypatch.setattr(registry_settings, "admin_api_key", ADMIN_KEY)
     api.dependency_overrides[get_db] = served_session
+    # The exact-key revoke runs on the issuance engine, which startup opens.
+    open_issuance_database(url)
     yield
+    close_issuance_database()
     api.dependency_overrides.pop(get_db, None)
     signer, store, account_issuers = before
     admission.bind(signer=signer, store=store, account_issuers=account_issuers)

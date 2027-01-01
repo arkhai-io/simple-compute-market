@@ -1,0 +1,5 @@
+# The parent sets the global; the provisioning chart's own values give it no
+# default.
+global:
+  podLabels:
+    arkhai.io/source-revision: "0123456789abcdef0123456789abcdef01234567"

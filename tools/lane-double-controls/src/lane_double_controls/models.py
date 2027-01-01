@@ -2,7 +2,7 @@
 
 A scenario programs a double through when→then rules and moves it through a few
 direct controls: its injected time, funding, signer rotation and a rate part's
-further reservation at payments, an operator's decision or close at mediation,
+further reservation at payments, a decision or close outside any rule at mediation,
 and at the account service the account that signs in, a device code's approval
 and the end of an account's refresh tokens. The API-credits lane's sample app
 serves the time control and the status alone. Every refusal a control gives has
@@ -162,7 +162,10 @@ class FilingAnswer(_Model):
 class Ruling(_Model):
     """A ruling the mediation double records and applies.
 
-    ``basis`` is the contract's ruling basis. ``delivery_end`` true records the
+    ``basis`` is the contract's ruling basis. ``adjudicator``, the contract's
+    adjudicator identity of an id and a key, says whose ruling it is, and is
+    stated with basis ``adjudicator`` and with no other: the contract's ruled
+    entry carries it on that basis alone. ``delivery_end`` true records the
     contract's delivery-end effect, at ``delivery_end_at`` where the ruling
     states it, as a mechanical ruling states the end its claim names, and at
     the ruling's time where it does not; ``effects`` are the payment effects
@@ -177,10 +180,16 @@ class Ruling(_Model):
     effects: list[dict[str, Any]]
     close: bool
     delivery_end_at: Instant | None = None
+    adjudicator: dict[str, Any] | None = None
 
     @model_validator(mode="after")
     def _matches_the_contract(self) -> Ruling:
         _contract("RulingBasis", self.basis)
+        if (self.basis == "adjudicator") != (self.adjudicator is not None):
+            raise ValueError("a ruling states its adjudicator with basis adjudicator, "
+                             "and with no other")
+        if self.adjudicator is not None:
+            _contract("AdjudicatorIdentity", self.adjudicator)
         if self.delivery_end_at is not None and not self.delivery_end:
             raise ValueError("a ruling states a delivery end's instant only with delivery_end")
         for effect in self.effects:

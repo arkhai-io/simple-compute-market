@@ -302,7 +302,7 @@ class RelayPortAllocator:
 
         The alternative — a partial index excluding released rows — would keep
         per-lease history, at the cost of a constraint whose meaning depends on
-        a column and which the lease tests could no longer state simply. The
+        a column and which the lease tests could not state simply. The
         table is then bounded by relays multiplied by window size rather than
         growing with delivery churn, which is the better trade for a record
         whose purpose is answering "what is bound on this relay right now".

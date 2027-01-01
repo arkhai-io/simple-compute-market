@@ -59,7 +59,9 @@ a form is added with its retirement ([Retiring compatibility](retiring-compatibi
 
 The rule is held against the project's own record of its releases, such as its
 release tags, because that is what a repository knows: what an environment runs is
-known to whoever deploys it. A project names its release record, and a design that
+known to whoever deploys it
+([Releasing, "What runs is recorded apart from what is built and how it is deployed"](releasing.md#what-runs-is-recorded-apart-from-what-is-built-and-how-it-is-deployed)).
+A project names its release record, and a design that
 leaves out a migration or compatibility path names the release it read. A version
 published where others can install it, such as to a package registry, is a release
 for this rule whether or not the record lists it. A project that has released
@@ -84,3 +86,11 @@ work's branch is bumped again only when a later edit needs a larger bump than th
 it has, such as an incompatible edit to a package bumped only for a fix, and exact pins
 on it move only with that bump. Bumping an unreleased version again changes nothing a
 release sees and moves every exact pin on it for nothing.
+
+A repository decides whether a version must move from its own record of releases,
+never from what an environment's stores hold, which only whoever deploys knows. A
+store that already holds an unreleased version refuses other bytes under it
+([Releasing, "Only a load overwrites"](releasing.md#only-a-load-overwrites)), so a
+deployer can report such a refusal, naming the artifact and its version, and the
+artifact's version is then bumped again: the report is the one input from outside the
+repository that moves a version.

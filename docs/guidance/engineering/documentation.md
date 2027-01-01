@@ -21,25 +21,38 @@ is wrong is corrected in place.
 
 ## A document holds one kind of material
 
-A repository's permanent documents hold three kinds of material, and each document
-holds one:
+A repository's permanent documents hold three kinds of material. Each document
+holds one. To place a statement, ask what would make it wrong.
 
-- **A description of the system** — what it is and why: its shape, the authorities
-  over its state, its vocabulary, its flows, and its topology. Everyone who works on
-  the system reads it, so it is written once, as narrative, and the rules and
-  procedures that rest on it link it rather than repeat it.
-- **Rules for work** — what a change must produce or satisfy, wrong if a change's
-  work product were otherwise. Each is stated once, in a document of rules, linking
-  the description it rests on.
-- **Procedures** — what a person does or types: deploying, releasing, recovering.
-  They are kept in handbooks, apart from the description and the rules, each whole,
-  rather than cut into the rules each step touches.
+- **A description of the system** is wrong if the system is otherwise. Write
+  its two forms in separate documents.
+  - **The contract** states what callers, operators, and consuming components
+    can rely on, including operations, states, identifiers, errors, defaults,
+    and refusals. Give each guarantee a case that shows it holds. The system
+    must satisfy the contract.
+  - **The explanation** describes the system's shape, state ownership,
+    vocabulary, flows, topology, and reasons for its boundaries. Write it
+    once, as narrative, and link to the relevant contract.
+- **A rule for work** is wrong if a change's code, tests, or documents fail to
+  satisfy it. State the rule once in guidance and link the description it
+  relies on.
+- **A procedure** tells a reader how to achieve a result such as deploying,
+  releasing, or recovering. Keep the whole procedure together in the handbook.
 
-For example, "the billing service owns the ledger, and other services read it
-through the billing service's API" describes the system; "a new service reads the
-ledger only through the billing service's API" is a rule; "to rebuild the ledger
-after a restore, stop the billing service and run its replay command" is a
-procedure, kept in the operator's handbook.
+A billing service's contract says it refuses ledger writes from another
+service. The architecture explains how keeping the ledger in one service lets
+that service order every write. Engineering guidance tells contributors that a new
+service reads the ledger only through the billing service's API. The operator handbook gives
+the steps to rebuild the ledger after a restore.
+
+A guide or handbook gives readers the configuration context they need for the
+procedure. Name the fields it uses, explain what each field does in the task,
+and give examples in the form readers write, including any values a step uses.
+
+Link the configuration reference for setting types, defaults, precedence, and
+refusals. The reference cites the specification for the system's guarantees
+and links the handbook for the full procedure. The system description explains
+the design behind those settings.
 
 ## Provenance lives in version control
 
@@ -65,6 +78,30 @@ tracks its work. A specification may cite other specifications. The capabilities
 whose subject is the change process itself may name the change index and the changes'
 directory, which they govern. The directory as a whole, as where proposed work sits,
 may be named anywhere.
+
+## Permanent documents cite no record of work
+
+A permanent document does not cite a record of one piece of work — a change's documents,
+a tracker item, an evidence packet, a run's output — as its source, as proof of what it
+says, or as further reading. What a record shows that is true of the system is stated in
+the document, as a fact about the system; what was true only of the run stays in the
+record. A record describes the system as it stood when it was written, so a citation to
+one goes stale without failing: the link still resolves, and the reader is sent to a
+description of a system that has since changed.
+
+The citation runs the other way. A record of work — a change in progress, an archived
+change, a tracker item — cites the permanent documents its decisions landed in, and
+carries its own evidence.
+
+This holds for every permanent document: those "Specifications, guidance, the
+architecture description and handbooks name no change" lists, and a repository's other
+descriptions, references, guides and stories alike. The place a repository keeps its
+records may be named as a whole, as where such records sit.
+
+A permanent document names another repository only to state what its own repository
+requires of an artifact it takes from there — a package, an image, a published contract
+— identified by name and version; it does not link that repository's documents, changes
+or revisions.
 
 ## Citations resolve
 

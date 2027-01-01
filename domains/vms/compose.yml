@@ -106,9 +106,6 @@ services:
       # to find the mounted files, /etc/arkhai/storefront.toml and its secret
       # overlay /etc/arkhai/storefront.secrets.toml, which the overlay binds.
       - XDG_CONFIG_HOME=/etc
-      # The storefront's policy discovery needs `domains/` on PYTHONPATH
-      # so it can find arkhai_vms_negotiation.rl callables.
-      - PYTHONPATH=/app:/app/src
     deploy:
       resources:
         limits:
@@ -159,7 +156,6 @@ services:
       - /dev/net/tun:/dev/net/tun
     environment:
       - XDG_CONFIG_HOME=/etc
-      - PYTHONPATH=/app:/app/src
     deploy:
       resources:
         limits:
@@ -186,8 +182,8 @@ services:
   # 4. Provisioning service.
   # Configuration is bundled in the compute provisioning service wheel; its
   # `docker` profile names the image's IaC paths. A deployment's overlay points
-  # CONFIG_DIRECTORY at its own profiles, its site's identities among them, and
-  # extends ACTIVE_PROFILES with them.
+  # CONFIG_DIRECTORY at its own profiles, its site's identities, database and
+  # storefront callback URL among them, and extends ACTIVE_PROFILES with them.
   provisioning: &provisioning
     image: arkhai:compute-provisioning${IMAGE_SUFFIX:-}
     platform: linux/amd64
@@ -200,18 +196,11 @@ services:
     ports:
       - "8081:8081"
     environment:
-      - PROVISIONING_DATABASE_URL=sqlite:////app/data/provisioning.db
-      - REDIS_URL=redis://redis:6379
       # Real provisioning. The development overlay appends its site profile and
       # the run's mode, `mock` selecting the mock runner in place of Ansible
       # and the /test/* controls the end-to-end scenarios hold jobs through.
       # Never mock in staging or production.
       - ACTIVE_PROFILES=docker
-      # Storefront callback target for the lease watchdog.
-      # When the watchdog releases a lease, it PATCHes this URL to mark the
-      # storefront resource available. Must match the bob-storefront service
-      # name and port defined in this compose file.
-      - PROVISIONING_STOREFRONT_URL=http://bob-storefront:8001
     volumes:
       - ./provisioning/iac:/opt/domains/vms/provisioning/iac
       - ${HOME}/.ssh/id_ed25519:/home/appuser/.ssh/id_ed25519:ro
@@ -237,6 +226,4 @@ services:
     ports:
       - "8083:8081"
     environment:
-      - PROVISIONING_DATABASE_URL=sqlite:////app/data/provisioning.db
       - ACTIVE_PROFILES=docker
-      - PROVISIONING_STOREFRONT_URL=http://alice-storefront:8002

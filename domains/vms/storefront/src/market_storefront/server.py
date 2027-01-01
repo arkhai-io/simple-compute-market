@@ -83,6 +83,7 @@ from market_storefront.utils.config import (
     get_evm_wallet_private_key,
     get_service_peer_configs,
     negotiation_multiplier_floor,
+    negotiation_rl_settings,
     resolve_marketplace_signer,
     settings,
     settlement_config_mapping,
@@ -373,12 +374,14 @@ def _build_vm_services(
     # Alkahest unready instead. A retired address-book key is refused before
     # the release model resolves the section, which would refuse it only as
     # an unknown key. A multiplier floor above the advertised rates is refused
-    # here too, rather than at the first shape-priced negotiation, and so is a
-    # default penalty multiple that is not a positive integer, a storefront
-    # connection whose marker names no connection or an unknown case, and a paid
-    # connection whose probe schedule could renew no payout status.
+    # here too, rather than at the first shape-priced negotiation, and so are a
+    # default penalty multiple that is not a positive integer, an unusable RL
+    # policy setting, whether or not a configured policy names `rl`, a
+    # storefront connection whose marker names no connection or an unknown case,
+    # and a paid connection whose probe schedule could renew no payout status.
     admissibility_default = parse_configured_admissibility_default()
     negotiation_multiplier_floor()
+    negotiation_rl_settings()
     default_premature_stop_penalty_periods()
     installed_connection = reported_storefront_connection()
     refuse_retired_address_book_keys()

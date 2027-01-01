@@ -19,7 +19,8 @@ from . import sign_record
 class MediationContractFake:
     def __init__(self):
         self.data = vectors()
-        self.authority = deepcopy(self.data["description"]["dispute"])
+        self.description = deepcopy(self.data["description"])
+        self.authority = deepcopy(self.description["dispute"])
         self.payer = "11111111-1111-4111-8111-111111111111"
         self.payee = "22222222-2222-4222-8222-222222222222"
         # Public deterministic development credentials; never use on a public network.
@@ -40,6 +41,9 @@ class MediationContractFake:
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
+        if (request.method, request.url.path) == ("GET", "/"):
+            # Public: an authority describes itself to anyone, whatever the token.
+            return httpx.Response(200, json=self.description | {"dispute": self.authority})
         actor = self.tokens.get(request.headers.get("Authorization", "").removeprefix("Bearer "))
         if actor is None:
             return httpx.Response(401, json={"code": "authentication_required"})
@@ -152,14 +156,18 @@ class MediationContractFake:
             self.decide(case["case_ref"], [])
         return {"status": "accepted", "record": signed}
 
-    def decide(self, case_ref: str, outcome: list[dict]) -> None:
-        """Inject an operator's answer, never calculate it from a claim."""
+    def decide(self, case_ref: str, outcome: list[dict], *, adjudicator: dict | None = None) -> None:
+        """Inject an operator's answer, or that of the ``adjudicator`` whose id and
+        key are given, never calculate it from a claim."""
+        ruler = {"basis": "operator"} if adjudicator is None else {
+            "basis": "adjudicator", "adjudicator": adjudicator,
+        }
         self._record(
-            case_ref, self.authority["account"], "ruled", basis="operator", outcome=outcome,
+            case_ref, self.authority["account"], "ruled", **ruler, outcome=outcome,
         )
         self._record(
             case_ref, self.authority["account"], "closed",
-            reason="ruled", basis="operator", outcome=outcome,
+            reason="ruled", basis=ruler["basis"], outcome=outcome,
         )
         self.cases[case_ref]["state"] = "closed"
 

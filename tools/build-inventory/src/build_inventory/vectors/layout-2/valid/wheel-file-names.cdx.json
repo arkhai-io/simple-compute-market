@@ -1,0 +1,78 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "version": 1,
+  "metadata": {
+    "lifecycles": [
+      {
+        "phase": "post-build"
+      }
+    ],
+    "component": {
+      "type": "application",
+      "bom-ref": "example",
+      "name": "example",
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://git.example.org/example/product"
+        }
+      ],
+      "properties": [
+        {
+          "name": "arkhai:bom-layout",
+          "value": "2"
+        },
+        {
+          "name": "arkhai:source-revision",
+          "value": "97f39de5e64198c66766d574eea6088ceea633f6"
+        },
+        {
+          "name": "arkhai:uncommitted",
+          "value": "false"
+        }
+      ]
+    }
+  },
+  "components": [
+    {
+      "type": "library",
+      "bom-ref": "wheel/example-core",
+      "name": "example-core",
+      "version": "0.4.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "2222222222222222222222222222222222222222222222222222222222222222"
+        }
+      ],
+      "purl": "pkg:pypi/example-core@0.4.1?file_name=example_core-0.4.1-1-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/example-lib",
+      "name": "example-lib",
+      "version": "0.8.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "1111111111111111111111111111111111111111111111111111111111111111"
+        }
+      ],
+      "purl": "pkg:pypi/example-lib@0.8.0?file_name=Example_Lib-0.8.0-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/example.tool_kit",
+      "name": "example.tool_kit",
+      "version": "1.2.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "3333333333333333333333333333333333333333333333333333333333333333"
+        }
+      ],
+      "purl": "pkg:pypi/example.tool_kit@1.2.0?file_name=example_tool_kit-1.2.0-py2.py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
+    }
+  ]
+}

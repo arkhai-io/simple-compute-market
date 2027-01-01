@@ -2,12 +2,14 @@
 
 import asyncio
 from copy import deepcopy
+import json
 
 import httpx
 import pytest
 
 from market_arkhai_mediation.client import MediationProtocolError
-from market_arkhai_mediation.contract import wire
+from market_arkhai_mediation.contract import vectors, wire
+from market_arkhai_mediation.models import ReadAfter
 from .test_adapter import Scenario
 
 
@@ -75,3 +77,36 @@ def test_case_read_rejects_malformed_outcomes(malformation):
         finally:
             await s.client.close()
     asyncio.run(drive())
+
+
+def test_a_ruling_by_an_adjudicator_reads_with_its_id_and_key():
+    """The record names who ruled, and the outcome projects as an operator's does."""
+    adjudicator = {"id": "contested-payer-end", "key": vectors()["keys"]["record_key"]}
+    outcome = [
+        {"id": "end-fixture", "state": "applied", "effect": {"kind": "end_delivery", "at": 1800001800}},
+        {"id": "effect-fixture", "state": "applied",
+         "effect": {"kind": "reverse", "part": 0, "amount": "1"}},
+    ]
+
+    async def ruled_by(adjudicator):
+        s = Scenario()
+        try:
+            filed = await s.file()
+            s.peer.decide(filed.filing.case_ref, outcome, adjudicator=adjudicator)
+            page = await s.client.read_record(ReadAfter.model_validate({
+                "agreement": s.adapter.agreement_digest, "after": 0, "limit": 1000,
+            }), transaction=s.binding.commitment_ref)
+            return [wire(signed)["entry"] for signed in page.entries], await s.adapter.read()
+        finally:
+            await s.client.close()
+
+    entries, view = asyncio.run(ruled_by(adjudicator))
+    ruled, closed = entries[1:]
+    assert (ruled["kind"], ruled["basis"], ruled["adjudicator"]) == ("ruled", "adjudicator", adjudicator)
+    assert (closed["kind"], closed["basis"]) == ("closed", "adjudicator")
+    assert view.outcome.status == "accepted"
+    assert json.loads(view.disputes[1].items[0].body)["entry"] == ruled
+
+    _, operators = asyncio.run(ruled_by(None))
+    assert view.cases == operators.cases
+    assert [event.outcome for event in view.disputes] == [event.outcome for event in operators.disputes]

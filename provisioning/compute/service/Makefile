@@ -9,6 +9,8 @@ help: ## Show available commands
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2}'
 
 DIST_DIR ?= ../../../.dist
+# How many processes a parallel suite runs in; 0 runs it in one, for debugging.
+TEST_PROCESSES ?= 4
 # The image records the wheelhouse's digest, which a missing declared wheel
 # refuses. It is also the runtime stage's cache key: Podman does not reliably
 # invalidate a runtime-stage COPY when only the builder stage changes.
@@ -42,7 +44,7 @@ test-unit: ## Run unit tests
 	ACTIVE_PROFILES=mock uv run --find-links $(DIST_DIR) pytest tests/unit -q
 
 test-integration: ## Run integration tests
-	ACTIVE_PROFILES=mock uv run --find-links $(DIST_DIR) pytest tests/integration -q
+	ACTIVE_PROFILES=mock uv run --find-links $(DIST_DIR) pytest -n $(TEST_PROCESSES) --dist worksteal tests/integration -q
 
 clean: ## Remove generated files
 	find . -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
@@ -50,7 +52,7 @@ clean: ## Remove generated files
 
 IMAGE_NAME ?= arkhai
 IMAGE_TAG ?= compute-provisioning
-GIT_SUFFIX := $(shell git rev-parse --short=9 HEAD)
+GIT_SUFFIX := $(shell git rev-parse --short=9 HEAD 2>/dev/null)
 # Appended to the image's tag; the root Makefile's IMAGE_SUFFIX. A suffixed build
 # is tagged per change alone: a commit tag would keep one image per validated commit.
 IMAGE_SUFFIX ?=
@@ -61,7 +63,7 @@ build: build-image ## Build the compute provisioning image
 
 build-image: ## Build the wheel-only destination image
 	digest=$$($(WHEELHOUSE_DIGEST_COMMAND)) && \
-	docker build \
+	docker build --platform=linux/amd64 --provenance=false --sbom=false \
 		--ulimit nofile=65536 \
 		--build-arg APPUSER_UID=$(APPUSER_UID) \
 		--build-arg APPUSER_GID=$(APPUSER_GID) \

@@ -5,11 +5,13 @@ The build targets append `IMAGE_SUFFIX` to every image tag they write, and every
 through `make -n`, which prints a target's commands without running them; the
 helper scripts behind `forward`, `unforward`, `resume`, and `topology-secrets` run
 for real against fake `kubectl`, `helm`, and `cast` executables on `PATH`, the
-process boundary they wrap.
+process boundary they wrap. The local release's committed values are also held to
+the lanes' profile where both state the mediation double's recommendation.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import signal
@@ -107,8 +109,8 @@ def _commit() -> str:
 ])
 def test_a_release_image_the_root_builds_is_tagged_with_its_commit_unless_suffixed(
         target: str, image: str) -> None:
-    # The root builds these release images itself, and `make push-images` pushes
-    # each from its commit tag.
+    # The root builds these release images itself, and an unsuffixed build tags
+    # each with its commit beside its bare tag.
     assert _tags(_make_n(target)) == [image, f"{image}-{_commit()}"]
     assert _tags(_make_n(target, f"IMAGE_SUFFIX={SUFFIX}")) == [image + SUFFIX]
 
@@ -138,8 +140,8 @@ def test_an_aggregate_target_suffixes_its_own_images_and_passes_the_suffix_down(
     # the tests above.
     bare = _make_n(target)
     suffixed = _make_n(target, f"IMAGE_SUFFIX={SUFFIX}")
-    # A bare build may also tag an image with its commit, for `make push-images`;
-    # a suffixed build tags each image per change alone.
+    # A bare build may also tag an image with its commit; a suffixed build tags
+    # each image per change alone.
     images = [tag for tag in _tags(bare) if not tag.endswith(f"-{_commit()}")]
 
     assert images and not any(tag.endswith(SUFFIX) for tag in _tags(bare))
@@ -709,6 +711,20 @@ def test_topology_secrets_gives_bob_his_compose_dispute_credential(tmp_path: Pat
         (stored / "arkhai-bare-metal-storefront-runtime" / "storefront.secrets.toml").read_text()
     )
     assert "DisputeCredential" not in bare_metal
+
+
+def test_the_local_release_recommends_the_mediation_double_as_every_lane_does() -> None:
+    """One recommendation, in the two forms a registry takes it: the Helm values'
+    and the lanes' registry profile's, which test_committed_stack_values.py holds
+    to the double's fixture."""
+    local = yaml.safe_load((HELM / "local-values.yaml").read_text())
+    name = "REGISTRY_DESCRIPTOR_RECOMMENDED_DISPUTE_AUTHORITIES="
+    profile = (REPO_ROOT / "dev-env/registry/config-payments-lane.env").read_text()
+    (line,) = [line for line in profile.splitlines() if line.startswith(name)]
+
+    recommended = local["registry"]["descriptor"]["recommendedDisputeAuthorities"]
+
+    assert recommended == json.loads(line.removeprefix(name).strip("'"))
 
 
 def _dotted(document: dict, path: str) -> object:

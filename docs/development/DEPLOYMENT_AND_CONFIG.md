@@ -48,6 +48,11 @@ live. Each service picks its own `envvar_prefix`: for example, the compute
 provisioning service uses `PROVISIONING`, and the API-credits storefront
 uses `APICREDITS_STOREFRONT`.
 
+The API-credit service's stacks load its `stack` profile, which states its database,
+its credential files and the principals it trusts, and the lane loads `lane-time`
+after it ("Per-domain stack composition" below). The service's shared admin key is
+[`api-credits`' configuration](../../openspec/specs/api-credits/configuration.md#the-shared-admin-key).
+
 For compute provisioning and e2e, deterministic profile parsing, ordered
 base/profile include resolution, and Dynaconf construction live in
 `arkhai-kit-config`. Their composition roots still read `CONFIG_DIRECTORY`
@@ -77,7 +82,7 @@ composition root installs from one setting, `"wall"` by default or `"injected"`
 |---|---|
 | VM, bare-metal and API-credits storefronts | `[Time] source` in `storefront.toml` |
 | Compute provisioning service | `time.source` in its profile |
-| API-credits service | `time.source` (`APICREDITS_TIME__SOURCE`) |
+| API-credits service | `time.source` in its profile |
 | Registry | `TIME_SOURCE` in its profile env file |
 | API-credits sample app | `APICREDITS_SAMPLE_APP_TIME_SOURCE` |
 | Payments and mediation lane doubles | `PAYMENTS_LANE_DOUBLE_TIME_SOURCE`, `MEDIATION_LANE_DOUBLE_TIME_SOURCE` |
@@ -393,8 +398,9 @@ dispute credential binds a token to an authority, so the entry is incomplete
 without its token and belongs in the overlay entire. `api_key_env` stays a field
 of the shared payments model, the form a buyer's provider reads, so the storefront
 generators refuse it rather than the model. Untyped sections such as
-`provisioning`, `negotiation`, and `pricing` pass through unchecked, and a
-misspelled key there is ignored by the storefront. A chart passing a service's
+`provisioning`, `negotiation`, and `pricing` pass through unchecked but for their
+retired keys, and a misspelled key there is ignored by the storefront, except in
+`[negotiation.rl]`, where it refuses startup. A chart passing a service's
 configuration through otherwise carries no schema of it, as the provisioning chart
 carries none; the storefront charts' generated definitions stand in for refusals the
 storefront's loader does not yet make, and moving those refusals into the loader is
@@ -407,7 +413,10 @@ catalogue, `market_storefront.retired_settings`: the generated definition refuse
 it in any spelling, `market-storefront config set` refuses to write it, naming what
 replaces it, and startup refuses a renamed or removed key under its own heading,
 "the storefront states retired settings". The catalogue holds the renamed
-`claims_sweep_interval` (state `settlement_servicing_interval_seconds`); the removed
+`claims_sweep_interval` (state `settlement_servicing_interval_seconds`) and
+`negotiation.seller_model_path` (state `negotiation.rl.seller_model_path`), refused
+rather than ignored so an operator who chose a checkpoint does not silently run the
+packaged one; the removed
 `enable_registry_discovery`, refused whatever its value, so an operator who had
 turned publication off is not silently switched on, since VM always publishes to
 every `[registry].urls` entry; the removed `[provisioning.identity]`, since every
@@ -462,8 +471,6 @@ authorities:
   gated sample service, and API-credit storefront.
 - `compose.bare-metal.yml` composes the dedicated bare-metal storefront with a
   compute-family registry and the selected-site provisioning authority.
-- `docker-compose.yml` is the full local stack: it includes `compose.vms.yml`
-  and `domains/apicredits/compose.yml`, so the dev chain enters once.
 
 What a base file and an overlay may bind is
 [`compose-stacks.md`](../guidance/repository/compose-stacks.md). The overlays, each
@@ -472,11 +479,11 @@ of whose headers gives the command it belongs to:
 | Overlay | Binds |
 |---|---|
 | `compose.vms-local.yml` | the VM services' identities; Bob's and Alice's `storefront.toml` and secret overlays; both VM registries' profiles and credentials; both provisioning services' site profiles; the development Alkahest address book; the VM buyer service |
-| `compose.apicredits-local.yml` | the API-credit services' identities and admin key; the storefront's `storefront.toml` and secret overlay; the API-credit registry's profile; the credits buyer service |
+| `compose.apicredits-local.yml` | the API-credit services' identities and admin key; the storefront's `storefront.toml` and secret overlay; the API-credit registry's profile; the credits service's profiles; the credits buyer service |
 | `compose.bare-metal-local.yml` | the bare-metal registry's and site's profiles, identities and definition documents; the storefront's development `storefront.toml`, secret overlay, address book and lane CA; the buyer service and Mailpit |
-| `compose.payments-double.yml` | the payments lane double, run by every end-to-end lane and never by the full local stack; both lane doubles on injected time (`PAYMENTS_LANE_DOUBLE_TIME_SOURCE`, `MEDIATION_LANE_DOUBLE_TIME_SOURCE`) |
-| `compose.vms-lane.yml`, `compose.apicredits-lane.yml` | each lane's own bindings: its payment storefront's lane configuration and the lane CA, and the registry profile recommending the double's pinned dispute authority; the VM lane also runs the account lane double, `account-double`, on injected time (`ACCOUNT_LANE_DOUBLE_TIME_SOURCE`) with no host port, and layers the registry profile pinning it as an account issuer, `config-account-lane.env`, on both its registries; the API-credit lane also runs a compute-schema registry of its own, which the credits scenario routes discovery away from and the full local stack never runs, since VM's registry fills that role there |
-| the lanes' time settings | every party of a lane on injected time, in configuration only the lanes load: the registries' lane profile `dev-env/registry/config-payments-lane.env`; the provisioning services' `dev-env/provisioning/config-lane-time.yml`, layered as the `lane-time` profile through `ACTIVE_PROFILES` by `compose.vms-lane.yml` and `compose.bare-metal-local.yml`; each storefront's lane configuration (`storefront.bob.lane.toml`, `storefront.alice.lane.toml`, `storefront.credits.lane.toml`, and the bare-metal lane's `storefront.dev.toml`); in `compose.vms-lane.yml`, the account double's `ACCOUNT_LANE_DOUBLE_TIME_SOURCE`; and, in `compose.apicredits-lane.yml`, the credits service's `APICREDITS_TIME__SOURCE`, its lane `admin` principal, and the sample app's `APICREDITS_SAMPLE_APP_TIME_SOURCE` and control token. The full local stack stays on wall time |
+| `compose.payments-double.yml` | the payments lane double, run by every end-to-end lane and by no run outside them; both lane doubles on injected time (`PAYMENTS_LANE_DOUBLE_TIME_SOURCE`, `MEDIATION_LANE_DOUBLE_TIME_SOURCE`) |
+| `compose.vms-lane.yml`, `compose.apicredits-lane.yml` | each lane's own bindings: its payment storefront's lane configuration and the lane CA, and the registry profile recommending the double's pinned dispute authority; the VM lane also runs the account lane double, `account-double`, on injected time (`ACCOUNT_LANE_DOUBLE_TIME_SOURCE`) with no host port, and layers the registry profile pinning it as an account issuer, `config-account-lane.env`, on both its registries; the API-credit lane also runs a compute-schema registry of its own, which the credits scenario routes discovery away from |
+| the lanes' time settings | every party of a lane on injected time, in configuration only the lanes load: the registries' lane profile `dev-env/registry/config-payments-lane.env`; the provisioning services' `dev-env/provisioning/config-lane-time.yml`, layered as the `lane-time` profile through `ACTIVE_PROFILES` by `compose.vms-lane.yml` and `compose.bare-metal-local.yml`; each storefront's lane configuration (`storefront.bob.lane.toml`, `storefront.alice.lane.toml`, `storefront.credits.lane.toml`, and the bare-metal lane's `storefront.dev.toml`); in `compose.vms-lane.yml`, the account double's `ACCOUNT_LANE_DOUBLE_TIME_SOURCE`; the credits service's `dev-env/apicredits/config-lane-time.yml`, which also names its lane `admin` principal, layered as its `lane-time` profile by `compose.apicredits-lane.yml`; and, in `compose.apicredits-lane.yml`, the sample app's `APICREDITS_SAMPLE_APP_TIME_SOURCE` and control token. A local run of the VM lane's base and development files stays on wall time |
 
 Each buyer service is a one-shot container in the `buyer` Compose profile, run by
 hand; no stack needs a long-running buyer.
@@ -493,17 +500,20 @@ registry, `config-introduction-custody.env`, the secret profile every stack laye
 next on each registry, carrying introduction custody's public development keyset,
 `config-payments-lane.env`, which each lane layers last, and
 `config-account-lane.env`, which the VM lane layers on both its registries before it,
-pinning the account double's issuer key; and
+pinning the account double's issuer key;
+`dev-env/apicredits/` for the credits service's profiles, `config-stack.yml`, which
+every stack running it loads, and `config-lane-time.yml`, the lane's; and
 `dev-env/provisioning/` for each site's profile (`config-<site>.yml`), holding its
 service, storefront and administrator identities, the path of its service's
-credential file, and its site id. Each
+credential file, its site id, its database, its storefront's URL and, for bare
+metal, the paths of its definition documents. Each
 provisioning service sets `CONFIG_DIRECTORY=/app/config` and binds single files
 into it, the packaged `config.yml` and `config-docker.yml` from their source and
 its site profile, the mount shape the provisioning chart uses. A lane's payment
 storefront reads a lane copy of its configuration with the payments section —
 `domains/vms/storefront/storefront.bob.lane.toml` and
 `domains/apicredits/storefront/storefront.credits.lane.toml` — in place of the
-full stack's `storefront.bob.toml` and `storefront.credits.toml`; the bare-metal
+development overlay's `storefront.bob.toml` and `storefront.credits.toml`; the bare-metal
 lane's `domains/bare_metal/storefront/storefront.dev.toml` carries it itself.
 Every value is a well-known development value never for a public network;
 [`dev-env/identities/README.md`](../../dev-env/identities/README.md) says which
@@ -516,14 +526,16 @@ credential's key file read-only at the path its `[Identity] credential_file`
 names.
 The bare-metal stack also layers `compose.dev.yml` for its dev chain.
 
-The full local stack is
+A local run outside the lanes layers the VM lane's base and development files alone,
+which run the dev chain, both VM registries, both VM storefronts and their
+provisioning services, on wall time and without the lane doubles:
 
 ```console
-docker compose -f docker-compose.yml -f compose.vms-local.yml -f compose.apicredits-local.yml up -d
+docker compose -f compose.vms.yml -f compose.vms-local.yml up -d
 ```
 
-and each end-to-end lane's target in `e2e-tests/Makefile` names its own
-([`compose-stacks.md`](../guidance/repository/compose-stacks.md#a-lane-target-names-only-its-files-its-project-and-its-mode)).
+The API-credit market's stack is its lane's. Each end-to-end lane's target in
+`e2e-tests/Makefile` names its own files ([`compose-stacks.md`](../guidance/repository/compose-stacks.md#a-lane-target-names-only-its-files-its-project-and-its-mode)).
 
 Whether a compute stack provisions through its provisioning service's `mock`
 profile is chosen per run, not per stack file and never by a storefront.
@@ -997,7 +1009,7 @@ A registry that gates writes behind a bearer token is given its token in the Sec
 
 `[capacity.sites]` maps each site to its authority URL, and each site is bound to exactly one `[Identity.service_peers.<peer>]`, seeded at the server's start and rotated through the identity routes (see [`site-capacity`'s "Each site is trusted through its service peer"](../../openspec/specs/site-capacity/configuration.md#each-site-is-trusted-through-its-service-peer)). Health and status report each site by its ID, its service peer, and the peer's active principals, primary first, never its URL; a site's error text in status may name the URL, which is public configuration refused at startup when it carries credentials. `[capacity].poll_interval` (5 s), `[capacity].publication_interval_seconds` (30 s), and `[capacity].source_confirmation_seconds` (three poll intervals unless stated) time the projection poller, the publication loop, and the opening recheck's confirmation window. `[pricing].settlements` compile when the storefront starts, so a clause that cannot be read refuses startup naming the key; an empty list is not a refusal. `[negotiation].policies` names the seller chain.
 
-`[Settlement]` is the strict shared settlement root. A configured Alkahest section, enabled or disabled, settles with at least one chain (`[Chains.<name>]` and its `rpc_url`, with an optional address book under `[Settlement.alkahest.address_books]`) and the wallet key (`[Wallet].private_key`, in the Secret overlay only), whose account is the seller's address; `[Wallet].address` may state it, and one naming another account is a blocker (see [`settlement-configuration`'s "Settlement consumer configuration and cutover"](../../openspec/specs/settlement-configuration/configuration.md#settlement-consumer-configuration-and-cutover)). A section missing any input starts, and Alkahest readiness names each missing input as a blocker, since disabled sections still service accepted obligations. Those inputs supplied with no Alkahest section are refused at startup. Payments-only configuration supplies none of them and constructs no Alkahest wallet, chain, or RPC client; its payment credentials remain behind the secret boundary. The storefront delivers the `recipient` and `oracle_gated` release models; a section listing `interruptible`, enabled or not, refuses startup (see [`settlement-configuration`'s "Alkahest release models"](../../openspec/specs/settlement-configuration/configuration.md#alkahest-release-models)). Publication additionally requires authenticated registry trust, exact typed clauses, freshly confirmed site projections for its source checks, and a maximum lease duration per pool.
+`[Settlement]` is the strict shared settlement root. A configured Alkahest section, enabled or disabled, settles with at least one chain (`[Chains.<name>]` and its `rpc_url`, with an optional address book under `[Settlement.alkahest.address_books]`) and the wallet key (`[Wallet].private_key`, in the Secret overlay only), whose account is the seller's address; `[Wallet].address` may state it, and one naming another account is a blocker (see [`settlement-configuration`'s "Settlement consumer configuration and cutover"](../../openspec/specs/settlement-configuration/configuration.md#settlement-consumer-configuration-and-cutover)). A section missing any input starts, and Alkahest readiness names each missing input as a blocker, since disabled sections still service accepted obligations. Those inputs supplied with no Alkahest section are refused at startup. Payments-only configuration supplies none of them and constructs no Alkahest wallet, chain, or RPC client; its payment credentials remain behind the secret boundary. The storefront delivers the `recipient` and `oracle_gated` release models; a section listing `interruptible`, enabled or not, refuses startup (see [`settlement-configuration`'s "Alkahest release models"](../../openspec/specs/settlement-configuration/configuration.md#alkahest-release-models)). Publication additionally requires authenticated registry trust, exact typed clauses, and freshly confirmed site projections for its source checks. A pool resolving no positive maximum lease duration — from its override, its `capacity_bounds.bare_metal` hint, or `[pricing].default_max_duration_seconds` (see [`storefront-publication`'s "Storefront listing shapes and pool overrides"](../../openspec/specs/storefront-publication/configuration.md#storefront-listing-shapes-and-pool-overrides)) — is not held: its reserved option publishes with no relative maximum, and each deal is bounded by the duration its buyer names and the pool's `available_until_utc`.
 
 Under Compose, `compose.bare-metal.yml` holds topology only; a deployment's overlay mounts its `storefront.toml` and Secret overlay at `/etc/arkhai/` and its identity credential's file where `credential_file` names it, as `compose.bare-metal-local.yml` does for the lane, and nothing gives either a fallback (see "Per-domain stack composition"). The Helm chart, `helm/charts/bare-metal-storefront`, is the storefront chart's agent shape with one agent's keys at its top level: `config` rendered into `storefront.json` in a ConfigMap with null-valued keys removed (see "Storefront agents: pass-through configuration"); `secret` naming an existing Secret whose key is mounted as `storefront.secrets.toml`; `identity.credentialSecret`; `alkahestAddressBook` mounting an existing ConfigMap read-only; `caBundle`, mounting the payments CA bundle and deriving `[Settlement.arkhai_payments].ca_bundle_path` as the storefront chart's option does; `tests.paymentsAccount`, the account its payments check test pod reads; `port`, which the container, probes, and Service share; persistence; and scheduling. The pod's environment carries only `XDG_CONFIG_HOME`, and service links are off. The chart derives only what the release knows, and only where `config` states none: `port` always (a different stated value refused), `base_url` as the Service's URL, `db_path` under `persistence.mountPath`, `ca_bundle_path` whenever `caBundle` names a source (a different stated value refused), `[Identity] credential_file` at the mounted `identity.credentialSecret` (a different stated value refused), and, in an umbrella release, the internal registry's URL with the chart-level `internalRegistryTrust` under it and `[capacity.sites]` as `{default: <provisioning URL>}`. A site bound to the release's provisioning service must have a role-`service` peer naming `global.provisioningIdentity`, which the chart checks and never adds. Installed alone, with no umbrella globals, it derives all but the last two and refuses `internalRegistryTrust`. Its values schema is closed: the top level refuses every value it does not know, retired ones by name, and `config` is typed by a definition generated from the storefront's settings models, each section closed, so a misspelled or secret key is refused at render. A key stated in two spellings is refused at render too, since the loader would merge them silently. The chart validates no service semantics; the storefront's startup refusal does.
 

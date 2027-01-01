@@ -42,9 +42,10 @@ services:
 
   # The site loads the packaged base and container profiles from their source,
   # then its own profile -- the site's, storefront's and administrator's
-  # identities, the path of its signing credential, and its site id -- then the
-  # run's mode. A mode with no profile file, `real`, is skipped by the loader,
-  # and `mock` is selected by its name.
+  # identities, the path of its signing credential, its site id, its database,
+  # its storefront's URL, and the paths its definition documents are mounted at
+  # below -- then the run's mode. A mode with no profile file, `real`, is
+  # skipped by the loader, and `mock` is selected by its name.
   bare-metal-provisioning:
     environment:
       - CONFIG_DIRECTORY=/app/config

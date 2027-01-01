@@ -4,17 +4,9 @@ Loads one of two pufferlib checkpoints based on ``direction``:
 - ``maximize`` (seller-side): ``arkhai_negotiator_seller.pt``
 - ``minimize`` (buyer-side):  ``arkhai_negotiator_buyer.pt``
 
-Self-registers under the name ``"rl"`` when this module is imported,
-so callers just need to ensure the module loads at startup. The
-storefront's runtime imports the compute-domain policy package as part
-of its own initialization; the buyer CLI does the same when its
-[rl]-installed startup hook fires.
-
-Model files are optional via env vars:
-    ARKHAI_NEGOTIATOR_SELLER_MODEL_PATH
-    ARKHAI_NEGOTIATOR_BUYER_MODEL_PATH
-
-Falls back to checkpoints shipped under
+Importing this module registers nothing. A caller whose chain names an RL
+policy calls ``register_rl_middleware`` with the settings it read from its own
+configuration; ``RlPolicySettings()`` runs the checkpoints shipped under
 ``domains/vms/negotiation/src/arkhai_vms_negotiation/rl/models/``.
 """
 
@@ -23,13 +15,13 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, Optional
 
 import injected_time
 from market_policy.negotiation_middleware import (
     NegotiationContext,
     NegotiationDecision,
+    NegotiationMiddleware,
     NegotiationRound,
     NegotiationStep,
     register_negotiation_middleware,
@@ -41,15 +33,12 @@ from arkhai_vms_negotiation.policies import (
     our_previous_counters,
     their_proposed_amount,
 )
+from arkhai_vms_negotiation.rl.settings import RlPolicySettings
 
 logger = logging.getLogger(__name__)
 
-_DEFAULT_SELLER_MODEL_PATH = (
-    Path(__file__).resolve().parent / "models" / "arkhai_negotiator_seller.pt"
-)
-_DEFAULT_BUYER_MODEL_PATH = (
-    Path(__file__).resolve().parent / "models" / "arkhai_negotiator_buyer.pt"
-)
+#: The policy's own name and its escrow-kind aliases.
+RL_MIDDLEWARE_NAMES = ("rl", "erc20_rl", "native_token_rl", "erc1155_rl")
 
 # 9 price multipliers around our_reference_price, -20% to +20% in 5% steps
 _MULTIPLIERS = [-0.20, -0.15, -0.10, -0.05, 0.00, +0.05, +0.10, +0.15, +0.20]
@@ -91,20 +80,18 @@ class TorchArkhaiStrategy:
     reasonable-range thresholds as the bisection middleware to wrap the
     multiplier in an accept / counter / exit decision.
 
-    Constructor accepts optional explicit model paths; otherwise reads
-    env vars or falls back to the bundled defaults.
+    The settings name each direction's checkpoint and the node-type count
+    both were trained with.
     """
 
     def __init__(
         self,
+        settings: RlPolicySettings,
         *,
-        seller_model_path: str | Path | None = None,
-        buyer_model_path: str | Path | None = None,
         convergence_ratio: float = CONVERGENCE_RATIO,
         reasonable_multiplier: float = REASONABLE_MULTIPLIER,
     ) -> None:
-        self._seller_path = Path(seller_model_path) if seller_model_path else _DEFAULT_SELLER_MODEL_PATH
-        self._buyer_path = Path(buyer_model_path) if buyer_model_path else _DEFAULT_BUYER_MODEL_PATH
+        self._settings = settings
         self._conv = convergence_ratio
         self._reasonable = reasonable_multiplier
         self._models: dict[str, Any] = {}  # cache: direction → loaded model
@@ -120,24 +107,14 @@ class TorchArkhaiStrategy:
         from arkhai_vms_negotiation.rl.arkhai_common import (
             get_model,
             obs_dim,
-            parse_node_types,
         )
 
-        node_types = parse_node_types()
-        obs_dim_val = obs_dim(node_types)
+        obs_dim_val = obs_dim(self._settings.node_types)
 
         if direction == "maximize":
-            model = get_model(
-                "ARKHAI_NEGOTIATOR_SELLER_MODEL_PATH",
-                self._seller_path,
-                obs_dim_val,
-            )
+            model = get_model(self._settings.seller_model_path, obs_dim_val)
         elif direction == "minimize":
-            model = get_model(
-                "ARKHAI_NEGOTIATOR_BUYER_MODEL_PATH",
-                self._buyer_path,
-                obs_dim_val,
-            )
+            model = get_model(self._settings.buyer_model_path, obs_dim_val)
         else:
             return None
 
@@ -211,7 +188,6 @@ class TorchArkhaiStrategy:
             import torch
             from arkhai_vms_negotiation.rl.arkhai_common import (
                 extract_actions_from_logits,
-                parse_node_types,
             )
         except ImportError as exc:
             logger.warning("[NEGOTIATION][RL] torch / arkhai_common unavailable: %s", exc)
@@ -222,8 +198,7 @@ class TorchArkhaiStrategy:
             logger.warning("[NEGOTIATION][RL] Model unavailable for direction=%s", ri.direction)
             return NegotiationDecision(action="exit", reason="rl_model_unavailable")
 
-        node_types = parse_node_types()
-        obs = self._build_observation(ri, node_types)
+        obs = self._build_observation(ri, self._settings.node_types)
         if obs is None:
             return NegotiationDecision(action="exit", reason="obs_build_failed")
 
@@ -300,38 +275,29 @@ def _proposal_with_amount(
     return {**skeleton, "fields": merged}
 
 
-_singleton: TorchArkhaiStrategy | None = None
+def register_rl_middleware(settings: RlPolicySettings) -> NegotiationMiddleware:
+    """Build the RL strategy from ``settings`` and register it under every name
+    in ``RL_MIDDLEWARE_NAMES``, replacing what an earlier call registered.
 
-
-def _get_singleton() -> TorchArkhaiStrategy:
-    """Lazy-init the torch strategy so model files don't load until the
-    middleware actually fires."""
-    global _singleton
-    if _singleton is None:
-        _singleton = TorchArkhaiStrategy()
-    return _singleton
-
-
-@register_negotiation_middleware("rl")
-@register_negotiation_middleware("erc20_rl")
-@register_negotiation_middleware("native_token_rl")
-@register_negotiation_middleware("erc1155_rl")
-def rl_middleware(
-    history: list[NegotiationRound],
-    context: NegotiationContext,
-) -> NegotiationStep:
-    """Terminal middleware backed by the torch RL strategy.
-
-    Builds a local round-input view from (history, context) and delegates
-    to the strategy's decision body. Always returns Some.
+    No checkpoint is read until a negotiation reaches the policy.
     """
-    ri = _RoundInput(
-        direction=context.direction,
-        our_reference_amount=context.our_reference_amount,
-        their_proposed_amount=their_proposed_amount(history),
-        their_pinned_proposal=their_last_proposal(history) or context.our_escrow_proposal,
-        history=history,
-        max_rounds=context.max_rounds,
-    )
-    decision = _get_singleton().decide(ri)
-    return decision, context
+    strategy = TorchArkhaiStrategy(settings)
+
+    def rl_middleware(
+        history: list[NegotiationRound],
+        context: NegotiationContext,
+    ) -> NegotiationStep:
+        """Terminal middleware backed by the torch RL strategy: always decides."""
+        round_input = _RoundInput(
+            direction=context.direction,
+            our_reference_amount=context.our_reference_amount,
+            their_proposed_amount=their_proposed_amount(history),
+            their_pinned_proposal=their_last_proposal(history) or context.our_escrow_proposal,
+            history=history,
+            max_rounds=context.max_rounds,
+        )
+        return strategy.decide(round_input), context
+
+    for name in RL_MIDDLEWARE_NAMES:
+        register_negotiation_middleware(name)(rl_middleware)
+    return rl_middleware

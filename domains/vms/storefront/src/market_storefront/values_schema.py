@@ -80,11 +80,11 @@ def _settlement_section(role: str) -> dict[str, Any]:
 
     A storefront's payments key reaches it only through its secret overlay,
     never through a variable its configuration names; the chart sets no
-    variable but the configuration directory and the signing credential, so a
-    public ``api_key_env`` could name no key. ``api_key_env`` stays a field
-    of the shared payments model, the form a buyer's provider reads, so it is
-    refused here rather than in the model, whose roles the settlement runtime
-    also enforces at startup.
+    variable but the configuration directory, so a public ``api_key_env``
+    could name no key. ``api_key_env`` stays a field of the shared payments
+    model, the form a buyer's provider reads, so it is refused here rather
+    than in the model, whose roles the settlement runtime also enforces at
+    startup.
     """
     settlement = settlement_fragment(
         build_storefront_settlement_registry().registrations, role=role

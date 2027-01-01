@@ -7,6 +7,7 @@ stream request, which the client never sends, is a raw signed request.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import httpx
@@ -94,6 +95,24 @@ async def test_a_stream_request_is_refused_signed_and_reads_no_log(storefront) -
     assert refused.status_code == 400
     assert verifies(refused, binding, SELLER_SIGNER)
     assert reads == []
+
+
+async def test_a_held_read_is_answered_by_the_event_it_waits_for(storefront) -> None:
+    runtime, app = storefront
+    page = runtime.db.list_stage_events_page
+
+    async def written_after_the_first_read(**kwargs: Any) -> Any:
+        runtime.db.list_stage_events_page = page
+        found = await page(**kwargs)
+        stage_event("provision", "job_submitted")
+        return found
+
+    async with app.router.lifespan_context(app):
+        runtime.db.list_stage_events_page = written_after_the_first_read
+        async with _admin(httpx.ASGITransport(app=app)) as admin, asyncio.timeout(10):
+            event = await admin.wait_for_stage_event("provision", "job_submitted")
+
+    assert event.stage == "provision"
 
 
 async def test_a_last_event_id_header_does_not_move_the_page(storefront) -> None:

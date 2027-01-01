@@ -130,9 +130,9 @@ running configuration in one reference assignment, requests in flight finishing 
 the one they began with. A file that does not load leaves the running configuration and
 logs every problem, so a typo in one issuer's onboarding leaves a shared relay admitting
 as it was rather than refusing every issuer's registrations. A restart, by contrast,
-refuses to start on such a file. Watching the file was rejected: a save in the middle of
-an edit — a key removed before its replacement is pasted — would take effect, against
-the drain rule. `listen` is bound once, at startup.
+refuses to start on such a file. Nothing watches the file: were it watched, a save in
+the middle of an edit — a key removed before its replacement is pasted — would take
+effect, against the drain rule. `listen` is bound once, at startup.
 
 Reloading loses nothing: frps fails closed while the plugin cannot answer, and frpc
 retries a refused proxy on its own, so a proxy refused during a gap is admitted on its

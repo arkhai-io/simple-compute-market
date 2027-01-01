@@ -110,11 +110,10 @@ def format_wire_amount(amount: Any) -> str:
 def _exact_amount(value: Any, *, field: str) -> int:
     """Read a context bound as an exact integer, refusing a lossy float.
 
-    Callers used to hand these in as floats and the policies compared them
-    that way. At 18 decimals a float has already dropped digits by the time
-    it arrives, so accepting one here would make the comparison agree with a
-    number neither party proposed. An integral float is allowed through for
-    callers that still spell a small bound `10_000.0`; a fractional one is
+    At 18 decimals a float has already dropped digits by the time it arrives,
+    so accepting one here would make the comparison agree with a number
+    neither party proposed. An integral float is allowed through for
+    callers that spell a small bound `10_000.0`; a fractional one is
     not an amount.
     """
     if isinstance(value, bool):

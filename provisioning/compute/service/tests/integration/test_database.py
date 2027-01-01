@@ -342,9 +342,11 @@ def test_the_placement_key_is_uniquely_indexed(tmp_path):
 def _run_command(monkeypatch, database: Path, *arguments: str) -> int:
     """Run ``compute-provisioning-migrate`` against ``database``; its exit status."""
     monkeypatch.setenv("PROVISIONING_DATABASE_URL", f"sqlite:///{database}")
-    monkeypatch.setattr(
-        settings, "_source", config_module._load_bootstrap(os.environ).settings
+    bootstrap = config_module._load_bootstrap(
+        config_directory=os.environ.get("CONFIG_DIRECTORY"),
+        active_profiles=os.environ.get("ACTIVE_PROFILES", ""),
     )
+    monkeypatch.setattr(settings, "_source", bootstrap.settings)
     try:
         migrate.main(list(arguments))
     except SystemExit as exit_:

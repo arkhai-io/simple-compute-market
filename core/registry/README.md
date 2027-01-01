@@ -24,19 +24,19 @@ Stable publisher rows and listings are owned through canonical
 - Authority-authenticated self-description at
   `/.well-known/arkhai/registry-descriptor.json`.
 
-## Quick start (local docker-compose)
+## Quick start (local Compose)
 
 ```bash
-# From repo root — brings up anvil (contracts pre-baked), registry, both
-# storefronts and provisioning. The base topology starts only with its
-# development overlays, which carry each service's binds.
-docker compose -f docker-compose.yml -f compose.vms-local.yml -f compose.apicredits-local.yml up -d
+# From repo root — brings up anvil (contracts pre-baked), both VM registries,
+# both VM storefronts and their provisioning services. The base topology starts
+# only with its development overlay, which carries each service's binds.
+docker compose -f compose.vms.yml -f compose.vms-local.yml up -d
 
-# Direct registry probe (no API key required by default):
 curl http://localhost:8080/health
-curl http://localhost:8080/publishers
-curl 'http://localhost:8080/listings?limit=10'
 ```
+
+Every read of listings, publishers and the filter specification is a signed request,
+which the registry's client makes; an unsigned one is answered 400.
 
 ## Running standalone
 
@@ -100,6 +100,12 @@ operator assertions with the active authority signer, filter-spec schema, and
 read gate. If reads require an API key,
 `REGISTRY_DESCRIPTOR_ACCESS_ACQUISITION_POINTER` is also required; public
 registries reject that setting.
+
+`REGISTRY_DESCRIPTOR_RECOMMENDED_DISPUTE_AUTHORITIES` lists the dispute
+authorities the registry recommends
+([configuration](../../openspec/specs/registry-discovery/configuration.md)). Startup
+refuses an entry a role's own `[[Dispute]]` configuration would refuse, and the
+descriptor serves the optional keys an entry states and omits the others.
 
 The descriptor read is a public operation: its request carries only a request
 identity, and the registry answers it signed over that identity. Any client can

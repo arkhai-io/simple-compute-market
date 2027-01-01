@@ -3,7 +3,7 @@ ARG PYTHON_VERSION=3.13
 # Pin to linux/amd64 — ansible-galaxy collection install hits a SIGILL
 # (illegal instruction) on native arm64 Podman, but runs fine under
 # the same x86_64 emulation the storefront image already uses.
-# Matches `platform: linux/amd64` in docker-compose.yml.
+# Matches `platform: linux/amd64` in domains/vms/compose.yml.
 
 # Stage 1: Install Python deps and Ansible collections
 FROM --platform=linux/amd64 ghcr.io/astral-sh/uv:python${PYTHON_VERSION}-bookworm-slim AS builder
@@ -41,45 +41,19 @@ WORKDIR /app
 RUN chown appuser:appuser /app
 USER appuser
 
-# Keep Ansible in its own venv so the Galaxy collection layer does not depend
+# Keep Ansible in its own venv so the collection layer does not depend
 # on the application venv, local wheels, or compute-provisioning service source.
 RUN --mount=type=cache,target=/home/appuser/.cache/uv,uid=${APPUSER_UID} \
     uv venv /home/appuser/ansible-venv && \
     uv pip install --python /home/appuser/ansible-venv/bin/python 'ansible-core>=2.17,<2.20'
-# Galaxy's API endpoint frequently returns truncated responses on the
-# larger community.general tarball (~40MB). ansible-galaxy's downloader
-# has no retry on IncompleteRead, so we pre-fetch each collection with
-# curl --retry --retry-all-errors, then install from local files. The timeout
-# and speed guards make zero-throughput connections fail and retry instead of
-# hanging the whole image build.
-#
-# The collections are the union of every composed domain's
-# provisioning/iac/ansible/requirements.yml; a service test holds the list
-# below to exactly that union.
-USER root
-RUN apt-get update && apt-get install -y --no-install-recommends curl \
-    && rm -rf /var/lib/apt/lists/*
-USER appuser
-RUN mkdir -p /tmp/galaxy-tarballs && \
-    for col in \
-        "ansible-posix-1.5.4" \
-        "community-general-4.8.7" \
-        "community-docker-2.7.2" \
-        "community-crypto-2.5.0" \
-    ; do \
-        curl --retry 8 --retry-all-errors --retry-delay 5 \
-            --connect-timeout 20 --max-time 180 \
-            --speed-time 30 --speed-limit 1024 \
-            -fSL \
-            "https://galaxy.ansible.com/api/v3/plugin/ansible/content/published/collections/artifacts/${col}.tar.gz" \
-            -o "/tmp/galaxy-tarballs/${col}.tar.gz" \
-            || (echo "Failed to fetch ${col}.tar.gz" && exit 1); \
-    done && \
-    /home/appuser/ansible-venv/bin/ansible-galaxy collection install \
-        /tmp/galaxy-tarballs/ansible-posix-1.5.4.tar.gz \
-        /tmp/galaxy-tarballs/community-crypto-2.5.0.tar.gz \
-        /tmp/galaxy-tarballs/community-docker-2.7.2.tar.gz \
-        /tmp/galaxy-tarballs/community-general-4.8.7.tar.gz
+# The collections are the archives committed in collections/ beside this file, so
+# the build asks Galaxy for nothing. They are the union of every composed domain's
+# provisioning/iac/ansible/requirements.yml; a service test holds the directory to
+# exactly that union. ansible-galaxy checks each file against the collection's own
+# manifest as it installs it.
+RUN --mount=type=bind,source=provisioning/compute/service/collections,target=/tmp/collections \
+    /home/appuser/ansible-venv/bin/ansible-galaxy collection install --offline \
+        /tmp/collections/*.tar.gz
 
 # The lock is used as committed: the project's pyproject and lock sit at the
 # same depth below /repo as below the repository root, so the lock's relative
@@ -123,6 +97,8 @@ LABEL org.arkhai.wheelhouse-digest="${WHEELHOUSE_DIGEST}"
 COPY --from=builder /usr/local/bin/uv /usr/local/bin/uv
 COPY --from=builder --chown=appuser:appuser /home/appuser/ansible-venv /home/appuser/ansible-venv
 COPY --from=builder --chown=appuser:appuser /app/.venv ./.venv
+# Ansible's default collections path holds this directory for appuser, so nothing
+# names it.
 COPY --from=builder --chown=appuser:appuser /home/appuser/.ansible /home/appuser/.ansible
 
 RUN mkdir -p /app/data && chown appuser:appuser /app/data
@@ -131,8 +107,6 @@ COPY --chown=appuser:appuser domains/vms/provisioning/iac /opt/domains/vms/provi
 COPY --chown=appuser:appuser domains/bare_metal/provisioning/iac /opt/domains/bare_metal/provisioning/iac
 
 ENV PATH="/app/.venv/bin:/home/appuser/ansible-venv/bin:$PATH"
-ENV ANSIBLE_ROLES_PATH="/opt/provisioning/compute/iac/ansible/roles"
-ENV ANSIBLE_COLLECTIONS_PATH="/home/appuser/.ansible/collections:/usr/share/ansible/collections"
 
 # ---------------------------------------------------------------------------
 # Activate the docker profile so config/config-docker.yml is loaded.

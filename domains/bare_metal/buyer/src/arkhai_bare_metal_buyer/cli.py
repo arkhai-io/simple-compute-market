@@ -134,10 +134,14 @@ def payment_approval(
     """Approve payments from the configured payer account, and nothing else.
 
     A purchase passes its run's ``terms_policy`` so approval honours the terms
-    the run waived; without one, approval refuses every term a default buyer does.
+    the run waived and holds the Agreement to the dispute authorities it accepts;
+    without one, approval refuses every term a default buyer does.
     """
 
-    return PaymentApproval(config.arkhai_payments, config.payer_account, terms_policy=terms_policy)
+    return PaymentApproval(
+        config.arkhai_payments, config.payer_account, terms_policy=terms_policy,
+        registry_url=config.registry_url,
+    )
 
 
 bare_metal_app = typer.Typer(

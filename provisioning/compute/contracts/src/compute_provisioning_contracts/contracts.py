@@ -16,7 +16,8 @@ from .lease_ends import SignedLeaseEndedReport
 # their models carry (a schedule response's ``host_id``, the lease states, the
 # offering mode's name), so a party reading another major's model as this one
 # would misread it rather than see that the two disagree.
-# See openspec/specs/compute-provisioning-contract/spec.md.
+# See the compute provisioning contract, "Explicit contract incompatibility"
+# (openspec/specs/compute-provisioning-contract/spec.md).
 COMPUTE_PROVISIONING_CONTRACT_VERSION = "3.0"
 SUPPORTED_COMPUTE_PROVISIONING_MAJOR_VERSIONS = frozenset({3})
 

@@ -8,7 +8,9 @@ How an operational command guards its effects and how it is accepted. An
 *operational command* is a command, build target, or script that an operator, a job,
 or a deployment runs to change state outside a service's routine startup, such as a
 backfill, a repair, an upgrade step, a deletion, a deployment, provisioning, seeding,
-or publishing a release's artifacts, whether it ships with a service or not.
+or publishing a release's artifacts, whether it ships with a service or not. How a
+repository offers the commands another repository runs is
+[Across repositories](cross-repository.md).
 
 ## An operational command changes nothing when run bare
 

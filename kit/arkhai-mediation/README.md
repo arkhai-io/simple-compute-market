@@ -79,13 +79,28 @@ env -u ALL_PROXY -u all_proxy NO_PROXY=localhost,127.0.0.1 no_proxy=localhost,12
   authority's record, whether its outcome is unknown or it was refused outright,
   since the caller's operation store records only that it was sent. Under a store
   marketplace 0.4.0's adapter wrote, whose one writer names no claim, a changed
-  claim is pending until any delivery-end is on the record. `MediationClient.describe()` reads the authority's public
-  description at its root, validated as the published `Description`. Its
-  `automatic_rulings.delivery_end` says which delivery-end claims the authority
-  rules without a person: the first payee-endorsed claim, and, where `revisions`
-  is present, a payee's revision ending no later than the latest earlier claim,
-  ruled once every earlier case has closed or applied its effects; with
-  `revisions` absent every later claim goes to an operator.
+  claim is pending until any delivery-end is on the record. Whether a claim's end has
+  come is the authority's to judge, on its own clock: the adapter sends a claim whatever
+  the filer's clock reads. The authority refuses one its clock has not reached
+  `400 invalid_request`, the answer a malformed filing gets too, and records nothing
+  under the key. Within `CLAIM_RESEND_SECONDS` of the claimed end the adapter answers
+  that refusal pending, and the caller submits the same command again, which sends the
+  identical request under the same key; further from it the refusal is final, as the
+  authority's other 4xx refusals are at once. `MediationClient.describe()` reads the authority's public
+  description at its root, validated as the published `Description`. It lists the
+  authority's `rule_systems`, each a chain of links in order of precedence with the
+  dispute types it takes, and its `default_rule_system`.
+  `rule_systems.rule_system_taken(description, name)` gives the one a case takes
+  under an Agreement naming `name`, or none: the authority refuses no name, so one
+  it does not hold gives the default. A case of a dispute type outside the result's
+  `accepted_dispute_types` takes the default too, which the caller compares. The result's `mechanical_rules` are the
+  `mechanical` link's `rules`, or `None` where the chain has no such link. Their
+  `delivery_end` says which delivery-end claims the authority rules by itself: the
+  first payee-endorsed claim, and, where `revisions` is present, a payee's revision
+  ending no later than the latest earlier claim, ruled once every earlier case has
+  closed or applied its effects. A claim they do not rule goes on along the chain,
+  to an adjudicator where one follows, and otherwise to an operator. A ruled record
+  entry states its `basis`, and with basis `adjudicator` the adjudicator's id and key.
   The authority has no record for an Agreement until its first filing, and
   answers a read of the first record page `404 invalid_request`. `read`, which
   the delivery-end filing also reads through, takes that answer as an accepted,
@@ -99,6 +114,12 @@ env -u ALL_PROXY -u all_proxy NO_PROXY=localhost,127.0.0.1 no_proxy=localhost,12
   verification failure remain failures.
   Pass `client=None` when only local `DeliveryEndClaims` signing/verification is
   available: receipt-only surrender needs no authority credential or network.
+- `evidence.evidence_item(kind, producer=..., at=..., body=...)` packages exact bytes
+  as one evidence item, for a filing or an append alike. The caller states the
+  producer, the party that produced those bytes: its own for its own evidence, another
+  service's for a document that service signed. `build_append(case_ref, items,
+  producer=...)` packages marketplace evidence items through it, and `build_answer`
+  states the seller that signs the answer.
 - `read` verifies the pinned key, Agreement, transaction, sequence continuity and
   case association across all pages. It returns signed records as independent
   evidence and projects per-part/delivery effects. Aggregate penalties stay in
@@ -112,27 +133,39 @@ env -u ALL_PROXY -u all_proxy NO_PROXY=localhost,127.0.0.1 no_proxy=localhost,12
 - Supply `capture=...` on the client to persist exact response bytes in the role's
   evidence store. The record projection also retains a canonical signed entry;
   that projection is not a substitute for exact transport-byte capture.
-- `access_check.check_mediation_access(credentials, origin)` proves a role's
-  access to one authority from its own process, since a role builds its client
-  only when a deal first needs it. From the role's `[[DisputeCredential]]` entries
-  it takes the `arkhai.mediation.v1` one naming the origin, resolves its token,
-  builds the client with its `ca_bundle_path`, and makes one authenticated
-  respondent read, asserting nothing about the answer. Its outcome is `ok`, or the
-  first failing step: `configuration` (no such credential naming the origin, or
+- `access_check.check_mediation_access(credentials, offered_entry, origin)` proves
+  a storefront's access to one authority from its own process, since a storefront
+  builds its client only when a deal first needs it, and reports the rule system a
+  case under its options takes there. From the storefront's `[[DisputeCredential]]`
+  entries it takes the `arkhai.mediation.v1` one naming the origin, resolves its
+  token, builds the client with its `ca_bundle_path`, and makes one authenticated
+  respondent read, asserting nothing about the answer. It then awaits
+  `offered_entry`, which the caller supplies, for the `DisputeEntry` the
+  storefront's options under that authority take, and reads the public description,
+  which must name the entry's authority. An `ok` outcome states the `rule_system` a
+  case takes, the entry's or, where it names none, the authority's default, and
+  `mechanical_rules`, whether its chain holds them; where `offered_entry` answers
+  `None` the options do not name the authority, and the outcome says so. Otherwise
+  it is the first failing step: `configuration` (no such credential naming the origin, or
   more than one, which the origin alone cannot choose between; an account or
   record key the contract refuses; plain HTTP outside loopback; a `ca_bundle_path`
-  that cannot be loaded), `credential` (the variable `api_key_env` names is unset,
+  that cannot be loaded; an entry whose authority is not the one the description
+  names, `params` included), `credential` (the variable `api_key_env` names is unset,
   empty or not a single-line token), `transport` (unreachable, untrusted, an answer
   outside the contract, or, with no `ca_bundle_path`, a process `SSL_CERT_FILE`
-  that cannot be loaded), or `refused` with the authority's code. Every detail is
-  fixed text and public configuration, never a credential.
-  `check_configured_mediation_access` takes a reader of the role's credentials
-  and reports one that raises `ValueError` as the `configuration` step. A
-  malformed origin raises `ValueError` from either.
+  that cannot be loaded), `refused` with the authority's code, `registry`
+  (`offered_entry` raised `RegistriesUnread`, a recommendation it could not read
+  deciding the entry), or `rule_system` (the authority does not hold the entry's, and its
+  cases would take the default). Every detail is
+  fixed text, public configuration and the authority's description, never a
+  credential.
+  `check_configured_mediation_access` takes a reader of the storefront's credentials
+  in their place. A reader or an `offered_entry` that raises `ValueError` is the
+  `configuration` step. A malformed origin raises `ValueError` from either function.
 - `access_check.check_each_mediation_access(credentials)` checks each
   `arkhai.mediation.v1` credential on its own, under its binding, and names a
   failed one by account and record key. It returns nothing when the role
-  configures none.
+  configures none. It makes the respondent read alone: no rule system is judged.
 - The installed `contract` APIs expose exact schema/vector bytes, publication
   status and hashes. `models` exposes generated transport models. `claims` signs
   and verifies the published frame under both marketplace identity schemes;

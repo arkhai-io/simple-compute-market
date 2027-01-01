@@ -1,9 +1,9 @@
-# Bob (seller) in the VM end-to-end lane: storefront.bob.toml, the full local
-# stack's profile, plus payments settled against the lane's payments double. The
+# Bob (seller) in the VM end-to-end lane: storefront.bob.toml, a local run's
+# profile, plus payments settled against the lane's payments double. The
 # two files differ only in that addition, which
 # e2e-tests/tests/unit/test_domain_stack_configuration.py holds them to, so a
 # change to one is made to both. compose.vms-lane.yml mounts this file in place
-# of storefront.bob.toml, which the full local stack keeps.
+# of storefront.bob.toml, which a run outside the lane keeps.
 #
 # Public marketplace identity and EVM mechanism address are configuration; the
 # signing credential is the file Identity.credential_file names, and the wallet key,
@@ -109,12 +109,11 @@ fee_bps = 250
 livemode = false
 ca_bundle_path = "/run/lane-doubles/lane-ca.pem"
 
-# A lane fixture, never a shipped default: no shipped configuration declares
-# rate servicing, which is declared only once qualified against the deployed
-# payment authority. It lets publication and acceptance admit the shipped
-# recurring presets on a listing whose clauses select one, as the recurring
-# purchase scenario's does, so the lane approves, commits and delivers a
-# per-period Agreement against the payments double. `setup` admits a recurring
+# A lane fixture, never a shipped default: the storefront declares no rate
+# servicing unless its seller does. It lets publication and acceptance admit
+# the shipped recurring presets on a listing whose clauses select one, as the
+# recurring purchase scenario's does, so the lane approves, commits and
+# delivers a per-period Agreement against the payments double. `setup` admits a recurring
 # clause pricing a setup charge, which only the lane's setup rows list; every
 # other row's option carries none.
 [Settlement.rate_servicing.arkhai_payments]

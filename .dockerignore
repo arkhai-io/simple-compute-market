@@ -8,6 +8,7 @@
 **/.DS_Store
 **/.pytest_cache
 .uv-cache
+.artifacts
 .snapshot
 **/node_modules
 **/target

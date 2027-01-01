@@ -16,11 +16,28 @@ The supported Helm is the release pinned in
 [`.github/workflows/tests.yml`](../../../.github/workflows/tests.yml).
 `helm/scripts/test-render.sh` prints `helm version --short` before its first
 render, so each render log names the Helm it ran. The script does not enforce
-the pin; a render step's result is recorded for the version it reports. The
-chart's content digest does enforce it: `.helm-version` names the Helm the digest is
-computed with, the digest refuses any other
-([`package-versions.md`, "A version changes when its contents change"](package-versions.md#a-version-changes-when-its-contents-change)),
-and a test holds `.helm-version` equal to `tests.yml`'s pin, so a Helm bump edits both.
+the pin; a render step's result is recorded for the version it reports.
+`.helm-version` names the pinned Helm, and a test holds it equal to `tests.yml`'s pin,
+so a Helm bump edits both. Only the chart's packing needs the packing build, run from
+the deployer's packing image
+([`package-versions.md`, "The version check"](package-versions.md#the-version-check));
+every other Helm command, these renders among them, runs the pinned Helm. The version
+check reads a chart package and never packs one, so it does not refuse a package
+another Helm packed; Helm rewrites every `Chart.yaml` it packages, so such a package
+whose rewrite differs is refused as a changed chart.
+
+A test of what a package of the chart stores packs it with the pinned Helm, by a
+test-only `helm package`, and judges it as a load's package is judged, by the
+build-inventory wheel's `read_chart_package` and Git's answer for `helm/`; no such
+test depends on member order, which the pinned Helm does not fix. These are the
+real-Helm cases of `scripts/tests/test_release_bom.py`. The packing image is
+private, so a test of the packing's `docker run` runs a stand-in packing image built
+from the public Helm `.helm-version` pins, checked against its published checksum,
+on a base pinned by digest, with `helm` as its entrypoint and no shell
+(`scripts/tests/helm_pack_stand_in.Dockerfile`), named by its digest in a registry
+the test starts. The stand-in is no packing build: CI checks no packing's
+determinism, and a change to the packing is validated by packing with the
+deployer's image.
 A Helm binary taken from a redistribution, where `get.helm.sh` is unreachable, is
 kept out of the repository
 ([the validation runbook's "Optional Environment-Dependent Local Tests"](../../development/VALIDATION_RUNBOOK.md#5-optional-environment-dependent-local-tests)
@@ -34,9 +51,19 @@ gives obtaining one).
   `helm/tests/test_release_topology.py`, live in `helm/tests/`, and
   `test-render.sh` runs them beside each chart's. Among them,
   `helm/tests/test_default_images.py` holds that the chart's default values name no
-  release — no semver-shaped or revision-suffixed image tag and no digest — and
+  release — no semver-shaped or revision-suffixed image tag and no digest —
   `helm/tests/test_subchart_pins.py` that each of the umbrella's dependency entries
-  names its subchart's own version.
+  names its subchart's own version, and `helm/tests/test_pod_labels.py` that every
+  chart takes pod labels ([`helm-charts.md`](helm-charts.md#every-chart-takes-pod-labels)):
+  the two topology releases rendered with `global.podLabels`, between them every
+  workload template, label every workload pod and no Helm test pod; the provisioning
+  and bare-metal storefront charts rendered alone take `podLabels`; a chart's own key
+  wins over a global one; a selector label's key fails the render, naming it; and the
+  default renders carry only selector labels. It also builds the stand-in parent,
+  `helm/fixtures/stand-in-parent/`, a chart other than the umbrella taking the
+  provisioning chart as a `file://` dependency and setting `global.podLabels`, in a
+  scratch copy beside a copy of that chart, and asserts the subchart's pods carry the
+  label.
 - A chart's own render tests are `helm/charts/<chart>/tests/test_render.py`. Call
   each from `test-render.sh` so that one target runs every render check; a test
   reachable only through its chart's own Makefile is easily never run.
@@ -59,8 +86,12 @@ gives obtaining one).
   when `domains/bare_metal/storefront/.venv` exists (`make
   init-bare-metal-storefront`; both targets build the wheelhouse first, and `make
   init` runs both): bare metal's loader, startup
-  refusal, clause compilation, and site binding over the example's rendered
-  document, and the refusal over the defaults'. That shows a rendered configuration
+  refusal, clause compilation, and site binding over its Alkahest example's
+  rendered document, and the refusal over the defaults'; and over its payments
+  example, `helm/charts/bare-metal-storefront/examples/payments-values.yaml`, the
+  startup refusal, which accepts the render, and the example's recurring clauses
+  derived as the VM example's are, publishing an on-demand and a spot option, each
+  with its clause's setup amount, delivery deadline and `charged` and `returned`. That shows a rendered configuration
   is publishable, not that the storefront starts on it, since the runtime also needs
   the credential, the overlay's wallet key, a writable database, and chain clients.
   Without its interpreter each check reports a skip. No CI job has both Helm and
@@ -87,7 +118,9 @@ gives obtaining one).
   rendered with an issuer carries its key in plain text in exactly one document, the
   registry's ConfigMap, whose profile line decodes to the entry as given, the issuer
   URL that keys it becoming its `issuer`; and an overlay adding a key to one of two
-  issuers and setting the other to `null` renders the one issuer with both keys.
+  issuers and setting the other to `null` renders the one issuer with both keys. A
+  recommended dispute authority renders into the profile as given, its optional keys
+  only where the values state them.
   It asserts RFQs: on by default, rendering `REGISTRY_RFQS_ENABLED` into the
   profile from `config.rfqsEnabled`, and off where that value says so; the chart
   names no keyset and mounts nothing for it, introduction custody's keyset
@@ -97,7 +130,9 @@ gives obtaining one).
   `compute-provisioning-migrate`, and that the application container mounts the
   SSH key from the Secret `sshKey.secretName` names only without `mockMode`,
   where an empty or absent name is refused naming it, while under `mockMode` no
-  key mounts and no name is needed.
+  key mounts and no name is needed. It also asserts that each of the Deployment's
+  containers holds `ACTIVE_PROFILES` and `CONFIG_DIRECTORY` in its environment and
+  nothing else.
 - `helm/tests/test_release_topology.py` asserts, over both topology releases,
   that no Pod annotated `helm.sh/hook: test` carries all of any Deployment's
   `matchLabels` or any Service's selector — every test pod carries
@@ -129,8 +164,9 @@ gives obtaining one).
   Deployment's image, environment, and configuration mounts but no data volume,
   probes, or ZeroTier device, rendered only with payments and an account. The
   VM storefront chart's render test asserts the same of the mediation-check test
-  pod, which runs `market-storefront check-mediation --origin` with the CA mount
-  and the Secret overlay present and renders only when `tests.mediationOrigin`
+  pod, which runs `market-storefront check-mediation --origin` with the CA mount,
+  the Secret overlay, the identity credential and the pinned registries its
+  configuration names present, and renders only when `tests.mediationOrigin`
   names an origin; in the local release Bob's names the mediation double's.
   `helm/charts/payments-lane-double/tests/test_render.py` and
   `helm/charts/mediation-lane-double/tests/test_render.py` assert each double is
