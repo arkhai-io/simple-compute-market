@@ -171,6 +171,31 @@ Rejected:
 - **A timed publication pass for the API-credit storefront, here.** A new loop with
   its own controls, more than this repair needs.
 
+#### 55 F1 — A repeat never writes over a recorded success
+
+Two repeats can overlap: both read a record that says `failed` and both send. If one
+succeeds and records `unpublished`, the other's later failure must not replace it. So a
+repeat writes a registry's outcome only where the record does not say `unpublished` at
+the moment of writing. The publication write tests this in the statement that writes, so
+no other writer comes between the test and the write, and it takes the condition as an
+option that the repeat alone uses. A repeat never selects a registry whose record it read
+as `unpublished`, so it loses nothing it should record. Its answer still comes from the
+records it read and the replies it got.
+
+A first close and a publication pass write as before. A late failure from either, and a
+close overlapping a reopen, can still replace a newer record; that is the released
+behaviour, and an unowned gap in the change index.
+
+Rejected:
+
+- **The same condition on every failed close.** Where a record wrongly says `unpublished`
+  beside an open listing, a failed first close would go unrecorded, and it changes what a
+  publication pass records.
+- **Comparing with everything the repeat observed, or a lock for each listing held across
+  the sends.** The first is more than the promise needs. The second holds coordination
+  across network calls and does nothing between processes.
+- **Promising only for closes that do not overlap.** It leaves a record known to be wrong.
+
 ### D3 — The listing write recognises the repeat, and says whether it wrote
 
 `write_listing_update` writes nothing when all of these hold: the status asked for is
@@ -255,6 +280,10 @@ listing write, such as the VM escrow claim's, sends nothing, as today.
   kit has only unit tests today, so it gains an integration directory beside them,
   which its test configuration takes in. Its unit doubles answer every listing
   write `True` and hold no repeat rule of their own.
+- A repeat's late failure after another close's recorded success (D2, 55 F1), by library
+  integration in `kit/capacity-publication`: the registry double holds one reply until the
+  other repeat has recorded its success, then fails it. The record stays `unpublished` and
+  the registry is not listed as diverged. No sleep or scheduler timing orders the two.
 - The route, by application integration through the canonical client:
   `domains/apicredits/storefront/tests/integration/test_exact_retries.py`. The close
   leaves the double-dispatch cases, which prove `RERUN` routes. Injected time moves

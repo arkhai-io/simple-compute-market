@@ -87,6 +87,14 @@ prove a timeout; the round's review weighs it. The end-to-end line above holds.
 Triage fix (27 F3 / 36 F7). The kit's two unit doubles answer every listing write `True`
 and hold no repeat rule (D4).
 
+Returned to planning by the pre-closeout triage (55 F1). A repeat writes its outcomes from
+the records it read before sending, so a late failure can replace the success an
+overlapping repeat recorded, against the delta's added requirement. The design now has the
+repeat write only over a record that does not say `unpublished` (D2, 55 F1), with a
+deterministic test (D4). It needs an option on the publication write in `core/storefront`
+and its use in the kit, which no task here plans. First closes and publication passes are
+unchanged.
+
 ## 4. The API-credit close answers an exact retry from its recorded outcome
 
 Delivers the route's `RECORDED` declaration, its composition seams, its retryable 503 and

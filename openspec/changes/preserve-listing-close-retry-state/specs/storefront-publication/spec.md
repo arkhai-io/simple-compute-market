@@ -12,7 +12,7 @@ The API-credit seller close route MUST answer 503 `listing_close_incomplete`, di
 
 The rest of this requirement governs a close made through the publication lifecycle with publication enabled. With publication disabled, a repeat sends nothing and answers as a first close would.
 
-A repeat MUST send the close to each configured registry whose recorded outcome says it did not take it, and MUST NOT send to, or change the record of, a configured registry whose recorded outcome says it did. It MUST NOT send to a configured registry with no recorded outcome for the listing while another configured registry's recorded outcome says it did not take the close. Where none says so and some configured registry has no recorded outcome while another has one, a seller's repeat MUST send the close to each registry with none, and a reconciliation repeat MUST NOT. Where no configured registry has a recorded outcome, or the outcomes cannot be read, a repeat MUST send the close to every configured registry. A repeat MUST record the outcome of a close it sends to a registry whose recorded outcome it read as any close's is; for a registry with no recorded outcome, or one it could not read, it MUST record a success and MUST NOT record a failure. It MUST answer that the listing is closed where a configured registry's recorded outcome says it took the close, whatever another registry answers it, and otherwise as a first close would.
+A repeat MUST send the close to each configured registry whose recorded outcome says it did not take it, and MUST NOT send to, or change the record of, a configured registry whose recorded outcome says it did. A repeat MUST NOT change a record that says so when the repeat comes to write, one written after the repeat read the records included. It MUST NOT send to a configured registry with no recorded outcome for the listing while another configured registry's recorded outcome says it did not take the close. Where none says so and some configured registry has no recorded outcome while another has one, a seller's repeat MUST send the close to each registry with none, and a reconciliation repeat MUST NOT. Where no configured registry has a recorded outcome, or the outcomes cannot be read, a repeat MUST send the close to every configured registry. Except over such a record, a repeat MUST record the outcome of a close it sends to a registry whose recorded outcome it read as any close's is; for a registry with no recorded outcome, or one it could not read, it MUST record a success and MUST NOT record a failure. It MUST answer that the listing is closed where a configured registry's recorded outcome, as the repeat read it, says it took the close, whatever another registry answers it, and otherwise as a first close would.
 
 #### Scenario: A close is retried after a later write
 
@@ -48,6 +48,11 @@ A repeat MUST send the close to each configured registry whose recorded outcome 
 
 - **WHEN** one of two configured registries missed a close and the seller closes again under a new request identity
 - **THEN** the close is sent to that registry alone and its outcome recorded, the other's record is unchanged, and the close answers that the listing is closed whether or not that registry took it
+
+#### Scenario: A repeated close fails after another recorded success
+
+- **WHEN** two repeated closes are sent to a registry whose record says it missed the close, one succeeds and is recorded, and the other's failure arrives afterwards
+- **THEN** the record still says the registry took the close, and the registry is not resent it
 
 #### Scenario: A registry has no record and none disagrees
 

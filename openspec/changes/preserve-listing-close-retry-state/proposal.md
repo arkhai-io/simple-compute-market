@@ -43,6 +43,8 @@ the same rewrites only when a close is repeated under a new request ID.
   no longer the error's text (D7).
 - A repeated close answers `closed` where a configured registry already holds the
   close, whatever another registry answers (D2).
+- A repeated close never writes over a record that says the registry took the close,
+  even one written while it was sending (design D2, 55 F1).
 - A first close's registry sends, a seller's close of a listing reconciliation closed, a reopen, and
   every publication pass behave as they do.
 - The close's exact retry is proven under injected time that moves between the calls,
@@ -92,7 +94,8 @@ whose design is to be reverified against this.
 - `core/storefront`: the listing write recognises a repeated close and reports whether
   it wrote, and names a failure that preceded its commit.
 - `kit/capacity-publication`: the close's registry selection and answer on a repeat,
-  and what `PublicationRepository.update_listing` returns.
+  what `PublicationRepository.update_listing` returns, and an option on its publication
+  write by which a repeat leaves a recorded success.
 - The API-credit storefront's close route is declared `RECORDED`, and its composition
   root takes a registry-client factory and the listing close, for its tests; the route
   gains the 503 answer and loses its catch-all.
