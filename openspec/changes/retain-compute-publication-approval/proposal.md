@@ -61,7 +61,7 @@ existing deals serviced.
   derived payment on a family-priced listing. VM, which refuses such a negotiation today,
   records the listing each opens on, and matches a repriced option only one to one. No
   support is kept for negotiations opened before the upgrade: a VM storefront is upgraded
-  only with no unfinished negotiation (D16).
+  only with no unfinished negotiation, checked on a backup taken after it stops (D16).
 - **Approved listings keep serving.** While changed terms await approval, a listing
   keeps its approved terms and reopens at them on availability. A settlement option
   the storefront's configuration or a mechanism's readiness rules out is withdrawn

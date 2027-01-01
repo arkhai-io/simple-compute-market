@@ -1332,8 +1332,8 @@ the listing's status, and MUST NOT recheck a recorded agreement.
 
 In either mode, and alike on VM and bare metal, when a published listing changes only in
 the numbers of its rates, a negotiation open on it MUST continue, each later round priced
-at the rates it opened on. A negotiation opened after the change MUST be priced at the
-listing's current rates. What a party names in a counter that the other accepts, or that an
+at the rates it opened on. A negotiation opened after the change has taken effect on the
+listing MUST be priced at the listing's current rates. What a party names in a counter that the other accepts, or that an
 administrator force-accepts, MUST be agreed as named, whatever the listing's rate has
 become: on a flat price the amount; on a family-priced VM listing the multiplier, the
 agreement recording the payment derived from it, the opening's rates and the agreed
@@ -1343,7 +1343,9 @@ number is set aside; a changed mechanism, asset, release condition, payee, setup
 period or lifecycle term is not. A VM or bare-metal storefront MUST record with each
 opening the listing it was priced against. A negotiation with no such record MUST be priced from the current listing on bare metal,
 and on VM MUST be refused. A VM storefront MUST be upgraded to record openings only with
-no unfinished negotiation.
+no unfinished negotiation, verified for each database on a consistent backup taken after
+the old storefront has stopped; an unfinished negotiation or a failed check MUST hold
+that rollout.
 
 In `automatic` mode, and for API credits, acceptance and resume MUST otherwise behave as
 without publication approval.
@@ -1370,12 +1372,12 @@ without publication approval.
 
 #### Scenario: An option changes in more than its rate
 
-- **WHEN** an approved change alters the payee, asset or lifecycle terms of the option a negotiation selected, with or without its rate, and the buyer continues or accepts
+- **WHEN** a published change alters the payee, asset or lifecycle terms of the option a VM negotiation selected, with or without its rate, and in either mode the buyer continues or accepts
 - **THEN** the round or acceptance is refused as `pinned_option_withdrawn`, or by the existing check's own reason, and the buyer negotiates again
 
 #### Scenario: An option is repriced while its opening is decided
 
-- **WHEN** an opening selects an option, and the option is repriced before the seller's outright acceptance of that opening is recorded
+- **WHEN** on a VM or bare-metal listing in `operator` mode an opening selects an option, and the option is repriced before the seller's outright acceptance of that opening is recorded
 - **THEN** the opening is refused and no agreement is recorded
 
 #### Scenario: An escrow's rate changes during a negotiation
@@ -1391,7 +1393,7 @@ without publication approval.
 
 #### Scenario: A negotiation opens after a rate change
 
-- **WHEN** an operator approves a changed settlement rate and a buyer opens a new negotiation on the listing
+- **WHEN** an approved settlement rate has taken effect on the listing, for a family-priced VM listing its registries having accepted it, and a buyer opens a new negotiation
 - **THEN** the seller prices it at the newly approved rate
 
 #### Scenario: A named amount is accepted after a rate change
@@ -1416,8 +1418,13 @@ without publication approval.
 
 #### Scenario: Another option is withdrawn during a negotiation
 
-- **WHEN** a listing's rate changes and an option the negotiation did not select is withdrawn
+- **WHEN** a listing's rate changes, an option the negotiation did not select is withdrawn, and the selected option keeps a certain counterpart, by its ID or one to one
 - **THEN** the negotiation continues at the rates it opened on
+
+#### Scenario: A repriced option's sibling is withdrawn
+
+- **WHEN** a negotiation selected one of two options differing only in rate, the selected one is repriced and the other withdrawn
+- **THEN** its next round or acceptance is refused as `pinned_option_withdrawn`
 
 #### Scenario: A VM negotiation has no recorded opening
 

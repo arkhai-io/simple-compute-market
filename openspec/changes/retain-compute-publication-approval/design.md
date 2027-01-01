@@ -201,6 +201,9 @@ entry in either mode (F1), a repriced option is matched only when the match is c
 the place of support for negotiations with no recorded opening (F4). "Settled at design
 review 112" says on whose word.
 
+The design review `120-design` refined D14 to D16; "Settled at design review 120" lists
+what was settled and on whose word.
+
 ### D1 — Publication approval is a storefront setting, automatic by default
 
 Each VM and bare-metal storefront reads `[capacity].publication_approval`, `automatic`
@@ -266,8 +269,8 @@ option, which does:
 | An identity change under an existing key, or a backing change | closes | none (D8) |
 
 An approval whose digest is not the candidate's current digest is refused, naming the
-current one. `rate_structure` is bound though it is never published, because it prices
-revised shapes.
+current one. An approval binds the published family rate structure
+(`pricing.rate_structure`), which prices revised shapes.
 
 Each domain supplies the identity-and-terms document and its digest through a hook the
 kit calls, so the kit stays schema-opaque and one definition of a term of sale serves
@@ -1230,7 +1233,9 @@ It proves what `90-design` settled too, in both domains:
 It proves D16 last, with the same named cases in both storefronts, in both modes, each
 listing's rate changed by its ordinary publication (application integration):
 - an open negotiation's later round priced at its opening rate; a new negotiation priced
-  at the new one; the new rate's amount, named by the buyer and taken by the seller, and
+  at the new one once it has taken effect on the listing, and, in `operator` mode,
+  still at the old one while the loops are held after its approval, then at the new
+  one after a cycle (120 F2); the new rate's amount, named by the buyer and taken by the seller, and
   an amount an administrator force-accepts, each the amount agreed; and the buyer's
   accept of the seller's last counter agreed at that counter;
 - the rate changed twice, and changed with a restart between, still priced at the
@@ -1239,7 +1244,13 @@ listing's rate changed by its ordinary publication (application integration):
   metal's accepted escrow entry removed, its token replaced included, at the next round,
   buyer's accept or force-accept. Refused in `operator` mode alone: an option ruled out
   and not yet republished, a changed release condition on bare metal, and the listing
-  closed. An unrelated option's withdrawal refuses nothing;
+  closed. Where the selected option keeps a certain counterpart,
+  by its ID or one to one, withdrawing an option with other terms refuses nothing;
+  withdrawing the sibling that differs from a repriced selected option in rate alone
+  refuses (120 F3);
+- the entry-level escrow match (D15): a repriced entry and a release-condition-only
+  change still match, and a changed token or an absent or malformed entry does not
+  (120 F4);
 - an accepted rental unchanged by a later rate change, and, in `operator` mode, an
   option repriced while its opening is decided refused.
 
@@ -1358,6 +1369,14 @@ no continuation. Outside the guard's lock, a removal stored between this check a
 record of the agreement is not seen, as for VM in `automatic` mode. An agreement already
 recorded is not rechecked.
 
+That comparison is one public entry-level match of `kit/policy` (120 F4): a named
+escrow contract, the listing's entry on the proposal's chain at that address, and that
+entry's literal fields. `match_escrow_shape` calls it and then applies its release
+condition checks, keeping its refusal reasons; bare metal's continuation check calls it
+alone. An absent or malformed entry is no match. It selects the first entry on the
+chain and address, as the released match does. A matcher taking a mode was rejected:
+each caller would have to choose, and a wrong choice silently changes what is refused.
+
 Alternatives rejected: the listing-source check alone, which is not atomic with the
 write; refusing only in the cycle, which leaves the window between a removal and the
 next cycle; applying it in `automatic` mode, which changes released behaviour outside
@@ -1445,9 +1464,15 @@ take that one resolved listing.
   family-priced listing `rate_structure_changed_reopen`, and the buyer opens again. No
   support is kept for negotiations opened before the upgrade (112 F4): the owner
   confirmed there are none unfinished at rollout (seq 297). That is a rollout condition,
-  checked with what the storefront already serves before the upgrade: pause new
-  negotiations, read every listing's negotiations, and hold the rollout unless each has
-  ended. `marketplace-v0.5.0`, the latest release tag, records no opening, so nothing
+  which the operator verifies for every VM storefront database being upgraded (120 F1):
+  pause new negotiations, let the open ones end, stop the storefront, take a consistent
+  backup, and query it for negotiations with no terminal state. The upgrade goes ahead
+  only on a successful result of zero. Any such row, an unreadable database or a failed
+  query holds that storefront's rollout, and the old image is started again. The check
+  follows the stop because an opening admitted before the pause may record its thread
+  after a read of the running storefront. No migration, startup refusal or interface
+  is added; a migration that refuses, and a drain barrier, were rejected as permanent
+  surface for a condition met at one upgrade. `marketplace-v0.5.0`, the latest release tag, records no opening, so nothing
   could be backfilled.
 - *Registries holding different structures.* An opening is still refused until they
   converge. An open negotiation continues where each registry's accepted structure
@@ -1562,6 +1587,15 @@ No finding was waived.
 | 112 F2 | Exact ID, else a one-to-one match, else a fresh negotiation | the owner, relayed by the coordinator (seq 290) | D16, delta |
 | 112 F3 | A flat counter keeps its amount, a family-priced one its multiplier | accepted under the policy (seq 282) | D16, delta |
 | 112 F4 | No support for negotiations with no recorded opening; a rollout condition | the owner, relayed by the coordinator (seq 297) | D16, delta, proposal |
+
+## Settled at design review 120
+
+| Finding | Settled as | On whose word | Carried by |
+|---|---|---|---|
+| 120 F1 | The rollout condition is checked on a backup of each stopped VM storefront database, failing closed | the owner, relayed by the coordinator (seq 307) | D16, delta, proposal, task 7.2 |
+| 120 F2 | Scenarios name their storefront, mode and when a rate takes effect | accepted under the policy (seq 282) | D14, delta |
+| 120 F3 | The unrelated-withdrawal scenario requires a certain counterpart | accepted under the policy (seq 282) | D14, delta |
+| 120 F4 | One public entry-level escrow match, used by the full match and bare metal's check | the owner, relayed by the coordinator (seq 314) | D14, D15 |
 
 ## Open Questions
 

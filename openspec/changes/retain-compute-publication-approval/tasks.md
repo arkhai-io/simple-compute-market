@@ -2075,7 +2075,12 @@ and resume recheck are part of what an operator is told.
   refused, and accepted rentals continue (D15); switching the mode on resends each listing
   whose recorded payload is missing or differs, once (D9); a paused listing whose first
   publication got no answer may show older terms at a registry until its resume (D7); and
-  an upgrade is rolled back by restoring the backup taken before it. Verify that every
+  an upgrade is rolled back by restoring the backup taken before it. Document in the
+  upgrade procedure the fail-closed check of D16, for every VM storefront database being
+  upgraded (120 F1): pause, let open negotiations end, stop the storefront, take a
+  consistent backup, query it for negotiations with no terminal state, and upgrade only
+  on a successful result of zero, else start the old image again and hold that rollout;
+  run the stated query against a migrated-from database to confirm it reads it. Verify that every
   command and flag it names matches `--help` of the commands as implemented, and with
   `make check-doc-citations CHANGE=retain-compute-publication-approval`.
 - [ ] 7.3 Verification point: the chart render tests pass (`make -C helm test-render`),
