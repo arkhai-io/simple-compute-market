@@ -128,7 +128,8 @@ whose design is to be reverified against this.
 - D2: `openspec/specs/storefront-publication/spec.md`, the added requirement, and
   `openspec/specs/storefront-publication/architecture.md`, "Registry convergence":
   why a repeated close sends only what a registry's record says it missed, why a
-  seller's close probes an unrecorded one and records no failure for it, what triggers a repair on each storefront, what a new close and a pass do not reach, and
+  seller's close probes an unrecorded one and records no failure for it, why a repeat never
+  writes over a recorded success, what triggers a repair on each storefront, what a new close and a pass do not reach, and
   that the API-credit storefront's passes have no deadline.
 - D3: `openspec/specs/storefront-publication/spec.md`, the added requirement, and
   `openspec/specs/storefront-publication/architecture.md`, "Durable seller close": why
