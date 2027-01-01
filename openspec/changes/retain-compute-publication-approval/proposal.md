@@ -202,6 +202,7 @@ The paths this change creates, as its plan names them:
 - `kit/capacity-publication/tests/integration/test_registry_sends.py`
 - `kit/capacity-publication/tests/integration/test_registry_acceptances.py`
 - `kit/negotiation-runtime/tests/unit/test_acceptance_guard.py`
+- `kit/policy/tests/unit/test_settlement_option_counterpart.py`
 - `domains/vms/storefront/src/market_storefront/services/publication_permissions.py`
 - `domains/vms/storefront/tests/registry_app.py`
 - `domains/vms/storefront/tests/integration/test_publication_permissions.py`
@@ -209,6 +210,7 @@ The paths this change creates, as its plan names them:
 - `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/publication_permissions.py`
 - `domains/bare_metal/storefront/tests/registry_app.py`
 - `domains/bare_metal/storefront/tests/integration/test_publication_permissions.py`
+- `domains/bare_metal/storefront/tests/unit/test_publication_permissions_match.py`
 
 ## Dependencies and Related Changes
 
@@ -284,11 +286,13 @@ retirements.
   architecture's "Negotiation runtime composition".
 - D16: what a rate-only change does to an open negotiation, to
   `openspec/specs/negotiation-protocol/spec.md` and its companion's "The rates a
-  negotiation is held to" and "Current limits", and to
+  negotiation is held to", "Current limits" and "Persistence, continuation, and recovery"; the
+  runtime's word on an opening to `openspec/specs/market-composition/spec.md` and its
+  architecture's "Negotiation runtime composition"; and to
   `openspec/specs/storefront-publication/spec.md`; the VM opening record's migration to
   `docs/development/DEPLOYMENT_AND_CONFIG.md`, "Migrations at startup"; that a VM
   storefront is upgraded only with no unfinished negotiation, and how to check it, to
-  `docs/operator-handbook.md`; and the gap it closes, removed from
+  `docs/operator-handbook.md`, "Upgrading from marketplace 0.5.0"; and the gap it closes, removed from
   `docs/development/ROADMAP.md`.
 - D12: "publication approval" named in the storefront-publication companion's new
   section; no shared-vocabulary row, since the term is one capability's.

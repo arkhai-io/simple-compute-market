@@ -1373,7 +1373,9 @@ That comparison is one public entry-level match of `kit/policy` (120 F4): a name
 escrow contract, the listing's entry on the proposal's chain at that address, and that
 entry's literal fields. `match_escrow_shape` calls it and then applies its release
 condition checks, keeping its refusal reasons; bare metal's continuation check calls it
-alone. An absent or malformed entry is no match. It selects the first entry on the
+alone. An absent or malformed entry is no match; malformed is an entry that is no
+mapping, or that states literal fields which are no mapping, so `match_escrow_shape`
+refuses it as an entry not in the accepted set. It selects the first entry on the
 chain and address, as the released match does. A matcher taking a mode was rejected:
 each caller would have to choose, and a wrong choice silently changes what is refused.
 

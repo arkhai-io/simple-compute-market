@@ -1,7 +1,8 @@
 # Tasks
 
 The decisions (`D<n>`) are `design.md`'s; the requirements are the change's deltas,
-`specs/storefront-publication/spec.md` and `specs/market-composition/spec.md`. Every
+`specs/storefront-publication/spec.md`, `specs/market-composition/spec.md` and
+`specs/negotiation-protocol/spec.md`. Every
 section bumps each package it changes once, measured against its version on the landing
 branch (`docs/guidance/repository/package-versions.md`), and relocks with `make lock`
 before its commit, which `change-workflow run pre-commit` checks.
@@ -1895,14 +1896,9 @@ supersedes tasks 6.1's and 6.2's recording doubles where a journey reads a regis
   seller then empties every clause and the listing closes at the next cycle; and the
   accepted rental is delivered, serviced and ended on its terms throughout (D4, D8, D15;
   59 F9, F11).
-- [ ] 6j.4 Verification point: both storefronts' suites pass with the journeys (application
-  integration over the in-process registry), and no test of this change is skipped or an
-  expected failure in them; every proof D14 lists for round 2, its additions from the design
-  reviews 81 and 90 included, is named in this file's notes with the test that shows it;
-  and `change-workflow run pre-commit` reports no failure.
-  End-to-end: no scenario runs operator mode; it is proven here at application integration,
-  as D14 settles, and none is owed. The `automatic`-mode scenarios sections 6a to 6i name
-  cover the default.
+- [x] 6j.4 (Moved to section 6m.) The round's verification point, which D16's work now
+  precedes: task 6m.4 carries it, over the proofs D14 lists as the reviewed design states
+  them.
 
 ### 6j notes
 
@@ -2040,14 +2036,206 @@ For design, the wording these support:
   leaving the registry's binding behind. Each is fixed. Declined: VM's harness patching
   `MultiRegistryClient` on `core_storefront`, the seam `publication_app` already uses.
 
+## 6k. The seams a rate-only change is judged through
+
+Delivers what both storefronts ask of the kits: one comparison of settlement options that
+looks past a rate's number, one entry-level escrow match, an acceptance that says whether it
+is its thread's opening, and a judgement of what the stored listing now offers (D15, D16;
+112 F2, 120 F4; "Acceptance and resume respect current permissions"; "Acceptance is guarded at the negotiation
+runtime's chokepoint"). Touches
+`kit/policy`, `kit/negotiation-runtime` and `kit/capacity-publication`, and the one argument
+each storefront's guard passes. No storefront's behaviour changes in this section. The three
+kits already carry this change's one version bump, which `make check-version-bumps` confirms.
+
+- [ ] 6k.1 In `kit/policy/src/market_policy/scalar_policies.py`, beside the escrow-shape
+  match, add one public function that, given the opening listing, the listing as it now
+  stands and the opening's selection, returns the current option that is the opening
+  option's counterpart, or none (D16 "Which option is the counterpart"). The current option
+  of the same ID and mechanism is the counterpart. Otherwise options are compared with their
+  `option_id`, each `price.rates[].value` and the same rates' `value` in
+  `settlement.accepted_escrow` set aside, and a current option is the counterpart only where
+  exactly one option of each listing has those terms; terms that cannot be read give none.
+  It changes neither listing. Verify with unit tests in
+  `kit/policy/tests/unit/test_settlement_option_counterpart.py`, exhaustively over the
+  fields: each rate number alone, several rates at once and the mirrored escrow rate; each
+  other field refused, among them mechanism, asset, a rate's field or unit, a rate added or
+  removed, release condition, payee, setup amount, period and lifecycle terms; the exact ID
+  kept beside a rate-only sibling; the selected one removed beside such a sibling; two such
+  options both repriced, and one repriced with its sibling withdrawn; and unreadable options
+  (112 F2, 120 F3).
+- [ ] 6k.2 In the same file, extract the entry-level escrow match as a public function: a
+  named escrow contract, the first entry on the proposal's chain at that address, and that
+  entry's literal fields. `match_escrow_shape` calls it, then applies its release-condition
+  checks, every refusal reason kept (D15; 120 F4). An entry whose stated literal fields are
+  no mapping is no match, refused `escrow_not_in_accepted_set`, where 6b.2 compared none.
+  Verify in `kit/policy/tests/unit/test_escrow_shape_guard.py`: a repriced entry and a
+  release-condition-only change match at the entry level; a changed token, an absent entry
+  and a malformed one do not; the guard still answers as the full match does; and the
+  existing cases pass unedited but for the malformed entry's reason.
+- [ ] 6k.3 In `kit/negotiation-runtime/src/market_negotiation_runtime/runtime.py`, have
+  `Acceptance` state whether it is of its thread's opening, set where each of the four
+  acceptances is built: true for an accepted opening alone (D16 "At acceptance"). Verify in
+  `kit/negotiation-runtime/tests/unit/test_acceptance_guard.py` that the guard reads true on
+  an opening and false on an accepted counter, a buyer's accept and a force-accept.
+- [ ] 6k.4 In `kit/capacity-publication/src/market_capacity_publication/permissions.py`, have
+  `PublicationPermissions.accepting` take what the acceptance commits as a function of the
+  stored listing, called once under the state lock on the listing it read, in place of a
+  name fixed before it (D16 "At acceptance"); a listing that is absent, not open or marked is refused without
+  calling it. Move both storefronts' guards to the new form with the answer they give today.
+  Verify in `kit/capacity-publication/tests/unit/test_permissions.py`: the function is given
+  the listing as stored under the lock, a change committed before the lock included; what it
+  names is what is judged ruled out; and a function naming nothing refuses nothing on that
+  ground.
+- [ ] 6k.5 Verification point: `make -C kit/policy test` and `make -C
+  kit/negotiation-runtime test` (unit) and `make -C kit/capacity-publication test` (unit,
+  library integration) pass; both storefronts' `test_publication_permissions.py`
+  (application integration) pass unedited; and `change-workflow run pre-commit` reports no
+  failure.
+  End-to-end: every lane deal negotiates through the changed runtime with no guard; none is
+  added or owed.
+
+## 6l. VM continues a negotiation at its opening's rates
+
+Delivers D16 in the VM storefront, flat and family-priced, in both modes (112 F2–F4,
+120 F2, F3; "Acceptance and resume respect current permissions", "The seller's reference amount is the selected option's rate",
+"Rate-multiplier negotiation"). Touches `domains/vms/negotiation` and
+`domains/vms/storefront`. `arkhai-vms-negotiation` takes its first bump of this change,
+0.8.0, and the VM storefront's lower bound moves to it.
+
+- [ ] 6l.1 In `domains/vms/storefront/src/market_storefront/utils/migrations.py`, append a VM
+  migration creating the opening-listing table empty: the negotiation's ID as its key, the
+  listing record as JSON, and when it was written, as `bare_metal_opening_listings` has.
+  In `utils/sqlite_client.py` add its write, which keeps the first record of a negotiation,
+  and its read, returning the record or none. Write it in `persist_opening`
+  (`negotiation_runtime.py`) with the opening's other records, from the record the opening
+  was priced against, its registry-accepted rate structure included (D16 "How VM does it").
+  Verify in `domains/vms/storefront/tests/integration/test_migration_chain.py`, from a floor
+  database and from one at the chain's head before it: the table is created empty, no other
+  row changes, and a rerun changes nothing; and with the store-open and chain tests passing.
+- [ ] 6l.2 In `domains/vms/negotiation/src/arkhai_vms_negotiation/amounts.py`, add the
+  comparison of two rate structures with each entry's `rate` set aside: the same families,
+  and each entry's asset and unit (D16 "What is rate-only"). Correct the docstring of
+  `rate_structure_digest`, which says any change of a rate refuses a pinned negotiation.
+  Verify with unit tests in
+  `domains/vms/storefront/tests/unit/test_vm_multiplier.py`: one and several numbers changed;
+  a family or an entry added or removed; an asset or unit changed; structure to flat and flat
+  to structure; and an unreadable structure.
+- [ ] 6l.3 In `negotiation_runtime.py`, have `resolve_continuation` return one listing that
+  every reader takes: the current listing with the opening's rates put back. The opening
+  option stands in place of its counterpart (6k.1); for an escrow proposal naming no
+  selection, the entry 6k.2 matches takes the opening entry's rates; and the opening's rate
+  structure replaces the published one where they differ in numbers alone. Everything else
+  stays the current listing's. `validate_continuation` must judge that listing and not put
+  the published rates back over it, as its second call of `_as_last_published` would: it
+  refuses `pinned_option_withdrawn` with no counterpart or no recorded opening,
+  `rate_structure_changed_reopen` for a family-priced listing with no recorded opening or a
+  structure changed beyond its numbers, and a divergence unless every configured registry's
+  accepted structure is known and differs from the opening's in numbers alone. An opening is
+  refused on divergence as today, and an exit is refused on none of these. Replies and the
+  agreement carry the opening's option and rate-structure digest (D16 "How VM does it").
+  In `domains/vms/storefront/tests/unit/test_sync_negotiation_seller_round_hook.py`, replace
+  the tests asserting that a repricing and a converged divergence refuse an open thread, and
+  prove there, over its real store: rates differing between registries in number alone; a
+  structural divergence; an unknown accepted payload; a family added and removed; no
+  recorded opening, flat and family-priced, refused at unchanged rates too; and exit in each.
+  Replace `test_negotiate_controller.py`'s repriced-option refusal likewise.
+- [ ] 6l.4 In `services/publication_permissions.py`, have the guard match an opening's
+  acceptance by option ID and mechanism, and any other by the counterpart, in the stored
+  listing, of the recorded opening's option; name that counterpart's current ID to the
+  judgement; and refuse `pinned_option_withdrawn` where there is none (D16 "At acceptance").
+  The escrow match is unchanged. Verify in
+  `domains/vms/storefront/tests/integration/test_publication_permissions.py` (application
+  integration through the typed client), on the three paths of an open thread: a repriced
+  option accepted; repriced and then ruled out before a cycle, refused; repriced after the
+  continuation resolved and before the record, accepted; and, in `operator` mode, an option
+  repriced while its opening is decided, refused. Replace `test_a_repriced_option_refuses`.
+- [ ] 6l.5 Prove the outcomes both storefronts share in the same file, in both modes, each
+  change of rate made by the listing's ordinary publication, under the names 6m.3 uses (D14
+  "It proves D16 last"):
+  - an open negotiation's later round at its opening rate, after one change, after two, and
+    after a change and a restart; a new negotiation at the new rate once it has taken
+    effect, and, in `operator` mode, still at the old rate while the loops are held after
+    its approval;
+  - the new rate's amount named by the buyer and taken by the seller, another amount
+    force-accepted, each recorded as named; and the buyer's accept of the seller's last
+    counter, at that counter;
+  - the selected option removed, refused at the next round, the accept and the force-accept,
+    in both modes; the listing closed and an option ruled out but not republished, refused in
+    `operator` mode; another option of other terms withdrawn beside a repriced one, refusing
+    nothing; and a repriced option's rate-only sibling withdrawn, refused;
+  - an accepted rental unchanged, delivered and ended after a later rate change.
+- [ ] 6l.6 Prove what VM has alone. In the same file: the selected option's payee, setup
+  amount, asset, unit or lifecycle terms changed, each refused in both modes; the selected
+  option removed beside one differing in rate alone, and two such options both repriced, each
+  refused. Over a family-priced listing, in
+  `domains/vms/storefront/tests/integration/test_buyer_selection_negotiation.py`: after a
+  change of family rates, a counter and a force-accept naming a multiplier, asserting the
+  recorded multiplier and the payment derived at the opening's rates; a shape revised after
+  the change priced at the opening's rates; a family added or removed refused; and the
+  accepted reply verified by the buyer's own check against the publication it opened on.
+- [ ] 6l.7 Verification point: `make -C domains/vms/storefront test` (unit, library
+  integration, application integration through the typed client) and `make -C
+  domains/vms/buyer test` pass, no test asserting the refusal of a rate-only change remains,
+  and `change-workflow run pre-commit` reports no failure. Show with `change-workflow run
+  test-before` that the shared cases of a repriced option fail without this section.
+  End-to-end: the VM lane's deals negotiate over listings whose rates do not change, so they
+  show the recorded opening changes no ordinary deal; none changes a rate during a
+  negotiation, and none is owed (D14).
+
+## 6m. Bare metal refuses a removed escrow, and both storefronts end alike
+
+Delivers bare metal's one check in either mode, the same named outcomes as 6l.5, and the
+round's proof (D15 "Bare metal's removed entry, in either mode", D16, D14; 112 F1, 120 F2,
+F4). Touches `domains/bare_metal/storefront`.
+
+- [ ] 6m.1 In
+  `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/negotiation_runtime.py`,
+  have `validate_continuation` hold the thread's pinned escrow proposal to the stored
+  listing's accepted escrows by 6k.2's entry-level match, reading the listing as now stored
+  and not the opening's record it prices from. Where none matches, the round, the buyer's
+  accept or the force-accept is refused `pinned_option_withdrawn`, in either mode; an exit is
+  not. It reads no rate, release condition or status, and rechecks no recorded agreement
+  (D15). Verify in
+  `domains/bare_metal/storefront/tests/integration/test_publication_permissions.py`
+  (application integration through the typed client), in both modes and on the three paths:
+  the entry removed, and its token replaced, refused; in `automatic` mode a changed release
+  condition and a closed listing accepted as released; an exit taken; and a thread with no
+  recorded opening priced from the current listing as released.
+- [ ] 6m.2 In `publication_permissions.py`, take the runtime's word for whether an acceptance
+  is its opening, and match a selection as 6l.4 does: an opening by ID, and any other by the
+  counterpart, though no bare-metal continuation carries a selection today (D16 "Callers").
+  Verify that the existing repriced-while-it-waits case refuses, and with a unit case in
+  `domains/bare_metal/storefront/tests/unit/test_publication_permissions_match.py` of the
+  counterpart match.
+- [ ] 6m.3 Add 6l.5's cases to bare metal's `test_publication_permissions.py` under the same
+  test names, in both modes, each rate changed by the listing's ordinary publication, the
+  accepted escrow standing where VM has the selected option; a changed release condition is
+  refused in `operator` mode. Keep the existing price-basis test only where it shows something
+  these do not. Any outcome that differs from VM's is either a difference D15 or D16 states,
+  named in the notes, or a defect fixed here.
+- [ ] 6m.4 Verification point, for the round (taking over 6j.4): `make -C
+  domains/bare_metal/storefront test` and `make -C domains/vms/storefront test` pass (unit,
+  library integration, application integration), no test of this change skipped or an
+  expected failure; `change-workflow run pre-commit` reports no failure, the strict OpenSpec
+  validation included; and every proof D14 lists for round 2, its additions from design
+  reviews 81, 90, 112 and 120 included, is named in the notes with the test that shows it in
+  each storefront, or why it does not arise there. Section 6j's table stands for what it
+  names; this one replaces its rows on a repriced option, a rate change alone and a later
+  round, and adds D16's.
+  End-to-end: no scenario runs operator mode or changes a rate during a negotiation; both are
+  proven here at application integration, as D14 settles, and none is owed. The
+  `automatic`-mode scenarios sections 6a to 6l name cover the default, `e2e_bare_metal_deal`
+  needing a real whole host no lane selects.
+
 ## 7. The charts' seller examples and the operator handbook
 
 Configures operator mode for new self-service storefronts in the charts' seller
 production examples and documents the commands for operators (D1, D10). Touches
 `helm/charts`, `helm/Chart.yaml` and `docs/operator-handbook.md`.
 
-Replanned against the reviewed design: the previewed epoch, removal, and what acceptance
-and resume recheck are part of what an operator is told.
+Replanned against the reviewed design: the previewed epoch, removal, what acceptance and
+resume recheck, what a rate-only change does to an open negotiation, and the check before a
+VM storefront is upgraded are part of what an operator is told.
 
 - [ ] 7.1 Set `publication_approval = "operator"` in the `capacity` section of
   `helm/charts/storefront/examples/production-values.yaml` and
@@ -2071,12 +2259,17 @@ and resume recheck are part of what an operator is told.
   by the mode and not by the lifecycle pause (D10). Document beside it what an operator
   meets in `operator` mode: a seller who removes every settlement choice closes the listing,
   which returns only on a fresh approval, while input that cannot be read holds it (D4,
-  D8); an open negotiation on a closed listing or a withdrawn or repriced option is
-  refused, and accepted rentals continue (D15); switching the mode on resends each listing
+  D8); an open negotiation on a closed listing or a withdrawn option is refused, and accepted
+  rentals continue (D15); switching the mode on resends each listing
   whose recorded payload is missing or differs, once (D9); a paused listing whose first
   publication got no answer may show older terms at a registry until its resume (D7); and
-  an upgrade is rolled back by restoring the backup taken before it. Document in the
-  upgrade procedure the fail-closed check of D16, for every VM storefront database being
+  an upgrade is rolled back by restoring the backup taken before it. Document, in either
+  mode, that a changed rate applies to negotiations opened after it and an open one keeps the
+  rates it opened on, so a seller who raises a rate can be held to the old one until that
+  negotiation ends; that repricing options differing in rate alone ends the VM negotiations
+  open on them; and that removing a bare-metal accepted escrow refuses the negotiations
+  open on it (D15, D16). Document in "Upgrading from marketplace 0.5.0" the fail-closed check
+  of D16, for every VM storefront database being
   upgraded (120 F1): pause, let open negotiations end, stop the storefront, take a
   consistent backup, query it for negotiations with no terminal state, and upgrade only
   on a successful result of zero, else start the old image again and hold that rollout;
@@ -2108,7 +2301,8 @@ Replaces both quickstarts' pause-based recipe with preview and approve, after #4
   other contents, so each is bumped again; `core/registry` is 0.11.0 there, which only this
   change's test locks follow; and `arkhai-core-storefront`, `arkhai-core-storefront-client`,
   `arkhai-kit-resource-pools-contracts`, `arkhai-kit-policy`,
-  `arkhai-kit-negotiation-runtime`, the publication and settlement kits and the storefronts
+  `arkhai-kit-negotiation-runtime`, `arkhai-vms-negotiation`, the publication and settlement
+  kits and the storefronts
   had not moved. The packaging checks and every suite pass on the merged tree.
 - [ ] 8.2 In both quickstarts, set `publication_approval = "operator"` in the storefront
   configuration they write, and replace the recipe that keeps a first or changed listing
@@ -2136,22 +2330,27 @@ Replaces both quickstarts' pause-based recipe with preview and approve, after #4
   `kit/negotiation-runtime`, `core/storefront`, `core/storefront-client`, `domains/vms` and
   `domains/bare_metal` sit at module level; one that should move returns the change to
   implementation.
-- [ ] 9.3 Documentation compliance: re-check D1–D15 against `openspec/README.md`,
+- [ ] 9.3 Documentation compliance: re-check D1–D16 against `openspec/README.md`,
   "Documentation placement", and `AGENTS.md`, "Documentation placement", and confirm the
   operator handbook, the quickstarts and every document promotion writes describe the
   current state with no wording relative to the change.
 - [ ] 9.4 Narrative compression: shorten completed-task notes in this file to final
   behaviour, material validation evidence, deferred work and destinations, moving any
   rationale not yet in `design.md` there first.
-- [ ] 9.5 Roadmap currency: no goal or gap row in `docs/development/ROADMAP.md` names
-  this change or the approval of compute publication; record that disposition in the
-  design-promotion record.
+- [ ] 9.5 Roadmap currency: remove from `docs/development/ROADMAP.md` the unowned gap row
+  saying a repriced option ends a VM negotiation that bare metal would continue, which D16
+  closes. Its remaining difference, that VM resolves a continuation against the current
+  listing and bare metal against its opening's for terms other than the rate, is stated in
+  the negotiation-protocol companion (9.9). No goal names this change; record both
+  dispositions in the design-promotion record.
 - [ ] 9.6 Campaign index currency: update this change's row in
   `openspec/changes/README.md` ("Changes with no campaign") to its closeout status and
   notes, run `make check-change-index`, and record the update in the design-promotion
   record. Narrow the unowned gap row on what a listing pause means for publication to
   what stays open, whether pausing should withdraw a published listing, since how a
-  published paused listing follows its source is settled (81 F6).
+  published paused listing follows its source is settled (81 F6). Narrow the row on
+  `automatic` mode's acceptance of a negotiation opened before its listing closed: bare metal
+  refuses one whose accepted escrow entry was removed (D15).
 - [ ] 9.7 Packaging: run `make check-packaging`, then
   `make check-architecture-change CHANGE=retain-compute-publication-approval`, resolving
   every failure; the change touches no `.agents/`, `.claude/` or `.codex/` path, so
@@ -2160,7 +2359,7 @@ Replaces both quickstarts' pause-based recipe with preview and approve, after #4
   gathered, its result, and the scenarios that exercise the change's default-mode
   publication (`e2e_listing_shapes`, `e2e_compute_dynamic_listings`, `multi_registry`,
   `storefront`, `e2e_bare_metal_deal`), noting that operator mode is proven at
-  application integration (sections 2–6 and 6c–6j). Record every named scenario with its real
+  application integration (sections 2–6 and 6c–6m). Record every named scenario with its real
   result, or as not run and why — `storefront` and `e2e_bare_metal_deal` included, and
   `e2e_bare_metal_publication` as the bare-metal publication scenario that runs — with
   no end-to-end coverage of `operator` mode. No evidence kind required the two unrun
@@ -2183,10 +2382,18 @@ Replaces both quickstarts' pause-based recipe with preview and approve, after #4
     cannot fully derive" (D4, with what proves a seller removed every settlement choice); "Durable seller close" (D8);
   - `openspec/specs/market-composition/architecture.md`, "Storefront composition kit"
     (D6, and D9's locks and judgement as the publication kit's), and "Negotiation runtime
-    composition" (D15: the optional acceptance guard and what it is held around);
+    composition" (D15: the optional acceptance guard and what it is held around; D16: that it
+    is told whether an acceptance is its thread's opening);
+  - `openspec/specs/negotiation-protocol/architecture.md` (D16): "The rates a negotiation is
+    held to", rewritten for the opening's rates kept through a rate-only change, which option
+    is the counterpart, why the seller is held to them, and registries differing in numbers
+    alone; "Current limits", its rows on the stored listing and on divergent registries
+    corrected, with a rate's changed unit and options differing in rate alone added; and
+    "Persistence, continuation, and recovery", the recorded opening listing and what each
+    storefront reads from it;
   - `docs/development/DEPLOYMENT_AND_CONFIG.md`, "Migrations at startup": the two kit
-    migrations both compute chains append, in that section's list of the migrations after
-    the v0.3.0 baseline (D3, D7);
+    migrations both compute chains append, and the VM opening-listing table, in that
+    section's list of the migrations after the v0.3.0 baseline (D3, D7, D16);
   - `docs/release-handbook.md`, "Compatibility to retire": a row for the retained legacy
     acceptances and the reading of a `published` record with no payload as an acceptance, at
     that table's usual term, as `docs/guidance/engineering/retiring-compatibility.md`,
@@ -2195,10 +2402,11 @@ Replaces both quickstarts' pause-based recipe with preview and approve, after #4
   - `docs/guidance/engineering/configuration.md`, a new section stating that a new key
     defaults to the behaviour the last release shipped (D1's principle);
   - the operator handbook (section 7) and the quickstarts (section 8) as written;
-  - `openspec/specs/storefront-publication/spec.md` and
-    `openspec/specs/market-composition/spec.md` by the archive's merge of the deltas
-    (D1–D4, D6–D11, D15), with each specification's "Evidence" naming the suites that
-    prove what they add. Neither capability has an `index.md`, and no capability or
+  - `openspec/specs/storefront-publication/spec.md`,
+    `openspec/specs/market-composition/spec.md` and
+    `openspec/specs/negotiation-protocol/spec.md` by the archive's merge of the deltas
+    (D1–D4, D6–D11, D15, D16), with each specification's "Evidence" naming the suites that
+    prove what they add. None of the three capabilities has an `index.md`, and no capability or
     companion is added, so `openspec/specs/README.md` is unchanged; run
     `make check-spec-index CHANGE=retain-compute-publication-approval`.
 - [ ] 9.10 Guidance placement: read the section added to
@@ -2209,7 +2417,8 @@ Replaces both quickstarts' pause-based recipe with preview and approve, after #4
   match, then `change-workflow openspec validate retain-compute-publication-approval
   --strict`.
 - [ ] 9.12 Archival: run `change-workflow openspec archive
-  retain-compute-publication-approval -y`, merging both deltas; correct any link it
-  reports; then read `openspec/specs/storefront-publication/spec.md` and
-  `openspec/specs/market-composition/spec.md` against the shipped code and fix there any
+  retain-compute-publication-approval -y`, merging the three deltas; correct any link it
+  reports; then read `openspec/specs/storefront-publication/spec.md`,
+  `openspec/specs/market-composition/spec.md` and
+  `openspec/specs/negotiation-protocol/spec.md` against the shipped code and fix there any
   text that says less than, or other than, it.
