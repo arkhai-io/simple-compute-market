@@ -2412,7 +2412,7 @@ Replanned against the reviewed design: the previewed epoch, removal, what accept
 resume recheck, what a rate-only change does to an open negotiation, and the check before a
 VM storefront is upgraded are part of what an operator is told.
 
-- [ ] 7.1 Set `publication_approval = "operator"` in the `capacity` section of
+- [x] 7.1 Set `publication_approval = "operator"` in the `capacity` section of
   `helm/charts/storefront/examples/production-values.yaml` and
   `helm/charts/bare-metal-storefront/examples/production-values.yaml`, with a comment
   saying a hosted storefront publishing for sellers who hold no credential leaves it
@@ -2423,7 +2423,7 @@ VM storefront is upgraded are part of what an operator is told.
   `make -C helm test-render`. The examples are packaged with their charts, so
   `helm/charts/storefront/Chart.yaml` takes its version step and the umbrella's dependency
   entry with it; the bare-metal chart and the umbrella already have theirs from 4.4.
-- [ ] 7.2 Document previewing and approving publication in `docs/operator-handbook.md`,
+- [x] 7.2 Document previewing and approving publication in `docs/operator-handbook.md`,
   "Administering a storefront from an operator's machine": the mode and its default, the
   preview's awaiting entries, `publish approve` and `publish approvals` for both
   storefronts, `--epoch` and why the preview's command is run as printed, each refusal
@@ -2451,11 +2451,38 @@ VM storefront is upgraded are part of what an operator is told.
   run the stated query against a migrated-from database to confirm it reads it. Verify that every
   command and flag it names matches `--help` of the commands as implemented, and with
   `make check-doc-citations CHANGE=retain-compute-publication-approval`.
-- [ ] 7.3 Verification point: the chart render tests pass (`make -C helm test-render`),
+- [x] 7.3 Verification point: the chart render tests pass (`make -C helm test-render`),
   and `change-workflow run pre-commit` reports no failure.
   End-to-end: the `helm` evidence kind renders and deploys the default charts, which keep
   `automatic`; no scenario renders the production examples' operator mode, and none is
   owed.
+
+### 7 notes
+
+- 7.1: both production examples set `operator`. The VM chart is 0.7.0 with the umbrella's
+  entry; the merge of the landing branch reconciles it (8.1). `make -C helm test-render`
+  (static configuration) passed with both storefront interpreters, so each example also
+  passed its storefront's own startup check. The two new assertions failed against the
+  examples as they stood (`KeyError: publication_approval`, run over an archive of `HEAD`).
+- 7.2: operator handbook, "Approving what a storefront publishes" and, under "Upgrading
+  from marketplace 0.5.0", "No negotiation open on a VM storefront". Command names and
+  flags checked against both CLIs' `--help`; `make check-doc-citations` passed. The count
+  query ran against an in-memory database built by `marketplace-v0.5.0`'s core baseline
+  and later core migrations: 0 empty, 1 with one open and one ended thread.
+- The upgrade check states more than D16 names, as the code requires: the trading pause is
+  process-local, so it is applied again after a restart and nothing is resumed after the
+  upgrade; the watchdog abandons idle threads; and the pause, list and exit requests have
+  no CLI command. D16's order and its pass condition are unchanged.
+- 7.3: `change-workflow run pre-commit --base feat/improve-seller-quickstarts` passed:
+  `make lock` (no change), `make validate-local` (every suite) and the repository and
+  OpenSpec checks. End-to-end line confirmed: the `helm` kind deploys the default charts,
+  no scenario renders the production examples' operator mode, and none is owed.
+- A fresh-context check found the pause, withheld-listing and VM values-path errors in the
+  first handbook draft, all fixed. Declined: a patch step for the VM chart, since 8.1
+  states this change's VM chart at 0.7.0.
+- For section 8: `docs/seller-quickstart.md` says the global pause is durably persisted,
+  which is false (`market-composition`, "The trading pause is one process-local kit
+  mechanism"). Not edited, since the quickstarts wait on 8.1.
 
 ## 8. The seller quickstarts
 

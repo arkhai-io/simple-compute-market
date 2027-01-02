@@ -1845,14 +1845,123 @@ resolve the key is
    and a line saying so, which is not an empty list.
 
 Every administrator command then signs with your key: `pool-override`, `deals`,
-`publish` and `publish --dry-run`. A seller's commands sign as the storefront and
-run only in its pod, so with `[Administrator.credential]` configured they refuse
+`publish`, `publish --dry-run`, `publish approve` and `publish approvals`. A
+seller's commands sign as the storefront and run only in its pod, so with `[Administrator.credential]` configured they refuse
 before sending anything: `publish --abort-all`, `market-storefront escrow claim`
 and `escrow refund`, `market-storefront settlement contact redeliver`, and
 `bare-metal-storefront redeliver-introduction`. Run them in the pod, as
 `kubectl exec deploy/<storefront deployment> -- market-storefront escrow claim …`.
 Removing your subject's entry from the values ends your key's admission at the
 next start.
+
+### Approving what a storefront publishes
+
+A VM or bare-metal storefront has a publication approval mode, set by
+`[capacity].publication_approval` in its configuration. In chart values that is
+`config.capacity`, under the agent's entry (`agents.<name>`) in the VM chart:
+
+- `automatic`, the default: every publication cycle publishes what its sites,
+  pool overrides and configuration derive. A storefront publishing for sellers
+  who hold no credential at it stays in this mode, since they cannot approve.
+- `operator`: no new listing is published, and no changed term of sale reaches a
+  published one, until an administrator approves its exact terms. The charts'
+  production examples set it.
+
+A value other than these two refuses startup. System status reports the mode in
+force as `publication_approval`, and lists each candidate or listing change
+waiting for approval as an `awaiting_approval` entry in its site's
+`publication_derivation`.
+
+The mode, not a pause, keeps a new listing private: nothing need be paused to
+review it, and a restart publishes nothing unapproved. Approvals are recorded in
+the storefront's database and survive restarts. While a published listing's new
+terms wait, it stays open on its approved terms. In either mode, an upgrade is
+rolled back by restoring the backup taken before it
+(["The procedure"](#the-procedure)).
+
+#### Preview, then approve
+
+1. **Preview.** `market-storefront publish --dry-run`, or
+   `bare-metal-storefront publish --dry-run`, changes nothing and reports each
+   entry awaiting approval: its derivation key, identity and terms, terms digest
+   and epoch, and for a published listing the approved and pending digests and
+   the fields that differ. The VM CLI lists them under `Awaiting approval:`; the
+   bare-metal CLI prints JSON whose `awaiting_approval` entries carry an
+   `approve_command`.
+2. **Approve** by running the command the preview prints, as it is:
+
+   ```bash
+   market-storefront publish approve <derivation-key> --terms <digest> --epoch <n>
+   ```
+
+   `bare-metal-storefront publish approve` takes the same arguments. The epoch
+   counts the times the storefront has withdrawn offers under that key, so an
+   approval counts only for the terms as previewed since the last withdrawal.
+   Repeating an approval changes nothing.
+3. **Publication follows at the next cycle**, which an approval wakes. While the
+   lifecycle loops are held, it waits for a stepped cycle
+   (`market-storefront publish` or `bare-metal-storefront publish`) or for the
+   loops to resume.
+
+`publish approvals`, on either CLI, lists each site's approvals, the entries
+awaiting one and those held with their reasons. A site whose derivation failed is
+reported as `failed` with its reason. `unmatched_approvals` are the approvals no
+current candidate or listing matches.
+
+A held entry cannot be approved until what holds it clears, which its reason
+names: for example a settlement mechanism whose chain or service cannot be
+reached (`settlement_mechanism_unknown`), or a registry whose recommended
+dispute authorities have not been read (`dispute_authorities_unread`). Restore
+what the reason names, then preview again.
+
+#### A refused approval
+
+| Code | What it means | What to do |
+|---|---|---|
+| `candidate_unknown` | No candidate derives the key and no listing holds it | Take the key from a fresh preview |
+| `terms_digest_malformed` | The digest is not `sha256:` and 64 lowercase hexadecimal digits | Copy the whole command from the preview |
+| `terms_digest_stale` | The terms changed since that digest; the refusal names the current one | Preview again, read the new terms, and approve them if they are wanted |
+| `candidate_unavailable` | The candidate cannot be approved now; retryable, for one of the reasons below | |
+
+For `candidate_unavailable`, the refusal names why:
+
+| Reason, or what is named | What to do |
+|---|---|
+| `withdrawn_during_approval` | Offers under the key were withdrawn after the preview. The same command can never succeed: preview again and approve what it shows |
+| `no_candidate_derived` | A listing holds the key but its site derives nothing for it now, its source withdrawn or its capacity taken. Approve once a preview offers it again |
+| A failed site, or a site and why its derivation failed | The key could not be judged while that site's derivation failed. Repair the site and retry |
+| `settlement_mechanism_unknown`, `dispute_authorities_unread` or another hold | Clear what holds it, as the preview and system status report it, then preview again |
+
+#### What changes in `operator` mode
+
+- **Withdrawals need no approval.** A settlement option the storefront's
+  configuration or a mechanism's readiness rules out is withdrawn, and a listing
+  with none left closes as `no_settlement_option`.
+- **Removing every settlement choice closes the listing**, and it returns only on
+  a fresh approval. Input the storefront cannot read, such as a malformed pricing
+  hint, removes nothing: the listing is held.
+- **Open negotiations are rechecked.** An acceptance on a closed listing or a
+  withdrawn option is refused. Accepted rentals are serviced on their terms.
+- **Resume and reopen publish only what is still permitted**: a withdrawal that is
+  due is applied first.
+- **Switching the mode on** resends an open listing, once, to each registry whose
+  recorded payload for it is missing or differs from what the storefront would
+  publish now. A paused VM listing no registry has
+  accepted is sent nothing.
+- **A paused VM listing whose first publication got no answer** may show older
+  terms at a registry until its resume sends the current ones.
+
+#### A changed rate and open negotiations
+
+In either mode, a changed rate applies to negotiations opened after it. One
+already open keeps the rates it opened on, so a seller who raises a rate can be
+held to the old one until that negotiation ends. Two cases end an open
+negotiation instead:
+
+- repricing settlement options that differ from one another in rate alone ends
+  the VM negotiations open on them, since none can be matched to its successor;
+- removing a bare-metal listing's accepted escrow refuses the negotiations open
+  on it.
 
 ## Injected time
 
@@ -2299,6 +2408,9 @@ sequence:
 
 ## Upgrading from marketplace 0.5.0
 
+Before upgrading any VM storefront database, check that it holds no open
+negotiation (["No negotiation open on a VM storefront"](#no-negotiation-open-on-a-vm-storefront)).
+
 A deployment under the charts upgrades with its values unchanged. Three changes
 reach a storefront or provisioning service whose configuration an operator writes
 by hand, and each refuses startup until it is made, so make them before the
@@ -2348,3 +2460,39 @@ the signed status read as `identity.inactive_configured`
 ([`storefront-publication`'s configuration, "System status"](../openspec/specs/storefront-publication/configuration.md#system-status)).
 It never stops startup, and it was never admitted: configuration seeds a subject
 once and never adds a principal to it.
+
+### No negotiation open on a VM storefront
+
+A VM storefront continues a negotiation at the rates recorded when it opened. A
+negotiation opened under 0.5.0 has no such record, and the upgraded storefront
+refuses its next round or acceptance. Check every VM storefront database being
+upgraded, and upgrade it only when none is open:
+
+The storefront CLI has no command for the requests in steps 1 and 2. Send them
+signed with the `admin` role, as the storefront client (`storefront_client`)
+does.
+
+1. **Pause new negotiations** with `POST /api/v1/admin/pause` (`admin_pause`).
+   The pause lasts until the storefront restarts, which resumes trading, so
+   pause again after any restart.
+2. **Let the open ones end.** While the lifecycle loops run, the storefront
+   abandons a negotiation idle for `negotiation_timeout_seconds`, 1800 by
+   default. To end one sooner, send
+   `POST /api/v1/listings/<listing-id>/negotiations/<negotiation-id>/advance`
+   with `{"action": "exit"}` (`advance_negotiation`).
+   `GET /api/v1/listings/<listing-id>/negotiations` (`list_negotiations`) lists
+   a listing's negotiations, the open ones having no `terminal_state`.
+3. **Stop the storefront.** Check only once it has stopped: an opening admitted
+   before the pause can be recorded after a read of the running storefront.
+4. **Take a consistent backup** of its database, the file `db_path` names
+   (`agent.db` on the chart's data volume), for example with
+   `sqlite3 <database> ".backup <copy>"`.
+5. **Count the open negotiations** in the backup:
+
+   ```bash
+   sqlite3 <copy> "SELECT COUNT(*) FROM negotiation_threads WHERE terminal_state IS NULL"
+   ```
+
+6. **Upgrade only on a successful result of `0`.** Any other count, an
+   unreadable database or a failed query holds that storefront's rollout: start
+   the old image again.

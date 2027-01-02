@@ -50,6 +50,11 @@ config:
           - scheme: ed25519
             identifier: IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII
   capacity:
+    # No new listing, and no changed term of sale, is published until the
+    # operator approves it. A hosted storefront publishing for sellers who
+    # hold no credential here leaves this `automatic`, the default, since
+    # those sellers cannot approve.
+    publication_approval: operator
     placement: fill_first
     sites:
       site-a: https://site-a.example.com

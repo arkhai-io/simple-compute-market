@@ -207,6 +207,8 @@ def test_production_values_render_mount_and_derive_together() -> None:
     assert config["introduction_custody"] == {"rekey_interval_seconds": 3600}
     assert config["Settlement"] == {"schema_version": 1, "priority": ["alkahest.v1"], "alkahest": {"enabled": True}}
     assert config["capacity"]["sites"] == {"site-a": "https://site-a.example.com"}
+    # The example is a self-service seller's, who approves what is published.
+    assert config["capacity"]["publication_approval"] == "operator"
     assert config["Wallet"] == {"address": "0x00000000000000000000000000000000000000aa"}
     assert config["pricing"]["default_max_duration_seconds"] == 86400
     assert config["pricing"]["settlements"][0]["rate"] == "10"

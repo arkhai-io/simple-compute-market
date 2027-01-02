@@ -1621,6 +1621,8 @@ def test_the_production_example_offers_on_demand_and_spot_through_live_payments(
     assert not any(key.lower() == "time" for key in config), sorted(config)
     assert config["provisioning"]["service_url"] == "http://vm-provisioning:8081"
     assert config["capacity"]["sites"] == {"default": "http://vm-provisioning:8081"}
+    # The example is a self-service seller's, who approves what is published.
+    assert config["capacity"]["publication_approval"] == "operator"
     assert "api_key" not in json.dumps(config) and "DisputeCredential" not in json.dumps(config)
 
 

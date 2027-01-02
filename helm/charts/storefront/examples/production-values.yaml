@@ -63,6 +63,12 @@ agents:
             principals:
               - scheme: ed25519
                 identifier: IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII
+      # No new listing, and no changed term of sale, is published until the
+      # operator approves it. A hosted storefront publishing for sellers who
+      # hold no credential here leaves this `automatic`, the default, since
+      # those sellers cannot approve.
+      capacity:
+        publication_approval: operator
       registry:
         urls:
           - https://registry.example.com
