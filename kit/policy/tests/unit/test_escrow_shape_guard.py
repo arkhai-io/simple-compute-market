@@ -18,6 +18,7 @@ from market_policy.negotiation_middleware import (
 from market_policy.scalar_policies import (
     accept_exact_listing_middleware,
     escrow_shape_guard,
+    match_accepted_escrow_entry,
     match_escrow_shape,
     pinned_proposal,
 )
@@ -293,14 +294,14 @@ def test_the_guard_gives_the_match_s_release_condition_reasons(
     assert refusal is not None and refusal.startswith(reason)
 
 
-def test_literal_fields_that_are_no_mapping_do_not_skip_the_release_condition() -> None:
-    entry = {**_ENTRY, "literal_fields": ["token"]}
+@pytest.mark.parametrize("literal_fields", [["token"], [], "token"])
+def test_literal_fields_that_are_no_mapping_are_no_entry(literal_fields) -> None:
+    entry = {**_ENTRY, "literal_fields": literal_fields}
+    listing = {"accepted_escrows": [entry], "demands": _ADVERTISED}
 
-    refusal = _assert_the_guard_answers_as_the_match(
-        {"accepted_escrows": [entry]}, _selecting()
-    )
+    refusal = _assert_the_guard_answers_as_the_match(listing, _selecting())
 
-    assert refusal is not None and refusal.startswith("release_condition_not_advertised")
+    assert refusal is not None and refusal.startswith("escrow_not_in_accepted_set")
 
 
 def _assert_the_guard_answers_as_the_match(listing, proposal) -> str | None:
@@ -343,3 +344,62 @@ def test_a_changed_release_condition_does_not_match() -> None:
     refusal = match_escrow_shape(changed, _selecting()).refusal
 
     assert refusal is not None and refusal.startswith("selected_demand_not_allowed")
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        pytest.param(
+            {**_ENTRY, "rates": [{"field": "amount", "value": "7", "per": "hour"}]},
+            id="repriced",
+        ),
+        pytest.param(_ENTRY, id="release condition alone changed"),
+    ],
+)
+def test_the_entry_level_match_reads_no_rate_or_release_condition(entry) -> None:
+    listing = {"accepted_escrows": [entry], "demands": [_condition(_BUYER)]}
+
+    assert match_accepted_escrow_entry(listing, _selecting()).entry == entry
+
+
+@pytest.mark.parametrize(
+    ("accepted", "proposal", "reason"),
+    [
+        pytest.param(
+            [{**_ENTRY, "literal_fields": _OTHER_TOKEN}],
+            _selecting(),
+            "escrow_field_mismatch",
+            id="token",
+        ),
+        pytest.param([], _selecting(), "escrow_not_in_accepted_set", id="absent"),
+        pytest.param(
+            ["not an entry"],
+            _selecting(),
+            "escrow_not_in_accepted_set",
+            id="entry no mapping",
+        ),
+        pytest.param(
+            [{**_ENTRY, "literal_fields": ["token"]}],
+            _selecting(),
+            "escrow_not_in_accepted_set",
+            id="literal fields no mapping",
+        ),
+        pytest.param(
+            [{**_ENTRY, "literal_fields": ["token"]}, _ENTRY],
+            _selecting(),
+            "escrow_not_in_accepted_set",
+            id="the first entry at the address is the one held to",
+        ),
+        pytest.param(
+            [_ENTRY],
+            _selecting(escrow_address=_ZERO),
+            "escrow_contract_unpinned",
+            id="unpinned",
+        ),
+    ],
+)
+def test_the_entry_level_match_refuses(accepted, proposal, reason) -> None:
+    match = match_accepted_escrow_entry({"accepted_escrows": accepted}, proposal)
+
+    assert match.entry is None
+    assert match.refusal is not None and match.refusal.startswith(reason)

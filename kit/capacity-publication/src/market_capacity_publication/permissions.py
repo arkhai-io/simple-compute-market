@@ -118,16 +118,24 @@ class PublicationPermissions:
 
     @asynccontextmanager
     async def accepting(
-        self, listing_id: str, *, commits: str
+        self,
+        listing_id: str,
+        *,
+        commits: Callable[[Mapping[str, Any]], str | None],
     ) -> AsyncIterator[AcceptanceJudgement]:
         """Judge an acceptance, holding the state lock until the context ends so
         that no withdrawal falls between the judgement and the caller's record
         of the agreed terms.
 
-        ``commits`` names what the acceptance would commit, as the domain's
-        classification names a ruled-out option. The caller matches its
-        proposal against the yielded listing, records inside the context only
-        where nothing refused, and makes no request while inside.
+        ``commits`` answers what the acceptance would commit on the listing it
+        is given, as the domain's classification names a ruled-out option, or
+        None for nothing a ruling-out could name. It is asked of the listing as
+        read under the lock, since a republished listing may call the same thing
+        by another name than one fixed before the lock would; a listing refused as not open
+        or marked closed is never given to it. It is a local reading that takes
+        no lock and makes no request. The caller matches its proposal against
+        the yielded listing, records inside the context only where nothing
+        refused, and makes no request while inside.
         """
         async with self._locks.state(listing_id):
             listing = await self._listings.load_listing(listing_id=listing_id)
@@ -137,8 +145,9 @@ class PublicationPermissions:
             if await self._marked(await self._key(listing_id)):
                 yield AcceptanceJudgement(listing, PermissionRefusal.MARKED_CLOSED)
                 return
+            named = commits(listing)
             refusal, approved = await self._judge(listing)
-            if refusal is None and commits in approved.ruled_out:
+            if refusal is None and named in approved.ruled_out:
                 refusal = PermissionRefusal.OPTION_RULED_OUT
             yield AcceptanceJudgement(listing, refusal)
 

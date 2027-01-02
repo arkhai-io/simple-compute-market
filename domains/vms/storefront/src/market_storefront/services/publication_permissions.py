@@ -160,7 +160,7 @@ def vm_acceptance_guard(
         )
         proposal = acceptance.pinned_proposal
         async with permissions.accepting(
-            acceptance.listing_id, commits=_committed(proposal)
+            acceptance.listing_id, commits=lambda _listing: _committed(proposal)
         ) as judgement:
             yield _refusal(judgement, proposal)
 

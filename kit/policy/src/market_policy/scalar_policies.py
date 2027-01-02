@@ -20,6 +20,7 @@ re-exports every name from here, so existing import paths keep working.
 
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -567,8 +568,6 @@ def _loads_json_list(value: Any) -> list[Any]:
     if isinstance(value, list):
         return value
     if isinstance(value, str) and value.strip():
-        import json
-
         try:
             parsed = json.loads(value)
         except (ValueError, TypeError):
@@ -649,6 +648,110 @@ def _settlement_option_for_selection(
     return None
 
 
+def _readable_options(listing: Mapping[str, Any]) -> list[dict[str, Any]] | None:
+    """A listing's settlement options, or None where they cannot be read."""
+    options = listing.get("settlement_options")
+    if isinstance(options, str):
+        try:
+            options = json.loads(options)
+        except ValueError:
+            return None
+    if not isinstance(options, list):
+        return None
+    if not all(isinstance(option, dict) for option in options):
+        return None
+    return options
+
+
+def _rate_slot(rate: Any) -> tuple[Any, Any]:
+    if not isinstance(rate, dict):
+        raise ValueError("a rate is a mapping")
+    slot = (rate.get("field"), rate.get("per", "hour"))
+    if not all(isinstance(part, str) for part in slot):
+        raise ValueError("a rate names its field and unit")
+    return slot
+
+
+def _without_value(rate: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in rate.items() if key != "value"}
+
+
+def _terms_beside_rate_numbers(option: Mapping[str, Any]) -> str | None:
+    """An option's terms with its ID and rate numbers set aside, in a
+    comparable form, or None where they cannot be read.
+
+    A rate's number appears in ``price.rates`` and, for an escrow option, again
+    in the ``accepted_escrow`` its settlement repeats.
+    """
+    terms = {
+        key: value
+        for key, value in option.items()
+        if key != "option_id" and value is not None
+    }
+    try:
+        settlement = terms.get("settlement")
+        if not isinstance(settlement, dict):
+            return None
+        price = terms.get("price")
+        if price is not None:
+            if not isinstance(price, dict) or not isinstance(price.get("rates"), list):
+                return None
+            slots = {_rate_slot(rate) for rate in price["rates"]}
+            terms["price"] = {
+                **price,
+                "rates": [_without_value(rate) for rate in price["rates"]],
+            }
+            escrow = settlement.get("accepted_escrow")
+            if isinstance(escrow, dict) and isinstance(escrow.get("rates"), list):
+                terms["settlement"] = {
+                    **settlement,
+                    "accepted_escrow": {
+                        **escrow,
+                        "rates": [
+                            _without_value(rate) if _rate_slot(rate) in slots else rate
+                            for rate in escrow["rates"]
+                        ],
+                    },
+                }
+        return json.dumps(terms, sort_keys=True, separators=(",", ":"))
+    except (TypeError, ValueError):
+        return None
+
+
+def settlement_option_counterpart(
+    opening_listing: Mapping[str, Any],
+    current_listing: Mapping[str, Any],
+    selection: Mapping[str, Any],
+) -> dict[str, Any] | None:
+    """The option of ``current_listing`` that stands for the one an opening
+    selected, or None. Neither listing is changed.
+
+    The current option of the selected ID and mechanism is it. An option's ID
+    digests its rates, so a repriced option carries another: it is then the
+    current option with the opening option's terms, ID and rate numbers aside,
+    only where exactly one option of each listing has those terms. Several on
+    either side cannot be told apart, and an option nobody can read could be one
+    of them.
+    """
+    proposal = {"settlement_selection": selection}
+    current = _settlement_option_for_selection(dict(current_listing), proposal)
+    if current is not None:
+        return current
+    opened = _settlement_option_for_selection(dict(opening_listing), proposal)
+    opening_options = _readable_options(opening_listing)
+    current_options = _readable_options(current_listing)
+    if opened is None or opening_options is None or current_options is None:
+        return None
+    wanted = _terms_beside_rate_numbers(opened)
+    opening_terms = [_terms_beside_rate_numbers(item) for item in opening_options]
+    current_terms = [_terms_beside_rate_numbers(item) for item in current_options]
+    if wanted is None or None in opening_terms or None in current_terms:
+        return None
+    if opening_terms.count(wanted) != 1 or current_terms.count(wanted) != 1:
+        return None
+    return current_options[current_terms.index(wanted)]
+
+
 @dataclass(frozen=True, slots=True)
 class EscrowShapeMatch:
     """A listing's accepted escrow matching a proposal, or why none does."""
@@ -657,14 +760,14 @@ class EscrowShapeMatch:
     refusal: str | None = None
 
 
-def match_escrow_shape(
+def match_accepted_escrow_entry(
     listing: Mapping[str, Any], proposal: Mapping[str, Any]
 ) -> EscrowShapeMatch:
-    """Match an escrow proposal against what a listing offers.
+    """Match an escrow proposal against a listing's accepted escrow entry.
 
-    The comparison is of the escrow contract on its chain, the matched entry's
-    literal fields, and a release condition the listing authorizes on that
-    chain. The rate is no part of it. An unpinned proposal matches nothing
+    The entry is the first on the proposal's chain at the escrow contract it
+    names, held to the literal fields that entry states. Neither the rate nor
+    the release condition is part of it. An unpinned proposal matches nothing
     whatever the listing accepts.
     """
     if escrow_contract_unpinned(proposal):
@@ -675,25 +778,27 @@ def match_escrow_shape(
             )
         )
 
-    proposal_literal = proposal.get("literal_fields") or {}
-
+    not_accepted = EscrowShapeMatch(
+        refusal=(
+            f"escrow_not_in_accepted_set: "
+            f"(chain={proposal.get('chain_name')!r}, "
+            f"address={proposal.get('escrow_address')!r}) not in "
+            "listing's accepted_escrows"
+        )
+    )
     matched = _accepted_escrow_for_proposal(listing, proposal)
     if matched is None:
-        return EscrowShapeMatch(
-            refusal=(
-                f"escrow_not_in_accepted_set: "
-                f"(chain={proposal.get('chain_name')!r}, "
-                f"address={proposal.get('escrow_address')!r}) not in "
-                "listing's accepted_escrows"
-            )
-        )
+        return not_accepted
 
-    seller_literal = matched.get("literal_fields") or {}
-    if not isinstance(seller_literal, dict):
-        # An entry whose literal fields are no mapping fixes none to compare;
-        # the release condition is still held to the listing.
+    seller_literal = matched.get("literal_fields")
+    if seller_literal is None:
         seller_literal = {}
+    # Literal fields that are no mapping fix a term nobody can compare, so the
+    # entry offers nothing a proposal can be held to.
+    if not isinstance(seller_literal, dict):
+        return not_accepted
 
+    proposal_literal = proposal.get("literal_fields") or {}
     for key, seller_value in seller_literal.items():
         buyer_value = (
             proposal_literal.get(key) if isinstance(proposal_literal, dict) else None
@@ -708,6 +813,22 @@ def match_escrow_shape(
                     f"{seller_value!r}"
                 )
             )
+    return EscrowShapeMatch(entry=matched)
+
+
+def match_escrow_shape(
+    listing: Mapping[str, Any], proposal: Mapping[str, Any]
+) -> EscrowShapeMatch:
+    """Match an escrow proposal against what a listing offers.
+
+    The proposal is held to the accepted escrow entry it names
+    (``match_accepted_escrow_entry``) and to a release condition the listing
+    authorizes on its chain. The rate is no part of it.
+    """
+    match = match_accepted_escrow_entry(listing, proposal)
+    if match.refusal is not None:
+        return match
+
     # An escrow is released only under a condition its listing advertises, so
     # a listing advertising none on the proposal's chain leaves nothing the
     # buyer could select: the match refuses rather than skipping the check.
@@ -733,7 +854,7 @@ def match_escrow_shape(
                 f"{selected_demand!r} not in {listing_demands!r}"
             )
         )
-    return EscrowShapeMatch(entry=matched)
+    return match
 
 
 def is_escrow_proposal(proposal: Mapping[str, Any] | None) -> bool:
@@ -1321,6 +1442,8 @@ __all__ = [
     "escrow_shape_guard",
     "EscrowShapeMatch",
     "match_escrow_shape",
+    "match_accepted_escrow_entry",
+    "settlement_option_counterpart",
     "escrow_shape_uses_scalar_amount",
     "make_escrow_kind_dispatch_middleware",
     "our_first_proposal",

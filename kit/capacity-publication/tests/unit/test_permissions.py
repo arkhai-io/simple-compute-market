@@ -111,8 +111,10 @@ class _World:
         )
         self.applied: list[tuple] = []
 
-    async def judge(self, commits: str = "payments"):
-        async with self.permissions.accepting(LISTING, commits=commits) as judgement:
+    async def judge(self, commits: str | None = "payments"):
+        async with self.permissions.accepting(
+            LISTING, commits=lambda _listing: commits
+        ) as judgement:
             return judgement.refusal
 
     async def resume(self) -> ResumeDue:
@@ -167,6 +169,61 @@ async def test_anything_else_refuses_nothing(hook) -> None:
     assert await _World(hook).judge() is None
 
 
+class _Naming:
+    """Records what it was asked to name the commitment of."""
+
+    def __init__(self, world: "_World") -> None:
+        self.world = world
+        self.seen: list[tuple[str, int]] = []
+
+    def __call__(self, listing):
+        self.seen.append((listing["status"], self.world.locks.held))
+        return listing.get("names")
+
+
+async def test_what_is_committed_is_named_from_the_listing_under_the_lock() -> None:
+    world = _World(_Hook(keep=("escrow",)))
+    naming = _Naming(world)
+    stored = world.listings.load_listing
+
+    async def renamed(*, listing_id):
+        return {**await stored(listing_id=listing_id), "names": world.names}
+
+    world.listings.load_listing = renamed
+    world.names = "escrow"
+
+    async with world.locks.state(LISTING):
+        async def accept():
+            async with world.permissions.accepting(
+                LISTING, commits=naming
+            ) as judgement:
+                return judgement.refusal
+
+        waiting = asyncio.create_task(accept())
+        await asyncio.wait_for(world.locks.second.wait(), BOUND)
+        world.names = "payments"
+
+    assert await asyncio.wait_for(waiting, BOUND) is PermissionRefusal.OPTION_RULED_OUT
+    assert naming.seen == [("open", 1)]
+
+
+@pytest.mark.parametrize("named", [None, ""])
+async def test_naming_nothing_refuses_nothing_on_that_ground(named) -> None:
+    assert await _World(_Hook(keep=("escrow",))).judge(commits=named) is None
+
+
+@pytest.mark.parametrize("status, marked", [("closed", False), ("open", True)])
+async def test_a_listing_refused_unread_is_never_named(status, marked) -> None:
+    world = _World(status=status)
+    if marked:
+        world.store.states[KEY] = WithdrawalState(1, True, "then")
+    naming = _Naming(world)
+
+    async with world.permissions.accepting(LISTING, commits=naming) as judgement:
+        assert judgement.refusal is not None
+    assert naming.seen == []
+
+
 async def test_a_withdrawal_waits_until_the_acceptance_context_ends() -> None:
     world = _World()
     gate = PublicationGate(
@@ -175,7 +232,9 @@ async def test_a_withdrawal_waits_until_the_acceptance_context_ends() -> None:
         report=PublicationCycleReport(),
         locks=world.locks,
     )
-    async with world.permissions.accepting(LISTING, commits="payments"):
+    async with world.permissions.accepting(
+        LISTING, commits=lambda _listing: "payments"
+    ):
         withdrawing = asyncio.create_task(
             gate.closing(KEY, listing_id=LISTING, choices=SettlementChoices.REMOVED)
         )

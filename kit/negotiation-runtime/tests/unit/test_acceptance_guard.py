@@ -173,6 +173,18 @@ async def test_the_guard_is_held_from_the_accepted_message_to_the_agreed_terms(p
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("path", sorted(_PATHS))
+async def test_the_guard_is_told_whether_the_acceptance_is_the_opening(path):
+    repository, harness = OrderedRepository(), GuardHarness()
+
+    await _accept_on(path, repository, harness)
+
+    assert [acceptance.is_opening for acceptance in harness.guarded] == [
+        path == "opening"
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", sorted(_PATHS))
 async def test_a_refused_acceptance_records_nothing_of_it(path):
     repository, harness = OrderedRepository(), GuardHarness()
     harness.refusal = _REASON

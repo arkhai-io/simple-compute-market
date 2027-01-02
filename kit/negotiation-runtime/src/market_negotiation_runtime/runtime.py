@@ -150,6 +150,9 @@ class Acceptance:
     uses_scalar_amount: bool
     buyer_principal: Identity
     seller_principal: Identity
+    # Whether this is the thread's opening, which the seller may accept outright,
+    # rather than any later round or acceptance.
+    is_opening: bool
     policy_state: Any = None
     binding: Any = None
     accepted_at: datetime | None = None
@@ -639,6 +642,7 @@ class NegotiationRuntime:
             uses_scalar_amount=evaluation.uses_scalar_amount,
             buyer_principal=buyer,
             seller_principal=seller,
+            is_opening=True,
             policy_state=evaluation.domain_state,
             binding=resolved.binding,
         )
@@ -703,6 +707,7 @@ class NegotiationRuntime:
             uses_scalar_amount=resumed.uses_scalar_amount,
             buyer_principal=Identity.model_validate(thread.get("buyer_principal")),
             seller_principal=Identity.model_validate(thread.get("seller_principal")),
+            is_opening=False,
             binding=resumed.resolved.binding,
         )
         acceptance = self._fix_acceptance_time(acceptance, hooks)
@@ -917,6 +922,7 @@ class NegotiationRuntime:
                 uses_scalar_amount=uses_scalar_amount,
                 buyer_principal=stored_buyer,
                 seller_principal=stored_seller,
+                is_opening=False,
                 binding=resolved.binding,
             )
             acceptance = self._fix_acceptance_time(acceptance, hooks)
@@ -1049,6 +1055,7 @@ class NegotiationRuntime:
             uses_scalar_amount=evaluation.uses_scalar_amount,
             buyer_principal=stored_buyer,
             seller_principal=stored_seller,
+            is_opening=False,
             policy_state=evaluation.domain_state,
             binding=resolved.binding,
         )

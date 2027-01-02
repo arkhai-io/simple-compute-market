@@ -2047,7 +2047,7 @@ runtime's chokepoint"). Touches
 each storefront's guard passes. No storefront's behaviour changes in this section. The three
 kits already carry this change's one version bump, which `make check-version-bumps` confirms.
 
-- [ ] 6k.1 In `kit/policy/src/market_policy/scalar_policies.py`, beside the escrow-shape
+- [x] 6k.1 In `kit/policy/src/market_policy/scalar_policies.py`, beside the escrow-shape
   match, add one public function that, given the opening listing, the listing as it now
   stands and the opening's selection, returns the current option that is the opening
   option's counterpart, or none (D16 "Which option is the counterpart"). The current option
@@ -2063,7 +2063,7 @@ kits already carry this change's one version bump, which `make check-version-bum
   kept beside a rate-only sibling; the selected one removed beside such a sibling; two such
   options both repriced, and one repriced with its sibling withdrawn; and unreadable options
   (112 F2, 120 F3).
-- [ ] 6k.2 In the same file, extract the entry-level escrow match as a public function: a
+- [x] 6k.2 In the same file, extract the entry-level escrow match as a public function: a
   named escrow contract, the first entry on the proposal's chain at that address, and that
   entry's literal fields. `match_escrow_shape` calls it, then applies its release-condition
   checks, every refusal reason kept (D15; 120 F4). An entry whose stated literal fields are
@@ -2072,12 +2072,12 @@ kits already carry this change's one version bump, which `make check-version-bum
   release-condition-only change match at the entry level; a changed token, an absent entry
   and a malformed one do not; the guard still answers as the full match does; and the
   existing cases pass unedited but for the malformed entry's reason.
-- [ ] 6k.3 In `kit/negotiation-runtime/src/market_negotiation_runtime/runtime.py`, have
+- [x] 6k.3 In `kit/negotiation-runtime/src/market_negotiation_runtime/runtime.py`, have
   `Acceptance` state whether it is of its thread's opening, set where each of the four
   acceptances is built: true for an accepted opening alone (D16 "At acceptance"). Verify in
   `kit/negotiation-runtime/tests/unit/test_acceptance_guard.py` that the guard reads true on
   an opening and false on an accepted counter, a buyer's accept and a force-accept.
-- [ ] 6k.4 In `kit/capacity-publication/src/market_capacity_publication/permissions.py`, have
+- [x] 6k.4 In `kit/capacity-publication/src/market_capacity_publication/permissions.py`, have
   `PublicationPermissions.accepting` take what the acceptance commits as a function of the
   stored listing, called once under the state lock on the listing it read, in place of a
   name fixed before it (D16 "At acceptance"); a listing that is absent, not open or marked is refused without
@@ -2086,12 +2086,35 @@ kits already carry this change's one version bump, which `make check-version-bum
   the listing as stored under the lock, a change committed before the lock included; what it
   names is what is judged ruled out; and a function naming nothing refuses nothing on that
   ground.
-- [ ] 6k.5 Verification point: `make -C kit/policy test` and `make -C
+- [x] 6k.5 Verification point: `make -C kit/policy test` and `make -C
   kit/negotiation-runtime test` (unit) and `make -C kit/capacity-publication test` (unit,
   library integration) pass; both storefronts' `test_publication_permissions.py`
   (application integration) pass unedited; and `change-workflow run pre-commit` reports no
   failure.
   End-to-end: every lane deal negotiates through the changed runtime with no guard; none is
+  added or owed.
+
+### 6k notes
+
+- The seams: `settlement_option_counterpart(opening_listing, current_listing, selection)` and
+  `match_accepted_escrow_entry(listing, proposal)` in `market_policy.scalar_policies`, the
+  latter returning an `EscrowShapeMatch` with `match_escrow_shape`'s entry-level reasons;
+  `Acceptance.is_opening`, a required field; `PublicationPermissions.accepting(...,
+  commits=<function of the stored listing>)`.
+- Where an ID is not kept, any option of either listing that cannot be read leaves no
+  counterpart, since it could be one of the options of the same terms.
+- Evidence (unit): `make -C kit/policy test` 153 passed, among them
+  `test_settlement_option_counterpart.py` and `test_escrow_shape_guard.py`, whose malformed
+  literal fields case now expects `escrow_not_in_accepted_set`; `make -C
+  kit/negotiation-runtime test` 88 passed. `make -C kit/capacity-publication test` (unit,
+  library integration) 346 passed. Both storefronts' `test_publication_permissions.py`
+  (application integration) passed unedited, 75 each. `make check-version-bumps` passes.
+- `change-workflow run pre-commit --base feat/improve-seller-quickstarts` passed the relock,
+  the packaging check, every suite (`make test`) and every other check but history wording,
+  on one phrase of `permissions.py`'s docstring; reworded, and `make check-repository`
+  then passed. The suites were not run again after that docstring edit.
+- Fresh-context check: nothing found.
+- End-to-end: every lane deal negotiates through the changed runtime with no guard; none is
   added or owed.
 
 ## 6l. VM continues a negotiation at its opening's rates
