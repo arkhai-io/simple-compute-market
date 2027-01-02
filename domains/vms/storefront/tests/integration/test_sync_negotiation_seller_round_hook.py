@@ -499,6 +499,55 @@ async def test_a_structure_changed_beyond_its_numbers_refuses(db, after, action)
     )
 
 
+def _publishing_after_resolution(db, monkeypatch, structure) -> None:
+    """Have every registry accept ``structure`` between the next continuation's
+    resolution and its validation: as soon as the resolution has read what the
+    registries hold."""
+    load = db.load_publications
+
+    async def load_then_publish(**kwargs):
+        rows = await load(**kwargs)
+        monkeypatch.setattr(db, "load_publications", load)
+        await _reprice(db, structure)
+        return rows
+
+    monkeypatch.setattr(db, "load_publications", load_then_publish)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", _ACTIONS)
+async def test_a_structure_changed_after_the_continuation_resolved_refuses(
+    db, monkeypatch, action
+):
+    await _reprice(db, _structure(_BEFORE))
+    hook = _countering_hook()
+    opened = await _open_shape_priced(db, hook)
+    _publishing_after_resolution(db, monkeypatch, _structure({**_BEFORE, "ram": "1"}))
+    hook.reset_mock()
+
+    with pytest.raises(OfferUnfulfillableError, match="rate_structure_changed_reopen"):
+        await _round(db, opened["negotiation_id"], action, hook)
+    hook.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", _ACTIONS)
+async def test_rates_changed_after_the_continuation_resolved_continue(
+    db, monkeypatch, action
+):
+    await _reprice(db, _structure(_BEFORE))
+    hook = _countering_hook()
+    opened = await _open_shape_priced(db, hook)
+    _publishing_after_resolution(db, monkeypatch, _structure(_AFTER))
+
+    response = await _round(db, opened["negotiation_id"], action, hook)
+
+    if action == "counter":
+        assert response["rate_structure_digest"] == opened["rate_structure_digest"]
+    else:
+        assert response["agreement"] is not None
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("action", _ACTIONS)
 async def test_a_registry_whose_accepted_payload_is_unknown_refuses(db, action):

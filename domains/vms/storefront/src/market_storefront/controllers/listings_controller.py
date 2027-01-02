@@ -261,8 +261,11 @@ class ListingsController:
             listing = Listing.model_validate(row)
 
         if row.get("status") == "closed":
-            await self._db.set_listing_paused(listing_id=listing_id, paused=False)
             publish_result = await reopen_order(listing, sqlite_client=self._db)
+            if publish_result.get("status") == "withdrawn":
+                # Withdrawn since it was judged: apply the close now due.
+                await apply_due_before_resume(listing_id, sqlite_client=self._db)
+                raise _closed_by_reconciliation("reconciliation")
         else:
             publish_result = await resume_open_order(
                 listing, row, sqlite_client=self._db

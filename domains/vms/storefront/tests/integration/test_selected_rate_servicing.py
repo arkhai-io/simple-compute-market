@@ -29,7 +29,7 @@ from market_deal_lifecycle.terms import (
 from market_negotiation_runtime import OfferUnfulfillableError
 from market_settlement_runtime.rate_servicing import RateServicing, RateServicingDeclaration
 
-from tests.unit.test_sync_negotiation_seller_round_hook import (  # noqa: F401 - db is a fixture
+from tests.integration.test_sync_negotiation_seller_round_hook import (  # noqa: F401 - db is a fixture
     _BUYER,
     _SELLER,
     _start,

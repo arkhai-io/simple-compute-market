@@ -15,7 +15,7 @@ from arkhai_vms_negotiation.amounts import (
 from market_core.schemas import PriceBasis, derive_settlement_option_id
 from market_identity import canonical_json
 from market_storefront.utils.config import negotiation_multiplier_floor
-from tests.unit import test_sync_negotiation_seller_round_hook as fixture
+from tests.integration import test_sync_negotiation_seller_round_hook as fixture
 
 
 def _negotiation(**values) -> Dynaconf:

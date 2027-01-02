@@ -259,11 +259,38 @@ async def reopen_order(
     *,
     sqlite_client: Any,
 ) -> dict[str, Any]:
-    """Reopen a seller's own close locally and at every registry, clearing it."""
+    """Reopen a seller's own close locally and at every registry, clearing it
+    and the listing's pause.
+
+    In ``operator`` mode a listing whose key is marked closed is left closed and
+    paused as it was, nothing is sent, and the status is ``withdrawn``: the mark
+    is read in the same hold of the state lock that would reopen it, so a
+    withdrawal committed since the seller's request was judged is honoured.
+    """
+    candidate = await _candidate(sqlite_client, order)
+
+    async def unmarked() -> bool:
+        if operator_listing_locks() is None:
+            return True
+        binding = await sqlite_client.load_listing_binding(
+            listing_id=candidate.listing_id
+        )
+        store = SQLitePublicationApprovalStore(sqlite_client.db_path)
+        return not (await store.withdrawal(binding.derivation_key)).closed
+
     return await build_publication_runtime(
         sqlite_client,
         registry_client_factory=_make_registry_client,
-    ).reopen(await _candidate(sqlite_client, order), reopened_by="seller")
+    ).reopen(
+        candidate,
+        reopened_by="seller",
+        admitted=unmarked,
+        written=partial(
+            sqlite_client.set_listing_paused,
+            listing_id=candidate.listing_id,
+            paused=False,
+        ),
+    )
 
 
 async def close_order(

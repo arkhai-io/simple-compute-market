@@ -2156,7 +2156,7 @@ Delivers D16 in the VM storefront, flat and family-priced, in both modes (112 F2
   accepted structure is known and differs from the opening's in numbers alone. An opening is
   refused on divergence as today, and an exit is refused on none of these. Replies and the
   agreement carry the opening's option and rate-structure digest (D16 "How VM does it").
-  In `domains/vms/storefront/tests/unit/test_sync_negotiation_seller_round_hook.py`, replace
+  In `domains/vms/storefront/tests/integration/test_sync_negotiation_seller_round_hook.py`, replace
   the tests asserting that a repricing and a converged divergence refuse an open thread, and
   prove there, over its real store: rates differing between registries in number alone; a
   structural divergence; an unknown accepted payload; a family added and removed; no
@@ -2247,6 +2247,21 @@ Delivers D16 in the VM storefront, flat and family-priced, in both modes (112 F2
 - End-to-end: the VM lane's deals negotiate over listings whose rates do not change, so
   they show the recorded opening changes no ordinary deal; none changes a rate during a
   negotiation, and none is owed (D14).
+
+Round fixes after implementation review 130:
+
+- 130 F2: VM `validate_continuation` also refuses `rate_structure_changed_reopen` where the
+  registries agree on a structure differing from the opening's beyond rate numbers, so a
+  change published between resolution and validation does not pass on the earlier read.
+  Where they differ in rate numbers alone, the comparison is not made on the stored listing.
+- 130 F3: `test_sync_negotiation_seller_round_hook.py` is now under the VM storefront's
+  `tests/integration/` (library integration: the runtime over its real store, no
+  application); 6l.2 named it under `tests/unit/` and now cites where it is. `test_selected_rate_servicing.py`,
+  which takes its database fixture, moved with it. `unit/test_vm_multiplier.py` imports
+  pure helpers from the moved module.
+- Evidence: library integration, the moved suite, `test_vm_multiplier.py` and the
+  selected-rate suite passed. Against `b788152e5` (`test-before`), the three
+  changed-after-resolution refusals failed and their numbers-only controls passed.
 
 ## 6m. Bare metal refuses a removed escrow, and both storefronts end alike
 
@@ -2367,6 +2382,25 @@ BU the bare-metal `unit/test_publication_permissions_match.py`; PC and PE `kit/p
 | No recorded opening | VH `a_thread_with_no_recorded_opening_refuses_at_unchanged_rates` | BP `a_thread_with_no_recorded_opening_is_priced_from_the_current_listing` (D16) |
 | The opening-record migration | `test_migration_chain.py` | none: bare metal's record predates this change |
 | Which changes are rate-only, exhaustively | PC; VM `a_rate_structure_differs_in_numbers_alone` | PC |
+
+Round fix after implementation review 130:
+
+- 130 F1: in `operator` mode both storefronts' seller reopen reads the key's closed mark
+  in the state-lock hold that reopens, and clears the pause in it (the kit reopen's
+  `admitted` and `written`). A refused reopen applies the close then due and is refused as
+  closed by reconciliation.
+- Evidence: application integration through the typed client, one ordered case in each
+  storefront's `test_publication_permissions.py`. Against `b788152e5` (`test-before`) that
+  case failed in each, and the files' other cases passed.
+- Checks on the round fixes (130 F1 to F3): `change-workflow run pre-commit` on the fix tree
+  passed `dist-clean`, `check-packaging` and `test` (`make validate-local`, every suite) and
+  the strict OpenSpec validation, and failed `check-repository` on one citation of the moved
+  suite's old path, in 6l.2; with the citation corrected, `make check-repository` passed. A
+  fresh-context check found no correctness defect. Fixed from it: the selected-rate suite,
+  database-backed and touched, moved to `tests/integration/`. Declined: a shared kit
+  predicate for the two storefronts' mark reading, three lines each over the kit's own
+  store; and moving `unit/test_vm_multiplier.py`'s pure helpers out of the module it now
+  imports from `tests/integration/`.
 
 ## 7. The charts' seller examples and the operator handbook
 

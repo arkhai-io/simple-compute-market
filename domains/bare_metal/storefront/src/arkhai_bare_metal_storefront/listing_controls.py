@@ -19,7 +19,12 @@ import sqlite3
 from functools import partial
 from typing import Any
 
-from market_capacity_publication import BoundListing, PublicationRuntime, ResumeDue
+from market_capacity_publication import (
+    BoundListing,
+    PublicationRuntime,
+    ResumeDue,
+    SQLitePublicationApprovalStore,
+)
 
 from .listing_binding import bare_metal_listing_binding
 from .publication_permissions import apply_due_before_resume
@@ -109,7 +114,12 @@ async def pause_listing(
 async def resume_listing(
     runtime: BareMetalStorefrontRuntime, listing_id: str
 ) -> dict[str, Any]:
-    """Clear the listing's pause and re-list it, as its operator asks."""
+    """Clear the listing's pause and re-list it, as its operator asks.
+
+    In ``operator`` mode a listing whose key is marked closed by the time it
+    would be reopened stays closed and paused as it was, and is refused: the
+    mark is read in the same hold of the state lock that would reopen it.
+    """
     stored = await runtime.db.load_listing(listing_id=listing_id)
     binding = await bare_metal_listing_binding(runtime.db, listing_id)
     if stored is None or binding is None:
@@ -119,7 +129,10 @@ async def resume_listing(
         raise _closed_by_reconciliation(stored.get("closed_by"))
     publication = _publication(runtime)
     locks = runtime.operator_listing_locks
-    if locks is not None:
+
+    async def apply_due() -> None:
+        if locks is None:
+            return
         due = await apply_due_before_resume(
             listing_id,
             sqlite_client=runtime.db,
@@ -135,11 +148,30 @@ async def resume_listing(
         )
         if due is ResumeDue.CLOSED:
             raise _closed_by_reconciliation("reconciliation")
+
+    await apply_due()
     candidate = await bare_metal_publication_candidate(runtime.db, listing_id)
-    await runtime.db.set_listing_paused(listing_id=listing_id, paused=False)
+    unpause = partial(
+        runtime.db.set_listing_paused, listing_id=listing_id, paused=False
+    )
+
+    async def unmarked() -> bool:
+        if locks is None:
+            return True
+        durable = await runtime.db.load_listing_binding(listing_id=listing_id)
+        store = SQLitePublicationApprovalStore(runtime.db.db_path)
+        return not (await store.withdrawal(durable.derivation_key)).closed
+
     if closed:
-        result = await publication.reopen(candidate, reopened_by="seller")
+        result = await publication.reopen(
+            candidate, reopened_by="seller", admitted=unmarked, written=unpause
+        )
+        if result.get("status") == "withdrawn":
+            # Withdrawn since it was judged: apply the close now due.
+            await apply_due()
+            raise _closed_by_reconciliation("reconciliation")
     else:
+        await unpause()
         result = await publication.publish(candidate)
     registry_status = str(result.get("status", "unknown"))
     return {

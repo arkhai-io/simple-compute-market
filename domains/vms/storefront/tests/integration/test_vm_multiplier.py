@@ -36,8 +36,8 @@ from market_storefront.settlement_stages import delivery_facts, vm_evidence
 from tests.integration.test_capacity_reservation_boundary import SITE_AUTHORITIES, site_app, _client
 from tests._settings_overrides import settings_overrides
 from tests.fake_site import FakeProjectionSite, loaded_site_projection_state
-from tests.unit.test_sync_negotiation_seller_round_hook import db, marketplace_dependencies
-from tests.unit import test_sync_negotiation_seller_round_hook as fixture
+from tests.integration.test_sync_negotiation_seller_round_hook import db, marketplace_dependencies
+from tests.integration import test_sync_negotiation_seller_round_hook as fixture
 
 
 async def prepare(db, hourly=100, capacity_runtime=None, seller_round_hook=None):

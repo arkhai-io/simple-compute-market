@@ -1229,6 +1229,51 @@ async def test_a_resume_meeting_a_removal_is_refused_and_sends_no_term(tmp_path,
         await _reopened_on_fresh_approval(world, listing_id)
 
 
+class _HeldBeforeReopen(ListingLocks):
+    """Holds the second request for a listing's state lock, before it is
+    granted, until ``release``: a resume asks once to be judged and again to
+    reopen."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.requests = 0
+        self.reached = asyncio.Event()
+        self.release = asyncio.Event()
+
+    @contextlib.asynccontextmanager
+    async def state(self, listing_id: str):
+        self.requests += 1
+        if self.requests == 2:
+            self.reached.set()
+            await asyncio.wait_for(self.release.wait(), _BOUND)
+        async with super().state(listing_id):
+            yield
+
+
+async def test_a_reopen_judged_before_a_withdrawal_is_refused_and_sends_no_term(
+    tmp_path,
+):
+    async with _storefront(tmp_path) as world:
+        listing_id = await _published(world, hinted=True)
+        key = (await world.db.load_listing_binding(listing_id=listing_id)).derivation_key
+        await world.seller.close_listing(listing_id)
+        world.registries.sent.clear()
+        locks = container.resolved_listing_locks = _HeldBeforeReopen()
+        first = asyncio.create_task(_closed_by_resume(world, listing_id))
+        await asyncio.wait_for(locks.reached.wait(), _BOUND)
+
+        world.pools[:] = [_pool({"settlements": []})]
+        await world.client.admin_run_lifecycle_cycle("site-projections")
+        await _closed_by_resume(world, listing_id)
+        locks.release.set()
+        await asyncio.wait_for(first, _BOUND)
+
+        listing = await world.db.load_listing(listing_id=listing_id)
+        assert (listing["status"], listing["closed_by"]) == ("closed", "reconciliation")
+        assert (await _store(world).withdrawal(key)).closed
+        assert _sent_open(world, listing_id) == []
+
+
 def _forget_outcome(world: PublicationApp, listing_id: str) -> None:
     """Leave the listing's first publication with no known answer."""
     with sqlite3.connect(world.db.db_path) as conn:

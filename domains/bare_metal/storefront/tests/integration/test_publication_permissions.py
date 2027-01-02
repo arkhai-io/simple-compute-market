@@ -1440,6 +1440,52 @@ async def test_a_reopen_decided_before_a_withdrawal_is_given_up(tmp_path, monkey
         ]
 
 
+class _HeldBeforeReopen(ListingLocks):
+    """Once armed, holds the second request for a listing's state lock, before
+    it is granted, until ``release``: a resume asks once to be judged and again
+    to reopen."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.requests: int | None = None
+        self.reached = asyncio.Event()
+        self.release = asyncio.Event()
+
+    @contextlib.asynccontextmanager
+    async def state(self, listing_id: str):
+        if self.requests is not None:
+            self.requests += 1
+            if self.requests == 2:
+                self.reached.set()
+                await asyncio.wait_for(self.release.wait(), _BOUND)
+        async with super().state(listing_id):
+            yield
+
+
+async def test_a_reopen_judged_before_a_withdrawal_is_refused_and_sends_no_term(
+    tmp_path, monkeypatch
+):
+    locks = _HeldBeforeReopen()
+    async with _storefront(
+        tmp_path, monkeypatch, hinted=True, listing_locks=locks
+    ) as world:
+        await _closed_by_seller(world)
+        locks.requests = 0
+        first = asyncio.create_task(_refused_as_closed(world))
+        await asyncio.wait_for(locks.reached.wait(), _BOUND)
+
+        await world.poll(_pool(settlements=[]))
+        await _refused_as_closed(world)
+        locks.release.set()
+        await asyncio.wait_for(first, _BOUND)
+
+        listing = await world.listing()
+        assert (listing["status"], listing["closed_by"]) == ("closed", "reconciliation")
+        assert _sent_options(world) == []
+        # Its close alone is sent.
+        assert {operation for operation, *_ in world.registries.sent} == {"closed"}
+
+
 async def test_a_resume_reopens_a_listing_its_seller_closed(tmp_path, monkeypatch):
     async with _storefront(tmp_path, monkeypatch) as world:
         await _closed_by_seller(world)

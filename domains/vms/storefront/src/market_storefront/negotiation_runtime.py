@@ -1403,6 +1403,14 @@ def build_vm_negotiation_runtime(
         if refusal == RATE_STRUCTURE_DIVERGENT and opened is not None:
             if await _diverging_in_rates_alone(repository, opened):
                 refusal = None
+        elif (
+            refusal is None
+            and opened is not None
+            and not same_rate_structure_terms(opened, current)
+        ):
+            # Registries that agree are judged on what they now hold, which
+            # may have changed since the continuation was resolved.
+            refusal = RATE_STRUCTURE_CHANGED_REOPEN
         if refusal is not None:
             raise OfferUnfulfillableError(refusal, listing_id=listing_id)
         if opened is None:
