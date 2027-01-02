@@ -53,9 +53,9 @@ def test_the_image_installs_every_archive_and_asks_galaxy_for_none() -> None:
     admitted = (SERVICE / "Dockerfile.dockerignore").read_text().splitlines()
 
     assert (
-        "RUN --mount=type=bind,source=provisioning/compute/service/collections,"
-        "target=/tmp/collections \\\n"
-        "    /home/appuser/ansible-venv/bin/ansible-galaxy collection install --offline \\\n"
+        "COPY --chown=appuser:appuser "
+        "provisioning/compute/service/collections/*.tar.gz /tmp/collections/\n"
+        "RUN /home/appuser/ansible-venv/bin/ansible-galaxy collection install --offline \\\n"
         "        /tmp/collections/*.tar.gz\n"
     ) in dockerfile
     assert "galaxy.ansible.com" not in dockerfile

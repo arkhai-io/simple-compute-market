@@ -1282,6 +1282,24 @@ fixes to sections 2, 3, 6 and 7:
   another checkout's `PWD`, so 18 Compose rendering tests read its paths, and had
   no `bunx` on `PATH` for the OpenSpec validation. The passing run corrected both,
   over the same tree.
+- Fix outside the plan, merge review finding 85 F1 (a defect of the landing
+  branch's image, fixed here on the owner's word): the builder stage of
+  `provisioning/compute/service/Dockerfile` copies the collection archives as
+  `appuser` instead of bind-mounting them, since a bind mount keeps the
+  checkout's modes and does not make `appuser` the owner. Proven by building the whole image from a copy of
+  `2dd2726c2` whose files were readable by their owner alone: before the fix the
+  build failed with `Could not find /tmp/collections/*.tar.gz`, and with the
+  fixed Dockerfile it succeeded and `ansible-galaxy collection list` in the image
+  showed the four declared collections. The archives are unchanged and match
+  their reviewed SHA-256 entries. `test_image_collections.py` (unit) pins the new
+  instructions: 4 passed, and against `2dd2726c2` the pinning test failed.
+  `make build-provisioning` then `make test-provisioning-iac-native`: the VM
+  gate 93 passed, the family gate 87 run, 0 failed, 0 skipped (the Dockerfile
+  comment was reworded afterwards). `change-workflow run pre-commit` with
+  `--base origin/dev`: `pre-commit at 2dd2726c27f3b7229e5efd614c2547d343f1c6fe:
+  passed, exit 0`. The fresh-context compliance check found no breach of the
+  guidance and no overstated claim; its point that a bind mount need not keep
+  the checkout's owner was taken into the comment and this note.
 
 ## 9. L1 — client startup on ARM64 and AMD64 (live, DEV)
 

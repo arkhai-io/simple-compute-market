@@ -50,9 +50,11 @@ RUN --mount=type=cache,target=/home/appuser/.cache/uv,uid=${APPUSER_UID} \
 # the build asks Galaxy for nothing. They are the union of every composed domain's
 # provisioning/iac/ansible/requirements.yml; a service test holds the directory to
 # exactly that union. ansible-galaxy checks each file against the collection's own
-# manifest as it installs it.
-RUN --mount=type=bind,source=provisioning/compute/service/collections,target=/tmp/collections \
-    /home/appuser/ansible-venv/bin/ansible-galaxy collection install --offline \
+# manifest as it installs it. They are copied rather than bind-mounted: a bind
+# mount keeps the checkout's modes and does not make appuser the owner, so appuser
+# could not read the archives of a checkout made under a restrictive umask.
+COPY --chown=appuser:appuser provisioning/compute/service/collections/*.tar.gz /tmp/collections/
+RUN /home/appuser/ansible-venv/bin/ansible-galaxy collection install --offline \
         /tmp/collections/*.tar.gz
 
 # The lock is used as committed: the project's pyproject and lock sit at the
