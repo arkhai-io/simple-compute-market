@@ -2254,7 +2254,7 @@ Delivers bare metal's one check in either mode, the same named outcomes as 6l.5,
 round's proof (D15 "Bare metal's removed entry, in either mode", D16, D14; 112 F1, 120 F2,
 F4). Touches `domains/bare_metal/storefront`.
 
-- [ ] 6m.1 In
+- [x] 6m.1 In
   `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/negotiation_runtime.py`,
   have `validate_continuation` hold the thread's pinned escrow proposal to the stored
   listing's accepted escrows by 6k.2's entry-level match, reading the listing as now stored
@@ -2267,19 +2267,19 @@ F4). Touches `domains/bare_metal/storefront`.
   the entry removed, and its token replaced, refused; in `automatic` mode a changed release
   condition and a closed listing accepted as released; an exit taken; and a thread with no
   recorded opening priced from the current listing as released.
-- [ ] 6m.2 In `publication_permissions.py`, take the runtime's word for whether an acceptance
+- [x] 6m.2 In `publication_permissions.py`, take the runtime's word for whether an acceptance
   is its opening, and match a selection as 6l.4 does: an opening by ID, and any other by the
   counterpart, though no bare-metal continuation carries a selection today (D16 "Callers").
   Verify that the existing repriced-while-it-waits case refuses, and with a unit case in
   `domains/bare_metal/storefront/tests/unit/test_publication_permissions_match.py` of the
   counterpart match.
-- [ ] 6m.3 Add 6l.5's cases to bare metal's `test_publication_permissions.py` under the same
+- [x] 6m.3 Add 6l.5's cases to bare metal's `test_publication_permissions.py` under the same
   test names, in both modes, each rate changed by the listing's ordinary publication, the
   accepted escrow standing where VM has the selected option; a changed release condition is
   refused in `operator` mode. Keep the existing price-basis test only where it shows something
   these do not. Any outcome that differs from VM's is either a difference D15 or D16 states,
   named in the notes, or a defect fixed here.
-- [ ] 6m.4 Verification point, for the round (taking over 6j.4): `make -C
+- [x] 6m.4 Verification point, for the round (taking over 6j.4): `make -C
   domains/bare_metal/storefront test` and `make -C domains/vms/storefront test` pass (unit,
   library integration, application integration), no test of this change skipped or an
   expected failure; `change-workflow run pre-commit` reports no failure, the strict OpenSpec
@@ -2292,6 +2292,81 @@ F4). Touches `domains/bare_metal/storefront`.
   proven here at application integration, as D14 settles, and none is owed. The
   `automatic`-mode scenarios sections 6a to 6l name cover the default, `e2e_bare_metal_deal`
   needing a real whole host no lane selects.
+
+### 6m notes
+
+- Bare metal's `validate_continuation` holds the thread's pinned escrow proposal to the stored
+  listing by `match_accepted_escrow_entry`. The kit validates no exit, so an exit is not
+  refused. `PINNED_OPTION_WITHDRAWN` is defined in `negotiation_runtime.py`, which
+  `publication_permissions.py` imports, as in VM.
+- Where bare metal's outcomes differ from VM's, each is one D15 or D16 states:
+  - a repriced entry's rate-only sibling withdrawn refuses nothing: an accepted escrow entry
+    has no identity a proposal names (D15), so the entry left on the same contract and token
+    is the one held to. VM refuses it as its option's removal. The case is named
+    `test_withdrawing_a_repriced_options_rate_only_sibling_refuses_nothing` for what it
+    shows, unlike 6m.3's "same names";
+  - a thread with no recorded opening is priced from the current listing (D16), where VM
+    refuses it;
+  - two entries differing in rate alone, both repriced, refuse nothing, for the same reason
+    as the sibling; no case of its own;
+  - a changed rate unit continues on the opening's rate and unit (D16 "The limit"), where
+    VM refuses it; no case of its own;
+  - a changed release condition is refused in `operator` mode alone (D15).
+- `test_an_open_negotiation_keeps_its_price_basis_and_an_explicit_amount`,
+  `test_a_new_negotiation_is_priced_at_the_newly_approved_rate` and
+  `test_an_approved_escrow_rate_change_refuses_nothing` are replaced by the shared cases,
+  which show that the opening's basis is kept and a named amount agreed; the buyer now
+  names the new rate, and the administrator an amount between the two.
+  `test_an_escrow_entrys_rate_alone_refuses_nothing` stays.
+- Evidence: `test_publication_permissions.py` (application integration through the typed
+  client) and `test_publication_permissions_match.py` (unit), 128 passed together.
+  `change-workflow run test-before … test_publication_permissions.py --at` 6l's commit: a
+  removed entry in `automatic` mode and a replaced token in both modes failed on all three
+  paths. The other new cases pass there, bare metal having continued on its opening's
+  record already.
+- The application case of an option repriced while its opening is decided reprices a payment
+  option's rate; the case beside it changes a contact option's other terms.
+
+- `change-workflow run pre-commit --base feat/improve-seller-quickstarts` passed at this
+  section's tree, `make test` and the strict OpenSpec validation included: bare-metal
+  storefront 1058 passed; VM storefront unit 1245 passed and 1 skipped, integration 1093
+  passed. The skip is no test of this change.
+- Fresh-context check: found a comment claiming more than the continuation check does, a
+  garbled test docstring, and rows of the table below that overstated their tests or left a
+  difference unnamed; each fixed.
+- End-to-end: no scenario runs operator mode or changes a rate during a negotiation; none is
+  owed (D14). `automatic`-mode scenarios named by sections 6a to 6l cover the default;
+  `e2e_bare_metal_deal` needs a real whole host no lane selects.
+
+#### D14's round 2 proofs of a rate change, and their tests
+
+Replaces the rows of section 6j's table on a repriced option, a rate change alone and a later
+round. Names omit `test_`. VP and BP are the storefronts' integration
+`test_publication_permissions.py`; VS the VM `test_buyer_selection_negotiation.py`; VH the VM
+`unit/test_sync_negotiation_seller_round_hook.py`; VM the VM `unit/test_vm_multiplier.py`;
+BU the bare-metal `unit/test_publication_permissions_match.py`; PC and PE `kit/policy`'s
+`test_settlement_option_counterpart.py` and `test_escrow_shape_guard.py`.
+
+| Proof | VM | Bare metal |
+|---|---|---|
+| A later round at the opening's rate, changed once, twice, and across a restart | VP `an_open_negotiation_keeps_its_opening_rate` | BP, same name |
+| A new negotiation at the new rate once in effect; the old one while the loops are held after approval | VP `a_new_negotiation_is_priced_at_the_new_rate_once_it_takes_effect` | BP, same name |
+| The new rate's amount named, a force-accepted amount, and the accept of the last counter | VP `the_amount_named_across_a_rate_change_is_the_one_agreed` | BP, same name |
+| The selected option, or accepted entry, removed or its token replaced, in both modes | VP `a_removed_option_refuses_a_thread_opened_on_it`; `a_changed_escrow_entry_refuses[token]` (`operator`) | BP `a_removed_option_refuses…`, `a_replaced_token_refuses_a_thread_opened_on_the_entry` |
+| Closed, ruled out and not republished, and (bare metal) a changed release condition, in `operator` mode | VP `a_repriced_thread_is_refused_what_no_cycle_has_applied` | BP, same name |
+| An option of other terms withdrawn refuses nothing | VP `withdrawing_an_option_of_other_terms_refuses_nothing` | BP, same name |
+| The rate-only sibling of a repriced selection withdrawn (120 F3) | VP `withdrawing_a_repriced_options_rate_only_sibling_refuses`; PC | accepted, above: BP `…_sibling_refuses_nothing` |
+| The entry-level escrow match (120 F4) | PE | PE; BP's removal and token cases reach it |
+| An accepted rental unchanged by a later rate change | VP `an_accepted_rental_is_unchanged_by_a_later_rate_change` | BP, same name |
+| An option repriced while its opening is decided refused, in `operator` mode | VP `an_option_repriced_while_its_opening_is_decided_is_refused` | BP, same name; BU |
+| A family-priced counter and force-accept by multiplier, a revised shape, a family added or removed, the accepted reply verified by the buyer | VS `a_family_rate_change_prices_an_open_negotiation_at_its_opening`, `a_family_added_or_removed_refuses…` | none: bare metal prices no family |
+| The selected option removed beside a rate-only sibling, and two both repriced | VP `options_differing_in_rate_alone_cannot_be_told_apart` | differs, above: entries differing in rate alone are not told apart, and refuse nothing |
+| Setup amount, payee, asset, unit or lifecycle changed | VP `an_option_changed_beyond_its_rate_refuses` | differs: a changed token is refused (BP `a_replaced_token…`); a unit continues (D16 "The limit"); the rest are terms of an option, which a bare-metal thread does not name |
+| A repriced option then ruled out | VP `a_repriced_thread_is_refused…[ruled-out]` | BP, same name |
+| Registries differing in numbers alone, and in structure | VH `a_published_repricing_continues…`, `registries_holding_different_rates…`, `…different_structures_refuse` | none: bare metal pins no rate structure |
+| No recorded opening | VH `a_thread_with_no_recorded_opening_refuses_at_unchanged_rates` | BP `a_thread_with_no_recorded_opening_is_priced_from_the_current_listing` (D16) |
+| The opening-record migration | `test_migration_chain.py` | none: bare metal's record predates this change |
+| Which changes are rate-only, exhaustively | PC; VM `a_rate_structure_differs_in_numbers_alone` | PC |
 
 ## 7. The charts' seller examples and the operator handbook
 

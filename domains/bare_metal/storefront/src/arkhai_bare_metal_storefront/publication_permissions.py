@@ -31,20 +31,13 @@ from market_policy.scalar_policies import (
     is_escrow_proposal,
     match_escrow_shape,
     selected_settlement_artifact,
+    settlement_option_counterpart,
 )
 from market_settlement_runtime.option_narrowing import ACCEPTED_ESCROWS
 
+from .negotiation_runtime import PINNED_OPTION_WITHDRAWN
 from .publication_approval import BareMetalPublicationApproval
 from .publication_terms import ConfiguredTerms, held_pool_view
-
-#: The reason a round gives for a proposal selecting nothing the listing now
-#: offers (``arkhai_vms_negotiation.storefront_round``'s wording, which both
-#: compute storefronts answer with).
-PINNED_OPTION_WITHDRAWN = (
-    "pinned_option_withdrawn: the listing no longer offers the option the "
-    "opening selected"
-)
-
 
 def _no_state_lock(_listing_id: str) -> AbstractAsyncContextManager[None]:
     # The permissions hold the listing's state lock around every judgement and
@@ -86,20 +79,43 @@ def _selection(proposal: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
     return selection if isinstance(selection, Mapping) else None
 
 
-def _committed(proposal: Mapping[str, Any] | None) -> str:
-    """What accepting ``proposal`` commits, as the classification of a
-    listing's options names a ruled-out one."""
-    selection = _selection(proposal)
-    if selection is not None:
-        return str(selection.get("option_id") or "")
-    return ACCEPTED_ESCROWS if is_escrow_proposal(proposal) else ""
+def _offered(
+    listing: Mapping[str, Any],
+    acceptance: Acceptance,
+    opened: Mapping[str, Any] | None,
+) -> Mapping[str, Any] | None:
+    """The option of ``listing`` that ``acceptance``'s selection names: by ID
+    for an opening, and otherwise the counterpart of the option the opening
+    selected in ``opened``, the listing it was priced against."""
+    proposal = acceptance.pinned_proposal
+    if acceptance.is_opening:
+        return selected_settlement_artifact(listing, proposal)
+    if opened is None:
+        return None
+    return settlement_option_counterpart(opened, listing, _selection(proposal))
+
+
+def _committed(
+    listing: Mapping[str, Any],
+    acceptance: Acceptance,
+    opened: Mapping[str, Any] | None,
+) -> str | None:
+    """What accepting commits of ``listing``, as the classification of its
+    options names a ruled-out one, or ``None`` for nothing it offers."""
+    proposal = acceptance.pinned_proposal
+    if _selection(proposal) is None:
+        return ACCEPTED_ESCROWS if is_escrow_proposal(proposal) else None
+    option = _offered(listing, acceptance, opened)
+    return None if option is None else str(option.get("option_id") or "")
 
 
 def _refusal(
-    judgement: AcceptanceJudgement, proposal: Mapping[str, Any] | None
+    judgement: AcceptanceJudgement,
+    acceptance: Acceptance,
+    opened: Mapping[str, Any] | None,
 ) -> str | None:
-    """Why the acceptance of ``proposal`` is refused, in the words of the check
-    the storefront already makes of the same thing, or ``None``."""
+    """Why the acceptance is refused, in the words of the check the storefront
+    already makes of the same thing, or ``None``."""
     listing = judgement.listing
     refused = judgement.refusal
     if refused is PermissionRefusal.NOT_OPEN:
@@ -110,10 +126,17 @@ def _refusal(
     if refused is not None:
         # Marked closed, or due to close: what a cycle would have left.
         return "listing_not_open (status='closed')"
+    proposal = acceptance.pinned_proposal
+    selection = _selection(proposal)
     escrow = is_escrow_proposal(proposal)
-    if _selection(proposal) is None and not escrow:
+    if selection is None and not escrow:
         return None
-    if selected_settlement_artifact(listing, proposal) is None:
+    offered = (
+        _offered(listing, acceptance, opened)
+        if selection is not None
+        else selected_settlement_artifact(listing, proposal)
+    )
+    if offered is None:
         return PINNED_OPTION_WITHDRAWN
     return match_escrow_shape(listing, proposal).refusal if escrow else None
 
@@ -145,11 +168,16 @@ def bare_metal_acceptance_guard(
             site_projections=site_projections,
             configured=configured,
         )
-        proposal = acceptance.pinned_proposal
+        opened = None
+        if not acceptance.is_opening:
+            opened = await repository.load_bare_metal_opening_listing(
+                negotiation_id=acceptance.negotiation_id
+            )
         async with permissions.accepting(
-            acceptance.listing_id, commits=lambda _listing: _committed(proposal)
+            acceptance.listing_id,
+            commits=partial(_committed, acceptance=acceptance, opened=opened),
         ) as judgement:
-            yield _refusal(judgement, proposal)
+            yield _refusal(judgement, acceptance, opened)
 
     return guard
 

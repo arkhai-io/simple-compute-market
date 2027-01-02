@@ -63,6 +63,7 @@ from market_negotiation_runtime import (
     NegotiationRuntime,
     NegotiationStateError,
     NegotiationTerms,
+    OfferUnfulfillableError,
     OpeningRecord,
     ResolvedNegotiation,
     RoundEvaluation,
@@ -70,6 +71,10 @@ from market_negotiation_runtime import (
 )
 from market_policy.listing_source import ListingSourceVerdict
 from market_policy.negotiation_middleware import NegotiationDecision
+from market_policy.scalar_policies import (
+    is_escrow_proposal,
+    match_accepted_escrow_entry,
+)
 from market_settlement_runtime import AcceptedObligationArtifacts
 from market_settlement_runtime.rate_servicing import RateServicing, RateServicingUnavailable
 from market_settlement_runtime.horizon import RateTermProjections, ResolvedHorizon, resolve_horizon
@@ -108,6 +113,14 @@ class BareMetalNegotiationRefusal(ValueError):
 
 
 AcceptedAgreementBuilder = Callable[[Mapping[str, Any]], Mapping[str, Any] | None]
+
+#: The reason a proposal selecting nothing the listing now offers is refused
+#: (``arkhai_vms_negotiation.storefront_round``'s wording, which both compute
+#: storefronts answer with).
+PINNED_OPTION_WITHDRAWN = (
+    "pinned_option_withdrawn: the listing no longer offers the option the "
+    "opening selected"
+)
 
 
 def _with_agreement(
@@ -536,6 +549,17 @@ def build_bare_metal_negotiation_runtime(
             raise NegotiationStateError(
                 "negotiation terms differ from the terms it opened with"
             )
+        # A continuation is priced from its opening's record, which cannot show
+        # that the listing has since stopped accepting the pinned escrow. This
+        # reads the stored listing, in either publication approval mode.
+        pinned = thread.get("buyer_escrow_proposal")
+        if is_escrow_proposal(pinned):
+            listing_id = str(thread["our_listing_id"])
+            stored = await repository.load_listing(listing_id=listing_id)
+            if match_accepted_escrow_entry(stored, pinned).entry is None:
+                raise OfferUnfulfillableError(
+                    PINNED_OPTION_WITHDRAWN, listing_id=listing_id
+                )
 
     async def evaluate(request: RoundRequest) -> RoundEvaluation:
         message = request.terms.decoded
