@@ -316,6 +316,19 @@ only:
     setting on `ArkhaiPaymentsConfig` regenerates them, and bumps the charts if this branch has not
     already done so.
 
+  Fix (merge review 109, F2): `quote_retention.py`'s module docstring now says only what the module
+  is for, as [`comments.md`, "Comments do not repeat the specification or the
+  handbook"](../../../docs/guidance/engineering/comments.md#comments-do-not-repeat-the-specification-or-the-handbook)
+  requires, and why quotes are kept by default moved to `FeeQuoteRetention`'s. No behaviour changes,
+  so no test is added. `make -C kit/arkhai-payments test` passed: mypy, the vectors, the
+  generated-model check and 472 tests (unit and library integration). `change-workflow run
+  pre-commit` on tree `a28c4e93` closed `after-functional-change` passed, `pre-commit-functional`
+  passed (`check-packaging` and the whole `make test`) and `pre-commit` passed, the strict OpenSpec
+  validation and `make check-repository` among its checks. A fresh-context check of the diff found
+  the docstring change consistent with the guidance and nothing private. Its findings were all in
+  8.3's task text and D8: the package-index case, the checkout build, the one local folder, naming
+  the store once, `schema/SOURCE.md`'s manual update paragraph and a line's wrapping; all fixed.
+
 ## 3. Prepare a verified quote for an acceptance behind a provisional port
 
 Correction note: this section answers every failure `payments_fee_quote_unavailable`, compares no
@@ -1268,8 +1281,9 @@ Touches the three buyers:
 ## 8. Vendor the published fee-quote contract
 
 Replanned against the reviewed design. Delivers, once every gate below is met, the vendored schema
-and vectors and the regenerated wire models. It answers to D8, to the design's "Contract" gate and
-to `design.md`, "Open Questions". Touches `kit/arkhai-payments`:
+and vectors, the one target that imports them and the regenerated wire models. It answers to D8, to
+the design's "Contract" gate and to `design.md`, "Open Questions". Touches `kit/arkhai-payments`:
+- `Makefile`, a new import script, its pin file and its tests;
 - `schema/SOURCE.md`, `schema/payments.schema.json` and `test-vectors/payments.json`;
 - `src/market_arkhai_payments/contract_data/`, `src/market_arkhai_payments/models.py` and
   `kit/arkhai-payments/scripts/generate_models.py`;
@@ -1283,6 +1297,8 @@ to `design.md`, "Open Questions". Touches `kit/arkhai-payments`:
   - their source has an approved public provenance, and an exact schema pin that verifies against
     the published bytes (D8). The open provenance row in `openspec/changes/README.md` is settled
     with it;
+  - the publication gives the schema and the vectors each a version and a digest in an approved
+    public store (D8);
   - open pull request #387's edits to `kit/arkhai-payments` and the lock files are rebased on or
     settled with (this file's preamble).
 
@@ -1329,14 +1345,39 @@ to `design.md`, "Open Questions". Touches `kit/arkhai-payments`:
   Record what was compared and the result in this task's note, with whether the timeout answers are
   signed or name the transaction (D20's first condition verifies what the contract gives), and
   whether the refusal of a future instant states the provider's own instant, which D1's log names.
-- [ ] 8.3 Vendor the published schema and vectors under the new pin in `schema/SOURCE.md`, in the
-  approved public form, copy them into `contract_data/`, and regenerate `models.py`.
-  `check-generated` and `check-vectors` cover the quote, limit, timeout and signature schemas and
-  vectors. (D8, D24.)
+- [ ] 8.3 Add one import target, ahead of the existing generator, and vendor the published schema and
+  vectors through it, as
+  [`cross-repository.md`, "Another repository's artifacts are vendored by one target"](../../../docs/guidance/engineering/cross-repository.md#another-repositorys-artifacts-are-vendored-by-one-target)
+  requires (merge review 109, F1):
+  - the target takes the source as a parameter: the published store, a directory of built artifacts,
+    or a checkout of the producer, its path a parameter, built by a command the producer offers,
+    encoding nothing of that repository's layout. Naming a checkout always builds it, even where the
+    local folder already holds the pinned artifacts;
+  - it fills one local folder, and the generator takes both the schema and the vectors from there;
+  - one pin file, the only place the published store is named, gives the version and digest of the
+    schema and of the vectors. The target checks the published bytes against it and refuses others,
+    and only then applies the neutral `$id` and fills that folder;
+  - a checkout build re-pins for local work, and a check refuses a committed pin that does not name a
+    published version and its store;
+  - neither the target, the pin nor `schema/SOURCE.md` names anything private.
+
+  The generator then works from the imported files alone: run it to copy them into `contract_data/`
+  and regenerate `models.py`, and record the provenance in `schema/SOURCE.md` in the approved public
+  form, without naming the store the pin names. Rewrite its "Updating and installed resources", which
+  describes replacing the files by hand, for the target. `check-generated` and `check-vectors` cover
+  the quote, limit, timeout and signature schemas and vectors. (D8, D24.)
+
+  Where the contract is instead published as a package on a package index, lock it from the index:
+  the import target, its pin and folder, their part of 8.1's gate and of 8.4 fall away, recorded in
+  this task's note.
 - [ ] 8.4 Verify:
   - `make -C kit/arkhai-payments test` passes, `check-vectors` and `check-generated` included, with
     `tests/test_wire_contract.py` covering the new schemas (unit);
-  - the digests `schema/SOURCE.md` records match the vendored files;
+  - the import target, run over a directory of built artifacts, fills the folder and refuses bytes
+    that differ from the pin; run over a checkout, it builds it and re-pins; and the check refuses a
+    pin left naming a local build;
+  - the digests the pin and `schema/SOURCE.md` record match the published bytes and the vendored
+    files;
   - `change-workflow run pre-commit consume-payments-fee-quotes-in-scm` reports no failure.
 
   End-to-end: none. The vendored models change no running behaviour until section 10, and nothing

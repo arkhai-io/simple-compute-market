@@ -1,22 +1,6 @@
-"""Retention of the fee quotes a storefront recorded.
-
-A recorded quote is the seller's evidence of the fee the payments service
-promised for a checkout, which a dispute or refund on a long rental may need
-long after acceptance, so by default every quote is kept. A seller's finite
-``fee_quote_retention_seconds`` deletes each quote once that many seconds have
-passed since its deadline, whether or not the acceptance it was obtained for
-was recorded. The window governs only how long the storefront keeps its
-evidence, never the fee. No retained row refers to a quote, so deleting one
-leaves nothing dangling.
-
-A storefront runs :meth:`FeeQuoteRetentionSweep.run_cycle` as one of its
-lifecycle loops under :data:`FEE_QUOTE_RETENTION_LOOP`, every
-``fee_quote_retention_sweep_interval_seconds``, and its lifecycle controls step
-and preview the loop by :data:`FEE_QUOTE_RETENTION_ROUTE`. Pruning needs neither
-the payments service nor its key, so the sweep keeps running while Arkhai
-payments are switched off. Given no sweep, :func:`run_fee_quote_retention` and
-:func:`preview_fee_quote_retention` answer that the loop is disabled.
-"""
+"""Retention of the fee quotes a storefront recorded: the sweep that deletes
+those past the configured window, with the step and preview a storefront's
+lifecycle loop runs."""
 
 from __future__ import annotations
 
@@ -41,7 +25,10 @@ logger = logging.getLogger(__name__)
 @dataclass(frozen=True, slots=True)
 class FeeQuoteRetention:
     """The configured window, counted from each quote's deadline, and how often
-    the sweep runs. A ``window_seconds`` of ``None`` keeps every quote."""
+    the sweep runs. A ``window_seconds`` of ``None``, the default, keeps every
+    quote: a quote is the seller's evidence of the fee the payments service
+    promised, which a dispute or refund on a long rental may need long after
+    acceptance."""
 
     window_seconds: int | None
     sweep_interval_seconds: int

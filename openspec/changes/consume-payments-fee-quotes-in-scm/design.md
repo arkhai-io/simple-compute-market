@@ -465,18 +465,23 @@ Once Payments publishes the contract, its schema and vectors are vendored under 
 Nothing is vendored until the source has an approved public provenance and an exact, verified schema
 pin; the existing record stays as it is meanwhile, and the provenance work is open in the change
 index. Settled on design review 60 F5, by the owner, relayed by the coordinator (workflow log seq
-157). A Python `verify_fee_quote` mirrors the published verifier — signature and bindings only, no
-clock — and is tested against the published vectors. It is the one verifier both parties use (D1,
-D3): it checks the signature and issuer, the mode, the terms, the fee, the transaction against the
-derived mandate, the buyer key against the Agreement's (D26) and the attested acceptance, and
-returns a typed, fully bound quote that its caller acts on, or a stated failure; each caller adds
-only its own role's account check. Before the contract is published, round 1's provisional port
-returns the same typed result. The kit's fixture authority and the payments-lane double gain quote
-creation with its expected fee and conflict, the quote read, the limit read (D21) and keyed quoted
-approval, which they admit only under a statement the quote's key signed (D24), refuse an attested
-instant their clock has not reached, and `check-generated` and `check-vectors` cover them. Every
-rate in SCM's public tests, examples, documents and logs is a generic synthetic rate, unrelated to
-any deployment's rate or activation policy.
+157). One import target ahead of the model generator takes the source as a parameter, checks the
+published bytes against a pin file giving a version and digest for the schema and for the vectors,
+and only then applies the neutral `$id` and fills the local folder, so that an import is repeatable
+and verified where a hand copy is neither; a contract published to a package index is locked from
+the index instead. Settled on merge review 109 F1, by the owner. A Python `verify_fee_quote` mirrors
+the published verifier — signature and bindings only, no clock — and is tested against the published
+vectors. It is the one verifier both parties use (D1, D3): it checks the signature and issuer, the
+mode, the terms, the fee, the transaction against the derived mandate, the buyer key against the
+Agreement's (D26) and the attested acceptance, and returns a typed, fully bound quote that its
+caller acts on, or a stated failure; each caller adds only its own role's account check. Before the
+contract is published, round 1's provisional port returns the same typed result. The kit's fixture
+authority and the payments-lane double gain quote creation with its expected fee and conflict, the
+quote read, the limit read (D21) and keyed quoted approval, which they admit only under a statement
+the quote's key signed (D24), refuse an attested instant their clock has not reached, and
+`check-generated` and `check-vectors` cover them. Every rate in SCM's public tests, examples,
+documents and logs is a generic synthetic rate, unrelated to any deployment's rate or activation
+policy.
 
 ### D9 — What this change never alters
 
