@@ -103,7 +103,6 @@ identities = [
 # The credits service this storefront sells for. It hosts the quota ledger
 # selected explicitly below and the separate issuance/keys mechanism API.
 service_url         = "http://credits-service:8082"
-admin_key_file      = "/run/secrets/arkhai/api-credits-admin-key"
 
 [capacity]
 # Poll fast — the suite waits on delta-driven listing reconciliation.

@@ -1,0 +1,22 @@
+name: Cache of the generated API code
+description: >-
+  Keeps the pinned generators, what they generated from the services' specifications, and
+  the other pinned tools a job fetches, between runs. Every wheel build needs that code.
+  What the build tool takes from the cache it verifies or finds by the digest of its inputs,
+  so an earlier run's cache is safe to start from.
+
+inputs:
+  holds:
+    description: >-
+      Names what the job fetches. A cache is saved once, by the first job to finish, so jobs
+      that share a name fetch the same.
+    default: wheels
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache@v4
+      with:
+        path: ~/.cache/openapi-build
+        key: api-code-${{ inputs.holds }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/openapi-build/src/**', '**/openapi.json', '**/api-classes.toml') }}
+        restore-keys: api-code-${{ inputs.holds }}-${{ runner.os }}-${{ runner.arch }}-

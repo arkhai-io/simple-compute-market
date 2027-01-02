@@ -12,14 +12,12 @@ VM's ``deal_driver``.
 
 Clients
 -------
-* ``storefront_client``        — canonical ``SyncStorefrontClient``, buyer key
+* ``storefront_client``        — the VM storefront's client, buyer key
 * ``storefront_admin_client``  — same, seller key + admin key
 * ``storefront_service_client`` — same, signed as the provisioning peer
-* ``registry_client``          — ``SyncRegistryClient`` from the registry-client wheel
-* ``provisioning_client``      — ``SyncComputeProvisioningClient`` signing as
-  the provisioning admin principal
-* ``vm_operator_client``       — VM's typed routes over that client's transport
-* ``resource_pool_client``     — pool administration over that transport
+* ``registry_client``          — the registry's ``RegistryClient``, buyer key
+* ``provisioning_client``      — the provisioning service's client, signing as
+  its admin principal
 * ``site_capacity``            — the site's capacity reads, signed as admin
 * ``provisioning_test_client`` — thin sync wrapper over ``/test/*`` endpoints
 * ``deal_driver``              — VM's part of the shared deal stages
@@ -38,12 +36,8 @@ from typing import Any, Optional
 import pytest
 
 from market_identity import Identity, TrustedIdentitySet, create_signer
-from registry_client.auth import sign_registry_request
-from compute_provisioning_client import ComputeProvisioningError, SyncComputeProvisioningClient
+from compute_provisioning_client import RefusalError
 from compute_provisioning_contracts import ConnectionSubmission, HostCreate
-from market_resource_pools_client import SyncResourcePoolClient
-from storefront_client import SyncStorefrontClient
-from vm_provisioning_operator import SyncVmOperatorClient
 from e2e_harness.settings import settings
 from e2e_harness.provisioning_test_client import ProvisioningTestClient
 from tests.e2e.roles.helpers import compute_deal
@@ -53,6 +47,9 @@ from tests.e2e.roles.helpers.domain_deal import require_state
 from tests.e2e.roles.helpers.lane_time import lane_time_settings, registry_admins_from
 from tests.e2e.roles.scenarios.vms.compute_deal_driver import VmComputeDealDriver
 from tests.e2e.roles.scenarios.vms.host_registry import resource_gpus
+from tests.helpers.provisioning import checked_provisioning_client, stated
+from tests.helpers.registry import checked_registry_client
+from tests.helpers.storefront import checked_storefront_client
 
 log = logging.getLogger(__name__)
 
@@ -120,26 +117,6 @@ def _require_setting(value: Any, name: str) -> str:
     return str(value)
 
 
-
-
-def signed_listing_read_headers(listing_id: str) -> dict[str, str]:
-    """Version 3 headers for a registry `GET /listings/{id}` as the buyer.
-
-    The route authenticates and admits `buyer`, `seller`, or `service`. The reads
-    below stay raw rather than going through the typed client because they assert
-    on the status code itself — 200 against 404 is what distinguishes "published
-    here" from "not published here", and the client raises instead of reporting
-    it. The request is signed as the registry's typed client signs it, addressed
-    to the configured registry, with no query.
-    """
-    return sign_registry_request(
-        signer=_buyer_signer(),
-        role="buyer",
-        method="GET",
-        path=f"/listings/{listing_id}",
-        body=b"",
-        audience=_registry_trust(),
-    ).headers
 
 
 def capacity_site_id() -> str:
@@ -282,24 +259,16 @@ def site_capacity_admin_client():
     reserves capacity has to put a resource there.
 
     Signs as the **storefront** principal, not the provisioning administrator.
-    `SiteCapacityAdminClient` asserts the `seller` role, and provisioning binds
-    that role to the storefront principal it is configured to serve; the
-    administrator is trusted for `admin` and is refused here with
-    `Invalid marketplace authentication`. Declaring sellable capacity is a
+    The client asserts the `seller` role, and provisioning binds that role to
+    the storefront principal it is configured to serve; the administrator is
+    trusted for `admin` and is refused here. Declaring sellable capacity is a
     seller's act, so the role and the principal agree with what the call means.
-
-    The August fixture passed a shared admin key, under which the caller's
-    identity did not matter. It does now, and the two principals are not
-    interchangeable.
     """
-    from market_site_client import SiteCapacityAdminClient
-
-    url = _require_setting(settings.PROVISIONING.API_URL, "PROVISIONING.API_URL")
-    return SiteCapacityAdminClient(
-        url,
-        _seller_signer(),
-        _provisioning_authority_trust(),
-    )
+    with checked_provisioning_client(
+        _require_setting(settings.PROVISIONING.API_URL, "PROVISIONING.API_URL"),
+        signer=_seller_signer(), role="seller", trusted=_provisioning_authority_trust(),
+    ) as client:
+        yield client
 
 
 def one_site(report: dict) -> dict:
@@ -390,17 +359,11 @@ def deal_state() -> DealState:
 @pytest.fixture(scope="module")
 def storefront_client():
     """Buyer-role storefront client: the buyer settling its own deal."""
-    from storefront_client import SyncStorefrontClient
-
     url = _require_setting(settings.SELLER.API_URL, "SELLER.API_URL")
-    client = SyncStorefrontClient(
-        url,
-        _buyer_signer(),
-        caller_role="buyer",
-        expected_publishers=_publisher_trust(),
-    )
-    yield client
-    client.close()
+    with checked_storefront_client(
+        url, signer=_buyer_signer(), role="buyer", trusted=_publisher_trust(),
+    ) as client:
+        yield client
 
 
 @pytest.fixture(scope="module")
@@ -410,17 +373,11 @@ def storefront_seller_client():
     Separate from the administrator below. The seller signer must itself be a
     pinned publisher, which the client enforces at construction.
     """
-    from storefront_client import SyncStorefrontClient
-
     url = _require_setting(settings.SELLER.API_URL, "SELLER.API_URL")
-    client = SyncStorefrontClient(
-        url,
-        _seller_signer(),
-        caller_role="seller",
-        expected_publishers=_publisher_trust(),
-    )
-    yield client
-    client.close()
+    with checked_storefront_client(
+        url, signer=_seller_signer(), role="seller", trusted=_publisher_trust(),
+    ) as client:
+        yield client
 
 
 @pytest.fixture(scope="module")
@@ -431,21 +388,18 @@ def storefront_admin_client():
     ``Identity.administrators.operator`` in the storefront config. Signing
     these calls as the seller would authenticate as the wrong caller.
     """
-    from storefront_client import SyncStorefrontClient
-
     url = _require_setting(settings.SELLER.API_URL, "SELLER.API_URL")
-    client = SyncStorefrontClient(
+    with checked_storefront_client(
         url,
-        _signer(
+        signer=_signer(
             settings.SELLER.get("admin_scheme", "eip191"),
             settings.SELLER.get("admin_credential", ""),
             "SELLER.ADMIN_CREDENTIAL",
         ),
-        caller_role="admin",
-        expected_publishers=_publisher_trust(),
-    )
-    yield client
-    client.close()
+        role="admin",
+        trusted=_publisher_trust(),
+    ) as client:
+        yield client
 
 
 @pytest.fixture(scope="module")
@@ -463,21 +417,18 @@ def storefront_service_client():
     construction the client exists to own, so the call keeps working while the
     real path is broken.
     """
-    from storefront_client import SyncStorefrontClient
-
     url = _require_setting(settings.SELLER.API_URL, "SELLER.API_URL")
-    client = SyncStorefrontClient(
+    with checked_storefront_client(
         url,
-        _signer(
+        signer=_signer(
             settings.PROVISIONING.get("service_scheme", "eip191"),
             settings.PROVISIONING.get("service_credential", ""),
             "PROVISIONING.SERVICE_CREDENTIAL",
         ),
-        caller_role="service",
-        expected_publishers=_publisher_trust(),
-    )
-    yield client
-    client.close()
+        role="service",
+        trusted=_publisher_trust(),
+    ) as client:
+        yield client
 
 
 @pytest.fixture(scope="module")
@@ -488,44 +439,26 @@ def registry_client():
     no administrator. Its reads here are unauthenticated, so the role does not
     gate them — it attributes them, which is why discovery is a buyer.
     """
-    from registry_client import SyncRegistryClient
-
     url = _require_setting(settings.REGISTRY.API_URL, "REGISTRY.API_URL")
-    client = SyncRegistryClient(
-        url,
-        signer=_buyer_signer(),
-        caller_role="buyer",
-        expected_registries=_registry_trust(),
-        registry_authority=_require_setting(
-            settings.REGISTRY.get("authority_id", ""), "REGISTRY.AUTHORITY_ID"
-        ),
-    )
-    yield client
-    client.close()
+    with checked_registry_client(
+        url, signer=_buyer_signer(), role="buyer", trusted=_registry_trust(),
+    ) as client:
+        yield client
 
 
 @pytest.fixture(scope="module")
 def registry_seller_client():
     """Seller-role registry client: validating a payload a seller would publish."""
-    from registry_client import SyncRegistryClient
-
     url = _require_setting(settings.REGISTRY.API_URL, "REGISTRY.API_URL")
-    client = SyncRegistryClient(
-        url,
-        signer=_seller_signer(),
-        caller_role="seller",
-        expected_registries=_registry_trust(),
-        registry_authority=_require_setting(
-            settings.REGISTRY.get("authority_id", ""), "REGISTRY.AUTHORITY_ID"
-        ),
-    )
-    yield client
-    client.close()
+    with checked_registry_client(
+        url, signer=_seller_signer(), role="seller", trusted=_registry_trust(),
+    ) as client:
+        yield client
 
 
 @pytest.fixture(scope="module")
 def provisioning_client():
-    """Admin-signed SyncComputeProvisioningClient.
+    """The provisioning service's client, signed as its administrator.
 
     Provisioning authenticates per caller: each request carries the caller's
     marketplace signature plus an asserted role, and the service verifies the
@@ -538,37 +471,20 @@ def provisioning_client():
     authorisation, so the credential here must be the principal pinned as the
     provisioning admin identity.
 
-    ``expected_authorities`` pins the service's own signing principal, which is
+    ``trusted`` pins the service's own signing principal, which is
     a different identity again, so responses are verified as well as requests.
     """
     url = _require_setting(settings.PROVISIONING.API_URL, "PROVISIONING.API_URL")
-    client = SyncComputeProvisioningClient(
-        url, _provisioning_admin_signer(), "admin", _provisioning_authority_trust()
-    )
-    yield client
-    client.close()
+    with checked_provisioning_client(
+        url, signer=_provisioning_admin_signer(), role="admin", trusted=_provisioning_authority_trust(),
+    ) as client:
+        yield client
 
 
 @pytest.fixture(scope="module")
-def vm_operator_client(provisioning_client) -> SyncVmOperatorClient:
-    """VM's operations and host capacity routes over the family client's transport."""
-    return SyncVmOperatorClient(provisioning_client)
-
-
-@pytest.fixture(scope="module")
-def resource_pool_client(provisioning_client) -> SyncResourcePoolClient:
-    """Pool administration over the family client's transport."""
-    return SyncResourcePoolClient(provisioning_client)
-
-
-@pytest.fixture(scope="module")
-def site_capacity() -> SiteCapacity:
+def site_capacity(provisioning_client) -> SiteCapacity:
     """The VM site's capacity reads and lease truncation, signed as its admin."""
-    return SiteCapacity(
-        _require_setting(settings.PROVISIONING.API_URL, "PROVISIONING.API_URL"),
-        _provisioning_admin_signer(),
-        _provisioning_authority_trust(),
-    )
+    return SiteCapacity(provisioning_client)
 
 
 @pytest.fixture(scope="module")
@@ -578,13 +494,11 @@ def provisioning_test_client():
     Only works when the provisioning service runs with ACTIVE_PROFILES=mock.
     """
     url = _require_setting(settings.PROVISIONING.API_URL, "PROVISIONING.API_URL")
-    with ProvisioningTestClient(
-        url,
-        signer=_provisioning_admin_signer(),
-        expected_authorities=_provisioning_authority_trust(),
-        timeout=20.0,
+    with checked_provisioning_client(
+        url, signer=_provisioning_admin_signer(), role="admin",
+        trusted=_provisioning_authority_trust(), timeout=20.0,
     ) as client:
-        yield client
+        yield ProvisioningTestClient(client)
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -607,9 +521,9 @@ def _ensure_provisioning_host_registered(provisioning_client):
     host_name = "kvm1"
 
     try:
-        provisioning_client.get_host(host_name)
-    except ComputeProvisioningError as exc:
-        if exc.status_code != 404:
+        provisioning_client.get_host_sync(host_name)
+    except RefusalError as exc:
+        if exc.status != 404:
             pytest.skip(f"Could not probe provisioning host {host_name!r}: {exc}")
     else:
         log.info("[conftest] Provisioning host %r already registered", host_name)
@@ -625,8 +539,8 @@ def _ensure_provisioning_host_registered(provisioning_client):
         enabled=True,
     )
     try:
-        provisioning_client.register_host(body)
-    except ComputeProvisioningError as exc:
+        provisioning_client.register_host_sync(stated(body))
+    except RefusalError as exc:
         pytest.skip(f"Could not register provisioning host {host_name!r}: {exc}")
     log.info("[conftest] Registered provisioning host %r", host_name)
 
@@ -718,9 +632,9 @@ def ensure_storefront_resumed(storefront_admin_client):
     """
     yield
     try:
-        status = storefront_admin_client.get_system_status()
+        status = storefront_admin_client.get_system_status_sync()
         if status.paused:
-            storefront_admin_client.admin_resume()
+            storefront_admin_client.admin_resume_sync()
             log.info("[teardown] Cleared residual global pause on storefront")
     except Exception as exc:
         log.warning("[teardown] Could not verify/clear global pause: %s", exc)
@@ -758,19 +672,18 @@ def alice_admin_client():
     ``storefront.alice.toml``.
     """
 
-    client = SyncStorefrontClient(
+    with checked_storefront_client(
         _alice_url(),
-        create_signer(
+        signer=create_signer(
             str(settings.ALICE.get("admin_scheme", "eip191") or "eip191"),
             _require_setting(
                 settings.ALICE.get("admin_credential", ""), "ALICE.ADMIN_CREDENTIAL"
             ),
         ),
-        caller_role="admin",
-        expected_publishers=_alice_publisher_trust(),
-    )
-    yield client
-    client.close()
+        role="admin",
+        trusted=_alice_publisher_trust(),
+    ) as client:
+        yield client
 
 
 # ---------------------------------------------------------------------------
@@ -850,12 +763,12 @@ def alice_provisioning_client():
     """Admin-signed client for Alice's provisioning service, as
     ``provisioning_client`` is Bob's."""
     config = settings.ALICE_PROVISIONING
-    with SyncComputeProvisioningClient(
+    with checked_provisioning_client(
         _require_setting(config.API_URL, "ALICE_PROVISIONING.API_URL"),
-        _signer(config.ADMIN_SCHEME, config.ADMIN_CREDENTIAL,
-                "ALICE_PROVISIONING.ADMIN_CREDENTIAL"),
-        "admin",
-        _trust(config.AUTHORITY_IDENTIFIER, scheme=config.AUTHORITY_SCHEME),
+        signer=_signer(config.ADMIN_SCHEME, config.ADMIN_CREDENTIAL,
+                       "ALICE_PROVISIONING.ADMIN_CREDENTIAL"),
+        role="admin",
+        trusted=_trust(config.AUTHORITY_IDENTIFIER, scheme=config.AUTHORITY_SCHEME),
     ) as client:
         yield client
 
@@ -921,7 +834,7 @@ def release_reserved_resources(storefront_admin_client, provisioning_client):
     """
     yield
     try:
-        result = storefront_admin_client.admin_release_reservations()
+        result = storefront_admin_client.release_reservations_sync()
         if result.released_count:
             log.info(
                 "[teardown] Released %d reserved resource(s): %s",

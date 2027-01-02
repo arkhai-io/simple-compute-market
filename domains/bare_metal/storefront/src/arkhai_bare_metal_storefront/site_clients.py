@@ -8,7 +8,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from compute_provisioning_client import AuthorityTrust, ComputeProvisioningClient
+from compute_provisioning_client import ProvisioningSite
 from compute_provisioning_contracts import (
     FulfillmentAcceptanceResponse,
     FulfillmentRequestBody,
@@ -30,10 +30,15 @@ from core_storefront.service_peers import (
     ServicePeerTrust,
 )
 from market_config.setting_types import site_authority_url
-from market_identity import Signer
-from market_site_client import SiteCapacityClient
+from market_identity import Signer, TrustedIdentitySet
 
 _SITE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+#: How long a fulfillment or lease call waits on its site, in seconds.
+_FULFILLMENT_TIMEOUT_SECONDS = 60.0
+
+#: Gives a site's trusted principals, read at each call.
+SiteTrust = Callable[[], TrustedIdentitySet]
 
 
 @dataclass(frozen=True, slots=True)
@@ -227,13 +232,13 @@ class SelectedSiteFulfillmentClient:
 
     def __init__(
         self,
-        clients: Mapping[str, ComputeProvisioningClient],
+        clients: Mapping[str, ProvisioningSite],
         reservation_sites: Mapping[str, str],
     ) -> None:
         self._clients = dict(clients)
         self._reservation_sites = reservation_sites
 
-    def _client(self, capacity_reservation_id: str) -> ComputeProvisioningClient:
+    def _client(self, capacity_reservation_id: str) -> ProvisioningSite:
         site_id = self._reservation_sites.get(str(capacity_reservation_id))
         if site_id is None:
             raise RuntimeError(
@@ -314,14 +319,13 @@ class SelectedSiteFulfillmentClient:
         )
 
 
-def _seller_provisioning_client(
-    url: str, signer: Signer, authorities: AuthorityTrust
-) -> ComputeProvisioningClient:
-    return ComputeProvisioningClient(
-        url,
-        signer=signer,
-        caller_role="seller",
-        expected_authorities=authorities,
+def _capacity_site(url: str, signer: Signer, authorities: SiteTrust) -> ProvisioningSite:
+    return ProvisioningSite(url, signer=signer, trusted=authorities)
+
+
+def _fulfillment_site(url: str, signer: Signer, authorities: SiteTrust) -> ProvisioningSite:
+    return ProvisioningSite(
+        url, signer=signer, trusted=authorities, timeout=_FULFILLMENT_TIMEOUT_SECONDS
     )
 
 
@@ -334,10 +338,8 @@ class SiteClientFactories:
     its own transports by supplying factories that pass one.
     """
 
-    capacity: Callable[[str, Signer, AuthorityTrust], Any] = SiteCapacityClient
-    fulfillment: Callable[[str, Signer, AuthorityTrust], Any] = (
-        _seller_provisioning_client
-    )
+    capacity: Callable[[str, Signer, SiteTrust], Any] = _capacity_site
+    fulfillment: Callable[[str, Signer, SiteTrust], Any] = _fulfillment_site
 
 
 def build_trusted_site_clients(

@@ -1,23 +1,17 @@
-"""CreditsServiceClient: request shape, auth header, and error mapping
-for all five credits-service operations. The actual callers
-(``fulfillment.py``, ``keys_lookup.py``) construct this client directly
-and are covered by their own test files, which patch
-``CreditsServiceClient``'s methods rather than free-function names.
-"""
+"""What an issuance request binds, and what a result is refused for."""
 
 from __future__ import annotations
 
 import json
 
-import httpx
 import pytest
 from market_identity import Identity, IdentityScheme
+from pydantic import ValidationError
 
 from arkhai_apicredits.settlement.credits_client import (
     CreditIssuanceRequest,
+    CreditIssuanceResult,
     CreditKeyTarget,
-    CreditsServiceClient,
-    CreditsServiceError,
 )
 
 _PRINCIPAL = Identity(
@@ -26,7 +20,7 @@ _PRINCIPAL = Identity(
 )
 
 
-def _request(quantity: int = 10) -> CreditIssuanceRequest:
+def _request(quantity: int = 10, **transient: str) -> CreditIssuanceRequest:
     return CreditIssuanceRequest.create(
         negotiation_id="esc-1",
         owner=_PRINCIPAL,
@@ -34,10 +28,11 @@ def _request(quantity: int = 10) -> CreditIssuanceRequest:
         resource_id="quota-main",
         quantity=quantity,
         key=CreditKeyTarget(mode="new"),
+        **transient,
     )
 
 
-def _result_payload(request: CreditIssuanceRequest) -> dict:
+def _result(request: CreditIssuanceRequest, **changed: object) -> dict:
     return {
         "schema": "arkhai.api-credits.issuance-result.v1",
         "fulfillment_id": request.fulfillment_id,
@@ -55,159 +50,40 @@ def _result_payload(request: CreditIssuanceRequest) -> dict:
         "capacity_reservation_id": "quota-reservation",
         "already_issued": False,
         "secret": "k1.private",
+        **changed,
     }
 
 
-def _client(handler, admin_key: str = "test-admin-key") -> CreditsServiceClient:
-    return CreditsServiceClient(
-        "http://credits-service:8082",
-        admin_key,
-        transport=httpx.MockTransport(handler),
-    )
+def test_a_request_made_again_is_the_same_one_and_a_hold_does_not_change_its_digest():
+    assert _request() == _request()
+    assert _request(capacity_reservation_id="r1").request_digest == _request().request_digest
+    assert _request(quantity=11).request_digest != _request().request_digest
 
 
-@pytest.mark.asyncio
-async def test_submit_credit_issuance_sends_expected_request():
-    captured = {}
-    issuance_request = _request()
+def test_a_request_whose_digest_is_not_its_contents_is_refused():
+    stated = _request().model_dump(mode="json")
 
-    def handle(request: httpx.Request) -> httpx.Response:
-        captured["method"] = request.method
-        captured["path"] = request.url.path
-        captured["headers"] = dict(request.headers)
-        captured["body"] = json.loads(request.content)
-        return httpx.Response(200, json=_result_payload(issuance_request))
+    with pytest.raises(ValidationError, match="request_digest does not match"):
+        CreditIssuanceRequest.model_validate_json(json.dumps({**stated, "quantity": 11}))
 
-    client = _client(handle)
-    result = await client.submit_credit_issuance(issuance_request)
 
-    assert captured["method"] == "POST"
-    assert captured["path"] == "/api/v1/issuance"
-    assert captured["headers"]["x-admin-key"] == "test-admin-key"
-    assert captured["body"] == issuance_request.model_dump(
-        mode="json",
-        exclude_none=True,
-    )
-    assert result.fulfillment_id == issuance_request.fulfillment_id
+def test_a_results_secret_is_read_and_never_written_out():
+    result = CreditIssuanceResult.model_validate(_result(_request()))
+
     assert result.secret == "k1.private"
     assert "secret" not in result.model_dump(mode="json")
+    assert "private" not in repr(result)
 
 
-@pytest.mark.asyncio
-async def test_submit_credit_issuance_raises_typed_error_with_service_reason():
-    def handle(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            409,
-            json={"error": "quota_exhausted", "detail": "no capacity left"},
-        )
-
-    client = _client(handle)
-    with pytest.raises(CreditsServiceError) as excinfo:
-        await client.submit_credit_issuance(_request())
-
-    assert excinfo.value.reason == "quota_exhausted"
-    assert excinfo.value.detail == "no capacity left"
-    assert excinfo.value.status_code == 409
-
-
-@pytest.mark.asyncio
-async def test_get_key_returns_none_on_404():
-    def handle(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(404)
-
-    client = _client(handle)
-    assert await client.get_key("missing-key") is None
-
-
-@pytest.mark.asyncio
-async def test_get_key_returns_payload_on_success():
-    def handle(request: httpx.Request) -> httpx.Response:
-        assert request.url.path == "/api/v1/keys/k1"
-        return httpx.Response(200, json={"key_id": "k1", "status": "active"})
-
-    client = _client(handle)
-    assert await client.get_key("k1") == {"key_id": "k1", "status": "active"}
-
-
-@pytest.mark.asyncio
-async def test_revoke_key_hits_the_revoke_endpoint():
-    def handle(request: httpx.Request) -> httpx.Response:
-        assert request.url.path == "/api/v1/keys/k1/revoke"
-        assert request.method == "POST"
-        return httpx.Response(200, json={"key_id": "k1", "status": "revoked"})
-
-    client = _client(handle)
-    result = await client.revoke_key("k1")
-    assert result["status"] == "revoked"
-
-
-@pytest.mark.asyncio
-async def test_adjust_key_balance_sends_delta_and_reason():
-    captured = {}
-
-    def handle(request: httpx.Request) -> httpx.Response:
-        captured["body"] = json.loads(request.content)
-        return httpx.Response(200, json={"key_id": "k1", "balance": 5})
-
-    client = _client(handle)
-    await client.adjust_key_balance("k1", delta=-5, reason="rollback:esc-1")
-
-    assert captured["body"] == {"delta": -5, "reason": "rollback:esc-1"}
-
-
-@pytest.mark.asyncio
-async def test_rollback_issuance_adjusts_and_revokes_a_new_key():
-    calls = []
-
-    def handle(request: httpx.Request) -> httpx.Response:
-        calls.append(request.url.path)
-        return httpx.Response(200, json={"key_id": "k1"})
-
-    client = _client(handle)
-    result = await client.rollback_issuance(
-        settlement_ref="payment-1",
-        issuance={"key_id": "k1", "quantity": 10},
-        key_mode="new",
-    )
-
-    assert result["rolled_back"] is True
-    assert result["revoked"] is True
-    assert "/api/v1/keys/k1/adjust" in calls
-    assert "/api/v1/keys/k1/revoke" in calls
-
-
-@pytest.mark.asyncio
-async def test_rollback_issuance_does_not_revoke_an_existing_key():
-    calls = []
-
-    def handle(request: httpx.Request) -> httpx.Response:
-        calls.append(request.url.path)
-        return httpx.Response(200, json={"key_id": "k1"})
-
-    client = _client(handle)
-    await client.rollback_issuance(
-        settlement_ref="payment-1",
-        issuance={"key_id": "k1", "quantity": 10},
-        key_mode="existing",
-    )
-
-    assert "/api/v1/keys/k1/revoke" not in calls
-
-
-@pytest.mark.asyncio
-async def test_rollback_issuance_is_a_no_op_with_nothing_to_roll_back():
-    def handle(request: httpx.Request) -> httpx.Response:
-        raise AssertionError("no HTTP call should be made")
-
-    client = _client(handle)
-    result = await client.rollback_issuance(
-        settlement_ref="payment-1",
-        issuance={},
-        key_mode="new",
-    )
-
-    assert result == {
-        "key_id": "",
-        "rolled_back": False,
-        "reason": "nothing_to_roll_back",
-    }
+@pytest.mark.parametrize(
+    ("changed", "refusal"),
+    [
+        ({"grant_id": "another"}, "grant_id must equal"),
+        ({"negotiation_id": "another"}, "fulfillment_id does not match"),
+        ({"secret": "k2.private"}, "does not match key_id"),
+        ({"key_mode": "existing"}, "must not return a secret"),
+    ],
+)
+def test_a_result_that_contradicts_itself_is_refused(changed: dict, refusal: str):
+    with pytest.raises(ValidationError, match=refusal):
+        CreditIssuanceResult.model_validate(_result(_request(), **changed))

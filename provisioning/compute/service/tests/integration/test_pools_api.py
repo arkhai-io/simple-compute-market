@@ -1,8 +1,8 @@
 """
 Integration tests for the resource pool admin API.
 
-All calls go through ProvisioningClients methods — no route strings in test
-code. ComputeProvisioningError is raised by the client on non-2xx responses.
+Every call but a rejection-path test's goes through the service's client.
+RefusalError is raised by the client on non-2xx responses.
 
 Coverage:
   - The harness stores a pool named "default" (db_engine), an ordinary pool.
@@ -22,11 +22,10 @@ What is NOT covered here (unit test jurisdiction):
 from __future__ import annotations
 from compute_provisioning_ansible import ssh_connection
 
-from .conftest import ProvisioningClients
-from compute_provisioning_client import (
-    ComputeProvisioningAuthenticationError,
-    ComputeProvisioningError,
-)
+from .conftest import ProvisioningClients, stated
+from compute_provisioning_client import RefusalError, request_identity
+from market_signed_http.fixtures.answer_check import rejection_test
+import injected_time
 import pytest
 import yaml
 
@@ -45,27 +44,27 @@ _ANSIBLE_CONFIG = {
 
 
 async def _create_pool(client: ProvisioningClients, pool_id: str = "hetzner-eu"):
-    return await client.pools.create_pool(
-        PoolCreate(
+    return await client.operator.create_pool(
+        stated(PoolCreate(
             id=pool_id,
             label="Hetzner EU",
             provider="vm.ansible",
             policy_tags={"advertisable_modes": [], "capacity_backing": "backed"},
             provider_config=_ANSIBLE_CONFIG,
-        )
+        ))
     )
 
 
 class TestDefaultPool:
     async def test_default_pool_exists_at_startup(self, client_and_queue):
         client, _ = client_and_queue
-        pool = await client.pools.get_pool("default")
+        pool = await client.operator.get_pool("default")
         assert pool.enabled is True
         assert pool.provider == "vm.ansible"
 
     async def test_default_pool_appears_in_list(self, client_and_queue):
         client, _ = client_and_queue
-        result = await client.pools.list_pools()
+        result = await client.operator.list_pools()
         assert any(p.id == "default" for p in result.pools)
 
 
@@ -80,81 +79,72 @@ class TestCreatePool:
     async def test_create_duplicate_id_returns_409(self, client_and_queue):
         client, _ = client_and_queue
         await _create_pool(client)
-        with pytest.raises(ComputeProvisioningError) as exc_info:
+        with pytest.raises(RefusalError) as exc_info:
             await _create_pool(client)
-        assert exc_info.value.status_code == 409
+        assert exc_info.value.status == 409
 
     async def test_create_unknown_provider_returns_400(self, client_and_queue):
         client, _ = client_and_queue
-        with pytest.raises(ComputeProvisioningError) as exc_info:
-            await client.pools.create_pool(
-                PoolCreate(
+        with pytest.raises(RefusalError) as exc_info:
+            await client.operator.create_pool(
+                stated(PoolCreate(
                     id="k8s-1",
                     label="K8s",
                     provider="kubernetes",
                     policy_tags={"advertisable_modes": [], "capacity_backing": "backed"},
                     provider_config={},
-                )
+                ))
             )
-        assert exc_info.value.status_code == 400
+        assert exc_info.value.status == 400
 
 
 class TestPolicyHintValidationThroughAdminApi:
     """Model refusals cross the HTTP boundary without changing stored state."""
 
     async def test_create_malformed_hint_returns_422_without_creating_pool(
-        self, client_and_queue,
+        self, client_and_queue, raw,
     ):
         client, _ = client_and_queue
-        before = await client.pools.export_pools_yaml()
-        # Rejection-path test: bypass local construction to exercise the
-        # server's model validation through the canonical typed client.
-        malformed = PoolCreate.model_construct(
-            id="malformed", label="Malformed", provider="vm.ansible", enabled=True,
-            policy_tags={"advertisable_modes": [], "capacity_backing": "backed",
-                         "max_reservation_hold_seconds": -1},
-            provider_config=_ANSIBLE_CONFIG,
-        )
-        with pytest.raises(ComputeProvisioningError) as refused:
-            await client.pools.create_pool(malformed)
-        assert refused.value.status_code == 422
-        assert await client.pools.export_pools_yaml() == before
+        before = await client.operator.export_pools_yaml()
+        # Rejection-path test: the typed client refuses to build this body.
+        refused = await raw.post("/api/v1/pools", json={
+            "id": "malformed", "label": "Malformed", "provider": "vm.ansible", "enabled": True,
+            "policy_tags": {"advertisable_modes": [], "capacity_backing": "backed",
+                            "max_reservation_hold_seconds": -1},
+            "provider_config": _ANSIBLE_CONFIG,
+        }, extensions=rejection_test(422))
+        assert refused.status_code == 422
+        assert await client.operator.export_pools_yaml() == before
 
     async def test_replace_malformed_hint_returns_422_without_mutation(
-        self, client_and_queue,
+        self, client_and_queue, raw,
     ):
         client, _ = client_and_queue
         original = await _create_pool(client)
-        # Rejection-path test: deliberately construct a body the local model
-        # rejects. The typed client still owns routing and serialization.
-        malformed = PoolReplace.model_construct(
-            label="Changed", provider="vm.ansible", enabled=False,
-            policy_tags={"advertisable_modes": [], "capacity_backing": "backed",
-                         "asking_rates": None},
-            provider_config={**_ANSIBLE_CONFIG, "default_vm_vcpus": 8},
-        )
-        with pytest.raises(ComputeProvisioningError) as refused:
-            await client.pools.replace_pool(original.id, malformed)
-        assert refused.value.status_code == 422
-        assert await client.pools.get_pool(original.id) == original
+        # Rejection-path test: the typed client refuses to build this body.
+        refused = await raw.put(f"/api/v1/pools/{original.id}", json={
+            "label": "Changed", "provider": "vm.ansible", "enabled": False,
+            "policy_tags": {"advertisable_modes": [], "capacity_backing": "backed",
+                            "asking_rates": None},
+            "provider_config": {**_ANSIBLE_CONFIG, "default_vm_vcpus": 8},
+        }, extensions=rejection_test(422))
+        assert refused.status_code == 422
+        assert await client.operator.get_pool(original.id) == original
 
     async def test_patch_malformed_hint_returns_422_without_mutation(
-        self, client_and_queue,
+        self, client_and_queue, raw,
     ):
         client, _ = client_and_queue
         original = await _create_pool(client)
-        # Rejection-path test: send malformed tags past local construction;
-        # assert only HTTP status and stored state, not validation-body fields.
-        malformed = PoolUpdate.model_construct(
-            label="Changed", enabled=False,
-            policy_tags={"advertisable_modes": [], "capacity_backing": "backed",
-                         "pricing": {"memory": {"rates": "invalid"}}},
-            provider_config={**_ANSIBLE_CONFIG, "default_vm_ram": 65536},
-        )
-        with pytest.raises(ComputeProvisioningError) as refused:
-            await client.pools.patch_pool(original.id, malformed)
-        assert refused.value.status_code == 422
-        assert await client.pools.get_pool(original.id) == original
+        # Rejection-path test: the typed client refuses to build this body.
+        refused = await raw.patch(f"/api/v1/pools/{original.id}", json={
+            "label": "Changed", "enabled": False,
+            "policy_tags": {"advertisable_modes": [], "capacity_backing": "backed",
+                            "pricing": {"memory": {"rates": "invalid"}}},
+            "provider_config": {**_ANSIBLE_CONFIG, "default_vm_ram": 65536},
+        }, extensions=rejection_test(422))
+        assert refused.status_code == 422
+        assert await client.operator.get_pool(original.id) == original
 
     async def test_valid_hints_round_trip_through_create_replace_patch_and_read(
         self, client_and_queue,
@@ -171,43 +161,43 @@ class TestPolicyHintValidationThroughAdminApi:
             "pricing": {"memory": {"rates": [{"asset": "usd", "rate": "0.05", "per": "hour"}]}},
             "opaque_future_hint": {"value": [1, "two"]},
         }
-        created = await client.pools.create_pool(PoolCreate(
+        created = await client.operator.create_pool(stated(PoolCreate(
             id="hinted", label="Hinted", provider="vm.ansible",
             policy_tags=tags, provider_config=_ANSIBLE_CONFIG,
-        ))
+        )))
         assert created.policy_tags == tags
-        replaced = await client.pools.replace_pool("hinted", PoolReplace(
+        replaced = await client.operator.replace_pool("hinted", stated(PoolReplace(
             label="Replaced", provider="vm.ansible", enabled=True,
             policy_tags=tags, provider_config=_ANSIBLE_CONFIG,
-        ))
+        )))
         assert replaced.policy_tags == tags
-        patched = await client.pools.patch_pool("hinted", PoolUpdate(policy_tags=tags))
+        patched = await client.operator.patch_pool("hinted", stated(PoolUpdate(policy_tags=tags)))
         assert patched.policy_tags == tags
-        renamed = await client.pools.patch_pool("hinted", PoolUpdate(label="Renamed"))
+        renamed = await client.operator.patch_pool("hinted", stated(PoolUpdate(label="Renamed")))
         assert renamed.policy_tags == tags
-        assert (await client.pools.get_pool("hinted")).policy_tags == tags
+        assert (await client.operator.get_pool("hinted")).policy_tags == tags
 
     async def test_raw_document_malformed_hint_keeps_400_and_structured_problems(
         self, client_and_queue,
     ):
         client, _ = client_and_queue
-        before = await client.pools.export_pools_yaml()
+        before = await client.operator.export_pools_yaml()
         document = _declared_document(
             "    policy_tags:\n"
             "      advertisable_modes: []\n"
             "      capacity_backing: backed\n"
             "      max_reservation_hold_seconds: -1"
         )
-        result = await client.pools.validate_pools(document)
+        result = await client.operator.validate_pools({"yaml_text": document})
         assert result.valid is False
         assert result.diff is None
         assert [(p.path, p.code) for p in result.problems] == [
             ("pools[1].policy_tags.max_reservation_hold_seconds", "invalid_hold_preference"),
         ]
-        with pytest.raises(ComputeProvisioningError) as refused:
-            await client.pools.import_pools(document)
-        assert refused.value.status_code == 400
-        assert await client.pools.export_pools_yaml() == before
+        with pytest.raises(RefusalError) as refused:
+            await client.operator.import_pools({"yaml_text": document})
+        assert refused.value.status == 400
+        assert await client.operator.export_pools_yaml() == before
 
 
 class TestUnconfirmedFundingThroughAdminApi:
@@ -216,50 +206,48 @@ class TestUnconfirmedFundingThroughAdminApi:
     _TAGS = {"advertisable_modes": [], "capacity_backing": "backed"}
 
     async def test_a_malformed_bound_is_refused_on_create_update_and_import(
-        self, client_and_queue,
+        self, client_and_queue, raw,
     ):
         client, _ = client_and_queue
         original = await _create_pool(client)
-        before = await client.pools.export_pools_yaml()
+        before = await client.operator.export_pools_yaml()
         malformed = {**self._TAGS, "unconfirmed_funding_seconds": 0}
 
-        # Rejection-path test: bodies built past the local models' own
-        # validation, so the server's refusal is what is exercised. Only the
-        # status and the stored state are asserted.
-        with pytest.raises(ComputeProvisioningError) as created:
-            await client.pools.create_pool(PoolCreate.model_construct(
-                id="malformed", label="Malformed", provider="vm.ansible",
-                enabled=True, policy_tags=malformed, provider_config=_ANSIBLE_CONFIG,
-            ))
-        assert created.value.status_code == 422
-        with pytest.raises(ComputeProvisioningError) as patched:
-            await client.pools.patch_pool(
-                original.id, PoolUpdate.model_construct(policy_tags=malformed),
-            )
-        assert patched.value.status_code == 422
-        with pytest.raises(ComputeProvisioningError) as imported:
-            await client.pools.import_pools(_declared_document(
+        # Rejection-path test: the typed client refuses to build these bodies.
+        # Only the status and the stored state are asserted.
+        created = await raw.post("/api/v1/pools", json={
+            "id": "malformed", "label": "Malformed", "provider": "vm.ansible",
+            "enabled": True, "policy_tags": malformed, "provider_config": _ANSIBLE_CONFIG,
+        }, extensions=rejection_test(422))
+        assert created.status_code == 422
+        patched = await raw.patch(
+            f"/api/v1/pools/{original.id}", json={"policy_tags": malformed},
+            extensions=rejection_test(422),
+        )
+        assert patched.status_code == 422
+        with pytest.raises(RefusalError) as imported:
+            await client.operator.import_pools({"yaml_text": _declared_document(
                 "    policy_tags:\n"
                 "      advertisable_modes: []\n"
                 "      capacity_backing: backed\n"
                 "      unconfirmed_funding_seconds: '900'"
-            ))
-        assert imported.value.status_code == 400
+            )})
+        assert imported.value.status == 400
 
-        assert await client.pools.get_pool(original.id) == original
-        assert await client.pools.export_pools_yaml() == before
+        assert await client.operator.get_pool(original.id) == original
+        assert await client.operator.export_pools_yaml() == before
 
     @pytest.mark.parametrize("value", [900, "none"])
     async def test_a_stated_bound_is_stored_as_written(self, client_and_queue, value):
         client, _ = client_and_queue
         tags = {**self._TAGS, "unconfirmed_funding_seconds": value}
-        created = await client.pools.create_pool(PoolCreate(
+        created = await client.operator.create_pool(stated(PoolCreate(
             id="funded", label="Funded", provider="vm.ansible",
             policy_tags=tags, provider_config=_ANSIBLE_CONFIG,
-        ))
+        )))
 
         assert created.policy_tags == tags
-        assert (await client.pools.get_pool("funded")).policy_tags == tags
+        assert (await client.operator.get_pool("funded")).policy_tags == tags
 
 
 class TestVmSizeDefaultsThroughAdminApi:
@@ -272,8 +260,8 @@ class TestVmSizeDefaultsThroughAdminApi:
         self, client_and_queue,
     ):
         client, _ = client_and_queue
-        created = await client.pools.create_pool(
-            PoolCreate(
+        created = await client.operator.create_pool(
+            stated(PoolCreate(
                 id="hetzner-eu",
                 label="Hetzner EU",
                 provider="vm.ansible",
@@ -284,13 +272,13 @@ class TestVmSizeDefaultsThroughAdminApi:
                     "default_vm_vcpus": 16,
                     "default_vm_disk_size": "500G",
                 },
-            )
+            ))
         )
         assert created.provider_config["default_vm_ram"] == 65536
         assert created.provider_config["default_vm_vcpus"] == 16
         assert created.provider_config["default_vm_disk_size"] == "500G"
 
-        fetched = await client.pools.get_pool("hetzner-eu")
+        fetched = await client.operator.get_pool("hetzner-eu")
         assert fetched.provider_config["default_vm_ram"] == 65536
         assert fetched.provider_config["default_vm_vcpus"] == 16
         assert fetched.provider_config["default_vm_disk_size"] == "500G"
@@ -306,28 +294,28 @@ class TestVmSizeDefaultsThroughAdminApi:
 
     async def test_replace_can_clear_a_previously_set_default(self, client_and_queue):
         client, _ = client_and_queue
-        await client.pools.create_pool(
-            PoolCreate(
+        await client.operator.create_pool(
+            stated(PoolCreate(
                 id="hetzner-eu",
                 label="Hetzner EU",
                 provider="vm.ansible",
                 policy_tags={"advertisable_modes": [], "capacity_backing": "backed"},
                 provider_config={**_ANSIBLE_CONFIG, "default_vm_ram": 65536},
-            )
+            ))
         )
 
-        await client.pools.replace_pool(
+        await client.operator.replace_pool(
             "hetzner-eu",
-            PoolReplace(
+            stated(PoolReplace(
                 label="Hetzner EU",
                 enabled=True,
                 provider="vm.ansible",
                 policy_tags={"advertisable_modes": [], "capacity_backing": "backed"},
                 provider_config=_ANSIBLE_CONFIG,
-            ),
+            )),
         )
 
-        fetched = await client.pools.get_pool("hetzner-eu")
+        fetched = await client.operator.get_pool("hetzner-eu")
         assert fetched.provider_config.get("default_vm_ram") is None
 
     @pytest.mark.parametrize("bad_value", [0, -1, "16", 16.5])
@@ -335,17 +323,17 @@ class TestVmSizeDefaultsThroughAdminApi:
         self, client_and_queue, bad_value,
     ):
         client, _ = client_and_queue
-        with pytest.raises(ComputeProvisioningError) as exc_info:
-            await client.pools.create_pool(
-                PoolCreate(
+        with pytest.raises(RefusalError) as exc_info:
+            await client.operator.create_pool(
+                stated(PoolCreate(
                     id="hetzner-eu",
                     label="Hetzner EU",
                     provider="vm.ansible",
                     policy_tags={"advertisable_modes": [], "capacity_backing": "backed"},
                     provider_config={**_ANSIBLE_CONFIG, "default_vm_ram": bad_value},
-                )
+                ))
             )
-        assert exc_info.value.status_code == 400
+        assert exc_info.value.status == 400
 
 
 class TestPlaybookLeftToTheService:
@@ -353,8 +341,8 @@ class TestPlaybookLeftToTheService:
         self, client_and_queue,
     ):
         client, _ = client_and_queue
-        created = await client.pools.create_pool(
-            PoolCreate(
+        created = await client.operator.create_pool(
+            stated(PoolCreate(
                 id="vm-unstated",
                 label="VM, service playbook",
                 provider="vm.ansible",
@@ -364,11 +352,11 @@ class TestPlaybookLeftToTheService:
                     "capacity_backing": "backed",
                 },
                 provider_config={},
-            )
+            ))
         )
         assert created.provider_config["playbook_path"] is None
 
-        exported = yaml.safe_load(await client.pools.export_pools_yaml())
+        exported = yaml.safe_load(await client.operator.export_pools_yaml())
         (entry,) = [pool for pool in exported["pools"] if pool["id"] == "vm-unstated"]
         assert entry["provider_config"]["playbook_path"] is None
         assert "inventory_group" not in entry["provider_config"]
@@ -377,14 +365,14 @@ class TestPlaybookLeftToTheService:
 class TestGetAndListPools:
     async def test_get_missing_pool_returns_404(self, client_and_queue):
         client, _ = client_and_queue
-        with pytest.raises(ComputeProvisioningError) as exc_info:
-            await client.pools.get_pool("does-not-exist")
-        assert exc_info.value.status_code == 404
+        with pytest.raises(RefusalError) as exc_info:
+            await client.operator.get_pool("does-not-exist")
+        assert exc_info.value.status == 404
 
     async def test_list_includes_created_pool(self, client_and_queue):
         client, _ = client_and_queue
         await _create_pool(client)
-        result = await client.pools.list_pools()
+        result = await client.operator.list_pools()
         assert any(p.id == "hetzner-eu" for p in result.pools)
         assert result.total == len(result.pools)
 
@@ -394,29 +382,29 @@ class TestUpdatePool:
         client, _ = client_and_queue
         await _create_pool(client)
 
-        patched = await client.pools.patch_pool(
-            "hetzner-eu", PoolUpdate(label="Hetzner EU (patched)")
+        patched = await client.operator.patch_pool(
+            "hetzner-eu", stated(PoolUpdate(label="Hetzner EU (patched)"))
         )
         assert patched.label == "Hetzner EU (patched)"
 
-        replaced = await client.pools.replace_pool(
+        replaced = await client.operator.replace_pool(
             "hetzner-eu",
-            PoolReplace(
+            stated(PoolReplace(
                 label="Replacement",
                 provider="vm.ansible",
                 enabled=False,
                 policy_tags={"advertisable_modes": [], "capacity_backing": "backed", "region": "eu"},
                 provider_config=_ANSIBLE_CONFIG,
-            ),
+            )),
         )
         assert replaced.enabled is False
         assert replaced.label == "Replacement"
 
     async def test_update_missing_pool_returns_404(self, client_and_queue):
         client, _ = client_and_queue
-        with pytest.raises(ComputeProvisioningError) as exc_info:
-            await client.pools.patch_pool("does-not-exist", PoolUpdate(label="X"))
-        assert exc_info.value.status_code == 404
+        with pytest.raises(RefusalError) as exc_info:
+            await client.operator.patch_pool("does-not-exist", stated(PoolUpdate(label="X")))
+        assert exc_info.value.status == 404
 
 
 class TestDeletePool:
@@ -424,20 +412,20 @@ class TestDeletePool:
         client, _ = client_and_queue
         await _create_pool(client)
 
-        deleted = await client.pools.delete_pool("hetzner-eu")
+        deleted = await client.operator.delete_pool("hetzner-eu")
         assert deleted.enabled is False
 
         # Still resolvable via GET — not gone.
-        pool = await client.pools.get_pool("hetzner-eu")
+        pool = await client.operator.get_pool("hetzner-eu")
         assert pool.enabled is False
         assert pool.provider_config == deleted.provider_config
         assert pool.provider_config["playbook_path"] == _ANSIBLE_CONFIG["playbook_path"]
 
     async def test_delete_missing_pool_returns_404(self, client_and_queue):
         client, _ = client_and_queue
-        with pytest.raises(ComputeProvisioningError) as exc_info:
-            await client.pools.delete_pool("does-not-exist")
-        assert exc_info.value.status_code == 404
+        with pytest.raises(RefusalError) as exc_info:
+            await client.operator.delete_pool("does-not-exist")
+        assert exc_info.value.status == 404
 
     async def test_delete_default_pool_disables_but_keeps_it_resolvable(
         self, client_and_queue
@@ -450,22 +438,22 @@ class TestDeletePool:
         # no matching Ansible side-table config. Give it one first —
         # otherwise any update, not just disable, would 400 on missing
         # provider_config.
-        await client.pools.replace_pool(
+        await client.operator.replace_pool(
             "default",
-            PoolReplace(
+            stated(PoolReplace(
                 label="Default Pool",
                 provider="vm.ansible",
                 enabled=True,
                 policy_tags={"advertisable_modes": [], "capacity_backing": "backed"},
                 provider_config=_ANSIBLE_CONFIG,
-            ),
+            )),
         )
 
-        deleted = await client.pools.delete_pool("default")
+        deleted = await client.operator.delete_pool("default")
         assert deleted.enabled is False
 
         # Still resolvable via GET — not gone.
-        pool = await client.pools.get_pool("default")
+        pool = await client.operator.get_pool("default")
         assert pool.enabled is False
 
 
@@ -492,29 +480,29 @@ pools:
 
     async def test_import_creates_pool(self, client_and_queue):
         client, _ = client_and_queue
-        result = await client.pools.import_pools(self._YAML)
+        result = await client.operator.import_pools({"yaml_text": self._YAML})
         assert result.applied is True
         assert "hetzner-eu-central" in result.diff.created
 
-        pool = await client.pools.get_pool("hetzner-eu-central")
+        pool = await client.operator.get_pool("hetzner-eu-central")
         assert pool.provider_config["playbook_path"] == "playbooks/vm-operations-frp.yaml"
         assert "inventory_group" not in pool.provider_config
 
     async def test_reimport_is_unchanged(self, client_and_queue):
         client, _ = client_and_queue
-        await client.pools.import_pools(self._YAML)
-        result = await client.pools.import_pools(self._YAML)
+        await client.operator.import_pools({"yaml_text": self._YAML})
+        result = await client.operator.import_pools({"yaml_text": self._YAML})
         assert "hetzner-eu-central" in result.diff.unchanged
 
     async def test_validate_only_does_not_write(self, client_and_queue):
         client, _ = client_and_queue
-        result = await client.pools.validate_pools(self._YAML)
+        result = await client.operator.validate_pools({"yaml_text": self._YAML})
         assert result.valid is True
         assert "hetzner-eu-central" in result.diff.created
 
-        with pytest.raises(ComputeProvisioningError) as exc_info:
-            await client.pools.get_pool("hetzner-eu-central")
-        assert exc_info.value.status_code == 404
+        with pytest.raises(RefusalError) as exc_info:
+            await client.operator.get_pool("hetzner-eu-central")
+        assert exc_info.value.status == 404
 
     async def test_validate_rejects_invalid_document(self, client_and_queue):
         client, _ = client_and_queue
@@ -525,7 +513,7 @@ pools:
     provider: kubernetes
     provider_config: {}
 """
-        result = await client.pools.validate_pools(bad_yaml)
+        result = await client.operator.validate_pools({"yaml_text": bad_yaml})
         assert result.valid is False
         assert result.diff is None
         assert "unknown_provider" in {problem.code for problem in result.problems}
@@ -545,22 +533,22 @@ pools:
     provider_config:
       playbook_path: playbooks/vm-operations-frp.yaml
 """
-        validated = await client.pools.validate_pools(no_default)
+        validated = await client.operator.validate_pools({"yaml_text": no_default})
         assert validated.valid is True
         assert validated.problems == []
 
-        result = await client.pools.import_pools(no_default)
+        result = await client.operator.import_pools({"yaml_text": no_default})
         assert result.applied is True
         assert result.diff.created == ["hetzner-eu-central"]
         assert result.diff.disabled == ["default"]
-        assert (await client.pools.get_pool("hetzner-eu-central")).enabled is True
-        assert (await client.pools.get_pool("default")).enabled is False
+        assert (await client.operator.get_pool("hetzner-eu-central")).enabled is True
+        assert (await client.operator.get_pool("default")).enabled is False
 
     async def test_export_round_trips(self, client_and_queue):
         client, _ = client_and_queue
-        await client.pools.import_pools(self._YAML)
-        exported = await client.pools.export_pools_yaml()
-        result = await client.pools.validate_pools(exported)
+        await client.operator.import_pools({"yaml_text": self._YAML})
+        exported = await client.operator.export_pools_yaml()
+        result = await client.operator.validate_pools({"yaml_text": exported})
         assert result.valid is True
         assert "default" in result.diff.unchanged
 
@@ -570,12 +558,12 @@ class TestHostPoolIntegration:
         client, _ = client_and_queue
         await _create_pool(client)
 
-        host = await client.family.register_host(
-            HostCreate(
+        host = await client.operator.register_host(
+            stated(HostCreate(
                 host_id="kvm1",
                 connection=ssh_connection(ssh_host="10.0.0.1", ssh_user="ubuntu", key_path="/key"),
                 pool_id="hetzner-eu",
-            )
+            ))
         )
         assert host.pool_id == "hetzner-eu"
 
@@ -583,40 +571,40 @@ class TestHostPoolIntegration:
         """Not in `default`, though one is stored: no write places a host in a
         pool it did not name."""
         client, _ = client_and_queue
-        assert (await client.pools.get_pool("default")).enabled is True
-        host = await client.family.register_host(
-            HostCreate(
+        assert (await client.operator.get_pool("default")).enabled is True
+        host = await client.operator.register_host(
+            stated(HostCreate(
                 host_id="kvm1",
                 connection=ssh_connection(ssh_host="10.0.0.1", ssh_user="ubuntu", key_path="/key"),
-            )
+            ))
         )
         assert host.pool_id is None
-        assert (await client.family.get_host("kvm1")).pool_id is None
+        assert (await client.operator.get_host("kvm1")).pool_id is None
 
     async def test_register_host_with_nonexistent_pool_returns_400(
         self, client_and_queue
     ):
         client, _ = client_and_queue
-        with pytest.raises(ComputeProvisioningError) as exc_info:
-            await client.family.register_host(
-                HostCreate(
+        with pytest.raises(RefusalError) as exc_info:
+            await client.operator.register_host(
+                stated(HostCreate(
                     host_id="kvm1",
                     connection=ssh_connection(ssh_host="10.0.0.1", ssh_user="ubuntu", key_path="/key"),
                     pool_id="does-not-exist",
-                )
+                ))
             )
-        assert exc_info.value.status_code == 400
+        assert exc_info.value.status == 400
 
     async def test_update_host_reassigns_pool(self, client_and_queue):
         client, _ = client_and_queue
         await _create_pool(client)
-        await client.family.register_host(
-            HostCreate(
+        await client.operator.register_host(
+            stated(HostCreate(
                 host_id="kvm1",
                 connection=ssh_connection(ssh_host="10.0.0.1", ssh_user="ubuntu", key_path="/key"),
-            )
+            ))
         )
-        updated = await client.family.update_host("kvm1", HostUpdate(pool_id="hetzner-eu"))
+        updated = await client.operator.update_host("kvm1", stated(HostUpdate(pool_id="hetzner-eu")))
         assert updated.pool_id == "hetzner-eu"
 
 
@@ -654,28 +642,26 @@ pools:
 
 
 async def _create_backed_vm_pool(client: ProvisioningClients) -> None:
-    await client.pools.create_pool(
-        PoolCreate(
+    await client.operator.create_pool(
+        stated(PoolCreate(
             id="hetzner-eu",
             label="Hetzner EU",
             provider="vm.ansible",
             policy_tags=dict(_BACKED_VM),
             provider_config=_ANSIBLE_CONFIG,
-        )
+        ))
     )
 
 
-def _unvalidated_replace(policy_tags: dict) -> PoolReplace:
-    # Rejection-path helper: built without the model's own validation so the
-    # request reaches the server's validation boundary through the real
-    # client. Tests using it assert status and stored state only.
-    return PoolReplace.model_construct(
-        label="Hetzner EU",
-        provider="vm.ansible",
-        enabled=True,
-        policy_tags=policy_tags,
-        provider_config=_ANSIBLE_CONFIG,
-    )
+def _replacement(policy_tags: dict) -> dict:
+    """The body of a replacement stating ``policy_tags`` as they are given."""
+    return {
+        "label": "Hetzner EU",
+        "provider": "vm.ansible",
+        "enabled": True,
+        "policy_tags": policy_tags,
+        "provider_config": _ANSIBLE_CONFIG,
+    }
 
 
 class TestExecutionLessPoolAdvertises:
@@ -690,18 +676,18 @@ class TestExecutionLessPoolAdvertises:
             "capacity_backing": "unbacked",
         }
 
-        created = await client.pools.create_pool(
-            PoolCreate(
+        created = await client.operator.create_pool(
+            stated(PoolCreate(
                 id="out-of-band",
                 label="Out of band",
                 provider="bare_metal.ansible",
                 policy_tags=tags,
                 provider_config={},
-            )
+            ))
         )
 
         assert created.provider_config == {}
-        assert (await client.pools.get_pool("out-of-band")).policy_tags == tags
+        assert (await client.operator.get_pool("out-of-band")).policy_tags == tags
 
 
 class TestDeclarationsRequiredOnEveryWrite:
@@ -710,78 +696,78 @@ class TestDeclarationsRequiredOnEveryWrite:
     ):
         client, _ = client_and_queue
         await _create_backed_vm_pool(client)
-        assert (await client.pools.get_pool("hetzner-eu")).policy_tags == _BACKED_VM
+        assert (await client.operator.get_pool("hetzner-eu")).policy_tags == _BACKED_VM
 
         narrowed = {**_BACKED_VM, "advertisable_modes": []}
-        replaced = await client.pools.replace_pool(
+        replaced = await client.operator.replace_pool(
             "hetzner-eu",
-            PoolReplace(
+            stated(PoolReplace(
                 label="Hetzner EU", provider="vm.ansible", enabled=True,
                 policy_tags=narrowed, provider_config=_ANSIBLE_CONFIG,
-            ),
+            )),
         )
         assert replaced.policy_tags == narrowed
 
-        patched = await client.pools.patch_pool(
-            "hetzner-eu", PoolUpdate(policy_tags=dict(_BACKED_VM)),
+        patched = await client.operator.patch_pool(
+            "hetzner-eu", stated(PoolUpdate(policy_tags=dict(_BACKED_VM))),
         )
         assert patched.policy_tags == _BACKED_VM
 
-        imported = await client.pools.import_pools(_declared_document(
+        imported = await client.operator.import_pools({"yaml_text": _declared_document(
             "    policy_tags:\n"
             "      deliverable_modes: [vm]\n"
             "      advertisable_modes: []\n"
             "      capacity_backing: backed"
-        ))
+        )})
         assert "hetzner-eu" in imported.diff.updated
-        assert (await client.pools.get_pool("hetzner-eu")).policy_tags == narrowed
+        assert (await client.operator.get_pool("hetzner-eu")).policy_tags == narrowed
 
     @pytest.mark.parametrize("omitted", ["advertisable_modes", "capacity_backing"])
     async def test_every_write_omitting_a_declaration_is_refused(
-        self, client_and_queue, omitted,
+        self, client_and_queue, raw, omitted,
     ):
-        """Rejection-path test: bodies the typed models refuse to build are
-        sent through the real client to prove the server refuses them too.
+        """Rejection-path test: bodies the typed client refuses to build, sent raw
+        to prove the server refuses them too.
         Asserts status codes and stored state only; the per-rule detail is
         owned by the kit's unit and library tests."""
         client, _ = client_and_queue
         await _create_backed_vm_pool(client)
         partial = {k: v for k, v in _BACKED_VM.items() if k != omitted}
 
-        with pytest.raises(ComputeProvisioningError) as created:
-            await client.pools.create_pool(PoolCreate.model_construct(
-                id="fresh", label="Fresh", provider="vm.ansible", enabled=True,
-                policy_tags=partial, provider_config=_ANSIBLE_CONFIG,
-            ))
-        with pytest.raises(ComputeProvisioningError) as replaced:
-            await client.pools.replace_pool("hetzner-eu", _unvalidated_replace(partial))
-        with pytest.raises(ComputeProvisioningError) as patched:
-            await client.pools.patch_pool("hetzner-eu", PoolUpdate.model_construct(
-                policy_tags=partial,
-            ))
+        created = await raw.post("/api/v1/pools", json={
+            "id": "fresh", "label": "Fresh", "provider": "vm.ansible", "enabled": True,
+            "policy_tags": partial, "provider_config": _ANSIBLE_CONFIG,
+        }, extensions=rejection_test(422))
+        replaced = await raw.put(
+            "/api/v1/pools/hetzner-eu", json=_replacement(partial), extensions=rejection_test(422)
+        )
+        patched = await raw.patch(
+            "/api/v1/pools/hetzner-eu", json={"policy_tags": partial},
+            extensions=rejection_test(422),
+        )
 
         for refused in (created, replaced, patched):
-            assert refused.value.status_code == 422
-        with pytest.raises(ComputeProvisioningError):
-            await client.pools.get_pool("fresh")
-        assert (await client.pools.get_pool("hetzner-eu")).policy_tags == _BACKED_VM
+            assert refused.status_code == 422
+        with pytest.raises(RefusalError):
+            await client.operator.get_pool("fresh")
+        assert (await client.operator.get_pool("hetzner-eu")).policy_tags == _BACKED_VM
 
     async def test_document_predating_declarations_imports_nothing(self, client_and_queue):
         client, _ = client_and_queue
         old_format = _declared_document("")
 
-        result = await client.pools.validate_pools(old_format)
+        result = await client.operator.validate_pools({"yaml_text": old_format})
 
         assert result.valid is False
         assert {(p.path, p.code) for p in result.problems} == {
             ("pools[1].policy_tags.advertisable_modes", "missing_declaration"),
             ("pools[1].policy_tags.capacity_backing", "missing_declaration"),
         }
-        with pytest.raises(ComputeProvisioningError) as exc_info:
-            await client.pools.import_pools(old_format)
-        assert exc_info.value.status_code == 400
-        with pytest.raises(ComputeProvisioningError):
-            await client.pools.get_pool("hetzner-eu")
+        with pytest.raises(RefusalError) as exc_info:
+            await client.operator.import_pools({"yaml_text": old_format})
+        assert exc_info.value.status == 400
+        with pytest.raises(RefusalError):
+            await client.operator.get_pool("hetzner-eu")
 
     async def test_export_carries_declarations_and_reimports_unchanged(
         self, client_and_queue,
@@ -789,15 +775,15 @@ class TestDeclarationsRequiredOnEveryWrite:
         client, _ = client_and_queue
         # Imported rather than created, so the fixture's directly seeded
         # `default` pool gains the provider configuration an export must carry.
-        await client.pools.import_pools(_declared_document(
+        await client.operator.import_pools({"yaml_text": _declared_document(
             "    policy_tags:\n"
             "      deliverable_modes: [vm]\n"
             "      advertisable_modes: [vm]\n"
             "      capacity_backing: backed"
-        ))
+        )})
 
-        exported = await client.pools.export_pools_yaml()
-        result = await client.pools.import_pools(exported)
+        exported = await client.operator.export_pools_yaml()
+        result = await client.operator.import_pools({"yaml_text": exported})
 
         assert "advertisable_modes" in exported and "capacity_backing" in exported
         assert result.diff.updated == []
@@ -816,46 +802,47 @@ class TestCrossTagRulesThroughAdminApi:
         ],
     )
     async def test_backed_subset_rule_is_enforced_from_both_sides(
-        self, client_and_queue, tags,
+        self, client_and_queue, raw, tags,
     ):
         """Rejection-path test: status and stored state only."""
         client, _ = client_and_queue
         await _create_backed_vm_pool(client)
 
-        with pytest.raises(ComputeProvisioningError) as exc_info:
-            await client.pools.replace_pool("hetzner-eu", _unvalidated_replace(tags))
+        refused = await raw.put(
+            "/api/v1/pools/hetzner-eu", json=_replacement(tags), extensions=rejection_test(422)
+        )
 
-        assert exc_info.value.status_code == 422
-        assert (await client.pools.get_pool("hetzner-eu")).policy_tags == _BACKED_VM
+        assert refused.status_code == 422
+        assert (await client.operator.get_pool("hetzner-eu")).policy_tags == _BACKED_VM
 
-    async def test_malformed_backing_is_refused(self, client_and_queue):
+    async def test_malformed_backing_is_refused(self, client_and_queue, raw):
         """Rejection-path test: status and stored state only."""
         client, _ = client_and_queue
         await _create_backed_vm_pool(client)
 
-        with pytest.raises(ComputeProvisioningError) as exc_info:
-            await client.pools.patch_pool("hetzner-eu", PoolUpdate.model_construct(
-                policy_tags={**_BACKED_VM, "capacity_backing": "sometimes"},
-            ))
+        refused = await raw.patch(
+            "/api/v1/pools/hetzner-eu",
+            json={"policy_tags": {**_BACKED_VM, "capacity_backing": "sometimes"}},
+            extensions=rejection_test(422),
+        )
 
-        assert exc_info.value.status_code == 422
-        assert (await client.pools.get_pool("hetzner-eu")).policy_tags == _BACKED_VM
+        assert refused.status_code == 422
+        assert (await client.operator.get_pool("hetzner-eu")).policy_tags == _BACKED_VM
 
-    async def test_unbacked_pool_that_delivers_is_refused(self, client_and_queue):
+    async def test_unbacked_pool_that_delivers_is_refused(self, client_and_queue, raw):
         """Rejection-path test: status and stored state only."""
         client, _ = client_and_queue
 
-        with pytest.raises(ComputeProvisioningError) as exc_info:
-            await client.pools.create_pool(PoolCreate.model_construct(
-                id="out-of-band", label="Out of band", provider="bare_metal.ansible",
-                enabled=True,
-                policy_tags={**_BACKED_VM, "capacity_backing": "unbacked"},
-                provider_config={},
-            ))
+        refused = await raw.post("/api/v1/pools", json={
+            "id": "out-of-band", "label": "Out of band", "provider": "bare_metal.ansible",
+            "enabled": True,
+            "policy_tags": {**_BACKED_VM, "capacity_backing": "unbacked"},
+            "provider_config": {},
+        }, extensions=rejection_test(422))
 
-        assert exc_info.value.status_code == 422
-        with pytest.raises(ComputeProvisioningError):
-            await client.pools.get_pool("out-of-band")
+        assert refused.status_code == 422
+        with pytest.raises(RefusalError):
+            await client.operator.get_pool("out-of-band")
 
 
 class TestBackingFixedAtCreationThroughAdminApi:
@@ -869,22 +856,22 @@ class TestBackingFixedAtCreationThroughAdminApi:
         client, _ = client_and_queue
         await _create_backed_vm_pool(client)
 
-        with pytest.raises(ComputeProvisioningError) as replaced:
-            await client.pools.replace_pool(
+        with pytest.raises(RefusalError) as replaced:
+            await client.operator.replace_pool(
                 "hetzner-eu",
-                PoolReplace(
+                stated(PoolReplace(
                     label="Hetzner EU", provider="vm.ansible", enabled=True,
                     policy_tags=dict(self._UNBACKED), provider_config=_ANSIBLE_CONFIG,
-                ),
+                )),
             )
-        with pytest.raises(ComputeProvisioningError) as patched:
-            await client.pools.patch_pool(
-                "hetzner-eu", PoolUpdate(policy_tags=dict(self._UNBACKED)),
+        with pytest.raises(RefusalError) as patched:
+            await client.operator.patch_pool(
+                "hetzner-eu", stated(PoolUpdate(policy_tags=dict(self._UNBACKED))),
             )
 
         for refused in (replaced, patched):
-            assert refused.value.status_code == 400
-        assert (await client.pools.get_pool("hetzner-eu")).policy_tags == _BACKED_VM
+            assert refused.value.status == 400
+        assert (await client.operator.get_pool("hetzner-eu")).policy_tags == _BACKED_VM
 
     async def test_import_changing_backing_is_refused_and_validate_reports_it(
         self, client_and_queue,
@@ -898,17 +885,17 @@ class TestBackingFixedAtCreationThroughAdminApi:
             "      capacity_backing: unbacked"
         )
 
-        result = await client.pools.validate_pools(document)
+        result = await client.operator.validate_pools({"yaml_text": document})
         assert result.valid is False
         assert result.diff is None
         assert [(p.path, p.code) for p in result.problems] == [
             ("pools[1].policy_tags.capacity_backing", "capacity_backing_immutable"),
         ]
-        with pytest.raises(ComputeProvisioningError) as exc_info:
-            await client.pools.import_pools(document)
+        with pytest.raises(RefusalError) as exc_info:
+            await client.operator.import_pools({"yaml_text": document})
 
-        assert exc_info.value.status_code == 400
-        assert (await client.pools.get_pool("hetzner-eu")).policy_tags == _BACKED_VM
+        assert exc_info.value.status == 400
+        assert (await client.operator.get_pool("hetzner-eu")).policy_tags == _BACKED_VM
 
 
 class _RecordingAnsiblePoolConfigHandler(AnsiblePoolConfigHandler):
@@ -926,25 +913,25 @@ class TestProviderFixedAtCreationThroughAdminApi:
     async def test_provider_change_is_400_and_preserves_all_state(self, client_and_queue, operation):
         client, _ = client_and_queue
         original = await _create_pool(client)
-        exported = await client.pools.export_pools_yaml()
+        exported = await client.operator.export_pools_yaml()
         data = dict(
             label="Changed", provider="bare_metal.ansible", enabled=False,
             policy_tags={"advertisable_modes": [], "capacity_backing": "backed", "region": "other"},
             provider_config={},
         )
 
-        with pytest.raises(ComputeProvisioningError) as refused:
+        with pytest.raises(RefusalError) as refused:
             if operation == "replace":
-                await client.pools.replace_pool(original.id, PoolReplace(**data))
+                await client.operator.replace_pool(original.id, stated(PoolReplace(**data)))
             else:
-                await client.pools.patch_pool(original.id, PoolUpdate(**data))
+                await client.operator.patch_pool(original.id, stated(PoolUpdate(**data)))
 
-        assert refused.value.status_code == 400
-        message = str(refused.value)
+        assert refused.value.status == 400
+        message = str(refused.value.body)
         assert "'vm.ansible'" in message and "'bare_metal.ansible'" in message
         assert "declare a second pool" in message and "migrate its members" in message
-        assert await client.pools.get_pool(original.id) == original
-        assert await client.pools.export_pools_yaml() == exported
+        assert await client.operator.get_pool(original.id) == original
+        assert await client.operator.export_pools_yaml() == exported
 
     async def test_equal_provider_patch_writes_no_configuration(
         self, client_and_queue, session_factory, monkeypatch,
@@ -960,33 +947,33 @@ class TestProviderFixedAtCreationThroughAdminApi:
         original = await _create_pool(client)
         handler.writes.clear()
 
-        unchanged = await client.pools.patch_pool(original.id, PoolUpdate(provider="vm.ansible"))
+        unchanged = await client.operator.patch_pool(original.id, stated(PoolUpdate(provider="vm.ansible")))
         assert unchanged == original
-        renamed = await client.pools.patch_pool(original.id, PoolUpdate(label="Renamed"))
+        renamed = await client.operator.patch_pool(original.id, stated(PoolUpdate(label="Renamed")))
         assert renamed.policy_tags == original.policy_tags
         assert renamed.provider_config == original.provider_config
         assert handler.writes == []
 
-        replaced = await client.pools.replace_pool(original.id, PoolReplace(
+        replaced = await client.operator.replace_pool(original.id, stated(PoolReplace(
             label="Replaced", provider="vm.ansible", enabled=True,
             policy_tags=original.policy_tags,
             provider_config={**_ANSIBLE_CONFIG, "default_vm_vcpus": 8},
-        ))
+        )))
         assert replaced.provider == "vm.ansible"
         assert replaced.provider_config["default_vm_vcpus"] == 8
-        patched = await client.pools.patch_pool(original.id, PoolUpdate(
+        patched = await client.operator.patch_pool(original.id, stated(PoolUpdate(
             provider="vm.ansible", provider_config={**_ANSIBLE_CONFIG, "default_vm_vcpus": 16},
-        ))
+        )))
         assert patched.provider == "vm.ansible"
         assert patched.provider_config["default_vm_vcpus"] == 16
         assert handler.writes == [original.id, original.id]
 
     async def test_document_provider_change_is_indexed_and_import_is_atomic(self, client_and_queue):
         client, _ = client_and_queue
-        await client.pools.import_pools(TestImportAndValidatePools._YAML)
+        await client.operator.import_pools({"yaml_text": TestImportAndValidatePools._YAML})
         omitted = await _create_pool(client, "omitted")
-        before = await client.pools.list_pools()
-        exported = await client.pools.export_pools_yaml()
+        before = await client.operator.list_pools()
+        exported = await client.operator.export_pools_yaml()
         document = yaml.safe_load(exported)
         default = next(p for p in document["pools"] if p["id"] == "default")
         changed = next(p for p in document["pools"] if p["id"] == "hetzner-eu-central")
@@ -1000,21 +987,21 @@ class TestProviderFixedAtCreationThroughAdminApi:
         }, changed]
         text = yaml.safe_dump(document)
 
-        result = await client.pools.validate_pools(text)
+        result = await client.operator.validate_pools({"yaml_text": text})
         assert result.valid is False
         assert result.diff is None
         assert [(p.path, p.code) for p in result.problems] == [
             ("pools[2].provider", "provider_immutable"),
             ("pools[2].policy_tags.capacity_backing", "capacity_backing_immutable"),
         ]
-        with pytest.raises(ComputeProvisioningError) as refused:
-            await client.pools.import_pools(text)
-        assert refused.value.status_code == 400
-        assert "pools[2].provider:" in str(refused.value)
-        assert "migrate its members" in str(refused.value)
-        assert await client.pools.list_pools() == before
-        assert await client.pools.get_pool(omitted.id) == omitted
-        assert await client.pools.export_pools_yaml() == exported
+        with pytest.raises(RefusalError) as refused:
+            await client.operator.import_pools({"yaml_text": text})
+        assert refused.value.status == 400
+        assert "pools[2].provider:" in str(refused.value.body)
+        assert "migrate its members" in str(refused.value.body)
+        assert await client.operator.list_pools() == before
+        assert await client.operator.get_pool(omitted.id) == omitted
+        assert await client.operator.export_pools_yaml() == exported
 
 
 class TestRouteFailureAfterAuthentication:
@@ -1038,15 +1025,16 @@ class TestRouteFailureAfterAuthentication:
                 policy_tags={"advertisable_modes": [], "capacity_backing": "backed"},
             ))
 
-        with pytest.raises(ComputeProvisioningError) as failed:
-            await client.pools.list_pools(request_id="pool-list-failure")
+        once = request_identity(request_id="pool-list-failure", origin=injected_time.now())
+        with pytest.raises(RefusalError) as failed:
+            await client.operator.list_pools(_headers=once)
         # The response verified: an unsigned one raises the authentication error.
-        assert not isinstance(failed.value, ComputeProvisioningAuthenticationError)
-        assert failed.value.status_code == 500
-        assert "retired.provider" not in str(failed.value)
+        assert failed.value.unverified is None
+        assert failed.value.status == 500
+        assert "retired.provider" not in str(failed.value.body)
 
         with session_factory() as db, db.begin():
             db.delete(db.get(ResourcePool, "orphaned"))
-        retried = await client.pools.list_pools(request_id="pool-list-failure")
+        retried = await client.operator.list_pools(_headers=once)
 
         assert [pool.id for pool in retried.pools] == ["default"]

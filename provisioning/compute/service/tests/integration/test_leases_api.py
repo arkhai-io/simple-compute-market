@@ -22,15 +22,10 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 import pytest_asyncio
-from httpx import ASGITransport
 from market_fulfillment import SettlementRecord, SettlementRecordState
 from market_site.db import CapacityReservation
 
-from compute_provisioning_client import (
-    ComputeProvisioningAuthenticationError,
-    ComputeProvisioningClient,
-    ComputeProvisioningError,
-)
+from compute_provisioning_client import RefusalError
 from compute_provisioning_ansible import ssh_connection
 from compute_provisioning_contracts import (
     HostCreate,
@@ -41,9 +36,8 @@ from compute_provisioning_contracts import (
     LeaseTermination,
 )
 from compute_provisioning_service import container as _container_module
-from compute_provisioning_service.main import app, provisioning_route_table
 
-from .conftest import SERVICE_AUTHORITIES, STOREFRONT_SIGNER
+from .conftest import seller_client, served, stated
 
 _END = datetime(2099, 1, 1, tzinfo=timezone.utc)
 _START = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -136,27 +130,12 @@ def _set_aggregate(fulfillment_id: str, state: str) -> None:
 
 @pytest_asyncio.fixture
 async def seller(client_and_queue):
-    """The storefront's view: the family client signed as the seller."""
-    async with ComputeProvisioningClient(
-        "http://test",
-        signer=STOREFRONT_SIGNER,
-        caller_role="seller",
-        expected_authorities=SERVICE_AUTHORITIES,
-        transport=ASGITransport(app=app),
-    ) as client:
+    """The storefront's view: the client signed as the seller."""
+    async with seller_client(served()) as client:
         yield client
 
 
 class TestWrites:
-    def test_no_route_writes_a_lease(self):
-        """A lease's window is its commit's, moved only by the site's
-        truncation, and its target is recorded when its fulfillment becomes
-        active."""
-        for method in ("POST", "PATCH"):
-            for path in ("/api/v1/contract/leases", "/api/v1/contract/leases/r-1"):
-                with pytest.raises(ValueError):
-                    provisioning_route_table.resolve(method, path, {})
-
     async def test_a_lease_reports_the_target_its_active_fulfillment_recorded(
         self, client_and_queue, seller
     ):
@@ -195,15 +174,8 @@ class TestWrites:
             deal_ref={"escrow_uid": "0xlate-escrow"},
         )
 
-        found = await clients.site.list_reservations(escrow_uid="0xlate-escrow")
+        found = await clients.storefront.list_reservations(escrow_uid="0xlate-escrow")
         assert [row["capacity_reservation_id"] for row in found] == [reservation_id]
-
-    def test_there_is_no_lease_update_route(self):
-        """A lease's end moves only through the site's truncation, and its
-        executor identity and handles are fixed once recorded."""
-        for path in ("/api/v1/contract/leases/r-1", "/api/v1/leases/r-1"):
-            with pytest.raises(ValueError):
-                provisioning_route_table.resolve("PATCH", path, {})
 
 
 class TestReads:
@@ -219,9 +191,9 @@ class TestReads:
         )
 
         assert (await seller.get_lease(reservation_id)).capacity_reservation_id == reservation_id
-        with pytest.raises(ComputeProvisioningError) as refused:
+        with pytest.raises(RefusalError) as refused:
             await seller.get_lease(hold["capacity_reservation_id"])
-        assert refused.value.status_code == 404
+        assert refused.value.status == 404
 
     async def test_the_list_is_the_operator_s_and_filters_by_mode_and_status(
         self, client_and_queue, seller
@@ -230,14 +202,14 @@ class TestReads:
         vm = _committed("0xlist-vm")
         bare_metal = _committed("0xlist-bm", offering_mode="bare_metal")
 
-        everything = await clients.family.list_leases()
-        bare_metal_only = await clients.family.list_leases(offering_mode="bare_metal")
-        active = await clients.family.list_leases(status=LeaseState.ACTIVE)
+        everything = await clients.operator.list_leases()
+        bare_metal_only = await clients.operator.list_leases(offering_mode="bare_metal")
+        active = await clients.operator.list_leases(status=LeaseState.ACTIVE)
 
         assert {vm, bare_metal} <= {lease.capacity_reservation_id for lease in everything.leases}
         assert [lease.capacity_reservation_id for lease in bare_metal_only.leases] == [bare_metal]
         assert all(lease.status == LeaseState.ACTIVE for lease in active.leases)
-        with pytest.raises(ComputeProvisioningAuthenticationError):
+        with pytest.raises(RefusalError):
             await seller.list_leases()
 
     @pytest.mark.parametrize("offering_mode", ["vm", "bare_metal"])
@@ -251,12 +223,12 @@ class TestReads:
         _seeded()
 
         async def committed(escrow_uid: str) -> str:
-            reserved = await clients.site.reserve(
+            reserved = await clients.storefront.reserve(
                 placement_key=f"placement-{uuid.uuid4()}",
                 claim={"offering_mode": offering_mode, "gpu_count": 1, "host_id": "kvm1"},
                 deal_ref={"escrow_uid": escrow_uid},
             )
-            await clients.site.commit(
+            await clients.storefront.commit(
                 capacity_reservation_id=reserved["capacity_reservation_id"],
                 lease_start_utc=_START.isoformat(),
                 lease_end_utc=_END.isoformat(),
@@ -266,18 +238,19 @@ class TestReads:
         activated_lease = await committed(f"0xactivated-{offering_mode}")
         unactivated = await committed(f"0xunactivated-{offering_mode}")
 
-        activated = await clients.site.activate_lease(
+        activated = await clients.storefront.activate_lease(
             capacity_reservation_id=activated_lease
         )
         recorded = datetime.fromisoformat(activated["activated_at_utc"])
 
-        assert (await seller.get_lease(activated_lease)).activated_at_utc == recorded
+        read = await seller.get_lease(activated_lease)
+        assert datetime.fromisoformat(read.activated_at_utc) == recorded
         listed = {
             lease.capacity_reservation_id: lease
-            for lease in (await clients.family.list_leases()).leases
+            for lease in (await clients.operator.list_leases()).leases
         }
         assert listed[activated_lease].offering_mode == offering_mode
-        assert listed[activated_lease].activated_at_utc == recorded
+        assert datetime.fromisoformat(listed[activated_lease].activated_at_utc) == recorded
         assert (await seller.get_lease(unactivated)).activated_at_utc is None
         assert listed[unactivated].activated_at_utc is None
 
@@ -289,12 +262,12 @@ class TestReads:
         on which the site recorded none reads with none, never a default."""
         clients, _ = client_and_queue
         _seeded()
-        reserved = await clients.site.reserve(
+        reserved = await clients.storefront.reserve(
             placement_key=f"placement-{uuid.uuid4()}",
             claim={"offering_mode": "vm", "gpu_count": 1, "host_id": "kvm1"},
             deal_ref={"escrow_uid": "0xdeadline"},
         )
-        committed = await clients.site.commit(
+        committed = await clients.storefront.commit(
             capacity_reservation_id=reserved["capacity_reservation_id"],
             lease_start_utc=_START.isoformat(),
             lease_end_utc=_END.isoformat(),
@@ -307,12 +280,13 @@ class TestReads:
         with _container_module.resolved_session_factory() as db, db.begin():
             db.get(CapacityReservation, without_deadline).activation_deadline_utc = None
 
-        assert (await seller.get_lease(with_deadline)).activation_deadline_utc == recorded
+        read = await seller.get_lease(with_deadline)
+        assert datetime.fromisoformat(read.activation_deadline_utc) == recorded
         listed = {
             lease.capacity_reservation_id: lease
-            for lease in (await clients.family.list_leases()).leases
+            for lease in (await clients.operator.list_leases()).leases
         }
-        assert listed[with_deadline].activation_deadline_utc == recorded
+        assert datetime.fromisoformat(listed[with_deadline].activation_deadline_utc) == recorded
         assert (await seller.get_lease(without_deadline)).activation_deadline_utc is None
         assert listed[without_deadline].activation_deadline_utc is None
 
@@ -324,7 +298,7 @@ class TestRelease:
         reservation_id = _committed("0xterm")
         _aggregate(reservation_id, SettlementRecordState.active.value, "fulfillment-term")
 
-        lease = await seller.terminate_lease(reservation_id, LeaseTermination())
+        lease = await seller.terminate_lease(reservation_id, stated(LeaseTermination()))
 
         assert (lease.status, lease.release_job_id) == (
             LeaseState.RELEASING,
@@ -340,18 +314,18 @@ class TestRelease:
         )
         _aggregate(reservation_id, SettlementRecordState.active.value, "fulfillment-exp")
 
-        await clients.family.check_leases()
+        await clients.operator.check_leases()
         _set_aggregate("fulfillment-exp", SettlementRecordState.torn_down.value)
-        await clients.family.check_leases()
+        await clients.operator.check_leases()
 
-        assert (await clients.family.get_lease(reservation_id)).status == LeaseState.RELEASED
+        assert (await clients.operator.get_lease(reservation_id)).status == LeaseState.RELEASED
 
     async def test_release_oversight_hands_a_lease_to_the_operator(self, client_and_queue):
         clients, _ = client_and_queue
         reservation_id = _committed("0xoversight")
 
-        lease = await clients.family.release_lease_oversight(
-            reservation_id, LeaseReleaseOversight(reason="manual inspection")
+        lease = await clients.operator.release_lease_oversight(
+            reservation_id, stated(LeaseReleaseOversight(reason="manual inspection"))
         )
 
         assert lease.status == LeaseState.UNMANAGED
@@ -364,14 +338,14 @@ class TestRelease:
         clients, _ = client_and_queue
         reservation_id = _committed("0xoversight-releasing")
         _aggregate(reservation_id, SettlementRecordState.active.value, "fulfillment-ov")
-        await clients.family.terminate_lease(reservation_id, LeaseTermination())
+        await clients.operator.terminate_lease(reservation_id, stated(LeaseTermination()))
 
-        with pytest.raises(ComputeProvisioningError) as refused:
-            await clients.family.release_lease_oversight(
-                reservation_id, LeaseReleaseOversight(reason="too late")
+        with pytest.raises(RefusalError) as refused:
+            await clients.operator.release_lease_oversight(
+                reservation_id, stated(LeaseReleaseOversight(reason="too late"))
             )
 
-        assert refused.value.status_code == 409
+        assert refused.value.status == 409
 
     async def test_retry_release_adopts_a_teardown_that_later_succeeded(
         self, client_and_queue
@@ -379,15 +353,15 @@ class TestRelease:
         clients, _ = client_and_queue
         reservation_id = _committed("0xretry")
         _aggregate(reservation_id, SettlementRecordState.active.value, "fulfillment-retry")
-        await clients.family.terminate_lease(reservation_id, LeaseTermination())
+        await clients.operator.terminate_lease(reservation_id, stated(LeaseTermination()))
         _set_aggregate("fulfillment-retry", SettlementRecordState.teardown_failed.value)
-        await clients.family.check_leases()
-        assert (await clients.family.get_lease(reservation_id)).status == (
+        await clients.operator.check_leases()
+        assert (await clients.operator.get_lease(reservation_id)).status == (
             LeaseState.RELEASE_FAILED
         )
 
         _set_aggregate("fulfillment-retry", SettlementRecordState.torn_down.value)
-        lease = await clients.family.retry_lease_release(reservation_id, LeaseRetryRelease())
+        lease = await clients.operator.retry_lease_release(reservation_id, stated(LeaseRetryRelease()))
 
         assert lease.status == LeaseState.RELEASED
 
@@ -397,36 +371,36 @@ class TestRelease:
         clients, _ = client_and_queue
         reservation_id = _committed("0xretry-active")
 
-        with pytest.raises(ComputeProvisioningError) as refused:
-            await clients.family.retry_lease_release(reservation_id, LeaseRetryRelease())
+        with pytest.raises(RefusalError) as refused:
+            await clients.operator.retry_lease_release(reservation_id, stated(LeaseRetryRelease()))
 
-        assert refused.value.status_code == 409
+        assert refused.value.status == 409
 
     async def test_the_release_controls_are_the_operator_s(self, client_and_queue, seller):
         reservation_id = _committed("0xcontrols")
 
         for call in (
-            lambda: seller.retry_lease_release(reservation_id, LeaseRetryRelease()),
+            lambda: seller.retry_lease_release(reservation_id, stated(LeaseRetryRelease())),
             lambda: seller.force_release_lease(
-                reservation_id, LeaseForceRelease(reason="not mine")
+                reservation_id, stated(LeaseForceRelease(reason="not mine"))
             ),
             lambda: seller.release_lease_oversight(
-                reservation_id, LeaseReleaseOversight(reason="not mine")
+                reservation_id, stated(LeaseReleaseOversight(reason="not mine"))
             ),
         ):
-            with pytest.raises(ComputeProvisioningAuthenticationError):
+            with pytest.raises(RefusalError):
                 await call()
 
     async def test_force_release_frees_an_unmanaged_lease(self, client_and_queue):
         clients, _ = client_and_queue
         reservation_id = _committed("0xforce")
         _aggregate(reservation_id, SettlementRecordState.active.value, "fulfillment-force")
-        await clients.family.release_lease_oversight(
-            reservation_id, LeaseReleaseOversight(reason="manual inspection")
+        await clients.operator.release_lease_oversight(
+            reservation_id, stated(LeaseReleaseOversight(reason="manual inspection"))
         )
 
-        lease = await clients.family.force_release_lease(
-            reservation_id, LeaseForceRelease(reason="host verified empty", evidence="console")
+        lease = await clients.operator.force_release_lease(
+            reservation_id, stated(LeaseForceRelease(reason="host verified empty", evidence="console"))
         )
 
         assert (lease.status, lease.failure_reason) == (

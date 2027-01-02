@@ -1,4 +1,4 @@
-"""A toy authority in either form, over a real SQLite database, and a signing caller.
+"""A toy authority, over a real SQLite database, and a signing caller.
 
 The toy holds one integer per item. ``POST /items/{item}/set`` sets it outright
 and is recorded; ``POST /items/{item}/raise`` raises it to at least the value
@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import re
 import sqlite3
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import closing
@@ -29,12 +28,11 @@ from typing import Any
 
 import httpx
 import injected_time
-from fastapi import Depends, FastAPI, Request
+from fastapi import FastAPI, Request
 from market_identity import (
     AccountIssuer,
     AccountView,
     Ed25519Signer,
-    ExactRetry,
     MarketRequest,
     RequestBinding,
     Signer,
@@ -51,20 +49,14 @@ from market_authenticated_requests import (
     AdmissionCore,
     Admitted,
     AuthenticatedRequestsSettings,
-    PublicAdmission,
-    PublicAdmitted,
-    PublicBinding,
-    ResourceUnbound,
-    RouteAdmission,
-    RouteBinding,
-    RouteNotServed,
+    ServiceRoutes,
     SignedOutcome,
     Trust,
-    Unauthenticated,
-    install,
-    path_resource,
+    install_service,
+    read_specification,
     sqlite_replay_store,
 )
+from market_authenticated_requests.fixtures.small_specification import signed, small_specification
 from market_authenticated_requests.sqlalchemy_support import sqlalchemy_replay_store
 
 START = 1_800_000_000
@@ -77,8 +69,9 @@ AUTHORITY_SEED = bytes(range(32))
 ROTATED_AUTHORITY_SEED = bytes(range(1, 33))
 STRANGER_SEED = bytes(range(2, 34))
 
-SELLER = frozenset({"seller"})
-ADMIN = frozenset({"admin"})
+#: The toy's public operation, ``GET /descriptor``.
+DESCRIPTOR_PATH = "/descriptor"
+DESCRIPTOR_OPERATION = "toy.descriptor.read"
 
 
 def _create_items(connection: sqlite3.Connection) -> None:
@@ -144,201 +137,114 @@ class Toy:
             return {str(item): int(value) for item, value in connection.execute("SELECT item, value FROM items")}
 
 
-@dataclass(frozen=True)
-class Route:
-    method: str
-    template: str
-    operation: str
-    roles: frozenset[str]
-    exact_retry: ExactRetry
-    resource_param: str | None = None
-    resource_field: str | None = None
+SELLER = ("seller",)
+_ITEM = "{$request.path.item}"
 
-    @property
-    def pattern(self) -> re.Pattern[str]:
-        return re.compile("^" + re.sub(r"\{(\w+)\}", r"(?P<\1>[^/]+)", self.template) + "$")
-
-
-ROUTES = (
-    Route("POST", "/items/{item}/set", "item_set", SELLER | ADMIN, ExactRetry.RECORDED, "item"),
-    Route("POST", "/items/{item}/raise", "item_raise", SELLER, ExactRetry.RERUN, "item"),
-    Route("GET", "/items/{item}", "item_read", SELLER, ExactRetry.RERUN, "item"),
-    Route("POST", "/fail", "fail_recorded", SELLER, ExactRetry.RECORDED),
-    Route("POST", "/fail-again", "fail_rerun", SELLER, ExactRetry.RERUN),
-    Route("POST", "/slow", "slow_recorded", SELLER, ExactRetry.RECORDED),
-    Route("POST", "/admin/time", "time_set", ADMIN, ExactRetry.RERUN),
-    Route("POST", "/items", "item_publish", SELLER, ExactRetry.RECORDED),
-    Route("POST", "/claims", "item_claim", SELLER, ExactRetry.RERUN, resource_field="item"),
-    Route("POST", "/hold", "hold_recorded", SELLER, ExactRetry.RECORDED),
-)
+#: How a request to each of the toy's routes is admitted. The function handling a route is
+#: the method of :class:`Handlers` its first member names.
+ROUTES: dict[tuple[str, str], tuple[str, dict[str, Any]]] = {
+    ("post", "/items/{item}/set"): (
+        "item_set", signed("item_set", roles=("seller", "admin"), recorded=True, resource=_ITEM)
+    ),
+    ("post", "/items/{item}/raise"): ("item_raise", signed("item_raise", roles=SELLER, resource=_ITEM)),
+    ("get", "/items/{item}"): ("item_read", signed("item_read", roles=SELLER, resource=_ITEM)),
+    ("post", "/fail"): ("fail", signed("fail_recorded", roles=SELLER, recorded=True)),
+    ("post", "/fail-again"): ("fail_again", signed("fail_rerun", roles=SELLER)),
+    ("post", "/slow"): ("slow", signed("slow_recorded", roles=SELLER, recorded=True)),
+    ("post", "/admin/time"): ("set_time", signed("time_set", roles=("admin",))),
+    ("post", "/items"): ("item_publish", signed("item_publish", roles=SELLER, recorded=True)),
+    ("post", "/claims"): ("item_claim", signed("item_claim", roles=SELLER, resource="{$request.body#/item}")),
+    ("post", "/hold"): ("hold", signed("hold_recorded", roles=SELLER, recorded=True)),
+    ("get", DESCRIPTOR_PATH): ("descriptor", {"access": "public", "signed_operation": DESCRIPTOR_OPERATION}),
+    ("get", "/health"): ("health", {"access": "unsigned"}),
+}
 
 
-#: The toy's public operation, ``GET /descriptor``.
-DESCRIPTOR_PATH = "/descriptor"
-DESCRIPTOR_OPERATION = "toy.descriptor.read"
+def _admitted(request: Request) -> Any:
+    """The admitted request, which the wrapper leaves in the request's state."""
+
+    return request.state.authenticated_request
 
 
-class Table:
-    """The middleware form's contract table over :data:`ROUTES` and the public
-    descriptor read."""
+class Handlers:
+    """The toy's handlers, each named by its operation."""
 
-    def __init__(self, routes: tuple[Route, ...] = ROUTES) -> None:
-        self._routes = routes
+    def __init__(self, toy: Toy) -> None:
+        self._toy = toy
 
-    def resolve(self, method: str, path: str, body: bytes) -> RouteBinding | PublicBinding:
-        allowed = set()
-        if path == DESCRIPTOR_PATH:
-            if method == "GET":
-                return PublicBinding(DESCRIPTOR_OPERATION)
-            allowed.add("GET")
-        for route in self._routes:
-            match = route.pattern.fullmatch(path)
-            if match is None:
-                continue
-            if route.method != method:
-                allowed.add(route.method)
-                continue
-            if route.resource_field is not None:
-                resource = body_resource(route.resource_field)({}, body)
-            else:
-                resource = match.group(route.resource_param) if route.resource_param else None
-            return RouteBinding(route.operation, resource, route.roles, route.exact_retry)
-        raise RouteNotServed(allowed_methods=allowed)
-
-    def declares(self, method: str, path_template: str) -> bool:
-        return (method, path_template) == ("GET", DESCRIPTOR_PATH) or any(
-            r.method == method and r.template == path_template for r in self._routes
-        )
-
-
-def body_resource(name: str) -> Callable[[dict[str, str], bytes], str]:
-    """A resource that is the body's field ``name``, refused when the body has none."""
-
-    def resource(path_params: dict[str, str], body: bytes) -> str:
-        value = json.loads(body or b"{}").get(name)
-        if not isinstance(value, str) or not value:
-            raise ResourceUnbound(f"{name} is required")
-        return value
-
-    return resource
-
-
-def build_app(toy: Toy, core: AdmissionCore, *, form: str, extra: list[Route] | None = None) -> Any:
-    """The toy's FastAPI application, wrapped by the core in ``form``."""
-
-    app = FastAPI()
-
-    def admitted(route: Route) -> Any:
-        if form != "dependency":
-            # The middleware form leaves the admitted request in the request's state.
-            async def from_state(request: Request) -> Admitted:
-                return request.state.authenticated_request
-
-            return Depends(from_state)
-        resource = path_resource(route.resource_param) if route.resource_param else None
-        if route.resource_field is not None:
-            resource = body_resource(route.resource_field)
-        return Depends(
-            RouteAdmission(
-                core, operation=route.operation, roles=route.roles, exact_retry=route.exact_retry, resource=resource
-            )
-        )
-
-    set_route, raise_route, read_route, fail_route, fail_again_route, slow_route, time_route, *rest = ROUTES
-    publish_route, claim_route, hold_route = rest
-
-    @app.post("/items/{item}/set")
-    async def item_set(item: str, request: Request, admission: Admitted = admitted(set_route)) -> dict[str, Any]:
-        toy.count("item_set")
+    async def item_set(self, item: str, request: Request) -> dict[str, Any]:
+        self._toy.count("item_set")
         value = json.loads(await request.body())["value"]
-        return {"item": item, "value": toy.write(item, value, at_least=False)}
+        return {"item": item, "value": self._toy.write(item, value, at_least=False)}
 
-    @app.post("/items/{item}/raise")
-    async def item_raise(item: str, request: Request, admission: Admitted = admitted(raise_route)) -> dict[str, Any]:
-        toy.count("item_raise")
-        toy.retries.append(admission.exact_retry)
-        toy.accounts.append(admission.account)
+    async def item_raise(self, item: str, request: Request) -> dict[str, Any]:
+        admission = _admitted(request)
+        self._toy.count("item_raise")
+        self._toy.retries.append(admission.exact_retry)
+        self._toy.accounts.append(admission.account)
         value = json.loads(await request.body())["value"]
-        return {"item": item, "value": toy.write(item, value, at_least=True)}
+        return {"item": item, "value": self._toy.write(item, value, at_least=True)}
 
-    @app.get("/items/{item}")
-    async def item_read(item: str, admission: Admitted = admitted(read_route)) -> dict[str, Any]:
-        return {"item": item, "value": toy.read(item)}
+    async def item_read(self, item: str) -> dict[str, Any]:
+        return {"item": item, "value": self._toy.read(item)}
 
-    @app.post("/fail")
-    async def fail(admission: Admitted = admitted(fail_route)) -> dict[str, Any]:
-        toy.count("fail_recorded")
-        toy.write("failed", 1, at_least=True)
+    async def fail(self) -> dict[str, Any]:
+        self._toy.count("fail_recorded")
+        self._toy.write("failed", 1, at_least=True)
         raise LookupError("a secret detail of the failure")
 
-    @app.post("/fail-again")
-    async def fail_again(admission: Admitted = admitted(fail_again_route)) -> dict[str, Any]:
-        toy.count("fail_rerun")
+    async def fail_again(self) -> dict[str, Any]:
+        self._toy.count("fail_rerun")
         raise LookupError("a secret detail of the failure")
 
-    @app.post("/slow")
-    async def slow(admission: Admitted = admitted(slow_route)) -> dict[str, Any]:
-        toy.count("slow_recorded")
-        toy.slow_started.set()
-        await toy.slow_finish.wait()
+    async def slow(self) -> dict[str, Any]:
+        self._toy.count("slow_recorded")
+        self._toy.slow_started.set()
+        await self._toy.slow_finish.wait()
         return {"slow": "done"}
 
-    @app.post("/admin/time")
-    async def set_time(request: Request, admission: Admitted = admitted(time_route)) -> dict[str, Any]:
-        toy.count("time_set")
+    async def set_time(self, request: Request) -> dict[str, Any]:
+        self._toy.count("time_set")
         return injected_time.TimeRouteService(injected_time.installed()).set_time(await request.body())
 
-    @app.post("/items")
-    async def item_publish(request: Request, admission: Admitted = admitted(publish_route)) -> dict[str, Any]:
-        toy.count("item_publish")
-        toy.kept.append(admission)
-        toy.accounts.append(admission.account)
+    async def item_publish(self, request: Request) -> dict[str, Any]:
+        admission = _admitted(request)
+        self._toy.count("item_publish")
+        self._toy.kept.append(admission)
+        self._toy.accounts.append(admission.account)
         document = json.loads(await request.body())
-        return {"item": document["item"], "value": toy.write(document["item"], document["value"], at_least=False)}
+        return {"item": document["item"], "value": self._toy.write(document["item"], document["value"], at_least=False)}
 
-    @app.post("/claims")
-    async def item_claim(admission: Admitted = admitted(claim_route)) -> dict[str, Any]:
-        toy.count("item_claim")
-        return {"claimed": admission.binding.resource}
+    async def item_claim(self, request: Request) -> dict[str, Any]:
+        self._toy.count("item_claim")
+        return {"claimed": _admitted(request).binding.resource}
 
-    @app.post("/hold")
-    async def hold(admission: Admitted = admitted(hold_route)) -> dict[str, Any]:
-        toy.count("hold_recorded")
-        with closing(sqlite3.connect(toy.database, isolation_level=None)) as connection:
+    async def hold(self) -> dict[str, Any]:
+        self._toy.count("hold_recorded")
+        with closing(sqlite3.connect(self._toy.database, isolation_level=None)) as connection:
             connection.execute("BEGIN IMMEDIATE")
             connection.execute("INSERT OR REPLACE INTO items (item, value) VALUES ('held', 1)")
-            toy.hold_started.set()
-            await toy.hold_commit.wait()
+            self._toy.hold_started.set()
+            await self._toy.hold_commit.wait()
             connection.execute("COMMIT")
-        toy.hold_committed.set()
-        await toy.hold_finish.wait()
+        self._toy.hold_committed.set()
+        await self._toy.hold_finish.wait()
         return {"held": "done"}
 
-    if form == "dependency":
-        public = Depends(PublicAdmission(core, operation=DESCRIPTOR_OPERATION))
-    else:
-        async def public_from_state(request: Request) -> PublicAdmitted:
-            return request.state.authenticated_request
+    async def descriptor(self, request: Request) -> dict[str, str]:
+        return {"name": "toy", "request_id": _admitted(request).binding.request_id}
 
-        public = Depends(public_from_state)
-
-    @app.get(DESCRIPTOR_PATH)
-    async def descriptor(admission: PublicAdmitted = public) -> dict[str, str]:
-        return {"name": "toy", "request_id": admission.binding.request_id}
-
-    @app.get("/health")
-    async def health() -> dict[str, str]:
+    async def health(self) -> dict[str, str]:
         return {"status": "ok"}
 
-    for route in extra or []:
-        app.add_api_route(route.template, health, methods=[route.method])
 
-    return install(
-        app,
-        core,
-        routes=Table() if form == "middleware" else None,
-        unauthenticated=Unauthenticated.of("/health"),
-    )
+def build_app(toy: Toy, core: AdmissionCore, handlers: Handlers | None = None) -> Any:
+    """The toy's FastAPI application, wrapped by the core."""
+
+    own = handlers or Handlers(toy)
+    named = {operation_id: getattr(own, operation_id) for operation_id, _ in ROUTES.values()}
+    routes = ServiceRoutes(read_specification(small_specification(ROUTES)), named, conditions={})
+    return install_service(FastAPI(), routes, admission=core)
 
 
 @dataclass
@@ -483,7 +389,7 @@ def advance(seconds: int) -> None:
 
 @dataclass
 class World:
-    """The toy authority in one form, and how a test talks to it."""
+    """The toy authority, and how a test talks to it."""
 
     toy: Toy
     core: AdmissionCore
@@ -513,7 +419,6 @@ class World:
 
 def make_world(
     tmp_path: Path,
-    form: str,
     caller_signer: Signer,
     *,
     authority: Signer | None = None,
@@ -525,10 +430,10 @@ def make_world(
     on_signed_outcome: Callable[[SignedOutcome], None] | None = None,
     account_issuers: Sequence[AccountIssuer] | Callable[[], Sequence[AccountIssuer]] = (),
 ) -> World:
-    """The toy in ``form`` over a replay store of ``store_kind``; a test meeting a
-    held write lock passes ``busy_timeout=0``."""
+    """The toy over a replay store of ``store_kind``; a test meeting a held write lock
+    passes ``busy_timeout=0``."""
 
-    toy = Toy(migrated_database(tmp_path / f"{form}.sqlite3"))
+    toy = Toy(migrated_database(tmp_path / "toy.sqlite3"))
     signer = authority or authority_signer()
     outcomes: list[SignedOutcome] = []
     core = make_core(
@@ -536,4 +441,4 @@ def make_world(
         store_kind=store_kind, busy_timeout=busy_timeout, trust=trust, on_signed_outcome=on_signed_outcome,
         account_issuers=account_issuers,
     )
-    return World(toy=toy, core=core, app=build_app(toy, core, form=form), caller_signer=caller_signer, authority=signer, outcomes=outcomes)
+    return World(toy=toy, core=core, app=build_app(toy, core), caller_signer=caller_signer, authority=signer, outcomes=outcomes)

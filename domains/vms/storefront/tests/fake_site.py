@@ -30,6 +30,8 @@ from unittest.mock import patch
 
 import httpx
 import injected_time
+from compute_provisioning_client import ProvisioningSite
+from compute_provisioning_client.fixtures.service import build_answer, requested_operation
 from core_storefront.aggregation import AggregateCapacityClient
 from market_capacity_publication import SiteProjectionState
 from market_identity import (
@@ -41,7 +43,6 @@ from market_identity import (
     stated_request_binding,
     verify_market_request,
 )
-from market_site_client.client import resolve_capacity_route
 
 import market_storefront.container as container
 
@@ -58,8 +59,7 @@ TEST_UNTRUSTED_SIGNER = create_signer("ed25519", b"\x43" * 32)
 #: The skew the fake site accepts, the admission core's default.
 _MAX_SKEW = 300
 #: The one capacity operation whose exact retry the site answers with the kept
-#: outcome: it mirrors ``kit/site``'s ``recorded`` declaration of
-#: ``capacity_resource_put``, which the client's contract table does not carry.
+#: outcome, as its specification declares ``register_resource``.
 #: Every other capacity route is declared ``rerun``, and dispatched again.
 _RECORDED_OPERATION = "capacity_resource_put"
 
@@ -134,12 +134,13 @@ class FakeSite:
 
     def _emit(self, kind: str, resource_id: str | None) -> None:
         self.events.append(
-            {
-                "version": next(self._versions),
-                "kind": kind,
-                "resource_id": resource_id,
-                "occurred_at": "2026-01-01T00:00:00Z",
-            }
+            build_answer(
+                "CapacityEvent",
+                version=next(self._versions),
+                kind=kind,
+                resource_id=resource_id,
+                occurred_at="2026-01-01T00:00:00Z",
+            )
         )
 
     def _capacity(self, rid: str) -> dict[str, int]:
@@ -183,11 +184,8 @@ class FakeSite:
             raise httpx.ConnectError("fake site is unreachable", request=request)
         self.requests.append((request.method, request.url.path))
         stated = stated_request_binding(method=request.method, headers=request.headers)
-        body = json.loads(request.content) if request.content else None
         try:
-            operation, resource = resolve_capacity_route(
-                request.method, request.url.path, body
-            )
+            operation, resource = requested_operation(request)
         except ValueError:
             return self._signed(stated, 404, {"code": "operation_not_served"})
         bound = (
@@ -273,7 +271,7 @@ class FakeSite:
                 "enabled": body.get("enabled", True),
             }
             self._emit("released", rid)
-            return httpx.Response(200, json=self.resources[rid])
+            return httpx.Response(200, json=self._resource_answer(rid))
 
         if request.method == "GET" and path == "/api/v1/capacity/site-resource-pools":
             return httpx.Response(
@@ -307,31 +305,7 @@ class FakeSite:
                 200,
                 json={
                     "resources": [
-                        {
-                            "resource_id": rid,
-                            # Every declaration names its pool, and a row with
-                            # none matches no claim; this fake places each
-                            # resource in a pool of its own, as its matcher does.
-                            "pool_id": rid,
-                            "resource_type": "compute.gpu",
-                            "unit": "count",
-                            "value": row["total_units"],
-                            "available_units": self._available(rid),
-                            # Real kit/site's snapshot always includes a
-                            # multidimensional "available" map (PRIMARY_DIMENSION
-                            # is "gpu_count") -- without it, an injected exact
-                            # ClaimMatcher (which always resolves both legacy and
-                            # modern claims through this map, never
-                            # available_units directly) sees every row as
-                            # zero-capacity for ranking purposes, regardless of
-                            # this fake's own separate reservation-matching logic.
-                            "available": self.available_dimensions(rid),
-                            "state": (
-                                "available" if self._available(rid) > 0 else "leased"
-                            ),
-                            "attributes": row["attributes"],
-                            "enabled": True,
-                        }
+                        self._resource_answer(rid)
                         for rid, row in self.resources.items()
                         if row["enabled"]
                     ]
@@ -364,7 +338,7 @@ class FakeSite:
                     )
                 return httpx.Response(
                     200,
-                    json={"reservation": self.reservations[self.placements[placement_key]]},
+                    json={"reservation": _placed(self.reservations[self.placements[placement_key]])},
                 )
             match = self._match(body["claim"])
             if match is None:
@@ -378,18 +352,12 @@ class FakeSite:
                 "units": match["allocated_gpu_count"],
                 "dimensions": dict(match["dimensions"]),
                 "state": "reserved",
+                "offering_mode": body["claim"]["offering_mode"],
                 "deal_ref": body.get("deal_ref") or {},
             }
             self._emit("reserved", match["resource_id"])
             return httpx.Response(
-                200,
-                json={
-                    "reservation": {
-                        **match,
-                        "capacity_reservation_id": capacity_reservation_id,
-                        "hold_expires_at": None,
-                    }
-                },
+                200, json={"reservation": _placed(self.reservations[capacity_reservation_id])}
             )
 
         if path.endswith("/commit"):
@@ -403,12 +371,12 @@ class FakeSite:
             # A commit is write-once, as the site's: a repeat on a leased
             # reservation answers with the window the first one recorded.
             if reservation.get("state") == "leased":
-                return httpx.Response(200, json={"reservation": reservation})
+                return httpx.Response(200, json={"reservation": _recorded(reservation)})
             reservation["state"] = "leased"
             reservation["lease_start_utc"] = body.get("lease_start_utc")
             reservation["lease_end_utc"] = body.get("lease_end_utc")
             self._emit("committed", reservation["resource_id"])
-            return httpx.Response(200, json={"reservation": reservation})
+            return httpx.Response(200, json={"reservation": _recorded(reservation)})
 
         if path == "/api/v1/capacity/releases":
             if not body.get("capacity_reservation_id"):
@@ -425,13 +393,7 @@ class FakeSite:
             reservation["failure_message"] = body.get("failure_message")
             self._emit("released", reservation["resource_id"])
             return httpx.Response(
-                200,
-                json={
-                    "reservation": {
-                        **reservation,
-                        "allocated_gpu_count": reservation["units"],
-                    }
-                },
+                200, json={"reservation": _recorded(reservation)}
             )
 
         if path.endswith("/truncate-lease"):
@@ -441,7 +403,7 @@ class FakeSite:
                 return httpx.Response(200, json={"reservation": None})
             reservation["lease_end_utc"] = body["lease_end_utc"]
             self._emit("lease_truncated", reservation["resource_id"])
-            return httpx.Response(200, json={"reservation": reservation})
+            return httpx.Response(200, json={"reservation": _recorded(reservation)})
         if (
             request.method == "GET"
             and path.startswith("/api/v1/capacity/reservations/")
@@ -450,7 +412,7 @@ class FakeSite:
             reservation = self.reservations.get(capacity_reservation_id)
             if reservation is None:
                 return httpx.Response(404, json={"detail": "not found"})
-            return httpx.Response(200, json={"reservation": reservation})
+            return httpx.Response(200, json={"reservation": _recorded(reservation)})
 
         if request.method == "GET" and path == "/api/v1/capacity/reservations":
             escrow = request.url.params.get("escrow_uid")
@@ -464,7 +426,7 @@ class FakeSite:
             return httpx.Response(
                 200,
                 json={
-                    "reservations": rows,
+                    "reservations": [_recorded(row) for row in rows],
                     "total": len(rows),
                 },
             )
@@ -483,6 +445,26 @@ class FakeSite:
             )
 
         return httpx.Response(404, json={"detail": f"unhandled {path}"})
+
+    def _resource_answer(self, rid: str) -> dict[str, Any]:
+        """The resource as the site reads it out. It is in a pool of its own, as this
+        fake's matcher places it."""
+        row = self.resources[rid]
+        available = self._available(rid)
+        return build_answer(
+            "Resource",
+            resource_id=rid,
+            pool_id=rid,
+            resource_type="compute.gpu",
+            unit="count",
+            value=row["total_units"],
+            state="available" if available > 0 else "leased",
+            available_units=available,
+            capacity=self._capacity(rid),
+            available=self.available_dimensions(rid),
+            attributes=row["attributes"],
+            enabled=row["enabled"],
+        )
 
     def _match(self, claim: dict) -> dict | None:
         claim = claim or {}
@@ -544,17 +526,45 @@ class FakeSite:
             ):
                 continue
             available = available_dimensions.get("gpu_count", 0)
-            return {
-                "resource_id": rid,
-                "pool_id": None,
-                "member_id": None,
-                "host_id": attrs.get("host_id"),
-                "allocated_gpu_count": requested,
-                "available_gpu_count": available,
-                "dimensions": requested_dimensions,
-                "attributes": attrs,
-            }
+            return build_answer(
+                "Match",
+                resource_id=rid,
+                host_id=attrs.get("host_id"),
+                unit="count",
+                state="available",
+                value=row["total_units"],
+                allocated_units=requested,
+                allocated_gpu_count=requested,
+                available_units=available,
+                available_gpu_count=available,
+                dimensions=requested_dimensions,
+                available=available_dimensions,
+                capacity=self._capacity(rid),
+                attributes=attrs,
+            )
         return None
+
+
+def _placed(row: dict[str, Any]) -> dict[str, Any]:
+    """What reserving answers of a reservation, which is assigned no resource yet."""
+    return build_answer(
+        "PlacedReservation",
+        capacity_reservation_id=row["capacity_reservation_id"],
+        state=row["state"],
+        offering_mode=row["offering_mode"],
+        dimensions=row["dimensions"],
+        allocated_gpu_count=row["units"],
+    )
+
+
+def _recorded(row: dict[str, Any]) -> dict[str, Any]:
+    """A reservation as the site records it."""
+    return build_answer(
+        "Reservation",
+        **{name: value for name, value in row.items() if name != "resource_id"},
+        settlement_resource_id=row["resource_id"],
+        allocated_gpu_count=row["units"],
+    )
 
 
 def aggregate_over(
@@ -577,14 +587,13 @@ def aggregate_over(
         CapacityReconcileContext,
         capacity_availability,
     )
-    from market_site_client import SiteCapacityClient
 
     from market_storefront.services.capacity_client import _capacity_reconciler
 
-    remote = SiteCapacityClient(
+    remote = ProvisioningSite(
         "http://fake-site:8081",
         signer=TEST_MARKETPLACE_SIGNER,
-        expected_authorities=TEST_SITE_AUTHORITIES,
+        trusted=TEST_SITE_AUTHORITIES,
         transport=fake.transport(),
     )
     aggregate = AggregateCapacityClient({site_name: remote})
@@ -642,7 +651,6 @@ def capacity_runtime_over_sites(
     """
     from core_storefront.aggregation import fill_first
     from market_capacity_publication import CapacityRuntime, CapacitySite
-    from market_site_client import SiteCapacityClient
 
     from market_storefront.services.capacity_client import _capacity_reconciler
 
@@ -663,10 +671,10 @@ def capacity_runtime_over_sites(
         signer=TEST_MARKETPLACE_SIGNER,
         placement=fill_first,
         reconcile=reconcile,
-        site_client_factory=lambda site, _signer: SiteCapacityClient(
+        site_client_factory=lambda site, _signer: ProvisioningSite(
             "http://fake-site:8081",
             signer=TEST_MARKETPLACE_SIGNER,
-            expected_authorities=TEST_SITE_AUTHORITIES,
+            trusted=TEST_SITE_AUTHORITIES,
             transport=fakes[site.site_id].transport(),
         ),
     )

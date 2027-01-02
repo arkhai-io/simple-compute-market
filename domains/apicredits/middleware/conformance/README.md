@@ -8,6 +8,24 @@ the e2e sample service), TypeScript (`../typescript`), and Rust
 code) is what makes "identical behavior across three languages" a
 checkable claim rather than a hope.
 
+`calls.json` is the shared contract for the clients beneath the gates: each
+call a client makes of the credits service, the answer the service gives it, and
+what the client makes of that answer.
+
+## What a call asserts
+
+Each implementation makes every call and compares its client's result with
+`result`. It also holds the request it sent (its path, method and body) and the
+answer it read to the credits service's specification,
+`domains/apicredits/service/src/apicredits_service/openapi.json`, as it holds the
+answers `session.json` scripts. `operation` is the specification's
+`operationId`. Each suite also changes a path, a body and an answer in a copy of
+the specification, and fails unless the calls are told apart from it.
+
+- Python — `python/tests/test_specification.py`
+- TypeScript — `typescript/test/specification.test.ts`
+- Rust — `rust/tests/specification.rs`
+
 ## What a step asserts
 
 Each step feeds one request's `Authorization` header to the gate and
@@ -56,17 +74,18 @@ The reference harnesses (identical structure in each language):
 - TypeScript — `typescript/test/conformanceRunner.ts`
 - Rust — `rust/tests/conformance.rs` (+ `rust/tests/common/mod.rs`)
 
-## Scope: this fixture does not cover service authentication
+## Scope: these fixtures do not cover service authentication
 
 `session.json` pins the gate's *inbound* contract — the end user's
 `Authorization` header, the allow/deny decision, the deny body, and the
-verify/consume call counts. It says nothing about how a middleware
-authenticates itself to the credits service on the way out.
+verify/consume call counts — and `calls.json` the client's paths, bodies and
+answers. Neither says how a middleware authenticates itself to the credits
+service on the way out.
 
-That matters, because the two are no longer the same across
-implementations. The credits service authenticates every non-health route
-against a signed marketplace identity v2 envelope and signs every
-response, including refusals. It accepts signed requests **or** the legacy
+That matters, because it differs between the implementations. A credits
+service with an identity authenticates every operation but its probes against
+the marketplace's version 3 request profile and signs every
+response to them, including refusals. The service accepts signed requests **or** the legacy
 `X-Admin-Key` shared secret, never both, chosen by its own configuration.
 
 - **Python** signs (`apicredits_middleware.signing`), gated behind the
@@ -76,12 +95,12 @@ response, including refusals. It accepts signed requests **or** the legacy
   refused by one that has — including the compose topology in this
   repository, where it is enabled.
 
-So all three still reproduce this fixture exactly, and are still
-behaviourally identical in everything it asserts. They are not
+So all three reproduce both fixtures exactly, and are
+behaviourally identical in everything they assert. They are not
 interchangeable deployments.
 
 Closing that gap needs a validation path for the TypeScript and Rust
 clients before signing support, because neither has an end-to-end scenario:
 signing code for them could pass its own language's unit tests, satisfy
-this fixture, and still be refused by a real service — which is precisely
-the failure this fixture cannot see.
+these fixtures, and still be refused by a real service — which is precisely
+the failure they cannot see.

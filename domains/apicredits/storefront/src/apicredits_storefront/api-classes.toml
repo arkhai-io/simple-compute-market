@@ -1,0 +1,3 @@
+# The classes written by hand that stand in for a schema of `openapi.json`, by import path.
+[classes]
+Principal = "market_identity.models.Identity"

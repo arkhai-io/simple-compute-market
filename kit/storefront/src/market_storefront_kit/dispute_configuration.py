@@ -13,9 +13,12 @@ import injected_time
 from market_deal_lifecycle.configuration import (
     DisputeConfig,
     DisputeEntry,
+    RegistriesUnread,
     authorities_by_registry,
     dispute_config,
 )
+from market_deal_lifecycle.terms import DisputeAuthority
+from pydantic import ValidationError
 
 logger = logging.getLogger(__name__)
 
@@ -162,3 +165,76 @@ class RegistryDisputePolicy:
         )
         self.authorities.clear()
         self.authorities.update(resolved)
+        self._report_differences()
+
+    def _report_differences(self) -> None:
+        """Warn of each authority the registries' entries differ over, which
+        :meth:`for_publication` therefore offers through none of them."""
+        differing: dict[tuple[str, str, str, str], dict[str, DisputeEntry]] = {}
+        for url, entries in self.authorities.items():
+            if url:
+                for entry in entries:
+                    differing.setdefault(entry.identity, {})[url] = entry
+        for (interface, origin, account, record_key), by_url in differing.items():
+            first, *others = by_url.values()
+            if any(entry != first for entry in others):
+                logger.warning(
+                    "registries %s recommend dispute authority %s at %s, account %s, record key %s, "
+                    "with different entries, so it is offered through none of them; "
+                    "a [[Dispute]] entry of your own for it settles the difference",
+                    ", ".join(by_url), interface, origin, account, record_key,
+                )
+
+
+async def offered_entry(
+    config: DisputeConfig,
+    authority: DisputeAuthority,
+    client_factory: Callable[[], Any] | None,
+) -> DisputeEntry | None:
+    """The entry a storefront's options under ``authority`` take, resolved from
+    ``config`` and one read of its registries as :meth:`RegistryDisputePolicy.refresh`
+    resolves it at startup; None where its options do not name the authority.
+
+    ``client_factory`` builds the client publication reads its registries through,
+    or is None where the storefront publishes to none. It is called only where a
+    recommendation can decide the entry: a local entry, its veto included, settles
+    it, and so does not using recommendations. Raises ``RegistriesUnread`` where a
+    registry could not be read and what the others recommend leaves it to decide,
+    or where one recommends an entry this storefront cannot read, for any authority,
+    since that refuses the storefront's startup.
+    """
+    settled = not config.use_registry_dispute_authorities or any(
+        entry.identity == authority.identity for entry in config.entries
+    )
+    policy = RegistryDisputePolicy(config)
+    try:
+        await policy.refresh(None if settled else client_factory)
+    except ValidationError:
+        unreadable = [url for url, entries in policy._recommendations.items()
+                      if not _readable(entries)]
+        if not unreadable:
+            raise
+        raise RegistriesUnread(unreadable) from None
+    unread = policy.unread_registries()
+    failed = {registry.url.rstrip("/") for registry in unread}
+    read = [_entry_for(entries, authority)
+            for url, entries in policy.authorities.items() if url and url not in failed]
+    # A shared listing offers only an authority every registry recommends alike, so
+    # one read registry that does not, or two that differ, settle it as not offered
+    # whatever the unread ones would say.
+    if unread and all(entry is not None and entry == read[0] for entry in read):
+        raise RegistriesUnread(registry.url for registry in unread)
+    return _entry_for(policy.for_publication(), authority)
+
+
+def _readable(recommendations: Iterable[Any]) -> bool:
+    try:
+        for item in recommendations:
+            DisputeEntry.model_validate(dict(item))
+    except ValidationError:
+        return False
+    return True
+
+
+def _entry_for(entries: Iterable[DisputeEntry], authority: DisputeAuthority) -> DisputeEntry | None:
+    return next((entry for entry in entries if entry.identity == authority.identity), None)

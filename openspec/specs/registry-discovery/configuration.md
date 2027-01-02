@@ -33,6 +33,13 @@ An operator may also supply `REGISTRY_DESCRIPTOR_RECOMMENDED_DISPUTE_AUTHORITIES
 an authority's full identity, interface-owned `params`, and an `advertisement`
 copy as described under
 [`settlement-configuration`'s "Dispute authority preferences"](../settlement-configuration/configuration.md#dispute-authority-preferences).
+An item may also state the entry's `rule_system`, `dispute_window_seconds` and
+`case_hold_max_seconds`, which the sellers and buyers taking the recommendation then
+take with it; startup refuses an item the entry model refuses, and the descriptor
+serves only the keys an item states. The authority refuses no rule system's name, and
+the registry never reads the authority, so an operator copies the name from
+`rule_systems` in the authority's public description
+([operator handbook, "Naming a rule system"](../../../docs/operator-handbook.md#naming-a-rule-system)).
 The signed descriptor exposes them in preference order as
 `recommendedDisputeAuthorities`; an empty or unconfigured list is omitted.
 No registry code or chart ships an authority. Recommendations are public

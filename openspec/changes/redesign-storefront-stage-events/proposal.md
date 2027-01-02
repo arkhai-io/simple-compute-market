@@ -87,5 +87,5 @@ adds the deltas.
 
 `core/storefront`'s stage log and stage-event persistence; `kit/storefront`'s stage-event
 read route and negotiation watchdog; `kit/negotiation-runtime`'s emitters; every storefront's
-emitters; VM's logs CLI; `core/storefront-client`'s event reads; end-to-end scenarios that
+emitters; VM's logs CLI; the event reads of each storefront's client; end-to-end scenarios that
 wait on events.

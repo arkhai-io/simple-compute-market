@@ -32,20 +32,15 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-import httpx
 import pytest
 from market_config.config_loader import ChainConfig
-from market_contact_exchange import (
-    IntroductionBuyerClient,
-    IntroductionPayloadsDeleted,
-    IntroductionReveal,
-)
 from market_contact_exchange_storefront import (
     KeysetConfigurationError,
     MissingKeysError,
 )
-from market_identity import Ed25519Signer, TrustedIdentitySet
-from storefront_client import StorefrontClient
+from market_identity import Ed25519Signer
+from vm_storefront_client.generated import Introduction
+from vm_storefront_client import RefusalError, VmStorefrontClient
 
 import market_storefront.server as server
 from market_storefront import lifecycle
@@ -56,19 +51,20 @@ from market_storefront.domain_runtime import (
 from market_storefront.utils import config as storefront_config
 from market_storefront.utils import sqlite_client as sqlite_module
 from market_storefront.utils.migrations import migrate_storefront_database
+from tests.admission import client_of, preview_cycle, reaching, run_cycle, system_status
 from tests._settings_overrides import replaced_setting
 from tests.credential_files import credential_file
 from tests.custody_keysets import Rotation, keyset_text
 from tests.fake_site import TEST_MARKETPLACE_SIGNER
 from tests.introduction_deals import (
-    BUYER_CONTACT,
     CONTACT_PUBLISHABLE,
     accept_introduction,
-    buyer_introductions,
+    deleted_at,
     offer_introduction,
     publish,
+    reveal,
 )
-from tests.loopback import served, serving
+from tests.loopback import served
 from tests.publication_app import (
     ADMIN_SIGNER,
     BUYER_SIGNER,
@@ -196,17 +192,14 @@ def _contact_settlement() -> dict[str, Any]:
 @asynccontextmanager
 async def _started(
     monkeypatch, db_path: Path, *, keyset: str = HARNESS_KEYSET
-) -> AsyncIterator[tuple[str, StorefrontClient]]:
+) -> AsyncIterator[tuple[str, VmStorefrontClient]]:
     """The storefront composing contact exchange, started by its lifespan under
     uvicorn on the test's loop; yields its URL and an administrator's client."""
     async with _configured(
         monkeypatch, db_path, settlement=_contact_settlement(), keyset=keyset
     ):
-        async with served(_app()) as base_url, StorefrontClient(
-            base_url,
-            signer=ADMIN_SIGNER,
-            caller_role="admin",
-            expected_publishers=TrustedIdentitySet(identities=(TEST_MARKETPLACE_SIGNER.identity,)),
+        async with served(_app()) as base_url, reaching(
+            base_url, ADMIN_SIGNER, "admin", publisher=TEST_MARKETPLACE_SIGNER.identity
         ) as admin:
             yield base_url, admin
 
@@ -241,10 +234,7 @@ async def _revealed(tmp_path: Path, *, keyset: str = HARNESS_KEYSET) -> str:
         await offer_introduction(app, SITE, "broker-a")
         listing = (await publish(app))["broker-a"]
         negotiation_id, obligation_ref = await accept_introduction(app, listing)
-        with serving(app.app) as base_url:
-            revealed = buyer_introductions(base_url).start_introduction(
-                obligation_ref, negotiation_id=negotiation_id, contact_payload=BUYER_CONTACT
-            )
+        revealed = await reveal(app.buyer, negotiation_id, obligation_ref)
     assert revealed.counterparty_contact == SITE_CONTACTS[SITE]
     return obligation_ref
 
@@ -279,26 +269,21 @@ def _backdate_reveal(db_path: Path, obligation_ref: str, *, days: int) -> None:
         conn.close()
 
 
-async def _read(base_url: str, obligation_ref: str) -> IntroductionReveal:
-    """The buyer's read through the contact-exchange kit's buyer client, over an
-    async storefront client on the loop serving the storefront."""
-    async with StorefrontClient(
-        base_url,
-        signer=BUYER_SIGNER,
-        caller_role="buyer",
-        expected_publishers=TrustedIdentitySet(identities=(TEST_MARKETPLACE_SIGNER.identity,)),
+async def _read(base_url: str, obligation_ref: str) -> Introduction:
+    async with reaching(
+        base_url, BUYER_SIGNER, "buyer", publisher=TEST_MARKETPLACE_SIGNER.identity
     ) as buyer:
-        return await IntroductionBuyerClient(buyer).read_introduction(obligation_ref)
+        return await buyer.read_introduction(obligation_ref)
 
 
 def _holdings(answer: Mapping[str, Any]) -> dict[int, int]:
     return {key["key_id"]: key["introduction_contacts"] for key in answer["keys"]}
 
 
-async def _held(admin: StorefrontClient) -> dict[str, str]:
+async def _held(admin: VmStorefrontClient) -> dict[str, str]:
     """Hold every loop through the administrator route; each loop's state."""
     held = await admin.admin_pause_lifecycle_loops()
-    return held["loops"]
+    return held.loops
 
 
 # -- startup refusals ---------------------------------------------------------
@@ -351,22 +336,14 @@ async def test_a_storefront_composing_no_contact_exchange_starts_without_a_keyse
         assert storefront_config.introduction_custody_keyset() is None
         app = _app()
         async with app.router.lifespan_context(app):
-            async with StorefrontClient(
-                "http://seller",
-                signer=ADMIN_SIGNER,
-                caller_role="admin",
-                expected_publishers=TrustedIdentitySet(
-                    identities=(TEST_MARKETPLACE_SIGNER.identity,)
-                ),
-                transport=httpx.ASGITransport(app=app),
-            ) as admin:
+            async with client_of(app, ADMIN_SIGNER, "admin", publisher=TEST_MARKETPLACE_SIGNER.identity) as admin:
                 health = await admin.get_health()
                 loops = await _held(admin)
-                status = await admin.get_system_status()
+                status = await system_status(admin)
 
     assert health.checks["database"] == "ok"
-    assert status.extra["introduction_custody"] is None
-    assert "introduction_retention" not in health.disclosures
+    assert status["introduction_custody"] is None
+    assert "introduction_retention" not in (health.disclosures or {})
     assert loops and "introduction_retention" not in loops
     assert "introduction_rekey" not in loops
 
@@ -387,7 +364,7 @@ async def test_startup_deletes_an_overdue_introduction_before_serving_it(
 
     caplog.set_level(logging.INFO, logger=_RETENTION_LOGGER)
     async with _started(process, tmp_path / "storefront.db") as (base_url, _admin):
-        with pytest.raises(IntroductionPayloadsDeleted):
+        with pytest.raises(RefusalError, check=deleted_at):
             await _read(base_url, obligation_ref)
 
     (drained,) = [
@@ -432,14 +409,14 @@ async def test_a_held_retention_sweep_previews_then_steps_through_the_lifecycle_
         # Past the window only once the storefront is serving, so the startup
         # sweep had nothing to delete and the loop's step is what deletes it.
         _backdate_reveal(tmp_path / "storefront.db", obligation_ref, days=_WINDOW_DAYS + 1)
-        overdue = await admin.get_system_status()
-        preview = await admin.admin_dry_run_lifecycle_cycle("introduction-retention")
+        overdue = await system_status(admin)
+        preview = await preview_cycle(admin, "introduction-retention")
         before = await _read(base_url, obligation_ref)
-        stepped = await admin.admin_run_lifecycle_cycle("introduction-retention")
-        with pytest.raises(IntroductionPayloadsDeleted):
+        stepped = await run_cycle(admin, "introduction-retention")
+        with pytest.raises(RefusalError, check=deleted_at):
             await _read(base_url, obligation_ref)
-        again = await admin.admin_dry_run_lifecycle_cycle("introduction-retention")
-        status = await admin.get_system_status()
+        again = await preview_cycle(admin, "introduction-retention")
+        status = await system_status(admin)
 
     assert loops["introduction_retention"] == "paused"
     assert preview["eligible"] == [obligation_ref]
@@ -454,14 +431,14 @@ async def test_a_held_retention_sweep_previews_then_steps_through_the_lifecycle_
         "oldest_overdue_seconds": None,
     }
     assert again["eligible"] == []
-    outcome = status.lifecycle["introduction_retention"]["last_outcome"]
+    outcome = status["lifecycle"]["introduction_retention"]["last_outcome"]
     assert (outcome["trigger"], outcome["completed"]) == ("step", True), outcome
     # Spec scenario "An operator reads overdue contacts": system status reads
     # the overdue age live, before any cycle has run, and none once deleted.
-    overdue_retention = overdue.extra["introduction_custody"]["retention"]
+    overdue_retention = overdue["introduction_custody"]["retention"]
     assert overdue_retention["window_seconds"] == _WINDOW_DAYS * 86400
     assert 86400 <= overdue_retention["oldest_overdue_seconds"] < 90000
-    assert status.extra["introduction_custody"]["retention"]["oldest_overdue_seconds"] is None
+    assert status["introduction_custody"]["retention"]["oldest_overdue_seconds"] is None
 
 
 async def test_a_rotation_is_stepped_until_the_old_key_holds_nothing(tmp_path, process):
@@ -478,11 +455,11 @@ async def test_a_rotation_is_stepped_until_the_old_key_holds_nothing(tmp_path, p
         admin,
     ):
         loops = await _held(admin)
-        rotated = await admin.get_system_status()
-        preview = await admin.admin_dry_run_lifecycle_cycle("introduction-rekey")
-        stepped = await admin.admin_run_lifecycle_cycle("introduction-rekey")
-        settled = await admin.admin_dry_run_lifecycle_cycle("introduction-rekey")
-        reencrypted = await admin.get_system_status()
+        rotated = await system_status(admin)
+        preview = await preview_cycle(admin, "introduction-rekey")
+        stepped = await run_cycle(admin, "introduction-rekey")
+        settled = await preview_cycle(admin, "introduction-rekey")
+        reencrypted = await system_status(admin)
         read = await _read(base_url, obligation_ref)
 
     assert loops["introduction_rekey"] == "paused"
@@ -499,6 +476,6 @@ async def test_a_rotation_is_stepped_until_the_old_key_holds_nothing(tmp_path, p
     assert read.counterparty_contact == SITE_CONTACTS[SITE]
     # System status reports each key's holdings live, before and after the step.
     for status, holdings in ((rotated, {rotation.old_key: 2}), (reencrypted, {rotation.new_key: 2})):
-        custody = status.extra["introduction_custody"]["rekey"]
+        custody = status["introduction_custody"]["rekey"]
         assert custody["primary_key_id"] == rotation.new_key
         assert _holdings(custody) == holdings

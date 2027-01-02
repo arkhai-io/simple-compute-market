@@ -6,20 +6,45 @@ tags: [repository, implementation]
 
 How this repository's production code applies
 [`implementation.md`](../engineering/implementation.md): its services' layering, where
-each piece of a capability's HTTP routes lives, when the hooks a domain supplies a kit
-stay separate, and the libraries it chose.
+each piece of a service's HTTP surface lives, how shared code calls a service, when the
+hooks a domain supplies a kit stay separate, and the libraries it chose.
 
 ## Services
 
 Within a service, controllers stay thin ([`implementation.md`, "Thin controllers"](../engineering/implementation.md#thin-controllers)). A per-service breakdown of its own layers belongs in that subsystem's `architecture.md`, not in the architecture document.
 
-## Route contracts and their HTTP binding
+## A service's API specification and its handlers
 
-A capability that serves HTTP routes is split into the five pieces of [`implementation.md`, "Route contracts and their HTTP binding"](../engineering/implementation.md#route-contracts-and-their-http-binding): typed client, route contract, wire models, HTTP binding, and route service. Here, the package that owns the capability owns the wire models, the route contract, and the route service; its wire models, in the contracts package, are pydantic models; and the HTTP binding belongs to whatever composes the process: a storefront for storefront capabilities, the provisioning service for the compute family kit's routes, and a domain package for the routes that domain contributes. The resource-pool capability is the worked instance of the order in which a request is checked, a document and an individual write sharing one comparison of stored and proposed state; see its [administrative reconciliation](../../../openspec/specs/resource-pool-management/architecture.md#administrative-reconciliation).
+A service's API contract is its specification, and its HTTP surface has the pieces of [`implementation.md`, "A service's specification is its API contract"](../engineering/implementation.md#a-services-specification-is-its-api-contract). Here each piece has one place, whose design is [`service-api-contracts`'s architecture](../../../openspec/specs/service-api-contracts/architecture.md):
 
-A domain that contributes routes to a service it does not compose declares their contracts in its own package and supplies its router as a factory taking accessors for its collaborators, so no route reaches into the composing service's module state. Because a binding repeats its contract's path, the provisioning service, which assembles its route table from contributions, tests that every route it mounts resolves to exactly one contract and that every contract resolves to a mounted route. When it composes its table, before it accepts traffic, it refuses two contracts of different contributions that one method and path could both match; within one contribution the first matching contract decides, in the order its owner gave. Overlap is decidable because a contract's pattern is restricted to literal segments, `[^/]+` named captures, alternations of literal segments, and an optional trailing `/?`, and building a contract refuses any other pattern. A route that needs more adopts an established path-template grammar rather than widening this one. A request that matches no contract is answered by what failed to match — 404 for an unknown path, 405 with `Allow` for a known path under another method, 400 for a route whose body resource cannot be bound — signed over the request identity it states, and unsigned when it states none, as the admission core answers it for the provisioning service and every service hosting `kit/site`'s routes; see [`physical-provisioning`](../../../openspec/specs/physical-provisioning/spec.md) and [`site-capacity`](../../../openspec/specs/site-capacity/spec.md).
+| Piece | Where |
+|---|---|
+| The specification, `openapi.json`, with its class mapping, `api-classes.toml`, and its `examples.json` where it has one | The service's Python package |
+| The wire classes | `generated/` in the same package, which the build writes and Git ignores; a class the mapping names, where its owner keeps it |
+| The client | A client package of its own, generated, with the forms a schema cannot state written beside the generated folder |
+| The handlers | The service's controllers, and a factory in each kit or domain package whose operations it serves |
+| The route services | The package that owns the capability |
 
-`kit/pool-overrides` is the reference instance. `kit/site` predates the pattern and ships its own FastAPI router.
+**Each service owns its whole specification.** It describes every operation the service serves, those a kit gives to several services included. Two services' descriptions of a like operation may differ, and nothing compares them: the end-to-end tests prove that the services work together. A change to an operation several services serve is made in each one's specification.
+
+**A handler is named for its operation.** A service names the modules that hold its handlers (`handlers_named`), and states nothing else about a route in code. A kit or a domain package that serves operations in a service it does not compose supplies a factory, such as `market_site.handlers.capacity_handlers` or `vm_provisioning_adapter.handlers.vm_handlers`: it takes accessors for its collaborators, called for each request, and returns its handlers by their operations' names. No handler reaches into the composing service's module state, and no kit declares a path, a role or a retry. No service builds a FastAPI router.
+
+**A member a caller may leave out is compared with `MISSING` before it is read**, since `MISSING` is true in a condition and has no length ([`service-api-contracts`, "Classes"](../../../openspec/specs/service-api-contracts/architecture.md#classes)). A handler that reads one has a test that leaves it out.
+
+`kit/pool-overrides` is the reference instance of a kit's handlers over a route service. The resource-pool capability is the worked instance of the order in which a request is checked, a document and an individual write sharing one comparison of stored and proposed state; see its [administrative reconciliation](../../../openspec/specs/resource-pool-management/architecture.md#administrative-reconciliation).
+
+## Shared code states the calls it needs
+
+Code that serves several markets imports no market's client. It declares the calls it makes as a protocol, and each buyer or storefront passes an object that makes them from its own client ([`dependencies.md`, "A port is satisfied structurally"](../engineering/dependencies.md#a-port-is-satisfied-structurally)):
+
+| Shared code | Its calls | Supplied by |
+|---|---|---|
+| `core_buyer` | `StorefrontCalls`: open and continue a negotiation, settle, read a settlement | Each market's buyer |
+| `kit/capacity-publication` | `SiteCapacityCalls`: a site's reservations, leases and capacity events | Each storefront, from provisioning's client or the API-credit service's |
+| `kit/contact-exchange` | `BuyerIntroductionCalls`, `SellerIntroductionCalls` and `OperatorIntroductionCalls` | The compute buyers and storefront commands |
+| `kit/deal-lifecycle-buyer` | `LifecycleCalls`: commit, hint, end a delivery, read | The compute buyers |
+
+A protocol names only the calls its code makes, in the client's own method names where they agree, so most callers pass their client as it is. Shared code catches the signing kit's refusal error, `RefusalError`, which every client raises, and no client's own.
 
 ## Domain hooks
 

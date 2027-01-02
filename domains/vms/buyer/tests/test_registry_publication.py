@@ -19,7 +19,7 @@ import httpx
 import injected_time
 import pytest
 from market_identity import Ed25519Signer, principal_text, sign_market_response, verify_market_request
-from registry_client import SyncRegistryClient
+from registry_client import signed_client
 
 from arkhai_vms_buyer.pricing_record import retained_pricing_record, verify_pricing_acceptance
 from arkhai_vms_buyer.registry_listing import domain_listing_record
@@ -63,7 +63,7 @@ def _registry(listing: dict, publication: dict) -> httpx.MockTransport:
         )
         assert verification.verified and verification.request is not None, verification.code
         assert request.url.path == f"/listings/{listing['listing_id']}"
-        body = json.dumps(served).encode()
+        body = json.dumps({"listing": served}).encode()
         signed = sign_market_response(
             signer=REGISTRY_SIGNER, status=200, body=body, request=verification.request.binding,
             created=injected_time.now(),
@@ -74,12 +74,12 @@ def _registry(listing: dict, publication: dict) -> httpx.MockTransport:
 
 
 def _read(listing: dict, publication: dict) -> dict:
-    client = SyncRegistryClient(
-        _REGISTRY_URL, signer=BUYER_SIGNER, caller_role="buyer", expected_registries=REGISTRY_TRUST,
-        registry_authority="registry.test", transport=_registry(listing, publication),
+    client = signed_client(
+        _REGISTRY_URL, signer=BUYER_SIGNER, role="buyer", trusted=REGISTRY_TRUST,
+        transport=_registry(listing, publication),
     )
     with client:
-        return domain_listing_record(client.get_listing(listing["listing_id"]).to_dict())
+        return domain_listing_record(client.get_listing_sync(listing["listing_id"]).listing.to_dict())
 
 
 def test_an_acceptance_against_a_version_3_publication_read_through_the_registry_client():

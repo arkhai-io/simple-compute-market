@@ -33,6 +33,6 @@ last read; a peer configured beside or in place of another is a new destination
 that receives no earlier report, and the previous peer's destination is
 retired. An administrator
 resumes a parked destination through `POST /api/v1/events/destinations/{name}/resume`.
-The callback contract is `LEASE_ENDED_CALLBACK` in the compute contracts;
-storefront compositions bind it to their verified delivery ingress. This
+The callback is the `lease_ended` operation of each compute storefront's
+specification, bound to that storefront's verified delivery ingress. This
 independent library/service example is not deployed storefront acceptance.

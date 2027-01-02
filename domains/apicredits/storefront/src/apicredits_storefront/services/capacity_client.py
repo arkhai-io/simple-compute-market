@@ -12,9 +12,10 @@ from market_capacity_publication import (
     CapacityRuntime,
     CapacitySite as KitCapacitySite,
 )
-from market_identity import Identity, TrustedIdentitySet
+from market_identity import Identity, Signer, TrustedIdentitySet
 from market_storefront_kit import StorefrontLoopController
 
+from apicredits_storefront.services.quota_site import QuotaSite
 from apicredits_storefront.utils import config
 
 SQLiteClientFactory = Callable[[], Any]
@@ -110,6 +111,10 @@ def _capacity_reconciler(sqlite_client_factory: SQLiteClientFactory):
     return reconcile
 
 
+def _quota_site(site: KitCapacitySite, signer: Signer) -> QuotaSite:
+    return QuotaSite(site.url, signer=signer, trusted=site.expected_authorities)
+
+
 _runtime_state: dict[str, Any] = {"key": None, "runtime": None}
 
 
@@ -130,8 +135,19 @@ def build_capacity_runtime(sqlite_client_factory: SQLiteClientFactory) -> Capaci
             signer=signer,
             placement=placement,
             reconcile=_capacity_reconciler(sqlite_client_factory),
+            site_client_factory=_quota_site,
         )
     return _runtime_state["runtime"]
+
+
+async def close_capacity_runtime() -> None:
+    """Close the process's capacity runtime's site clients, if it has one; a later call
+    composes another."""
+    runtime = _runtime_state["runtime"]
+    _runtime_state.update(key=None, runtime=None)
+    if runtime is not None:
+        for site_id in runtime.site_ids:
+            await runtime.site_client(site_id).close()
 
 
 def build_capacity_client(sqlite_client_factory: SQLiteClientFactory) -> AggregateCapacityClient:

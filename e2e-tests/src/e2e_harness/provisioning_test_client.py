@@ -1,280 +1,74 @@
-"""Synchronous HTTP client for the provisioning service test controller.
+"""The provisioning service's ``/test/*`` controls, as the scenarios step them.
 
-This client is **test infrastructure only** — it targets the ``/test/*``
-endpoints that are only mounted when ``ACTIVE_PROFILES`` includes ``mock``.
-
-The rule and evaluate-job routes are the compute family's mock mechanism,
-which each domain mounts under its own prefix: ``vm_rules`` and
-``bare_metal_rules`` are the family's ``SyncMockRuleClient`` over VM's and
-bare metal's mounts, signing from the declarations each mount yields and
-answering the family's models. The shared ``/test/jobs/*`` observation routes
-are the family's too, and this client signs them itself, under ``kit/identity``'s
-version 3 profile, and verifies each answer against its request: their long
-polls each need a timeout of their own, longer than the server's wait.
-
-Usage::
-
-    client = ProvisioningTestClient(
-        "http://provisioning:8081",
-        signer=admin_signer,
-        expected_authorities=provisioning_trust,
-    )
-
-    # Add a rule that pauses before returning
-    client.vm_rules.add_rule(
-        MockRuleCreate(
-            rule_id="pause-create",
-            match={"vm_action": "create", "host_id": "kvm1"},
-            pause_before_result=True,
-        )
-    )
-
-    # ... submit job via normal API ...
-
-    # Release the gate
-    client.vm_rules.resume_rule("pause-create")
-
-    # Wait deterministically for terminal state
-    result = client.wait_for_job(job_id, timeout=15)
-    assert result["status"] == "succeeded"
+Test infrastructure only: the service has these routes only while ``ACTIVE_PROFILES``
+includes ``mock``.
 """
 
 from __future__ import annotations
 
-import logging
-import uuid
+from collections.abc import Callable, Mapping
 from typing import Any
 
-import httpx
-import injected_time
-from arkhai_bare_metal.provisioning_routes import (
-    BARE_METAL_MOCK_OPERATION_PREFIX,
-    BARE_METAL_MOCK_ROUTE_PREFIX,
-)
-from compute_provisioning_client import SyncComputeProvisioningClient, SyncMockRuleClient
-from compute_provisioning_contracts import (
-    MockRouteMount,
-    resolve_provisioning_route_contract,
-)
-from vm_provisioning_operator import VM_MOCK_ROUTE_MOUNT
-from market_identity import (
-    MarketRequest,
-    RequestBinding,
-    Signer,
-    TrustedIdentitySet,
-    encode_query,
-    sign_market_request,
-    verify_market_response,
-)
-
-log = logging.getLogger(__name__)
-
-#: Where bare metal mounts the family's mock routes.
-BARE_METAL_MOCK_ROUTE_MOUNT = MockRouteMount(
-    BARE_METAL_MOCK_ROUTE_PREFIX, BARE_METAL_MOCK_OPERATION_PREFIX
-)
+from compute_provisioning_client import ComputeProvisioningClient
+from compute_provisioning_contracts import MockJobEvaluation, MockRuleCreate, MockRuleView
 
 
-class ProvisioningTestClientError(Exception):
-    """A refused or unverifiable answer from a ``/test/jobs/*`` route.
-
-    The mock-rule clients raise the family client's own errors.
-    """
-
-
-class ProvisioningTestClient:
-    """Sync HTTP client for ``/test/*`` endpoints on the provisioning service.
-
-    Parameters
-    ----------
-    base_url:
-        Base URL of the provisioning service (e.g. ``http://provisioning:8081``).
-    timeout:
-        Default HTTP timeout in seconds.  ``wait_for_job`` and ``drain``
-        use a longer per-call timeout matching the server-side ``timeout``
-        query parameter.
-    signer:
-        Signer for the principal the provisioning service trusts in the role
-        each route requires. The ``/test/*`` routes sit behind the same
-        authenticated route contract as the rest of the API — their operations
-        are administrator operations — so each request is signed per caller
-        rather than presenting a shared secret.
-    expected_authorities:
-        The provisioning service's own signing principal, so responses are
-        verified as well as requests.
-    transport:
-        The HTTP transport every request goes through; the network's, unless
-        a test supplies one.
-    """
+class MockRules:
+    """One domain's mock rules: its operations of the client, under one name in each domain."""
 
     def __init__(
         self,
-        base_url: str,
         *,
-        signer: Signer,
-        expected_authorities: TrustedIdentitySet,
-        timeout: float = 15.0,
-        max_timestamp_skew: int = 300,
-        transport: httpx.BaseTransport | None = None,
+        add: Callable[..., Any],
+        list_all: Callable[..., Any],
+        delete: Callable[..., Any],
+        resume: Callable[..., Any],
+        evaluate: Callable[..., Any],
     ) -> None:
-        self._base = base_url.rstrip("/")
-        self._timeout = timeout
-        self._signer = signer
-        self._expected_authorities = expected_authorities
-        self._max_timestamp_skew = max_timestamp_skew
-        self._client = httpx.Client(
-            base_url=self._base, timeout=timeout, transport=transport
+        self._add = add
+        self._list_all = list_all
+        self._delete = delete
+        self._resume = resume
+        self._evaluate = evaluate
+
+    def add_rule(self, rule: MockRuleCreate) -> None:
+        self._add(rule.model_dump(mode="json", exclude_unset=True))
+
+    def list_rules(self) -> list[MockRuleView]:
+        return [MockRuleView.model_validate(rule.to_dict()) for rule in self._list_all()]
+
+    def delete_rule(self, rule_id: str) -> None:
+        self._delete(rule_id)
+
+    def resume_rule(self, rule_id: str) -> None:
+        self._resume(rule_id)
+
+    def evaluate_job(self, job: Mapping[str, Any]) -> MockJobEvaluation:
+        return MockJobEvaluation.model_validate(self._evaluate(dict(job)).to_dict())
+
+
+class ProvisioningTestClient:
+    """The mock rules of each domain, and the wait for every job to end, over ``client``,
+    which signs as the service's administrator."""
+
+    def __init__(self, client: ComputeProvisioningClient) -> None:
+        self._client = client
+        self.vm_rules = MockRules(
+            add=client.add_vm_mock_rule_sync,
+            list_all=client.list_vm_mock_rules_sync,
+            delete=client.delete_vm_mock_rule_sync,
+            resume=client.resume_vm_mock_rule_sync,
+            evaluate=client.evaluate_vm_job_sync,
         )
-        # The mock routes' operations are administrator operations.
-        self._family = SyncComputeProvisioningClient(
-            self._base,
-            signer,
-            "admin",
-            expected_authorities,
-            timeout=timeout,
-            transport=transport,
-            max_timestamp_skew=max_timestamp_skew,
-        )
-        self.vm_rules = SyncMockRuleClient(self._family, VM_MOCK_ROUTE_MOUNT)
-        self.bare_metal_rules = SyncMockRuleClient(
-            self._family, BARE_METAL_MOCK_ROUTE_MOUNT
-        )
-
-    # ------------------------------------------------------------------
-    # Request authentication
-    # ------------------------------------------------------------------
-
-    def _signed(
-        self,
-        method: str,
-        path: str,
-        *,
-        query: dict[str, Any] | None = None,
-    ) -> tuple[dict[str, str], str, RequestBinding]:
-        """Sign one bodiless request: its headers, the query suffix it is sent
-        with, and the binding its answer is verified against.
-
-        The operation, resource, and required role all come from the family's
-        route contract rather than being restated here, so this client cannot
-        drift from the table the service authorizes against. The query is
-        encoded once, by the profile's encoding, and sent exactly as signed;
-        the request is addressed to the service's expected principals.
-        """
-        contract, resource = resolve_provisioning_route_contract(method, path)
-        suffix = encode_query(
-            (key, str(value)) for key, value in (query or {}).items() if value is not None
-        )
-        now = injected_time.now()
-        request = MarketRequest(
-            method=method,
-            role=contract.required_role,
-            operation=contract.operation,
-            resource=resource,
-            request_id=uuid.uuid4().hex,
-            origin=now,
-        )
-        signed = sign_market_request(
-            signer=self._signer,
-            request=request,
-            body=b"",
-            created=now,
-            query=suffix,
-            audience=self._expected_authorities,
-        )
-        return signed.headers, suffix, request.binding
-
-    def close(self) -> None:
-        self._family.close()
-        self._client.close()
-
-    def __enter__(self) -> "ProvisioningTestClient":
-        return self
-
-    def __exit__(self, *_: Any) -> None:
-        self.close()
-
-    # ------------------------------------------------------------------
-    # Internal
-    # ------------------------------------------------------------------
-
-    def _get(self, path: str, *, params: dict | None = None, timeout: float | None = None) -> dict:
-        headers, suffix, binding = self._signed("GET", path, query=params)
-        resp = self._client.get(
-            path + suffix,
-            timeout=timeout or self._timeout,
-            headers=headers,
-        )
-        body = self._verify(resp, binding)
-        if resp.status_code >= 400:
-            raise ProvisioningTestClientError(
-                f"GET {self._base}{path} returned {resp.status_code}: {resp.text[:200]}"
-            )
-        return body
-
-    def _verify(self, resp: httpx.Response, binding: RequestBinding) -> Any:
-        """Verify the service's response proof before reading the body.
-
-        A refusal is authenticated too, so this runs before the status check:
-        an unverified 4xx is not trustworthy evidence about why the call failed.
-        """
-        if "signature" not in resp.headers:
-            raise ProvisioningTestClientError(
-                f"{binding.method} {self._base}{resp.request.url.path} returned "
-                f"{resp.status_code} without response authentication"
-            )
-        result = verify_market_response(
-            status=resp.status_code,
-            headers=resp.headers,
-            body=resp.content,
-            request=binding,
-            expected_principals=self._expected_authorities,
-            now=injected_time.now(),
-            max_skew=self._max_timestamp_skew,
-        )
-        if not result.verified:
-            raise ProvisioningTestClientError(
-                f"{binding.method} {self._base}{resp.request.url.path} response failed "
-                f"verification: {result.code.value}"
-            )
-        return resp.json() if resp.content else None
-
-    # ------------------------------------------------------------------
-    # Job observation
-    # ------------------------------------------------------------------
-
-    def job_summary(self) -> dict:
-        """GET /test/jobs/summary — status counts, non-blocking."""
-        return self._get("/test/jobs/summary")
-
-    def wait_for_job(self, job_id: str, *, timeout: float = 30.0) -> dict:
-        """GET /test/jobs/{job_id}/wait — block until terminal state.
-
-        Returns the terminal job dict.  Raises ``ProvisioningTestClientError``
-        on timeout (HTTP 408) or if the job is not found (HTTP 404).
-
-        The server holds the connection open until the job completes or
-        the ``timeout`` elapses — this is a long-poll, not a polling loop.
-        """
-        # Add a small buffer so the httpx client timeout doesn't fire
-        # before the server-side timeout returns 408.
-        http_timeout = timeout + 5.0
-        return self._get(
-            f"/test/jobs/{job_id}/wait",
-            params={"timeout": timeout},
-            timeout=http_timeout,
+        self.bare_metal_rules = MockRules(
+            add=client.add_bare_metal_mock_rule_sync,
+            list_all=client.list_bare_metal_mock_rules_sync,
+            delete=client.delete_bare_metal_mock_rule_sync,
+            resume=client.resume_bare_metal_mock_rule_sync,
+            evaluate=client.evaluate_bare_metal_job_sync,
         )
 
-    def drain(self, *, timeout: float = 60.0) -> dict:
-        """GET /test/jobs/drain — long-poll until all jobs are terminal.
+    def drain(self, *, timeout: float = 60.0) -> None:
+        """Wait, up to ``timeout`` seconds, until every job has ended."""
 
-        Useful for test teardown: call drain before making final assertions
-        to ensure no background jobs are still running.
-        """
-        http_timeout = timeout + 5.0
-        return self._get(
-            "/test/jobs/drain",
-            params={"timeout": timeout},
-            timeout=http_timeout,
-        )
-
-
+        self._client.drain_jobs_sync(timeout=timeout)

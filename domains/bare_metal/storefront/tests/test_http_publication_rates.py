@@ -19,15 +19,12 @@ import dataclasses
 import json
 from pathlib import Path
 
-import httpx
 import pytest
 import yaml
 from core_storefront.publication_runner import PublicationPayload
 from jsonschema import Draft202012Validator
 from market_core.schemas import derive_settlement_option_id
 from market_identity import TrustedIdentitySet
-from market_pool_overrides import PoolOverrideClient
-from storefront_client import StorefrontClient
 
 from arkhai_bare_metal_storefront.domain_runtime import get_market_domain_contract
 from arkhai_bare_metal_storefront.publication import BareMetalPublicationCycle
@@ -63,6 +60,8 @@ from test_publication_cycle import (
     _priced,
     _rate,
 )
+from bare_metal_storefront_client import signed_client, unsigned_client
+from served_storefront import run_cycle, served
 
 pytestmark = pytest.mark.asyncio
 
@@ -131,15 +130,16 @@ async def _storefront(
     )
     app = _app(runtime)
     async with app.router.lifespan_context(app):
-        async with StorefrontClient(
-            "http://seller",
-            signer=ADMIN_SIGNER,
-            caller_role="admin",
-            expected_publishers=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
-            transport=httpx.ASGITransport(app=app),
-        ) as admin, StorefrontClient(
-            "http://seller", transport=httpx.ASGITransport(app=app)
-        ) as public:
+        async with (
+            signed_client(
+                "http://seller",
+                signer=ADMIN_SIGNER,
+                role="admin",
+                trusted=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
+                transport=served(app),
+            ) as admin,
+            unsigned_client("http://seller", transport=served(app)) as public,
+        ):
             yield admin, public
 
 
@@ -151,21 +151,21 @@ def _listing_id(report: dict) -> str:
 async def test_a_declared_rate_and_an_override_reach_the_listing_a_buyer_reads(tmp_path):
     site = Site(_priced(_rate("12.50")))
     async with _storefront(tmp_path, site) as (admin, public):
-        listing_id = _listing_id(await admin.admin_run_lifecycle_cycle("publication"))
+        listing_id = _listing_id(await run_cycle(admin, "publication"))
         declared = await public.get_listing(listing_id)
 
-        await PoolOverrideClient(admin).put_pool_override(
+        await admin.put_pool_override(
             {"site_id": SITE, "pool_id": "pool-1", "offering_mode": "bare_metal",
              "asking_rates": [_rate("9.00")]}
         )
-        await admin.admin_run_lifecycle_cycle("publication")
+        await run_cycle(admin, "publication")
         overridden = await public.get_listing(listing_id)
 
-        await PoolOverrideClient(admin).put_pool_override(
+        await admin.put_pool_override(
             {"site_id": SITE, "pool_id": "pool-1", "offering_mode": "bare_metal",
              "asking_rates": []}
         )
-        await admin.admin_run_lifecycle_cycle("publication")
+        await run_cycle(admin, "publication")
         withheld = await public.get_listing(listing_id)
 
     assert declared.listing_resource["asking_rate"] == {
@@ -222,12 +222,12 @@ async def test_every_publication_path_sends_a_document_the_compute_registry_admi
     async with _storefront(
         tmp_path, site, registries=registries, build_payload=_OneOptionTerms()
     ) as (admin, public):
-        listing_id = _listing_id(await admin.admin_run_lifecycle_cycle("publication"))
+        listing_id = _listing_id(await run_cycle(admin, "publication"))
         # The refused first publication, then the cycle's own convergence retry.
         refused = [body for operation, _, _, body in registries.sent if operation == "publish"]
         registries.failing.clear()
         registries.sent.clear()
-        repaired = await admin.admin_run_lifecycle_cycle("publication")
+        repaired = await run_cycle(admin, "publication")
         (repair,) = [body for operation, _, _, body in registries.sent if operation == "publish"]
         local = await public.get_listing(listing_id)
 
@@ -254,11 +254,11 @@ async def test_an_unreadable_rate_holds_the_listing_a_buyer_reads(tmp_path):
     buyer still reads the listing as it was last published."""
     site = Site(_priced(_rate("12.50")))
     async with _storefront(tmp_path, site) as (admin, public):
-        listing_id = _listing_id(await admin.admin_run_lifecycle_cycle("publication"))
+        listing_id = _listing_id(await run_cycle(admin, "publication"))
 
         site.serve(_priced({**_rate("11.00"), "period": "month"}))
-        await admin.admin_run_lifecycle_cycle("site-projections")
-        report = await admin.admin_run_lifecycle_cycle("publication")
+        await run_cycle(admin, "site-projections")
+        report = await run_cycle(admin, "publication")
         held = await public.get_listing(listing_id)
 
     assert _holds(report) == {"asking_rates_unreadable"}
@@ -272,7 +272,7 @@ async def test_an_asking_rate_asset_the_registry_refuses_holds_the_pool(tmp_path
     registries = RecordingRegistries()
     site = Site(_priced({**_rate("12.50"), "asset": "US dollar"}))
     async with _storefront(tmp_path, site, registries=registries) as (admin, _):
-        report = await admin.admin_run_lifecycle_cycle("publication")
+        report = await run_cycle(admin, "publication")
 
     assert _holds(report) == {"asking_rates_unreadable"}
     (hold,) = [item for item in report["actions"] if item["action"] == "hold"]
@@ -284,7 +284,7 @@ async def test_a_currency_code_asking_rate_asset_publishes_with_its_rate(tmp_pat
     registries = RecordingRegistries()
     site = Site(_priced({**_rate("12.50"), "asset": "USD"}))
     async with _storefront(tmp_path, site, registries=registries) as (admin, public):
-        listing_id = _listing_id(await admin.admin_run_lifecycle_cycle("publication"))
+        listing_id = _listing_id(await run_cycle(admin, "publication"))
         published = await public.get_listing(listing_id)
 
     (body,) = [body for operation, _, _, body in registries.sent if operation == "publish"]
@@ -298,8 +298,8 @@ async def test_a_bound_conflict_after_the_write_holds_rather_than_fails(tmp_path
     pool instead of publishing an unordered pair or failing the run."""
     site = Site(_priced(_rate("12.50")))
     async with _storefront(tmp_path, site, default_max_duration_seconds=10800) as (admin, _):
-        listing_id = _listing_id(await admin.admin_run_lifecycle_cycle("publication"))
-        await PoolOverrideClient(admin).put_pool_override(
+        listing_id = _listing_id(await run_cycle(admin, "publication"))
+        await admin.put_pool_override(
             {"site_id": SITE, "pool_id": "pool-1", "offering_mode": "bare_metal",
              "terms": {"min_duration_seconds": 7200}}
         )
@@ -308,7 +308,7 @@ async def test_a_bound_conflict_after_the_write_holds_rather_than_fails(tmp_path
         admin,
         public,
     ):
-        report = await admin.admin_run_lifecycle_cycle("publication")
+        report = await run_cycle(admin, "publication")
         held = await public.get_listing(listing_id)
 
     assert _holds(report) == {"pool_override_terms_conflict"}
@@ -333,13 +333,13 @@ async def test_a_reserved_option_publishes_with_no_relative_maximum(tmp_path, mo
     half) and "A bare-metal pool resolves no lease bound"."""
     site = Site(pool("pool-1", member("r1", "pool-1")))
     async with _composed(tmp_path, monkeypatch, site, default_max_duration_seconds=None) as admin:
-        report = await admin.admin_run_lifecycle_cycle("publication")
+        report = await run_cycle(admin, "publication")
         listing = await admin.get_listing(_listing_id(report))
 
     assert _holds(report) == set()
     assert listing.status == "open"
     assert listing.max_duration_seconds is None
-    assert listing.extra["accepted_escrows"]
+    assert listing.to_dict()["accepted_escrows"]
 
 
 async def test_pool_level_clauses_publish_below_a_model_hint(tmp_path, monkeypatch):
@@ -358,11 +358,11 @@ async def test_pool_level_clauses_publish_below_a_model_hint(tmp_path, monkeypat
         }},
     ))
     async with _composed(tmp_path, monkeypatch, site, publication_clauses=()) as admin:
-        report = await admin.admin_run_lifecycle_cycle("publication")
+        report = await run_cycle(admin, "publication")
         listing = await admin.get_listing(_listing_id(report))
 
     assert listing.listing_resource["gpu_model"] == "A100"
-    assert listing.extra["accepted_escrows"]
+    assert listing.to_dict()["accepted_escrows"]
     refused = [item for item in report["actions"] if item["action"] == "refuse"]
     assert [(item["physical_resource_id"], item["reason"]) for item in refused] == [
         ("r1", "no_settlement_option")
@@ -393,14 +393,14 @@ async def test_each_capacity_bound_resolves_from_its_own_tier_onto_the_published
     app = _app(runtime)
     async with app.router.lifespan_context(app):
         async with _admin_client(app) as admin:
-            listing_id = _listing_id(await admin.admin_run_lifecycle_cycle("publication"))
+            listing_id = _listing_id(await run_cycle(admin, "publication"))
             declared = await admin.get_listing(listing_id)
 
-            await PoolOverrideClient(admin).put_pool_override({
+            await admin.put_pool_override({
                 "site_id": SITE, "pool_id": "pool-1", "offering_mode": "bare_metal",
                 "terms": {"available_until_utc": _OVERRIDE_END},
             })
-            await admin.admin_run_lifecycle_cycle("publication")
+            await run_cycle(admin, "publication")
             overridden = await admin.get_listing(listing_id)
             sent = runtime.registry_configuration.recording.sent[-1][3]
 
@@ -409,12 +409,12 @@ async def test_each_capacity_bound_resolves_from_its_own_tier_onto_the_published
                 "available_until_utc"
             ] = "not-a-date"
             site.serve(broken)
-            await admin.admin_run_lifecycle_cycle("site-projections")
-            held = await admin.admin_run_lifecycle_cycle("publication")
+            await run_cycle(admin, "site-projections")
+            held = await run_cycle(admin, "publication")
             after = await admin.get_listing(listing_id)
 
-    assert (declared.max_duration_seconds, declared.extra["available_until_utc"]) == (7200, _HINT_END)
-    assert (overridden.max_duration_seconds, overridden.extra["available_until_utc"]) == (
+    assert (declared.max_duration_seconds, declared.to_dict()["available_until_utc"]) == (7200, _HINT_END)
+    assert (overridden.max_duration_seconds, overridden.to_dict()["available_until_utc"]) == (
         7200, _OVERRIDE_END,
     )
     assert sent["available_until_utc"] == _OVERRIDE_END
@@ -457,15 +457,15 @@ async def test_one_listing_offers_reserved_on_demand_and_spot_on_its_capacity_id
         report = await world.publish()
         listing = await world.admin.get_listing(listing_id)
 
-    assert [_derived_class(option) for option in dark.extra["settlement_options"]] == ["reserved"] * 2
+    assert [_derived_class(option) for option in dark.settlement_options] == ["reserved"] * 2
     assert [item for item in report["actions"] if item["action"] == "publish"] == []
     assert listing.status == "open"
     assert listing.listing_resource == dark.listing_resource
-    assert (listing.max_duration_seconds, listing.extra["available_until_utc"]) == (
+    assert (listing.max_duration_seconds, listing.to_dict()["available_until_utc"]) == (
         RECURRING_MAX_DURATION_SECONDS, RECURRING_AVAILABLE_UNTIL,
     )
-    options = listing.extra["settlement_options"]
-    assert {option["option_id"] for option in dark.extra["settlement_options"]} < {
+    options = listing.settlement_options
+    assert {option["option_id"] for option in dark.settlement_options} < {
         option["option_id"] for option in options
     }
     assert sorted(
@@ -489,7 +489,7 @@ async def test_publication_omits_recurring_options_whose_treatments_are_undeclar
     async with recurring_world(tmp_path) as world:
         report = await world.publish()
         listing_id = _listing_id(report)
-        published = (await world.admin.get_listing(listing_id)).extra["settlement_options"]
+        published = (await world.admin.get_listing(listing_id)).settlement_options
         recurring = _recurring(published)
         assert (len(published), len(recurring)) == (4, 2)
         assert not undeclared(report)
@@ -501,7 +501,7 @@ async def test_publication_omits_recurring_options_whose_treatments_are_undeclar
 
     assert listing.status == "open"
     assert [item for item in report["actions"] if item["action"] == "publish"] == []
-    assert {option["option_id"] for option in listing.extra["settlement_options"]} == peers
+    assert {option["option_id"] for option in listing.settlement_options} == peers
     refusals = undeclared(report)
     assert len(refusals) == 2
     assert all("does not declare returned" in item["detail"] for item in refusals)
@@ -518,7 +518,7 @@ async def test_a_clause_s_deadline_publishes_where_the_pool_supplies_none(
     reported as refused by a default buyer for lacking one."""
     async with recurring_world(tmp_path, pool_deadline=None, clause_deadline=clause_deadline) as world:
         report = await world.publish()
-        published = (await world.admin.get_listing(_listing_id(report))).extra["settlement_options"]
+        published = (await world.admin.get_listing(_listing_id(report))).settlement_options
 
     payments = [option for option in published if option["settlement"]["schema"] == RECURRING_MECHANISM]
     assert len(payments) == 3
@@ -537,7 +537,7 @@ async def test_the_site_s_projected_pool_deadline_caps_the_clause_s(tmp_path, pr
     listing read through the app carries it."""
     async with recurring_world(tmp_path, projected={"pool-1": projected}, clause_deadline=1200) as world:
         report = await world.publish()
-        options = (await world.admin.get_listing(_listing_id(report))).extra["settlement_options"]
+        options = (await world.admin.get_listing(_listing_id(report))).settlement_options
 
     payments = [option for option in options if option["settlement"]["schema"] == RECURRING_MECHANISM]
     assert {option["lifecycle"]["delivery_deadline_seconds"] for option in payments} == {published}
@@ -555,7 +555,7 @@ async def test_a_pool_whose_projected_deadline_cannot_be_read_is_held_and_the_ot
         tmp_path, projected={"pool-1": 900, "pool-2": "1800"}, clause_deadline=1200,
     ) as world:
         report = await world.publish()
-        options = (await world.admin.get_listing(_listing_id(report))).extra["settlement_options"]
+        options = (await world.admin.get_listing(_listing_id(report))).settlement_options
 
     payments = [option for option in options if option["settlement"]["schema"] == RECURRING_MECHANISM]
     assert {option["lifecycle"]["delivery_deadline_seconds"] for option in payments} == {900}
@@ -569,7 +569,7 @@ async def test_an_on_demand_option_stating_no_penalty_publishes_the_configured_m
     configured multiple; spot, which carries a seller stop, publishes none."""
     async with recurring_world(tmp_path, default_penalty_periods=6) as world:
         listing_id = _listing_id(await world.publish())
-        published = (await world.admin.get_listing(listing_id)).extra["settlement_options"]
+        published = (await world.admin.get_listing(listing_id)).settlement_options
 
     penalties = {
         "payee" in option["lifecycle"]["early_termination"]["entitlements"]:

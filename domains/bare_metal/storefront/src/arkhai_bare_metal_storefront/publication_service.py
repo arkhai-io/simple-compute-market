@@ -20,6 +20,7 @@ from core_storefront.multi_registry_client import (
     MultiRegistryClient,
     RegistryAuthorityTrust,
 )
+from core_storefront.registry_publication import listing_body, listing_update
 from market_capacity_publication import (
     CapacityBindingError,
     PublicationBinding,
@@ -28,12 +29,7 @@ from market_capacity_publication import (
 )
 from market_config.registry_url import lookup_registry_auth
 from market_identity import Identity, Signer
-from registry_client import (
-    ListingRequest,
-    RegistryClient,
-    RegistryClientError,
-    UpdateListingRequest,
-)
+from registry_client import RefusalError, signed_client
 
 from .listing_binding import bare_metal_listing_binding
 from .sqlite_client import SQLiteClient
@@ -132,8 +128,8 @@ def build_publication_runtime(
         enabled=True,
         registry_urls=tuple(registry_urls),
         registry_client_factory=registry_client_factory,
-        listing_request_factory=ListingRequest,
-        update_listing_request_factory=UpdateListingRequest,
+        listing_request_factory=listing_body,
+        update_listing_request_factory=listing_update,
         storefront_url=storefront_url,
     )
 
@@ -187,19 +183,19 @@ class BareMetalRegistryConfiguration:
         """
         for url, trust in self.authorities.items():
             try:
-                async with RegistryClient(
+                async with signed_client(
                     url,
                     signer=signer,
-                    caller_role="seller",
-                    expected_registries=trust.principals,
-                    registry_authority=trust.authority,
+                    role="seller",
+                    trusted=trust.principals,
                     timeout=timeout,
                     transport=transport,
                     api_key=lookup_registry_auth(self.auth, url),
                 ) as client:
                     await client.get_health()
-            except RegistryClientError as exc:
-                return f"http_{exc.status_code}"
+            except RefusalError as exc:
+                # An answer that is not the registry's own says nothing of its health.
+                return f"unverified: http_{exc.status}" if exc.unverified else f"http_{exc.status}"
             except Exception as exc:
                 return f"error: {type(exc).__name__}"
         return "ok"

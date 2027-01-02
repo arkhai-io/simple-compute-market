@@ -10,6 +10,8 @@ import pytest
 import typer
 from typer.testing import CliRunner
 
+from vm_storefront_client.generated import LoopReport
+
 from market_storefront import cli_publish
 from tests.fixtures.publication_cycle import build_cycle_report
 
@@ -27,22 +29,22 @@ class _Client:
     def __exit__(self, *exc):
         return False
 
-    def admin_run_lifecycle_cycle(self, loop):
+    def admin_run_lifecycle_cycle_sync(self, loop):
         self.calls.append(("run", loop))
         if self.error is not None:
             raise self.error
-        return self.report
+        return LoopReport.from_dict(self.report)
 
-    def admin_dry_run_lifecycle_cycle(self, loop):
+    def admin_dry_run_lifecycle_cycle_sync(self, loop):
         self.calls.append(("dry_run", loop))
-        return self.report
+        return LoopReport.from_dict(self.report)
 
-    def list_listings(self, *, status, limit):
+    def list_listings_sync(self, *, status, limit):
         self.calls.append(("list", status))
         listings = self.pages.pop(0) if self.pages else []
         return type("Page", (), {"listings": listings})()
 
-    def close_listing(self, listing_id):
+    def close_listing_sync(self, listing_id):
         self.calls.append(("close", listing_id))
 
 

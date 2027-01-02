@@ -9,7 +9,6 @@ reports those closes without making them.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from typing import Any
 
 import pytest
@@ -30,20 +29,14 @@ _STOREFRONT = "https://seller.example"
 _PUBLISHER = object()
 
 
-@dataclass(frozen=True)
-class _Listing:
-    """What the sweep reads of a registry listing: its ID and resource."""
+def _vm(listing_id: str) -> dict[str, Any]:
+    """What the sweep reads of a registry's listing: its ID and resource."""
 
-    id: str
-    listing_resource: dict[str, Any] = field(default_factory=dict)
+    return {"listing_id": listing_id, "listing_resource": {"offering_mode": "vm"}}
 
 
-def _vm(listing_id: str) -> _Listing:
-    return _Listing(listing_id, {"offering_mode": "vm"})
-
-
-def _bare_metal(listing_id: str) -> _Listing:
-    return _Listing(listing_id, {"offering_mode": "bare_metal"})
+def _bare_metal(listing_id: str) -> dict[str, Any]:
+    return {"listing_id": listing_id, "listing_resource": {"offering_mode": "bare_metal"}}
 
 
 class _Repository:
@@ -60,7 +53,7 @@ class _Registries:
     """Each registry's open listings; ``unreachable`` registries fail their read,
     and ``refusing`` ones refuse the close."""
 
-    def __init__(self, listings: dict[str, list[_Listing]]):
+    def __init__(self, listings: dict[str, list[dict[str, Any]]]):
         self.listings = {url: list(items) for url, items in listings.items()}
         self.urls = tuple(self.listings)
         self.unreachable: set[str] = set()
@@ -91,7 +84,7 @@ class _Registries:
             if ok:
                 self.closes.append((url, listing_id))
                 self.listings[url] = [
-                    item for item in self.listings[url] if item.id != listing_id
+                    item for item in self.listings[url] if item["listing_id"] != listing_id
                 ]
             results.append(
                 {"registry_url": url, "success": ok, "error": None if ok else "refused"}
@@ -99,7 +92,7 @@ class _Registries:
         return results
 
     def open_at(self, url: str) -> list[str]:
-        return [item.id for item in self.listings[url]]
+        return [item["listing_id"] for item in self.listings[url]]
 
 
 class _Hooks:

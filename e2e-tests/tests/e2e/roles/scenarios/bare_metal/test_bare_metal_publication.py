@@ -28,21 +28,20 @@ lane cannot inject a registry fault or stop a service mid-run.
 
 from __future__ import annotations
 
-import asyncio
 import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
 import pytest
 from arkhai_bare_metal import derive_bare_metal_shape
-from market_pool_overrides import SyncPoolOverrideClient, pool_override_statuses
-from registry_client.query import compile_resource_query
+from registry_client import RegistryClient, compile_resource_query
 from market_resource_pools_contracts import PoolCreate, PoolUpdate
 
-from tests.e2e.roles.helpers.compute_deal import assert_storefront_loops_held
+from tests.e2e.roles.helpers.compute_deal import advance_storefront, assert_storefront_loops_held
 from tests.e2e.roles.helpers.domain_deal import require_state
 from tests.e2e.roles.helpers.hosts import register_e2e_host
 from tests.e2e.roles.scenarios.bare_metal.conftest import lane_setting
+from tests.helpers.provisioning import stated
 
 pytestmark = [
     # Listed first, so the holds are taken before, and released after, every
@@ -113,15 +112,25 @@ def _rate(amount: str) -> dict[str, Any]:
     return {"shape": MACHINE_SHAPE, "amount": amount, "asset": "usd", "period": "hour"}
 
 
-def _found(registry, query: str) -> set[str]:
+def _published(registry: RegistryClient, listing_id: str) -> dict[str, Any]:
+    """What the listing's publisher published, as the registry serves it."""
+    return registry.get_listing_sync(listing_id).listing.additional_properties
+
+
+def _status(registry: RegistryClient, listing_id: str) -> str:
+    return registry.get_listing_sync(listing_id).listing.status
+
+
+def _found(registry: RegistryClient, query: str) -> set[str]:
     """Listings a buyer finds, compiled against the registry's own specification."""
     compiled = compile_resource_query(
-        query, filter_spec=registry.get_filter_spec(), registry_url=lane_setting("registry_url")
+        query, filter_spec=registry.get_filter_spec_sync(), registry_url=lane_setting("registry_url")
     )
-    response = registry.list_listings(
-        offering_mode=BARE_METAL, etag=compiled.etag, **compiled.as_params()
+    page = registry.list_listings_sync(
+        filter_spec_etag=compiled.etag,
+        filters={"offering_mode": BARE_METAL, **compiled.as_params()},
     )
-    return {listing.id for listing in response.listings}
+    return {listing.listing_id for listing in page.items}
 
 
 def _refreshed_fields(report: dict[str, Any], listing_id: str) -> list[str]:
@@ -150,7 +159,7 @@ def _machine(resource_id: str) -> str:
     return f"machine-{resource_id}"
 
 
-async def _declare_whole_host(
+def _declare_whole_host(
     capacity_client,
     provisioning_client,
     resource_id: str,
@@ -166,23 +175,25 @@ async def _declare_whole_host(
     the host, so it is registered with a placeholder connection.
     """
     register_e2e_host(provisioning_client, name=_machine(resource_id), pool_id=pool_id)
-    await capacity_client.register_resource(
+    capacity_client.register_resource_sync(
         resource_id,
-        pool_id=pool_id,
-        host_id=_machine(resource_id),
-        capacity=dict(capacity),
-        attributes=_whole_host(resource_id, gpu_model=gpu_model),
+        {
+            "pool_id": pool_id,
+            "host_id": _machine(resource_id),
+            "capacity": dict(capacity),
+            "attributes": _whole_host(resource_id, gpu_model=gpu_model),
+        },
     )
 
 
 def _step(storefront_admin) -> dict[str, Any]:
     """One publication cycle, over the projections the storefront holds."""
-    return storefront_admin.admin_run_lifecycle_cycle(PUBLICATION)
+    return advance_storefront(storefront_admin, PUBLICATION)
 
 
 def _step_after_the_site_changed(storefront_admin) -> dict[str, Any]:
     """One cycle of the held site-projection poller, then one publication cycle."""
-    storefront_admin.admin_run_lifecycle_cycle(SITE_PROJECTIONS)
+    advance_storefront(storefront_admin, SITE_PROJECTIONS)
     return _step(storefront_admin)
 
 
@@ -201,9 +212,9 @@ class TestStage00_Preconditions:
         """The storefront reads its one site's resource-pool projection, and the
         module's loops are held, so every publication is a stepped one."""
         assert_storefront_loops_held(bare_metal_storefront_admin)
-        health = bare_metal_storefront_public.get_health()
+        health = bare_metal_storefront_public.get_health_sync()
         site = health.site_projections[lane_setting("site_id")]["resource_pool"]
-        assert site["state"] == "loaded", site
+        assert site.state == "loaded", site
 
 
 class TestStage01_DeclareSupply:
@@ -225,26 +236,23 @@ class TestStage01_DeclareSupply:
             (state.advertised_pool, True),
             (state.dark_pool, False),
         ):
-            bare_metal_site_operator.create_pool(
-                PoolCreate(
+            bare_metal_site_operator.create_pool_sync(
+                stated(PoolCreate(
                     id=pool_id,
                     label=pool_id,
                     provider="bare_metal.ansible",
                     policy_tags=_declarations(advertised=advertised),
                     provider_config={},
-                )
+                ))
             )
 
-        async def declare() -> None:
-            for resource_id, pool_id in (
-                (state.advertised_resource, state.advertised_pool),
-                (state.dark_resource, state.dark_pool),
-            ):
-                await _declare_whole_host(
-                    bare_metal_site_capacity, provisioning_client, resource_id, pool_id
-                )
-
-        asyncio.run(declare())
+        for resource_id, pool_id in (
+            (state.advertised_resource, state.advertised_pool),
+            (state.dark_resource, state.dark_pool),
+        ):
+            _declare_whole_host(
+                bare_metal_site_capacity, provisioning_client, resource_id, pool_id
+            )
 
 
 class TestStage02_Publish:
@@ -277,11 +285,11 @@ class TestStage03_Discover:
         state: PublicationState,
     ):
         require_state(state, "listing_id")
-        listing = bare_metal_registry.get_listing(state.listing_id)
+        published = _published(bare_metal_registry, state.listing_id)
 
-        assert listing.status == "open"
-        assert listing.storefront_url.rstrip("/") == lane_setting("storefront_url")
-        resource = listing.listing_resource
+        assert _status(bare_metal_registry, state.listing_id) == "open"
+        assert published["storefront_url"].rstrip("/") == lane_setting("storefront_url")
+        resource = published["listing_resource"]
         assert resource["offering_mode"] == BARE_METAL
         assert resource["capacity_backing"] == "backed"
         assert resource["host_id"] == _machine(state.advertised_resource)
@@ -292,7 +300,7 @@ class TestStage03_Discover:
         assert resource["region"] == REGION
         assert "capabilities" not in resource
 
-        local = bare_metal_storefront_public.get_listing(state.listing_id)
+        local = bare_metal_storefront_public.get_listing_sync(state.listing_id)
         assert local.status == "open"
 
 
@@ -320,9 +328,9 @@ class TestStage04_Withdraw:
         state: PublicationState,
     ):
         require_state(state, "listing_id")
-        bare_metal_site_operator.patch_pool(
+        bare_metal_site_operator.patch_pool_sync(
             state.advertised_pool,
-            PoolUpdate(policy_tags=_declarations(advertised=False)),
+            stated(PoolUpdate(policy_tags=_declarations(advertised=False))),
         )
 
         report = _step_after_the_site_changed(bare_metal_storefront_admin)
@@ -330,7 +338,7 @@ class TestStage04_Withdraw:
         assert _with_listing(report, state.listing_id) == [
             {"action": "close", "listing_id": state.listing_id, "reason": "source_gone"}
         ], report
-        assert bare_metal_registry.get_listing(state.listing_id).status == "closed"
+        assert _status(bare_metal_registry, state.listing_id) == "closed"
         state.withdrawn = True
 
 
@@ -344,9 +352,9 @@ class TestStage05_Reinstate:
         state: PublicationState,
     ):
         require_state(state, "withdrawn")
-        bare_metal_site_operator.patch_pool(
+        bare_metal_site_operator.patch_pool_sync(
             state.advertised_pool,
-            PoolUpdate(policy_tags=_declarations(advertised=True)),
+            stated(PoolUpdate(policy_tags=_declarations(advertised=True))),
         )
 
         report = _step_after_the_site_changed(bare_metal_storefront_admin)
@@ -362,8 +370,8 @@ class TestStage05_Reinstate:
             for item in _actions(report, "publish")
             if item["source"]["physical_resource_id"] == state.advertised_resource
         ], "the reopened resource must not publish a second listing"
-        assert bare_metal_registry.get_listing(state.listing_id).status == "open"
-        assert bare_metal_storefront_public.get_listing(state.listing_id).status == "open"
+        assert _status(bare_metal_registry, state.listing_id) == "open"
+        assert bare_metal_storefront_public.get_listing_sync(state.listing_id).status == "open"
         state.reinstated = True
 
 
@@ -376,19 +384,19 @@ class TestStage05b_PriceThePool:
         state: PublicationState,
     ):
         require_state(state, "reinstated")
-        bare_metal_site_operator.patch_pool(
+        bare_metal_site_operator.patch_pool_sync(
             state.advertised_pool,
-            PoolUpdate(policy_tags=_declarations(advertised=True, asking_rate="12.50")),
+            stated(PoolUpdate(policy_tags=_declarations(advertised=True, asking_rate="12.50"))),
         )
 
         report = _step_after_the_site_changed(bare_metal_storefront_admin)
 
         assert _refreshed_fields(report, state.listing_id) == ["asking_rate"], report
-        listing = bare_metal_registry.get_listing(state.listing_id)
-        assert listing.extra["pricing"]["asking_rate"] == {
+        published = _published(bare_metal_registry, state.listing_id)
+        assert published["pricing"]["asking_rate"] == {
             "amount": "12.50", "asset": "usd", "period": "hour",
         }
-        assert "asking_rate" not in listing.listing_resource
+        assert "asking_rate" not in published["listing_resource"]
         assert state.listing_id in _found(bare_metal_registry, f"asking_rate<=12.50 {RATE_QUERY}")
         assert state.listing_id not in _found(
             bare_metal_registry, f"asking_rate<=12.49 {RATE_QUERY}"
@@ -404,7 +412,7 @@ class TestStage05c_OverrideThePrice:
         self, bare_metal_storefront_admin, bare_metal_registry, state: PublicationState
     ):
         require_state(state, "priced")
-        SyncPoolOverrideClient(bare_metal_storefront_admin).put_pool_override(
+        bare_metal_storefront_admin.put_pool_override_sync(
             {
                 "site_id": lane_setting("site_id"),
                 "pool_id": state.advertised_pool,
@@ -417,12 +425,12 @@ class TestStage05c_OverrideThePrice:
         report = _step(bare_metal_storefront_admin)
 
         assert "asking_rate" in _refreshed_fields(report, state.listing_id), report
-        listing = bare_metal_registry.get_listing(state.listing_id)
-        assert listing.extra["pricing"]["asking_rate"]["amount"] == "9.00"
-        assert listing.max_duration_seconds == 7200
-        statuses = pool_override_statuses(bare_metal_storefront_admin.get_system_status())
+        published = _published(bare_metal_registry, state.listing_id)
+        assert published["pricing"]["asking_rate"]["amount"] == "9.00"
+        assert published["max_duration_seconds"] == 7200
+        statuses = bare_metal_storefront_admin.get_system_status_sync().pool_overrides or []
         assert (state.advertised_pool, "applied") in {
-            (item["pool_id"], item["state"]) for item in statuses or []
+            (item.pool_id, item.state) for item in statuses
         }, statuses
         state.overridden = True
 
@@ -432,16 +440,16 @@ class TestStage05d_DeleteTheOverride:
         self, bare_metal_storefront_admin, bare_metal_registry, state: PublicationState
     ):
         require_state(state, "overridden")
-        SyncPoolOverrideClient(bare_metal_storefront_admin).delete_pool_override(
+        bare_metal_storefront_admin.delete_pool_override_sync(
             lane_setting("site_id"), state.advertised_pool, BARE_METAL
         )
 
         report = _step(bare_metal_storefront_admin)
 
         assert "asking_rate" in _refreshed_fields(report, state.listing_id), report
-        listing = bare_metal_registry.get_listing(state.listing_id)
-        assert listing.extra["pricing"]["asking_rate"]["amount"] == "12.50"
-        assert listing.status == "open"
+        published = _published(bare_metal_registry, state.listing_id)
+        assert published["pricing"]["asking_rate"]["amount"] == "12.50"
+        assert _status(bare_metal_registry, state.listing_id) == "open"
 
 
 class TestStage05e_MachineWithoutGpus:
@@ -459,15 +467,13 @@ class TestStage05e_MachineWithoutGpus:
         # The advertised pool advertises again only once it was reinstated.
         require_state(state, "reinstated")
         resource_id = f"bm-cpu-host-{state.run}"
-        asyncio.run(
-            _declare_whole_host(
-                bare_metal_site_capacity,
-                provisioning_client,
-                resource_id,
-                state.advertised_pool,
-                capacity=CPU_HOST_CAPACITY,
-                gpu_model=None,
-            )
+        _declare_whole_host(
+            bare_metal_site_capacity,
+            provisioning_client,
+            resource_id,
+            state.advertised_pool,
+            capacity=CPU_HOST_CAPACITY,
+            gpu_model=None,
         )
 
         report = _step_after_the_site_changed(bare_metal_storefront_admin)
@@ -479,7 +485,7 @@ class TestStage05e_MachineWithoutGpus:
         ]
         assert ours["status"] == "published", ours
         state.cpu_listing_id = str(ours["listing_id"])
-        resource = bare_metal_registry.get_listing(state.cpu_listing_id).listing_resource
+        resource = _published(bare_metal_registry, state.cpu_listing_id)["listing_resource"]
         assert (resource["vcpu_count"], resource["ram_gb"]) == (64, 512)
         assert "gpu_count" not in resource and "gpu_model" not in resource
         assert state.cpu_listing_id in _found(bare_metal_registry, "vcpu_count>=64")
@@ -501,19 +507,19 @@ class TestStage05f_DisableTheHost:
         The declaration itself is untouched: the operator's listing still
         reports it enabled."""
         require_state(state, "reinstated")
-        provisioning_client.disable_host(_machine(state.advertised_resource))
+        provisioning_client.disable_host_sync(_machine(state.advertised_resource))
 
         report = _step_after_the_site_changed(bare_metal_storefront_admin)
 
         assert _with_listing(report, state.listing_id) == [
             {"action": "close", "listing_id": state.listing_id, "reason": "source_gone"}
         ], report
-        assert bare_metal_registry.get_listing(state.listing_id).status == "closed"
+        assert _status(bare_metal_registry, state.listing_id) == "closed"
         declared = {
-            row["resource_id"]: row
-            for row in asyncio.run(bare_metal_site_capacity.list_resources())
+            row.resource_id: row
+            for row in bare_metal_site_capacity.list_resources_sync().resources
         }
-        assert declared[state.advertised_resource]["enabled"] is True
+        assert declared[state.advertised_resource].enabled is True
         state.host_disabled = True
 
 
@@ -527,7 +533,7 @@ class TestStage05g_EnableTheHost:
         state: PublicationState,
     ):
         require_state(state, "host_disabled")
-        provisioning_client.enable_host(_machine(state.advertised_resource))
+        provisioning_client.enable_host_sync(_machine(state.advertised_resource))
 
         report = _step_after_the_site_changed(bare_metal_storefront_admin)
 
@@ -542,8 +548,8 @@ class TestStage05g_EnableTheHost:
             for item in _actions(report, "publish")
             if item["source"]["physical_resource_id"] == state.advertised_resource
         ], "the reopened resource must not publish a second listing"
-        assert bare_metal_registry.get_listing(state.listing_id).status == "open"
-        assert bare_metal_storefront_public.get_listing(state.listing_id).status == "open"
+        assert _status(bare_metal_registry, state.listing_id) == "open"
+        assert bare_metal_storefront_public.get_listing_sync(state.listing_id).status == "open"
 
 
 class TestStage06_RegionlessPool:
@@ -558,22 +564,20 @@ class TestStage06_RegionlessPool:
         require_state(state, "listing_id")
         state.regionless_pool = f"bm-regionless-{state.run}"
         resource_id = f"bm-regionless-host-{state.run}"
-        bare_metal_site_operator.create_pool(
-            PoolCreate(
+        bare_metal_site_operator.create_pool_sync(
+            stated(PoolCreate(
                 id=state.regionless_pool,
                 label=state.regionless_pool,
                 provider="bare_metal.ansible",
                 policy_tags=_declarations(advertised=True, region=None),
                 provider_config={},
-            )
+            ))
         )
-        asyncio.run(
-            _declare_whole_host(
-                bare_metal_site_capacity,
-                provisioning_client,
-                resource_id,
-                state.regionless_pool,
-            )
+        _declare_whole_host(
+            bare_metal_site_capacity,
+            provisioning_client,
+            resource_id,
+            state.regionless_pool,
         )
 
         report = _step_after_the_site_changed(bare_metal_storefront_admin)

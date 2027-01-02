@@ -14,6 +14,7 @@ from core_buyer.orchestration import (
     wait_for_settlement,
 )
 from core_buyer.orchestrator import BuyConfig, BuyResult, NegotiationResult
+from core_buyer.storefront_calls import failure_text
 from market_arkhai_payments import (
     ARKHAI_PAYMENTS_CONFIG_KEY,
     ARKHAI_PAYMENTS_MECHANISM,
@@ -21,16 +22,19 @@ from market_arkhai_payments import (
     PaymentApprovalDeclined,
 )
 from market_config.config_loader import load_user_config
-from market_arkhai_mediation.contract import INTERFACE as MEDIATION_INTERFACE
-from market_arkhai_payments.settlement_config import validate_payment_lifecycle
+from market_arkhai_payments.seller import ClientForOwner
+from market_arkhai_payments.settlement_config import ArkhaiPaymentsConfig
 from market_core.schemas import Agreement, SettlementOption, SettlementSelection
+from market_deal_lifecycle.configuration import DisputeEntry
 from market_settlement_runtime import SettlementConfig
+from market_settlement_runtime.buyer_terms import BuyerTermsPolicy
 
 from arkhai_apicredits.settlement import (
     validate_payer_account,
 )
 
-from .disputes import buyer_dispute_authorities
+from .disputes import buyer_authority_selection, buyer_dispute_authorities
+from .storefront_calls import CreditsStorefrontCalls
 
 
 def configured_payer_account() -> str:
@@ -39,6 +43,19 @@ def configured_payer_account() -> str:
     if not isinstance(settings, Mapping):
         raise ValueError("[apicredits] must be a table")
     return validate_payer_account(settings.get("payer_account"))
+
+
+def payment_approval(
+    config: ArkhaiPaymentsConfig, payer_account: str, *,
+    authorities: Mapping[str, tuple[DisputeEntry, ...]], registry_url: str,
+    client_for_owner: ClientForOwner | None = None,
+) -> PaymentApproval:
+    """Approve from ``payer_account``, holding the Agreement's dispute terms to the
+    ``authorities`` this buyer accepts for the registry its listing came from."""
+    return PaymentApproval(
+        config, payer_account, registry_url=registry_url, client_for_owner=client_for_owner,
+        terms_policy=BuyerTermsPolicy(buyer_authority_selection(authorities)),
+    )
 
 
 def payment_selection_for_listing(
@@ -104,8 +121,13 @@ def settle_api_credit_payment(
     total_timeout: float,
     on_event: Callable[[str, dict[str, Any]], None],
     confirm_payment: Callable[[Any, str], bool] | None = None,
+    client_for_owner: ClientForOwner | None = None,
 ) -> tuple[str, dict[str, Any]]:
-    """Approve the seller mandate, then ask the seller to provision from its own poll."""
+    """Approve the seller mandate, then ask the seller to provision from its own poll.
+
+    ``client_for_owner`` builds the payments client, from the buyer's configuration
+    unless given.
+    """
     if settlement_selection is None:
         raise ValueError("buyer settlement selection is missing for payment approval")
     selected = None
@@ -167,16 +189,15 @@ def settle_api_credit_payment(
     if config is None or not getattr(config, "enabled", False):
         raise ValueError("buyer Arkhai payments is not enabled")
     registry = str(listing.get("source_registry_url") or "").rstrip("/")
-    by_registry = buyer_dispute_authorities(load_user_config(), buyer, (registry,) if registry else ())
-    validate_payment_lifecycle(
-        advertised, authorities=by_registry.get(registry, by_registry.get("", ())),
-        dispute_interfaces=frozenset({MEDIATION_INTERFACE}),
-    )
+    authorities = buyer_dispute_authorities(load_user_config(), buyer, (registry,) if registry else ())
     # The kit re-derives the mandate under this buyer's policy, checks the
     # seller's transaction ID, attaches only under the buyer's own
     # attach_agreement, and verifies every receipt. Acceptance already bound
     # the Agreement to the advertised option.
-    expected_transaction = PaymentApproval(config, payer_account).approve(
+    expected_transaction = payment_approval(
+        config, payer_account, authorities=authorities, registry_url=registry,
+        client_for_owner=client_for_owner,
+    ).approve(
         raw_agreement,
         settlement_data,
         confirm=confirm_payment,
@@ -196,25 +217,24 @@ def settle_api_credit_payment(
         listing=dict(listing),
         on_update=on_event,
     )
+    calls = CreditsStorefrontCalls(
+        seller_url, signer=buyer.signer, trusted=resolve_seller_principals
+    )
     response = submit_settlement_request(
-        seller_url=seller_url,
+        calls=calls,
         escrow_uid=negotiation_id,
         payload={
             "negotiation_id": negotiation_id,
         },
         principal=buyer.principal,
-        signer=buyer.signer,
-        resolve_seller_principals=resolve_seller_principals,
     )
     on_event(
         "settlement_submitted",
         {"settlement_ref": expected_transaction, "body": response},
     )
     final = wait_for_settlement(
-        seller_url=seller_url,
+        calls=calls,
         escrow_uid=negotiation_id,
-        principal=buyer.principal,
-        signer=buyer.signer,
         poll_interval=poll_interval,
         total_timeout=total_timeout,
         on_poll=lambda attempt, body: on_event(
@@ -225,7 +245,6 @@ def settle_api_credit_payment(
                 "body": body,
             },
         ),
-        resolve_seller_principals=resolve_seller_principals,
     )
     return expected_transaction, final
 
@@ -288,7 +307,7 @@ def settle_api_credit_negotiation(
             attempts=negotiation.attempts,
         )
     except Exception as exc:
-        on_event("settlement_failed", {"error": str(exc)})
+        on_event("settlement_failed", {"error": failure_text(exc)})
         return BuyResult(
             status="failed",
             negotiation_id=outcome.negotiation_id,
@@ -296,7 +315,7 @@ def settle_api_credit_negotiation(
             or match.get("seller")
             or match.get("seller_url"),
             agreed_amount=outcome.agreed_amount,
-            reason=str(exc),
+            reason=failure_text(exc),
             rounds=outcome.rounds,
             attempts=negotiation.attempts,
         )

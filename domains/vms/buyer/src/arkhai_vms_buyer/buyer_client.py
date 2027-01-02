@@ -13,8 +13,6 @@ Importing this module also installs the RL middleware registrar so
 
 from __future__ import annotations
 
-from market_identity import EnvelopeCapture
-
 import dataclasses
 import os
 from dataclasses import dataclass
@@ -24,7 +22,6 @@ from typing import Any, Callable, Optional
 
 from core_buyer.negotiation_client import (  # noqa: F401 — re-exports
     DEFAULT_MAX_ROUNDS,
-    DEFAULT_TIMEOUT_SECONDS,
     NegotiationOutcome as CoreNegotiationOutcome,
     ResumeState,
     set_rl_middleware_registrar,
@@ -34,10 +31,11 @@ from core_buyer.negotiation_client import (
     negotiate_with_seller as _core_negotiate_with_seller,
     parse_accepted_terms_from_reply as _core_parse_accepted_terms_from_reply,
 )
+from core_buyer.storefront_calls import StorefrontCallsFactory
 from market_alkahest.schemas import EscrowProposal
 from market_core.schemas import SettlementPlan, SettlementSelection
 from market_policy.negotiation_middleware import NegotiationMiddleware
-from market_identity import Identity, Signer, TrustedIdentitySet
+from market_identity import Identity, TrustedIdentitySet
 from market_settlement_runtime.rate_publication import DefaultRefusal
 
 from arkhai_vms import VmProvisionTerms, normalize_vm_provision_terms
@@ -137,7 +135,7 @@ def negotiate_with_seller(
     *,
     seller_url: str,
     principal: Identity,
-    signer: Signer,
+    storefront_calls: StorefrontCallsFactory,
     listing_id: str,
     initial_price: float,
     max_price: float,
@@ -153,7 +151,6 @@ def negotiate_with_seller(
     validate_advertised_plan: Callable[[SettlementPlan], None] | None = None,
     validate_acceptance: Callable[[CoreNegotiationOutcome], None]
     | None = validate_buyer_acceptance,
-    capture: EnvelopeCapture | None = None,
     listing: dict[str, Any] | None = None,
     waivers: frozenset[DefaultRefusal] = frozenset(),
 ) -> NegotiationOutcome:
@@ -220,7 +217,7 @@ def negotiate_with_seller(
     core_outcome = _core_negotiate_with_seller(
         seller_url=seller_url,
         principal=principal,
-        signer=signer,
+        storefront_calls=storefront_calls,
         listing_id=listing_id,
         initial_price=initial_price,
         max_price=max_price,
@@ -242,7 +239,6 @@ def negotiate_with_seller(
         validate_acceptance=validate_acceptance,
         amount_codec=codec,
         resolve_seller_principals=resolve_seller_principals,
-        capture=capture,
     )
     values = {
         field.name: getattr(core_outcome, field.name)

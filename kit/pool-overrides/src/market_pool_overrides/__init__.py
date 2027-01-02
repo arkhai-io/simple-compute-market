@@ -2,24 +2,11 @@
 
 A storefront's own statement of terms and listing shapes for one pool at one
 site, in one offering mode: a durable store, a write checked against the site's
-live projection, the one state each stored override is in, the route
-contract with each operation's declaration, and typed client methods. Each market supplies its vocabulary through
-a ``PoolOverrideContribution`` for its offering mode.
+live projection, the one state each stored override is in, and, in
+``market_pool_overrides.handlers``, the handler of each override operation. Each market
+supplies its vocabulary through a ``PoolOverrideContribution`` for its offering mode.
 """
 
-from market_pool_overrides.client import (
-    PoolOverrideClient,
-    SyncPoolOverrideClient,
-    pool_override_statuses,
-)
-from market_pool_overrides.contract import (
-    POOL_OVERRIDE_ROUTES,
-    POOL_OVERRIDES_PATH,
-    PoolOverrideContract,
-    PoolOverrideContractError,
-    PoolOverrideRoute,
-    pool_override_contract,
-)
 from market_pool_overrides.contribution import PoolOverrideContribution
 from market_pool_overrides.records import (
     PoolOverride,
@@ -59,30 +46,21 @@ __all__ = [
     "OVERRIDE_ORPHANED",
     "OVERRIDE_SITE_UNCONFIGURED",
     "OVERRIDE_UNKNOWN",
-    "POOL_OVERRIDES_PATH",
     "POOL_OVERRIDES_TABLE",
-    "POOL_OVERRIDE_ROUTES",
     "PoolOverride",
     "PoolOverrideAddress",
-    "PoolOverrideClient",
-    "PoolOverrideContract",
-    "PoolOverrideContractError",
     "PoolOverrideContribution",
     "PoolOverrideDeleteResponse",
     "PoolOverrideListResponse",
     "PoolOverrideRecord",
     "PoolOverrideRefused",
     "PoolOverrideResponse",
-    "PoolOverrideRoute",
     "PoolOverrideService",
     "PoolOverrideWriteResponse",
     "ProjectionGeneration",
     "SQLitePoolOverrideStore",
     "ShapeFeasibility",
     "StoredPoolOverride",
-    "SyncPoolOverrideClient",
     "override_state",
-    "pool_override_contract",
-    "pool_override_statuses",
     "read_pool_overrides",
 ]

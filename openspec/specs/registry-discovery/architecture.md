@@ -42,7 +42,7 @@ query with filter_spec_etag
 execute, or reject if meaning changed
 ```
 
-This is stronger than ordinary cache freshness. It is semantic concurrency control. Clients that omit the parameter do not receive that protection, and the ETag does not by itself provide rolling compatibility across non-additive schema changes. RFQ search follows the same rule under the RFQ declaration's own ETag, and the registry's typed client requires that ETag of every RFQ search, so every caller has read the declaration it compiled against.
+This is stronger than ordinary cache freshness. It is semantic concurrency control. Clients that omit the parameter do not receive that protection, and the ETag does not by itself provide rolling compatibility across non-additive schema changes. RFQ search follows the same rule under the RFQ declaration's own ETag, and the buyer CLI reads the declaration it compiles against and sends its ETag with every RFQ search.
 
 Two value types carry meanings a string or a number cannot. A `utc_instant` compares parsed UTC instants (`market_core.utc_instants`, the one reading the grammar, the compiler and `Agreement` share): a query bound that does not parse is refused, and a stored value that does not parse is no value, so `on_missing` decides it, as for a malformed decimal. A `region` admits only `in` and matches by containment under the registry's packaged code tables (`core_registry.regions`, a snapshot of CLDR's territory list and containment with its release and licence beside it, so search never depends on an upstream service): two letters claim an ISO 3166-1 alpha-2 country and three digits a UN M49 area, either refused when the snapshot does not know it; a query value matches a document region it equals, contains or is contained by, so `region=DE` finds `DE`, `155`, `150` and `001`; and any other trimmed text of 1 to 64 characters is an opaque token, such as a provider's own region name, matching only itself. Most sellers are independent operators with no standard region codes, so the grammar does not tell a provider's code from a word; matching several known region formats at once is an unowned gap in the [change index](../../changes/README.md). The query compiler checks a region's form (`market_core.region_forms`) and passes the values on as `in` unchanged; it cannot know the table, so only the registry expands containment and refuses an unknown code.
 
@@ -71,7 +71,7 @@ carries only a request identity, the operation and a request ID, with no
 signature, and needs no read key, and the registry answers it with the version
 3 signed response bound over that identity. Nothing is reserved, since the read
 changes nothing. A client adding a registry by its URL knows no registry
-principal, so the bootstrap, `RegistryClient.bootstrap_registry_descriptor`,
+principal, so the bootstrap, the client package's `bootstrap_descriptor`,
 verifies the signed answer against the principals the descriptor names, which
 its caller then pins; that answer, bound to the client's fresh request ID,
 proves that whoever answered holds the named key at the time of the read and
@@ -163,8 +163,10 @@ rule in code, `admit_write` (`core_registry.api.admission`), decides every signe
 write over the write key and that account
 ([Registry writes are admitted by a fixed rule over write keys and authenticated accounts](spec.md#requirement-registry-writes-are-admitted-by-a-fixed-rule-over-write-keys-and-authenticated-accounts)).
 The registry has no admission mode: `REGISTRY_REQUIRE_WRITE_API_KEY` keeps its
-meaning, and each write route declares whether it grants to accounts, as its
-`accounts` argument. The five listing and publisher write routes — publication,
+meaning, and each write route's handler states whether the write is granted to accounts, by
+which of two dependencies stands before it, `require_write_access` or
+`require_account_write_access`; the registry's specification says the same to a caller,
+naming `account_certificate` among the security schemes of those that are. The five listing and publisher write routes — publication,
 update and deletion, rotation and retirement — never do, so a registry that vets its
 sellers can trust an issuer for its buyers without opening publication to everyone
 who signs up. A key is `Authorization: Bearer`; a header of another scheme sends no
@@ -465,17 +467,20 @@ to restore, since dropping the table would let a withdrawn id mint again.
 
 ### The recorded contract
 
-The registry package carries, under `core_registry/contract_data/`, the contract of the
-three recovery operations — the issuance, the withdrawal and the exact-key revoke — for
-a consumer that calls them over HTTP:
+A consumer that calls the three recovery operations over HTTP — the issuance, the
+withdrawal and the exact-key revoke — builds against two things the registry package
+carries:
 
-- `api-key-issuance.v1.openapi.json`, their OpenAPI, every answer with its schema;
-- `api-key-issuance.v1.cases.json`, requests with their expected or lost answers, which
-  a consumer replays against its double. Its `vocabulary` states what each step says,
-  which values the replayer supplies and what state a case starts from;
-- `api-key-issuance.served.json`, the versions the package serves.
+- `core_registry/openapi.json`, the specification the registry serves from, which states
+  the three with every answer and its schema, beside the registry's other operations;
+- `core_registry/contract_data/api-key-issuance.v1.cases.json`, requests with their
+  expected or lost answers, which a consumer replays against its double. Its `vocabulary`
+  states what each step says, which values the replayer supplies and what state a case
+  starts from.
 
-The registry's tests hold the served application to each served version. What a later
+Each version the registry serves has a cases file of its own, named by its version, and the
+registry's tests replay every such file with each answer held to the specification, so a
+version whose operation the specification lost fails. What a later
 version must preserve is
 [the specification's](spec.md#requirement-the-key-issuance-contract-is-recorded-in-versioned-artifacts):
 a breaking change takes a path of its own, which a registry serving only v1 refuses

@@ -3,16 +3,14 @@
 Application integration: the running registry, in process, over a database its
 migration chain built, with the RFQ routes and introduction custody composed as
 a registry started with RFQs on composes them (``rfqs_offered``), driven through
-the typed client -- the owner signing as a buyer, each respondent as a seller --
+the registry's client -- the owner signing as a buyer, each respondent as a seller --
 under a clock held by an injected time source. What custody holds is read back
 through custody's own reads, and how many contacts it holds, the records the
 registry keeps and the replay table's recorded outcomes straight from their
 tables. The races are library integration instead: the registry's RFQ service
 modules from two independent sessions, the first paused inside its transaction
 once it holds the RFQ's or the respondent's lock, since the served application
-runs its handlers on one event loop and so never interleaves two of them; as is
-the one case reading the owner's detail as the RFQ service answers it, which
-names what the typed client's models would drop.
+runs its handlers on one event loop and so never interleaves two of them.
 """
 
 from __future__ import annotations
@@ -20,27 +18,27 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 
-import httpx
 import injected_time
 import pytest
 from injected_time import InjectedTime
 from market_authenticated_requests import REPLAY_TABLE
 from market_authenticated_requests.sqlalchemy_support import sqlalchemy_replay_store
 from market_core import format_utc_instant
-from market_identity import Ed25519Signer, TrustedIdentitySet, principal_text
+from market_identity import Ed25519Signer, principal_text
 from market_introduction_custody import RedactedIntroduction, RevealedIntroduction
-from registry_client import RegistryClient, RegistryClientError
+from registry_client import RefusalError, RegistryClient, request_identity
+from registry_client.generated.models import RfqClose, RfqDeadlineMove, RfqResponseSubmission, RfqSelection
 from request_replay.harness import DoubleDispatchCase, run_double_dispatch
 from sqlalchemy import create_engine, func, inspect, select, text
 
 from core_registry.api import admission
 from core_registry.db.models import Publisher, RfqConsentRecord, RfqResponse
-from core_registry.main import api, app
+from core_registry.main import app
 from core_registry.rfq_declaration import current_rfq_declaration
 from core_registry.rfq_records import ConsentSigner
 from core_registry.rfq_responses import RfqResponses
 from core_registry.rfqs import LOCK_STRIPES, RfqLimits, RfqRefused, Rfqs
-from tests.integration.conftest import database_snapshot
+from tests.integration.conftest import client_of, database_snapshot, full_app
 from tests.integration.test_rfqs import _create_record, _LosesItsRecord, _Pause, _PausingRfqs, _race
 
 T = 1_794_822_300
@@ -67,15 +65,8 @@ def held_time():
     injected_time.install(before)
 
 
-def _client(registry_authority, signer: Ed25519Signer, role: str) -> RegistryClient:
-    return RegistryClient(
-        "http://test",
-        transport=httpx.ASGITransport(app=app),
-        signer=signer,
-        caller_role=role,
-        expected_registries=TrustedIdentitySet(identities=(registry_authority.identity,)),
-        registry_authority="test-registry",
-    )
+def _client(registry_authority, signer: Ed25519Signer, role: str, **options) -> RegistryClient:
+    return client_of(signer, registry_authority, role=role, application=full_app, **options)
 
 
 @pytest.fixture
@@ -104,33 +95,31 @@ async def second(registry_authority, rfqs_offered):
 
 async def _retention(client: RegistryClient) -> dict:
     """The retention disclosure as a party reads it, from the registry's descriptor."""
-    descriptor = await client.get_registry_descriptor()
+    descriptor = await client.read_descriptor()
     assert descriptor.rfqs.retention is not None
     return descriptor.rfqs.retention.model_dump(mode="json")
 
 
-async def _respond(client: RegistryClient, rfq, contact=FIRST_CONTACT, **overrides):
+async def _respond(client: RegistryClient, rfq, contact=FIRST_CONTACT, *, _headers=None, **overrides):
     """A response naming what its respondent read: the RFQ's buyer reference, the
     descriptor's retention and the RFQ's latest deadline."""
-    arguments = {
+    submission = {
         "counterparty": rfq.buyer_reference,
+        "consent": True,
         "disclosed": {"retention": await _retention(client), "latest_respond_by": rfq.latest_respond_by},
         "contact": contact,
     } | overrides
-    return await client.respond_to_rfq(rfq.rfq_id, **arguments)
+    return await client.respond_to_rfq(rfq.rfq_id, RfqResponseSubmission(**submission), _headers=_headers)
 
 
-async def _select(owner: RegistryClient, rfq_id: str, reference: str, **overrides):
-    arguments = {
+async def _select(owner: RegistryClient, rfq_id: str, reference: str, *, _headers=None, **overrides):
+    selection = {
         "counterparty": reference,
+        "consent": True,
         "disclosed": {"retention": await _retention(owner)},
         "contact": BUYER_CONTACT,
     } | overrides
-    return await owner.select_rfq_response(rfq_id, **arguments)
-
-
-def _refusal(refused: pytest.ExceptionInfo[RegistryClientError]) -> dict:
-    return json.loads(refused.value.body)
+    return await owner.select_rfq_response(rfq_id, RfqSelection(**selection), _headers=_headers)
 
 
 def _held(registry_custody, response_id: str):
@@ -184,11 +173,11 @@ async def test_a_response_to_an_rfq_stating_no_count_may_state_one_or_none(owner
 async def test_a_count_above_the_rfq_s_is_refused_naming_it(owner, first, db_session, rfqs_offered) -> None:
     rfq = await owner.create_rfq({"node_count": 10})
 
-    with pytest.raises(RegistryClientError) as refused:
+    with pytest.raises(RefusalError) as refused:
         await _respond(first, rfq, node_count=11)
 
-    assert refused.value.status_code == 422
-    assert _refusal(refused)["problems"] == ["node_count: at most the RFQ's 10"]
+    assert refused.value.status == 422
+    assert refused.value.body["problems"] == ["node_count: at most the RFQ's 10"]
     assert _kept(db_session, rfqs_offered) == (0, 0, 0)
 
 
@@ -203,11 +192,11 @@ async def test_the_owner_may_not_respond_to_its_own_rfq(registry_authority, owne
     rfq = await owner.create_rfq({})
 
     async with _client(registry_authority, OWNER, "seller") as owner_as_seller:
-        with pytest.raises(RegistryClientError) as refused:
+        with pytest.raises(RefusalError) as refused:
             await _respond(owner_as_seller, rfq)
 
-    assert refused.value.status_code == 403
-    assert _refusal(refused)["code"] == "rfq_owner_may_not_respond"
+    assert refused.value.status == 403
+    assert refused.value.code == "rfq_owner_may_not_respond"
     assert _kept(db_session, rfqs_offered) == (0, 0, 0)
 
 
@@ -235,11 +224,11 @@ async def test_a_stale_consent_is_refused_holding_nothing(
     else:
         overrides = change
 
-    with pytest.raises(RegistryClientError) as refused:
+    with pytest.raises(RefusalError) as refused:
         await _respond(first, rfq, **overrides)
 
-    assert refused.value.status_code == 409
-    assert _refusal(refused)["code"] == code
+    assert refused.value.status == 409
+    assert refused.value.code == code
     assert _kept(db_session, rfqs_offered) == (0, 0, 0)
 
 
@@ -249,17 +238,30 @@ async def test_one_respondent_holds_one_pending_response_and_may_respond_again_o
     rfq = await owner.create_rfq({})
     pending = await _respond(first, rfq)
 
-    with pytest.raises(RegistryClientError) as refused:
+    with pytest.raises(RefusalError) as refused:
         await _respond(first, rfq)
-    assert refused.value.status_code == 409
-    assert _refusal(refused)["code"] == "rfq_response_pending"
+    assert refused.value.status == 409
+    assert refused.value.code == "rfq_response_pending"
     assert _kept(db_session, rfqs_offered) == (1, 1, 1)
 
-    withdrawn = await first.withdraw_rfq_response(rfq.rfq_id, pending.respondent_reference)
+    withdrawn = await first.withdraw_rfq_response(rfq.rfq_id, pending.respondent_reference, {})
     assert withdrawn.state == "withdrawn"
     assert _held(rfqs_offered, pending.response_id) is None
     again = await _respond(first, rfq)
     assert again.respondent_reference != pending.respondent_reference
+
+
+async def test_a_withdrawal_stating_an_unknown_field_is_refused_naming_it(owner, first) -> None:
+    rfq = await owner.create_rfq({})
+    pending = await _respond(first, rfq)
+
+    with pytest.raises(RefusalError) as refused:
+        await first.withdraw_rfq_response(rfq.rfq_id, pending.respondent_reference, {"colour": "red"})
+
+    assert refused.value.status == 422
+    assert [problem["loc"] for problem in refused.value.body["detail"]] == [["body", "colour"]]
+    (kept,) = (await first.list_own_rfq_responses()).items
+    assert kept.state == "pending"
 
 
 async def test_the_pending_response_cap_refuses_a_response_past_it(
@@ -269,14 +271,14 @@ async def test_the_pending_response_cap_refuses_a_response_past_it(
     one, two = await owner.create_rfq({}), await owner.create_rfq({})
     held = await _respond(first, one)
 
-    with pytest.raises(RegistryClientError) as refused:
+    with pytest.raises(RefusalError) as refused:
         await _respond(first, two)
-    assert refused.value.status_code == 409
-    assert _refusal(refused) | {"detail": None} == {"code": "rfq_pending_limit_reached", "limit": 1, "detail": None}
+    assert refused.value.status == 409
+    assert refused.value.body | {"detail": None} == {"code": "rfq_pending_limit_reached", "limit": 1, "detail": None}
     assert _kept(db_session, rfqs_offered) == (1, 1, 1)
 
     # Settling the pending response frees the slot.
-    await first.withdraw_rfq_response(one.rfq_id, held.respondent_reference)
+    await first.withdraw_rfq_response(one.rfq_id, held.respondent_reference, {})
     await _respond(first, two)
 
 
@@ -284,8 +286,8 @@ async def test_the_respond_retry_is_answered_from_its_recorded_answer_with_no_co
     owner, first, db_session
 ) -> None:
     rfq = await owner.create_rfq({})
-    answered = await _respond(first, rfq, request_id="respond-1", origin=T)
-    retried = await _respond(first, rfq, request_id="respond-1", origin=T)
+    answered = await _respond(first, rfq, _headers=request_identity(request_id="respond-1", origin=T))
+    retried = await _respond(first, rfq, _headers=request_identity(request_id="respond-1", origin=T))
 
     assert retried == answered
     assert _count(db_session, RfqResponse) == 1
@@ -299,7 +301,9 @@ async def test_a_deadline_move_naming_the_version_read_before_a_response_applies
     read = await owner.get_rfq(rfq.rfq_id)
     await _respond(first, rfq)
 
-    moved = await owner.move_rfq_deadline(rfq.rfq_id, version=read.version, respond_by=_at(T + 40 * DAY))
+    moved = await owner.move_rfq_deadline(
+        rfq.rfq_id, RfqDeadlineMove(version=read.version, respond_by=_at(T + 40 * DAY))
+    )
 
     assert (moved.version, moved.respond_by) == (2, _at(T + 40 * DAY))
 
@@ -313,10 +317,14 @@ async def test_a_pending_response_reads_expired_once_the_deadline_passes(owner, 
     (seen,) = (await owner.get_rfq(rfq.rfq_id)).responses
     assert seen.state == "expired"
     (mine,) = (await first.list_own_rfq_responses()).items
-    assert mine.response.state == "expired"
-    with pytest.raises(RegistryClientError) as refused:
-        await first.withdraw_rfq_response(rfq.rfq_id, response.respondent_reference)
-    assert _refusal(refused) | {"detail": None} == {"code": "rfq_response_not_pending", "state": "expired", "detail": None}
+    assert mine.state == "expired"
+    with pytest.raises(RefusalError) as refused:
+        await first.withdraw_rfq_response(rfq.rfq_id, response.respondent_reference, {})
+    assert refused.value.body | {"detail": None} == {
+        "code": "rfq_response_not_pending",
+        "state": "expired",
+        "detail": None,
+    }
 
 
 async def test_dismissal_and_close_leave_custody_holding_no_contact(owner, first, second, rfqs_offered) -> None:
@@ -324,12 +332,12 @@ async def test_dismissal_and_close_leave_custody_holding_no_contact(owner, first
     dismissed = await _respond(first, rfq)
     closed = await _respond(second, rfq, contact=SECOND_CONTACT)
 
-    after_dismissal = await owner.dismiss_rfq_response(rfq.rfq_id, dismissed.respondent_reference)
+    after_dismissal = await owner.dismiss_rfq_response(rfq.rfq_id, dismissed.respondent_reference, {})
     assert after_dismissal.state == "dismissed"
     assert _held(rfqs_offered, dismissed.response_id) is None
     assert _held(rfqs_offered, closed.response_id) is not None
 
-    await owner.close_rfq(rfq.rfq_id)
+    await owner.close_rfq(rfq.rfq_id, RfqClose())
     assert _held(rfqs_offered, closed.response_id) is None
     states = {item.respondent_reference: item.state for item in (await owner.get_rfq(rfq.rfq_id)).responses}
     assert states == {dismissed.respondent_reference: "dismissed", closed.respondent_reference: "closed"}
@@ -342,16 +350,16 @@ async def test_respondents_read_a_closed_rfq_naming_its_replacement_and_a_non_pa
     replacement = await owner.create_rfq({"node_count": 2})
     responses = {"first": await _respond(first, rfq), "second": await _respond(second, rfq, contact=SECOND_CONTACT)}
 
-    await owner.close_rfq(rfq.rfq_id, replacement=replacement.rfq_id)
+    await owner.close_rfq(rfq.rfq_id, RfqClose(replacement=replacement.rfq_id))
 
     for name, client in (("first", first), ("second", second)):
         read = await client.get_rfq(rfq.rfq_id)
         assert (read.state, read.replacement) == ("closed", replacement.rfq_id)
         (own,) = read.responses
         assert (own.response_id, own.state) == (responses[name].response_id, "closed")
-    with pytest.raises(RegistryClientError) as unknown:
+    with pytest.raises(RefusalError) as unknown:
         await stranger.get_rfq(rfq.rfq_id)
-    assert unknown.value.status_code == 404
+    assert unknown.value.status == 404
 
 
 # -- The parties' views and lists --------------------------------------------------
@@ -371,6 +379,17 @@ async def test_each_reader_sees_the_responses_its_part_allows(owner, first, seco
     assert (await stranger.get_rfq(rfq.rfq_id)).responses == []
 
 
+async def test_the_owner_s_detail_carries_no_request_id(owner, first) -> None:
+    """Only the respondent's own list carries a response's request ID. The client
+    keeps a field its specification does not name, so the detail is read whole."""
+    rfq = await owner.create_rfq({})
+    await _respond(first, rfq)
+
+    detail = (await owner.get_rfq(rfq.rfq_id)).to_dict()
+
+    assert detail["responses"] and "request_id" not in json.dumps(detail)
+
+
 async def test_an_uncertain_respond_is_resolved_by_its_request_id(
     owner, first, stranger, registry_authority, registry_database, held_time
 ) -> None:
@@ -380,19 +399,19 @@ async def test_an_uncertain_respond_is_resolved_by_its_request_id(
         signer=registry_authority, store=_LosesItsRecord(sqlalchemy_replay_store(engine)), account_issuers=()
     )
     try:
-        answered = await _respond(first, rfq, request_id="uncertain-respond", origin=T)
+        answered = await _respond(first, rfq, _headers=request_identity(request_id="uncertain-respond", origin=T))
         held_time.set(T + 31)
-        with pytest.raises(RegistryClientError) as unknown:
-            await _respond(first, rfq, request_id="uncertain-respond", origin=T)
+        with pytest.raises(RefusalError) as unknown:
+            await _respond(first, rfq, _headers=request_identity(request_id="uncertain-respond", origin=T))
     finally:
         engine.dispose()
 
-    assert unknown.value.status_code == 409
-    assert _refusal(unknown)["code"] == "exact_retry_outcome_unknown"
+    assert unknown.value.status == 409
+    assert unknown.value.code == "exact_retry_outcome_unknown"
     mine = await first.list_own_rfq_responses()
     assert mine.count == 1
     (entry,) = mine.items
-    assert (entry.request_id, entry.response.response_id) == ("uncertain-respond", answered.response_id)
+    assert (entry.request_id, entry.response_id) == ("uncertain-respond", answered.response_id)
     assert (await stranger.list_own_rfq_responses()).count == 0
 
 
@@ -416,11 +435,11 @@ async def test_two_selections_make_two_introductions_each_private_to_its_pair(
     assert isinstance(record, RevealedIntroduction)
     assert (record.a.contact, record.b.contact) == (BUYER_CONTACT, FIRST_CONTACT)
     assert _held(rfqs_offered, one.response_id) is None
-    with pytest.raises(RegistryClientError) as foreign:
+    with pytest.raises(RefusalError) as foreign:
         await second.get_rfq_introduction(selected_one.introduction_id)
-    with pytest.raises(RegistryClientError) as outsider:
+    with pytest.raises(RefusalError) as outsider:
         await stranger.get_rfq_introduction(selected_two.introduction_id)
-    assert foreign.value.status_code == outsider.value.status_code == 404
+    assert foreign.value.status == outsider.value.status == 404
 
 
 async def test_the_respond_and_select_consent_records_name_what_each_signer_consented_to(
@@ -428,8 +447,13 @@ async def test_the_respond_and_select_consent_records_name_what_each_signer_cons
 ) -> None:
     rfq = await owner.create_rfq({})
     retention = await _retention(first)
-    response = await _respond(first, rfq, request_id="respond-consent", origin=T)
-    await _select(owner, rfq.rfq_id, response.respondent_reference, request_id="select-consent", origin=T)
+    response = await _respond(first, rfq, _headers=request_identity(request_id="respond-consent", origin=T))
+    await _select(
+        owner,
+        rfq.rfq_id,
+        response.respondent_reference,
+        _headers=request_identity(request_id="select-consent", origin=T),
+    )
 
     db_session.expire_all()
     records = {
@@ -463,12 +487,16 @@ async def test_the_respond_and_select_consent_records_name_what_each_signer_cons
 async def test_a_withdrawn_response_s_selection_is_refused_with_no_introduction(owner, first, db_session) -> None:
     rfq = await owner.create_rfq({})
     response = await _respond(first, rfq)
-    await first.withdraw_rfq_response(rfq.rfq_id, response.respondent_reference)
+    await first.withdraw_rfq_response(rfq.rfq_id, response.respondent_reference, {})
 
-    with pytest.raises(RegistryClientError) as refused:
+    with pytest.raises(RefusalError) as refused:
         await _select(owner, rfq.rfq_id, response.respondent_reference)
 
-    assert _refusal(refused) | {"detail": None} == {"code": "rfq_response_not_pending", "state": "withdrawn", "detail": None}
+    assert refused.value.body | {"detail": None} == {
+        "code": "rfq_response_not_pending",
+        "state": "withdrawn",
+        "detail": None,
+    }
     db_session.expire_all()
     assert db_session.get(RfqResponse, response.response_id).introduction_id is None
 
@@ -478,7 +506,7 @@ async def test_a_selection_naming_a_changed_retention_is_refused(owner, first) -
     response = await _respond(first, rfq)
     retention = await _retention(owner)
 
-    with pytest.raises(RegistryClientError) as refused:
+    with pytest.raises(RefusalError) as refused:
         await _select(
             owner,
             rfq.rfq_id,
@@ -486,7 +514,7 @@ async def test_a_selection_naming_a_changed_retention_is_refused(owner, first) -
             disclosed={"retention": retention | {"basis": "another_policy"}},
         )
 
-    assert _refusal(refused)["code"] == "stale_disclosure"
+    assert refused.value.code == "stale_disclosure"
     assert (await owner.get_rfq(rfq.rfq_id)).responses[0].state == "pending"
 
 
@@ -506,12 +534,11 @@ def _select_case(
             state["rfq_id"],
             state["reference"],
             disclosed=state["disclosed"],
-            request_id="select-rerun",
-            origin=T,
+            _headers=request_identity(request_id="select-rerun", origin=T),
         )
 
     async def end_introduction():
-        await respondent.end_rfq_introduction(state["introduction_id"])
+        await respondent.end_rfq_introduction(state["introduction_id"], {})
 
     async def current_answer():
         return await _select(owner, state["rfq_id"], state["reference"])
@@ -536,13 +563,15 @@ def _end_case(ending: RegistryClient, other: RegistryClient, state: dict) -> Dou
     a re-run rests on, not an interleaved write it survives."""
 
     async def end_once():
-        return await ending.end_rfq_introduction(state["introduction_id"], request_id="end-rerun", origin=T)
+        return await ending.end_rfq_introduction(
+            state["introduction_id"], {}, _headers=request_identity(request_id="end-rerun", origin=T)
+        )
 
     async def later_write():
-        await other.end_rfq_introduction(state["introduction_id"])
+        await other.end_rfq_introduction(state["introduction_id"], {})
 
     async def current_answer():
-        return await ending.end_rfq_introduction(state["introduction_id"])
+        return await ending.end_rfq_introduction(state["introduction_id"], {})
 
     return DoubleDispatchCase("rfq.introduction.end", end_once, later_write, end_once, current_answer)
 
@@ -573,9 +602,9 @@ async def test_a_selection_retried_after_the_deadline_passed_is_answered_as_appl
         _select_case(owner, first, state, later_write=deadline_passes), snapshot=database_snapshot(registry_database)
     )
 
-    with pytest.raises(RegistryClientError) as refused:
+    with pytest.raises(RefusalError) as refused:
         await _respond(first, rfq)
-    assert _refusal(refused)["code"] == "rfq_not_open"
+    assert refused.value.code == "rfq_not_open"
 
 
 async def test_a_selection_retried_after_the_retention_disclosure_changed_is_answered_as_applied(
@@ -584,13 +613,13 @@ async def test_a_selection_retried_after_the_retention_disclosure_changed_is_ans
     rfq = await owner.create_rfq({})
     response = await _respond(first, rfq)
     state = {"rfq_id": rfq.rfq_id, "reference": response.respondent_reference}
-    descriptor = api.state.registry_descriptor
+    descriptor = app.state.registry_descriptor
     retention = descriptor.rfqs.retention
 
     async def retention_changes():
         changed = retention.model_copy(update={"window_seconds": retention.window_seconds + DAY})
         rfqs = descriptor.rfqs.model_copy(update={"retention": changed})
-        monkeypatch.setattr(api.state, "registry_descriptor", descriptor.model_copy(update={"rfqs": rfqs}))
+        monkeypatch.setattr(app.state, "registry_descriptor", descriptor.model_copy(update={"rfqs": rfqs}))
 
     await run_double_dispatch(
         _select_case(owner, first, state, later_write=retention_changes), snapshot=database_snapshot(registry_database)
@@ -601,9 +630,9 @@ async def test_a_selection_retried_after_the_retention_disclosure_changed_is_ans
         "retention": state["disclosed"]["retention"] | {"window_seconds": retention.window_seconds + DAY},
         "latest_respond_by": rfq.latest_respond_by,
     })
-    with pytest.raises(RegistryClientError) as refused:
+    with pytest.raises(RefusalError) as refused:
         await _select(owner, rfq.rfq_id, other.respondent_reference, disclosed=state["disclosed"])
-    assert _refusal(refused)["code"] == "stale_disclosure"
+    assert refused.value.code == "stale_disclosure"
 
 
 # -- Introductions -----------------------------------------------------------------
@@ -618,8 +647,8 @@ async def test_each_of_the_pair_reads_the_other_s_contact_and_the_disclosure(own
     as_owner = await owner.get_rfq_introduction(selected.introduction_id)
     as_respondent = await first.get_rfq_introduction(selected.introduction_id)
 
-    assert (as_owner.counterparty_contact, as_owner.retention) == (FIRST_CONTACT, retention)
-    assert (as_respondent.counterparty_contact, as_respondent.retention) == (BUYER_CONTACT, retention)
+    assert (as_owner.counterparty_contact, as_owner.retention.to_dict()) == (FIRST_CONTACT, retention)
+    assert (as_respondent.counterparty_contact, as_respondent.retention.to_dict()) == (BUYER_CONTACT, retention)
     assert as_owner.rfq_id == as_respondent.rfq_id == rfq.rfq_id
     assert (await first.get_rfq(rfq.rfq_id)).responses[0].introduction_id == selected.introduction_id
 
@@ -630,14 +659,14 @@ async def test_an_end_by_either_makes_a_later_read_answer_ended(owner, first, en
     response = await _respond(first, rfq)
     selected = await _select(owner, rfq.rfq_id, response.respondent_reference)
 
-    ended = await {"owner": owner, "respondent": first}[ender].end_rfq_introduction(selected.introduction_id)
+    ended = await {"owner": owner, "respondent": first}[ender].end_rfq_introduction(selected.introduction_id, {})
 
     assert ended.code == "introduction_payloads_deleted"
     for client in (owner, first):
-        with pytest.raises(RegistryClientError) as gone:
+        with pytest.raises(RefusalError) as gone:
             await client.get_rfq_introduction(selected.introduction_id)
-        assert gone.value.status_code == 410
-        assert _refusal(gone)["payloads_deleted_at"] == ended.payloads_deleted_at
+        assert gone.value.status == 410
+        assert gone.value.body["payloads_deleted_at"] == ended.payloads_deleted_at
 
 
 async def test_a_third_principal_may_not_end_an_introduction(owner, first, stranger, rfqs_offered) -> None:
@@ -645,10 +674,10 @@ async def test_a_third_principal_may_not_end_an_introduction(owner, first, stran
     response = await _respond(first, rfq)
     selected = await _select(owner, rfq.rfq_id, response.respondent_reference)
 
-    with pytest.raises(RegistryClientError) as refused:
-        await stranger.end_rfq_introduction(selected.introduction_id)
+    with pytest.raises(RefusalError) as refused:
+        await stranger.end_rfq_introduction(selected.introduction_id, {})
 
-    assert refused.value.status_code == 404
+    assert refused.value.status == 404
     assert isinstance(_introduction(rfqs_offered, selected.introduction_id), RevealedIntroduction)
 
 
@@ -782,7 +811,7 @@ class _World:
     def __init__(self, db_sessions, registry_custody, registry_authority) -> None:
         self.sessions = db_sessions
         self.custody = registry_custody
-        self.disclosure = api.state.registry_descriptor.rfqs.retention.model_dump(mode="json")
+        self.disclosure = app.state.registry_descriptor.rfqs.retention.model_dump(mode="json")
         with db_sessions() as seeding:
             self.rfq = _rfqs(seeding).create(
                 owner=principal_text(OWNER.identity), body=b"{}", record=_create_record(registry_authority)
@@ -857,19 +886,6 @@ class _World:
 @pytest.fixture
 def world(db_sessions, rfqs_offered, registry_authority) -> _World:
     return _World(db_sessions, rfqs_offered, registry_authority)
-
-
-def test_the_owner_s_detail_carries_no_request_id(world) -> None:
-    """Library integration: the owner's detail as the RFQ service answers it,
-    every field included, since the typed client's models drop a field they do
-    not name; only the respondent's own list carries a response's request ID."""
-
-    world.respond_once()
-
-    with world.sessions() as session:
-        detail = _rfqs(session).read(world.rfq["rfq_id"], reader=principal_text(OWNER.identity))
-
-    assert detail["responses"] and "request_id" not in json.dumps(detail)
 
 
 def test_two_responses_racing_from_one_respondent_create_exactly_one(world) -> None:

@@ -15,9 +15,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from market_pool_overrides import SyncPoolOverrideClient
 from market_resource_pools_contracts import PoolCreate, PoolUpdate
-from registry_client.query import compile_resource_query
+from registry_client import RegistryClient, compile_resource_query
+from registry_client.generated.models import Listing
 
 from e2e_harness.settings import settings
 from tests.e2e.roles.buyer_cli import BuyerCli
@@ -37,6 +37,7 @@ from tests.e2e.roles.scenarios.vms.host_registry import (
     provision_e2e_executor,
     refresh_storefront_projections,
 )
+from tests.helpers.provisioning import stated
 
 VM = "vm"
 PUBLICATION = "publication"
@@ -65,7 +66,7 @@ def _pool_listing(storefront_admin_client, pool_id: str, cycle: dict[str, Any]) 
     the listing is found by the pool its resource records; the cycle is reported
     when it is not there, so a failure says what publication did instead.
     """
-    page = storefront_admin_client.list_listings(status="open", limit=200)
+    page = storefront_admin_client.list_listings_sync(status="open", limit=200)
     found = []
     for listing in page.listings:
         resource = listing.listing_resource
@@ -85,9 +86,8 @@ class VmIntroductionDriver:
     delivered: Path
     mailpit_url: str
     storefront_admin_client: Any
-    registry_client: Any
+    registry_client: RegistryClient
     provisioning_client: Any
-    resource_pool_client: Any
     site_capacity_admin_client: Any
     seller_contact_email: str = SELLER_CONTACT_EMAIL
 
@@ -95,7 +95,7 @@ class VmIntroductionDriver:
         assert_storefront_loops_held(self.storefront_admin_client)
 
     def retention_disclosure(self) -> dict[str, Any] | None:
-        return self.storefront_admin_client.get_health().disclosures.get(
+        return self.storefront_admin_client.get_health_sync().disclosures.get(
             "introduction_retention"
         )
 
@@ -115,12 +115,12 @@ class VmIntroductionDriver:
             listing_shapes={VM: [SHAPE]},
             region=REGION,
         )
-        backed = self.resource_pool_client.get_pool(backed_pool)
-        self.resource_pool_client.patch_pool(backed_pool, _with_rate(backed, BACKED_RATE))
+        backed = self.provisioning_client.get_pool_sync(backed_pool)
+        self.provisioning_client.patch_pool_sync(backed_pool, stated(_with_rate(backed, BACKED_RATE)))
         # Unbacked supply: declared and advertised, never delivered, so no
         # executor stands behind it.
-        self.resource_pool_client.create_pool(
-            PoolCreate(
+        self.provisioning_client.create_pool_sync(
+            stated(PoolCreate(
                 id=unbacked_pool,
                 label=unbacked_pool,
                 provider="vm.ansible",
@@ -134,7 +134,7 @@ class VmIntroductionDriver:
                     "asking_rates": {VM: [_rate(UNBACKED_RATE)]},
                 },
                 provider_config=dict(backed.provider_config or {}),
-            )
+            ))
         )
         declare_e2e_capacity(
             self.site_capacity_admin_client,
@@ -149,7 +149,7 @@ class VmIntroductionDriver:
         refresh_storefront_projections(self.storefront_admin_client)
         # Only the unbacked pool offers introduction; the lane's configured
         # clauses still govern every other listing.
-        SyncPoolOverrideClient(self.storefront_admin_client).put_pool_override(
+        self.storefront_admin_client.put_pool_override_sync(
             {
                 "site_id": capacity_site_id(),
                 "pool_id": unbacked_pool,
@@ -180,16 +180,17 @@ class VmIntroductionDriver:
         """Listings a buyer finds, compiled against the registry's own specification."""
         compiled = compile_resource_query(
             query,
-            filter_spec=self.registry_client.get_filter_spec(),
+            filter_spec=self.registry_client.get_filter_spec_sync(),
             registry_url=str(settings.REGISTRY.API_URL),
         )
-        response = self.registry_client.list_listings(
-            offering_mode=VM, etag=compiled.etag, **compiled.as_params()
+        page = self.registry_client.list_listings_sync(
+            filter_spec_etag=compiled.etag,
+            filters={"offering_mode": VM, **compiled.as_params()},
         )
-        return {listing.id for listing in response.listings}
+        return {listing.listing_id for listing in page.items}
 
-    def listing(self, listing_id: str) -> Any:
-        return self.registry_client.get_listing(listing_id)
+    def listing(self, listing_id: str) -> Listing:
+        return self.registry_client.get_listing_sync(listing_id).listing
 
     def request_introduction_args(self, listing_id: str, option_id: str) -> list[str]:
         return ["request-introduction", listing_id, "--option-id", option_id]

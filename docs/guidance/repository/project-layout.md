@@ -22,6 +22,20 @@ as `arkhai-vms-listings` declares it:
 packages = ["src/arkhai_vms_listings"]
 ```
 
+A project the build writes generated code into names each generated folder beside it, in
+the one form [`packaging-hatchling.md`](../engineering/packaging-hatchling.md#the-wheel-target-names-the-one-package)
+admits, as `arkhai-core-registry` does:
+
+```toml
+[tool.hatch.build.targets.wheel]
+packages = ["src/core_registry"]
+artifacts = ["src/core_registry/generated/"]
+```
+
+Which projects those are is `openapi-build.toml`'s to say, at the repository's root:
+`make check-project-layout` refuses a project that omits the entry for a folder the file
+gives it, and one that states `artifacts` for anything else.
+
 The VM negotiation models are data files of this kind
 ([`packaging-python.md`, "Data files live inside the package"](../engineering/packaging-python.md#data-files-live-inside-the-package)).
 Every project installs itself editable

@@ -1,4 +1,4 @@
-"""Standalone credits negotiation drives the real signed buyer transport."""
+"""Standalone credits negotiation, over a stand-in for its storefront's calls."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import re
 import uuid
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from core_buyer.buyer_config import ResolvedBuyerIdentity
 from core_buyer.registry_config import RegistryAuthority
@@ -19,7 +20,6 @@ from typer.testing import CliRunner
 
 from arkhai_apicredits_buyer import common, negotiate_cli, payments, settlement_composition, settlement_stages
 from arkhai_apicredits_buyer.cli import app
-from test_negotiation_flow import _signed_answer
 from dispute_terms import lifecycle, authority
 
 _BUYER = Ed25519Signer(bytes.fromhex("11" * 32))
@@ -71,7 +71,7 @@ def surface(monkeypatch, tmp_path):
             "arkhai_payments": {"enabled": True},
         },
         "apicredits": {"payer_account": _PAYER},
-        "Dispute": [authority().model_dump(mode="json")],
+        "Dispute": [authority().model_dump(mode="json", exclude_unset=True)],
     }
     monkeypatch.setattr(settlement_composition, "load_user_config", lambda: config)
     monkeypatch.setattr(payments, "load_user_config", lambda: config)
@@ -115,26 +115,28 @@ def surface(monkeypatch, tmp_path):
     return state
 
 
-def _transport(monkeypatch, state, actions):
+def _seller(monkeypatch, state, actions):
+    """Answer the command's negotiation calls with ``actions`` in turn, recording each."""
     actions = iter(actions)
 
-    def send(req, timeout=None):
-        body = json.loads(req.data)
-        state.requests.append((req.full_url, body))
-        opening = req.full_url.endswith("/negotiate/new")
-        if opening:
+    def answer(name, body):
+        state.requests.append((name, body))
+        if name == "negotiate_new":
             state.opening = body
         action = next(actions)
         if action == "crash":
-            raise RuntimeError("controlled connection loss")
-        proposal = body.get("proposal") or state.opening["proposal"]
+            raise httpx.ConnectError("controlled connection loss")
+        opening = state.opening
+        proposal = body.get("proposal") or opening["proposal"]
+        selection = opening.get("settlement_selection")
+        # A storefront answers with the selection inside its proposal, and beside it.
+        stated = {**proposal, "settlement_selection": selection} if selection else proposal
         payload = {
-            "negotiation_id": "neg-1", "action": action, "proposal": proposal,
+            "negotiation_id": "neg-1", "action": action, "proposal": stated,
             "buyer_principal": _BUYER.identity.model_dump(mode="json"),
             "seller_principal": _SELLER.identity.model_dump(mode="json"),
-            "accepted_provision_terms": state.opening["provision_terms"],
+            "accepted_provision_terms": opening["provision_terms"],
         }
-        selection = proposal.get("settlement_selection")
         if selection:
             payload["settlement_selection"] = selection
         if action == "accept":
@@ -162,13 +164,28 @@ def _transport(monkeypatch, state, actions):
                 agreement.model_dump_json(exclude_none=True).encode(),
             ).decode()
             payload["settlement_data"] = {"mandate": {"controlled": True}}
-        return _signed_answer(
-            req, _SELLER, payload,
-            operation="negotiate_new" if opening else "negotiate_continue",
-            resource="credits-1" if opening else "neg-1",
-        )
+        return payload
 
-    monkeypatch.setattr("core_buyer.negotiation_client.urllib.request.urlopen", send)
+    def storefront_calls(signer):
+        assert signer is _BUYER
+
+        def calls(seller_url, trusted):
+            assert seller_url == "http://seller"
+
+            def negotiate_new(body, *, request_id):
+                assert _SELLER.identity in trusted()
+                return answer("negotiate_new", body)
+
+            def negotiate_continue(negotiation_id, body, *, request_id):
+                assert _SELLER.identity in trusted()
+                assert negotiation_id == "neg-1"
+                return answer("negotiate_continue", body)
+
+            return SimpleNamespace(negotiate_new=negotiate_new, negotiate_continue=negotiate_continue)
+
+        return calls
+
+    monkeypatch.setattr(negotiate_cli, "credits_storefront_calls", storefront_calls)
 
 
 def _fresh(*prices):
@@ -191,34 +208,35 @@ def _run_id(result):
 ])
 def test_payment_only_cli_is_wallet_free_and_preserves_accepted_state(surface, monkeypatch, prices, amount):
     state = surface.configure("arkhai.payments.v1")
-    _transport(monkeypatch, state, ["accept"])
+    _seller(monkeypatch, state, ["accept"])
     result = _fresh(*prices)
     assert result.exit_code == 0, (result.output, result.exception)
     opening = state.opening
     assert opening["proposal"]["fields"]["amount"] == str(amount)
-    assert opening["proposal"]["settlement_selection"]["settlement"] == {
+    assert opening["settlement_selection"]["settlement"] == {
         "schema": "arkhai.payments.v1",
         "payer_account": _PAYER,
     }
     events = read_run(_run_id(result), signer=_BUYER)
     accepted = events[-1]
-    assert accepted["settlement_selection"] == opening["proposal"]["settlement_selection"]
+    assert accepted["settlement_selection"] == opening["settlement_selection"]
     assert json.loads(base64.b64decode(accepted["agreement_bytes"]))["amount"] == str(amount)
     assert accepted["settlement_data"] == {"mandate": {"controlled": True}}
 
 
 def test_payment_cli_resume_uses_recorded_selection_without_fresh_admission(surface, monkeypatch):
     state = surface.configure("arkhai.payments.v1")
-    _transport(monkeypatch, state, ["counter", "crash"])
+    _seller(monkeypatch, state, ["counter", "crash"])
     interrupted = _fresh("--initial-price", "2", "--max-price", "3")
     assert interrupted.exit_code == 3, (interrupted.output, interrupted.exception)
     run_id = _run_id(interrupted)
     state.config["Settlement"]["arkhai_payments"]["enabled"] = False
-    _transport(monkeypatch, state, ["accept"])
+    _seller(monkeypatch, state, ["accept"])
     resumed = CliRunner().invoke(app, ["credits", "negotiate", "--from", run_id, "--yes"])
     print(resumed.output)
     assert resumed.exit_code == 0, resumed.output
-    assert state.requests[-1][0].endswith("/negotiate/neg-1")
+    assert state.requests[-1][0] == "negotiate_continue"
+    assert state.requests[-1][1]["settlement_selection"] == state.opening["settlement_selection"]
     assert state.requests[-1][1]["proposal"] == state.opening["proposal"]
     assert state.requests[-1][1]["proposal"]["fields"]["amount"] == "8"
 
@@ -232,7 +250,7 @@ def test_alkahest_cli_keeps_explicit_scaling_and_derived_base_units(surface, mon
     chain = ChainConfig(name="anvil", rpc_url="http://rpc", chain_id=31337)
     monkeypatch.setattr(common, "buyer_chains", lambda: {"anvil": chain})
     monkeypatch.setattr(settlement_stages, "resolve_buyer_wallet", lambda **kw: ("0x" + "11" * 20, None))
-    _transport(monkeypatch, state, ["exit"])
+    _seller(monkeypatch, state, ["exit"])
     result = _fresh(*prices)
     assert result.exit_code == 4, (result.output, result.exception)
     proposal = state.opening["proposal"]
@@ -244,7 +262,7 @@ def test_alkahest_cli_keeps_explicit_scaling_and_derived_base_units(surface, mon
 
 def test_selected_alkahest_refuses_missing_wallet_before_seller_request(surface, monkeypatch):
     state = surface.configure("alkahest.v1")
-    _transport(monkeypatch, state, ["exit"])
+    _seller(monkeypatch, state, ["exit"])
     result = _fresh("--initial-price", "2", "--max-price", "3")
     assert result.exit_code == 2, (result.output, result.exception)
     assert "Missing EVM address" in result.output

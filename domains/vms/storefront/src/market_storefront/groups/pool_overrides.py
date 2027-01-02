@@ -12,14 +12,16 @@ database.
 
 from __future__ import annotations
 
-import contextlib
 import json
-from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import typer
-from market_pool_overrides import SyncPoolOverrideClient
+from market_pool_overrides import PoolOverrideRecord as StoredRecord
+from pydantic import ValidationError
+from vm_storefront_client import VmStorefrontClient
+from vm_storefront_client.generated import PoolOverrideRecord
+
 from ..cli_common import (
     STOREFRONT_FAILURES,
     admin_client,
@@ -40,15 +42,13 @@ _POOL = typer.Option(..., "--pool", help="The pool, as its site names it.")
 _MODE = typer.Option(..., "--mode", help="The offering mode the override is for, such as vm.")
 
 
-@contextlib.contextmanager
-def _client(storefront_url: str | None) -> Iterator[SyncPoolOverrideClient]:
-    """The override client over an administrator session this command owns."""
-    with admin_client(resolve_storefront_url(storefront_url, default_port=8001)) as core:
-        yield SyncPoolOverrideClient(core)
+def _client(storefront_url: str | None) -> VmStorefrontClient:
+    """The administrator's client, which this command closes."""
+    return admin_client(resolve_storefront_url(storefront_url, default_port=8001))
 
 
 def _emit(value: Any) -> None:
-    typer.echo(json.dumps(value.model_dump(mode="json"), indent=2, sort_keys=True))
+    typer.echo(json.dumps(value.to_dict(), indent=2, sort_keys=True))
 
 
 def _failed(exc: Exception) -> typer.Exit:
@@ -80,8 +80,14 @@ def pool_override_set(
     if not isinstance(record, dict):
         raise typer.BadParameter("the override document must be a JSON object")
     try:
+        # The client's class drops a field it does not know, so a misspelt one would
+        # clear the field it meant with nothing said.
+        StoredRecord.model_validate(record)
+    except ValidationError as exc:
+        raise typer.BadParameter(f"the override document is not a record: {exc}") from exc
+    try:
         with _client(storefront_url) as client:
-            written = client.put_pool_override(record)
+            written = client.put_pool_override_sync(PoolOverrideRecord.model_validate(record))
     except STOREFRONT_FAILURES as exc:
         raise _failed(exc) from exc
     _emit(written)
@@ -105,7 +111,7 @@ def pool_override_get(
     """Show one pool's override for one offering mode."""
     try:
         with _client(storefront_url) as client:
-            _emit(client.get_pool_override(site, pool, mode))
+            _emit(client.get_pool_override_sync(site, pool, mode).override)
     except STOREFRONT_FAILURES as exc:
         raise _failed(exc) from exc
 
@@ -123,7 +129,7 @@ def pool_override_list(
         raise typer.BadParameter("--pool requires --site")
     try:
         with _client(storefront_url) as client:
-            _emit(client.list_pool_overrides(site_id=site, pool_id=pool))
+            _emit(client.list_pool_overrides_sync(site_id=site, pool_id=pool))
     except STOREFRONT_FAILURES as exc:
         raise _failed(exc) from exc
 
@@ -138,6 +144,6 @@ def pool_override_delete(
     """Delete one pool's override for one offering mode; its lower tiers apply again."""
     try:
         with _client(storefront_url) as client:
-            _emit(client.delete_pool_override(site, pool, mode))
+            _emit(client.delete_pool_override_sync(site, pool, mode))
     except STOREFRONT_FAILURES as exc:
         raise _failed(exc) from exc

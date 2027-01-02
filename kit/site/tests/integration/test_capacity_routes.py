@@ -1,10 +1,9 @@
 """What the capacity routes refuse and answer, under the admission core.
 
 Library integration over a real ledger and a real SQLite replay store. A case
-reaches the routes through the typed client, and signs a request raw only for a
-rejection path the typed client does not construct, since its signatures require
-what that request omits or forbid what it carries; each refusal asserts its
-status and that the ledger is unchanged.
+calls the operations through the authority's caller, and signs a request raw for one
+no client generated from a hosting service's specification would send; each refusal
+asserts its status and that the ledger is unchanged.
 """
 
 from __future__ import annotations
@@ -14,7 +13,7 @@ from pathlib import Path
 
 import pytest
 from injected_time import InjectedTime
-from market_site_client import SiteCapacityClientError
+from market_signed_http import RefusalError
 
 from .site_authority import (
     CLAIM,
@@ -45,8 +44,7 @@ def authority(tmp_path: Path) -> SiteAuthority:
 async def test_a_reserve_naming_no_placement_is_refused_and_admits_nothing(
     authority: SiteAuthority, placement: dict
 ):
-    # Rejection path: a reserve with no placement key, which the typed client
-    # cannot send. A key inside the deal ref names no placement.
+    # Rejection path: a reserve with no placement key. A key inside the deal ref names no placement.
     response = await send_signed(
         authority.app,
         "POST",
@@ -67,9 +65,8 @@ async def test_a_release_naming_only_an_escrow_is_refused_and_releases_nothing(
         placement_key="neg-1:settlement", claim=CLAIM, deal_ref={"escrow_uid": "0xesc"}
     )
 
-    # Rejection path: a release naming an escrow and no reservation, which the
-    # typed client cannot send. The release route binds its resource from the
-    # body's reservation, so the admission core refuses it before the route.
+    # Rejection path: a release naming an escrow and no reservation. The release
+    # binds its resource from the body's reservation, so the admission core refuses it before the route.
     response = await send_signed(
         authority.app,
         "POST",
@@ -84,27 +81,28 @@ async def test_a_release_naming_only_an_escrow_is_refused_and_releases_nothing(
     assert held["state"] == "reserved"
 
 
-# The commit's activation deadline, through the typed client under the admission
-# core: application integration of the site's own routes.
+# The commit's activation deadline, through the admission core.
 
 
 async def test_a_commit_above_its_pools_deadline_answers_409_and_records_nothing(
     authority: SiteAuthority,
 ):
     authority.ledger._pool_facts.change(POOL_ID, delivery_deadline_seconds=900)
-    reserved = await authority.client().reserve(
+    reserved = (await authority.caller().call(
+        "reserve",
         placement_key="neg-2:settlement", claim=CLAIM, request_id="reserve-above-pool"
-    )
+    ))["reservation"]
 
-    with pytest.raises(SiteCapacityClientError) as refused:
-        await authority.client().commit(
+    with pytest.raises(RefusalError) as refused:
+        await authority.caller().call(
+            "commit",
             capacity_reservation_id=reserved["capacity_reservation_id"],
             lease_end_utc="2099-01-01T00:00:00+00:00",
             delivery_deadline_seconds=1800,
             request_id="commit-above-pool",
         )
 
-    assert refused.value.status_code == 409
+    assert refused.value.status == 409
     held = authority.ledger.get_reservation(reserved["capacity_reservation_id"])
     assert (held["state"], held["activation_deadline_utc"]) == ("reserved", None)
 
@@ -113,16 +111,18 @@ async def test_the_commits_signed_answer_carries_the_recorded_deadline(
     authority: SiteAuthority, source: InjectedTime
 ):
     authority.ledger._pool_facts.change(POOL_ID, delivery_deadline_seconds=1800)
-    reserved = await authority.client().reserve(
+    reserved = (await authority.caller().call(
+        "reserve",
         placement_key="neg-3:settlement", claim=CLAIM, request_id="reserve-with-deadline"
-    )
+    ))["reservation"]
 
-    committed = await authority.client().commit(
+    committed = (await authority.caller().call(
+        "commit",
         capacity_reservation_id=reserved["capacity_reservation_id"],
         lease_end_utc="2099-01-01T00:00:00+00:00",
         delivery_deadline_seconds=1200,
         request_id="commit-with-deadline",
-    )
+    ))["reservation"]
 
     expected = datetime.fromtimestamp(source.now() + 1200, timezone.utc).isoformat()
     assert committed["activation_deadline_utc"] == expected
@@ -135,19 +135,21 @@ async def test_the_commits_signed_answer_carries_the_recorded_deadline(
 async def test_a_commit_naming_a_deadline_that_is_not_positive_is_refused(
     authority: SiteAuthority, value: int
 ):
-    reserved = await authority.client().reserve(
+    reserved = (await authority.caller().call(
+        "reserve",
         placement_key="neg-4:settlement", claim=CLAIM, request_id=f"reserve-{value}"
-    )
+    ))["reservation"]
 
-    with pytest.raises(SiteCapacityClientError) as refused:
-        await authority.client().commit(
+    with pytest.raises(RefusalError) as refused:
+        await authority.caller().call(
+            "commit",
             capacity_reservation_id=reserved["capacity_reservation_id"],
             lease_end_utc="2099-01-01T00:00:00+00:00",
             delivery_deadline_seconds=value,
             request_id=f"commit-not-positive-{value}",
         )
 
-    assert refused.value.status_code == 422
+    assert refused.value.status == 422
     assert authority.ledger.get_reservation(
         reserved["capacity_reservation_id"]
     )["state"] == "reserved"
@@ -159,7 +161,7 @@ async def test_a_commit_naming_a_deadline_that_is_not_whole_seconds_is_refused(
     reserved = authority.ledger.reserve(placement_key="neg-5:settlement", claim=CLAIM)
     reservation_id = reserved["capacity_reservation_id"]
 
-    # Rejection path: values the typed client's integer argument does not admit.
+    # Rejection path: values no client whose deadline is an integer would send.
     for index, value in enumerate((1.5, "1800", True)):
         response = await send_signed(
             authority.app,

@@ -11,8 +11,11 @@ negotiation. ``BareMetalPurchaseDriver`` is the lane's, over
 ``BareMetalComputeDealDriver``: a storefront pool override offering the lane's
 whole host in ``arkhai.payments.v1`` alone. ``BareMetalRecurringPurchaseDriver``
 is the lane's recurring purchase, whose pool override's one settlement is a
-recurring option, on-demand or spot, and ``BareMetalRateWatchdogDriver`` that
-purchase opting into the buyer's watchdog.
+recurring option, on-demand or spot, with a setup charge where its terms price
+one, ``BareMetalLiveRatePurchaseDriver`` that purchase under a live run's own
+terms, withdrawing the machine it declared from publication at its cleanup,
+and ``BareMetalRateWatchdogDriver`` that purchase opting into the buyer's
+watchdog.
 """
 
 from __future__ import annotations
@@ -22,16 +25,19 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from arkhai_bare_metal_buyer.fulfillment import BareMetalFulfillmentTransport
+import pytest
+from bare_metal_storefront_client import BareMetalStorefrontClient
+from compute_provisioning_client import RefusalError
 from core_buyer.profile_service import BuyerProfileService
 from core_buyer.run_log import read_run_identity
 from market_core.schemas import SettlementOption, compute_rate_total
 from market_deal_lifecycle_contracts.models import LifecycleRead
 from market_identity import IdentityScheme, ProfileRepository, TrustedIdentitySet, create_signer
-from registry_client import SyncRegistryClient
-from storefront_client import SyncStorefrontClient
+from registry_client import RegistryClient, publisher_trust
+from registry_client.generated.models import Listing
 
 from tests.e2e.roles.buyer_cli import BuyerCli, _toml_quote, create_profiled_buyer_cli
+from tests.e2e.roles.helpers.compute_deal import dry_run_storefront
 from tests.e2e.roles.helpers.compute_deal_stages import DURATION_HOURS
 from tests.e2e.roles.helpers.mediation import (
     buyer_dispute_credential_toml,
@@ -58,6 +64,8 @@ from tests.e2e.roles.scenarios.bare_metal.compute_deal_driver import (
     BareMetalComputeDealDriver,
     BareMetalDealLease,
 )
+from tests.helpers.registry import checked_registry_client
+from tests.helpers.storefront import checked_bare_metal_storefront_client, lifecycle_read
 
 #: The listed price of an hour of the whole host, in USD/6 base units.
 HOURLY_GROSS = 1_000_000
@@ -66,6 +74,16 @@ HOURLY_GROSS = 1_000_000
 DELIVERY_DEADLINE_SECONDS = 300
 #: How long the buyer waits for its payment's receipt before giving up.
 PAYMENT_TIMEOUT_SECONDS = 300
+#: What a live module's option needs of the topology's bare-metal storefront,
+#: as ``e2e-tests/README.md``'s "Live verification" states it.
+LIVE_SERVICING_REQUIREMENT = (
+    "the topology's bare-metal storefront declares rate servicing as the bare-metal "
+    "chart's payments example does, for charged and returned with setup: true "
+    "(e2e-tests/README.md, \"Live verification\")"
+)
+#: The publication diagnostic a storefront reports for a recurring option
+#: whose treatments or setup charge its rate servicing declaration omits.
+RATE_SERVICING_UNDECLARED = "rate_servicing_undeclared"
 
 
 def bare_metal_purchase_cli(payments_config: Any, binary: Any, base: Path, *,
@@ -129,23 +147,19 @@ def purchase_signer(cli: BuyerCli, run_id: str | None = None) -> Any:
     )[1]
 
 
-def purchase_fulfillment_transport(cli: BuyerCli) -> BareMetalFulfillmentTransport:
-    """The purchase profile's own fulfillment transport."""
-    signer = purchase_signer(cli)
-    return BareMetalFulfillmentTransport(
-        seller_url=lane_setting("storefront_url"),
-        principal=signer.identity,
-        signer=signer,
-        resolve_seller_principals=lambda: _pinned("storefront"),
+def purchase_storefront_client(cli: BuyerCli) -> BareMetalStorefrontClient:
+    """The storefront's client, signed as the purchase profile rather than the lane buyer."""
+    return checked_bare_metal_storefront_client(
+        lane_setting("storefront_url"), signer=purchase_signer(cli), role="buyer",
+        trusted=_pinned("storefront"),
     )
 
 
-def purchase_registry_client(cli: BuyerCli) -> SyncRegistryClient:
+def purchase_registry_client(cli: BuyerCli) -> RegistryClient:
     """The registry, signed as the purchase profile rather than the lane buyer."""
-    return SyncRegistryClient(
-        lane_setting("registry_url"), signer=purchase_signer(cli), caller_role="buyer",
-        expected_registries=_pinned("registry"),
-        registry_authority=lane_setting("registry_authority_id"),
+    return checked_registry_client(
+        lane_setting("registry_url"), signer=purchase_signer(cli), role="buyer",
+        trusted=_pinned("registry"),
     )
 
 
@@ -156,18 +170,18 @@ def seller_refund(negotiation_id: str) -> Any:
         lane_setting("storefront_scheme"), str(payment_setting("SELLER_MARKETPLACE_CREDENTIAL")),
     )
     assert seller.identity in _pinned("storefront").identities
-    with SyncStorefrontClient(
-        lane_setting("storefront_url"), signer=seller, caller_role="seller",
-        expected_publishers=_pinned("storefront"),
+    with checked_bare_metal_storefront_client(
+        lane_setting("storefront_url"), signer=seller, role="seller",
+        trusted=_pinned("storefront"),
     ) as storefront:
-        return storefront.refund_settlement(negotiation_id)
+        return storefront.refund_settlement_sync(negotiation_id)
 
 
 class BareMetalPurchaseParts:
     """The ``PurchaseDriver`` parts every bare-metal purchase supplies the same way.
 
-    Mixed into a bare-metal canonical deal's driver, whose ``fulfillment`` is
-    the purchase profile's transport; the driver supplies
+    Mixed into a bare-metal canonical deal's driver, whose ``storefront_client`` is
+    the storefront's client, signed as the purchase profile; the driver supplies
     ``purchase_registry``, ``storefront_pins``, ``config_path`` and
     ``buyer_config``.
     """
@@ -179,15 +193,16 @@ class BareMetalPurchaseParts:
     # the seller has accepted its commit; a failed commit ends it unrecorded.
     committed_event = "run_ended"
 
-    def discover(self, listing_id: str) -> Any:
-        return self.purchase_registry.get_listing(listing_id)
+    def discover(self, listing_id: str) -> Listing:
+        return self.purchase_registry.get_listing_sync(listing_id).listing
 
-    def check_payments_listing(self, listing: Any, option: SettlementOption) -> None:
+    def check_payments_listing(self, listing: Listing, option: SettlementOption) -> None:
         """What any backed whole-host listing and its payments option state: a
         backed machine the pinned storefront publishes, priced by the hour in
         USD/6. The terms themselves are the seller's."""
-        assert listing.listing_resource["capacity_backing"] == "backed", listing
-        assert listing.publisher_principals == self.storefront_pins, listing
+        resource = listing.additional_properties["listing_resource"]
+        assert resource["capacity_backing"] == "backed", listing
+        assert publisher_trust(listing) == self.storefront_pins, listing
         assert option.price_asset == "USD/6", option
         assert option.price_rates[0].per == "hour", option
 
@@ -207,7 +222,7 @@ class BareMetalPurchaseParts:
     def purchase_fulfillment(self, negotiation_id: str) -> dict[str, Any]:
         # The command ended after the seller accepted its commit, which
         # dispatches the fulfillment.
-        return self.fulfillment.status(negotiation_id)
+        return self.storefront_client.get_fulfillment_status_sync(negotiation_id).to_dict()
 
     def check_run_ended(self, ended: dict[str, Any], deal_state: Any) -> None:
         """The run ended agreed, naming the transaction and the fulfillment its
@@ -232,9 +247,7 @@ class BareMetalPurchaseDriver(BareMetalPurchaseParts, BareMetalComputeDealDriver
     whole-host purchase through ``market bare-metal buy``."""
 
     #: The registry, signed as the buyer's purchase profile.
-    purchase_registry: Any
-    #: The storefront's pool overrides, as its administrator.
-    pool_overrides: Any
+    purchase_registry: RegistryClient
     #: The storefront principal every listing and response is pinned to.
     storefront_pins: TrustedIdentitySet
     #: The purchase profile's buyer configuration file.
@@ -251,7 +264,7 @@ class BareMetalPurchaseDriver(BareMetalPurchaseParts, BareMetalComputeDealDriver
     def seed_supply(self) -> None:
         """The canonical deal's supply, offered in ``arkhai.payments.v1`` alone."""
         super().seed_supply()
-        self.pool_overrides.put_pool_override({
+        self.storefront_admin_client.put_pool_override_sync({
             "site_id": self.site_id, "pool_id": self.pool_id,
             "offering_mode": BARE_METAL,
             "settlements": [self.pool_settlement()],
@@ -275,7 +288,7 @@ class BareMetalPurchaseDriver(BareMetalPurchaseParts, BareMetalComputeDealDriver
         }
 
     def remove_pool_override(self) -> None:
-        self.pool_overrides.delete_pool_override(self.site_id, self.pool_id, BARE_METAL)
+        self.storefront_admin_client.delete_pool_override_sync(self.site_id, self.pool_id, BARE_METAL)
 
     def open_gates(self) -> None:
         """Resume this deal's gates that still hold, so no job stays parked."""
@@ -285,12 +298,12 @@ class BareMetalPurchaseDriver(BareMetalPurchaseParts, BareMetalComputeDealDriver
             if rule.rule_id in ours and rule.paused:
                 rules.resume_rule(rule.rule_id)
 
-    def check_purchase_option(self, listing: Any, option: SettlementOption) -> None:
+    def check_purchase_option(self, listing: Listing, option: SettlementOption) -> None:
         """The listing and option, with the terms the lane's pool override
         states: an hour at ``HOURLY_GROSS``, with the seller's dispute window
         and the run's dispute coverage."""
         # The pool override offers the payments option alone.
-        assert len(listing.settlement_options) == 1, listing.settlement_options
+        assert len(listing.additional_properties["settlement_options"]) == 1, listing
         self.check_payments_listing(listing, option)
         assert option.settlement_params["window"] == self.dispute_window, option
         adjudication = option.lifecycle["adjudication"]
@@ -305,10 +318,10 @@ class BareMetalPurchaseDriver(BareMetalPurchaseParts, BareMetalComputeDealDriver
         """The canonical deal's delivery, its receipt naming the purchase's
         fulfillment and host, and the whole machine held."""
         super().assert_delivery(deal_state)
-        receipt = self.fulfillment.result(deal_state.negotiation_id)["receipt"]
+        receipt = self.storefront_client.get_fulfillment_result_sync(deal_state.negotiation_id).to_dict()["receipt"]
         assert receipt["access_ref"]["fulfillment_id"] == deal_state.fulfillment_id, receipt
         assert receipt["host_id"] == self.host_id, receipt
-        assert self.fulfillment.access(deal_state.negotiation_id)["host"] == MACHINE_ADDRESS
+        assert self.storefront_client.get_fulfillment_access_sync(deal_state.negotiation_id).host == MACHINE_ADDRESS
         assert self.available_units() == 0
 
     def available_units(self) -> int:
@@ -329,30 +342,87 @@ class BareMetalRecurringPurchaseDriver(BareMetalPurchaseDriver):
     servicing_loop = "deal-servicing"
     #: The seller's notice a spot option states; none for on-demand.
     payee_notice_seconds: int | None = None
-    #: The option's per-period terms, the lanes'.
+    #: The option's per-period terms, the lanes', and the setup charge they
+    #: price, if any.
     rate_terms: RateTerms = LANE_RATE_TERMS
 
     def pool_settlement(self) -> dict[str, Any]:
         """The pool override's one settlement: a recurring option, on-demand or
-        spot, on the whole host."""
+        spot, on the whole host, pricing the setup charge its terms price."""
         return recurring_settlement(
             seller_account=self.seller_account,
             delivery_deadline_seconds=DELIVERY_DEADLINE_SECONDS,
             payee_notice_seconds=self.payee_notice_seconds,
+            terms=self.rate_terms,
         )
 
-    def check_purchase_option(self, listing: Any, option: SettlementOption) -> None:
+    def check_purchase_option(self, listing: Listing, option: SettlementOption) -> None:
         # The pool override offers the recurring payments option alone.
-        assert len(listing.settlement_options) == 1, listing.settlement_options
+        assert len(listing.additional_properties["settlement_options"]) == 1, listing
         self.check_payments_listing(listing, option)
         check_recurring_option(option, delivery_deadline_seconds=DELIVERY_DEADLINE_SECONDS,
-                               payee_notice_seconds=self.payee_notice_seconds)
+                               payee_notice_seconds=self.payee_notice_seconds,
+                               terms=self.rate_terms)
 
     def read_arguments(self, run_id: str) -> list[str]:
         return ["bare-metal", "delivery", "--run-id", run_id, "--config", self.config_path]
 
     def lifecycle_read(self, negotiation_id: str) -> LifecycleRead:
-        return LifecycleRead.model_validate(self.fulfillment.delivery(negotiation_id))
+        return lifecycle_read(self.storefront_client, negotiation_id)
+
+
+@dataclass(kw_only=True)
+class BareMetalLiveRatePurchaseDriver(BareMetalRecurringPurchaseDriver):
+    """Bare metal's ``RecurringPurchaseDriver`` for a live verification
+    scenario: the lane's recurring purchase under the run's own per-period
+    terms, its ``market bare-metal buy`` asking for the run's term rather
+    than the lanes' hour, against a topology's storefront whose servicing
+    declaration it checks once its supply is seeded."""
+
+    #: The Agreement's duration the buyer asks for, in whole seconds.
+    term_seconds: int
+
+    def buy_arguments(self, listing_id: str, option_id: str) -> list[str]:
+        arguments = super().buy_arguments(listing_id, option_id)
+        at = arguments.index("--duration-seconds")
+        arguments[at + 1] = str(self.term_seconds)
+        return arguments
+
+    def seed_supply(self) -> None:
+        """The lane's supply under the run's terms, then the storefront's
+        servicing declaration checked against the module's option
+        (``require_servicing_declared``) before anything is bought."""
+        super().seed_supply()
+        self.require_servicing_declared()
+
+    def require_servicing_declared(self) -> None:
+        """A storefront whose rate servicing declaration omits a treatment or
+        the setup charge the module's option names refuses to publish it, and
+        reports the refusal under the module's machine in a publication
+        preview, which applies nothing. That is the topology's unmet
+        requirement, a blocked skip naming it, so the observation is left
+        unproven rather than failed at the publication stage."""
+        preview = dry_run_storefront(self.storefront_admin_client, "publication")
+        refusals = [
+            str(item.get("detail", "")) for item in preview.get("actions", [])
+            if item.get("reason") == RATE_SERVICING_UNDECLARED
+            and item.get("source", {}).get("physical_resource_id") == self.reserved_resource_id
+        ]
+        if refusals:
+            pytest.skip(f"blocked: {LIVE_SERVICING_REQUIREMENT}; its publication preview "
+                        f"refuses the module's option: {'; '.join(refusals)}")
+
+    def withdraw_machine(self) -> None:
+        """Disable the host of the machine this run declared, so the site
+        projects the machine not enabled and the topology's storefront does
+        not list it again once the deal is torn down. The site still runs a
+        teardown on a disabled host, refusing only a new delivery. A host the
+        run never registered leaves nothing to withdraw."""
+        try:
+            self.provisioning_client.disable_host_sync(self.host_id)
+        except RefusalError as error:
+            if error.status != 404:
+                raise
 
 
 #: How often the watched purchase's ``buy`` reads its deal while it waits for it.
@@ -383,7 +453,7 @@ class BareMetalRateWatchdogDriver(BareMetalRecurringPurchaseDriver):
 
     def disclosed_endpoint(self, negotiation_id: str) -> tuple[str, int]:
         # The purchase profile's own read of the deal's live access.
-        return _ssh_endpoint(self.fulfillment.access(negotiation_id))
+        return _ssh_endpoint(self.storefront_client.get_fulfillment_access_sync(negotiation_id).to_dict())
 
     def probed_endpoint(self, built_for: Any) -> tuple[str, int]:
         return _ssh_endpoint(built_for)

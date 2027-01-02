@@ -13,15 +13,16 @@ import dataclasses
 import json
 
 import pytest
-from market_pool_overrides import (
+from bare_metal_storefront_client import RefusalError
+from bare_metal_storefront_client.generated import (
     PoolOverride,
-    PoolOverrideDeleteResponse,
-    PoolOverrideListResponse,
-    PoolOverrideWriteResponse,
+    PoolOverrideDeleted,
+    PoolOverrideEntry,
+    PoolOverrideList,
+    PoolOverrideWritten,
     ProjectionGeneration,
 )
 from market_identity import TrustedIdentitySet
-from storefront_client import StorefrontClientError
 from typer.testing import CliRunner
 
 from arkhai_bare_metal_storefront import pool_override_cli
@@ -53,24 +54,24 @@ class _Client:
         if self.error is not None:
             raise self.error
 
-    def put_pool_override(self, record):
-        self._call("put", record)
-        return PoolOverrideWriteResponse(
+    def put_pool_override_sync(self, record):
+        self._call("put", record.to_dict())
+        return PoolOverrideWritten(
             override=STORED, feasibility=[],
             projection=ProjectionGeneration(revision=1, digest="g1"),
         )
 
-    def get_pool_override(self, site_id, pool_id, offering_mode):
+    def get_pool_override_sync(self, site_id, pool_id, offering_mode):
         self._call("get", site_id, pool_id, offering_mode)
-        return STORED
+        return PoolOverrideEntry(override=STORED)
 
-    def list_pool_overrides(self, *, site_id=None, pool_id=None):
+    def list_pool_overrides_sync(self, *, site_id=None, pool_id=None):
         self._call("list", site_id, pool_id)
-        return PoolOverrideListResponse(overrides=[STORED])
+        return PoolOverrideList(overrides=[STORED])
 
-    def delete_pool_override(self, site_id, pool_id, offering_mode):
+    def delete_pool_override_sync(self, site_id, pool_id, offering_mode):
         self._call("delete", site_id, pool_id, offering_mode)
-        return PoolOverrideDeleteResponse(**ADDRESS, deleted=True)
+        return PoolOverrideDeleted(**ADDRESS, deleted=True)
 
 
 def _install(monkeypatch, fake: _Client) -> _Client:
@@ -80,6 +81,12 @@ def _install(monkeypatch, fake: _Client) -> _Client:
 
     monkeypatch.setattr(pool_override_cli, "_client", _client)
     return fake
+
+
+def _refusal(status: int, reason: str) -> RefusalError:
+    return RefusalError(
+        f"HTTP {status}", operation_id="get_pool_override", status=status, body={"detail": reason}
+    )
 
 
 def test_set_sends_the_files_whole_record(monkeypatch, tmp_path):
@@ -93,6 +100,18 @@ def test_set_sends_the_files_whole_record(monkeypatch, tmp_path):
     assert result.exit_code == 0, result.output
     assert fake.calls == [("put", record)]
     assert json.loads(result.output)["override"]["terms"] == record["terms"]
+
+
+def test_set_refuses_a_misspelt_field_before_any_call(monkeypatch, tmp_path):
+    fake = _install(monkeypatch, _Client())
+    path = tmp_path / "override.json"
+    path.write_text(json.dumps({**ADDRESS, "term": {"max_duration_seconds": 3600}}))
+
+    result = runner.invoke(app, ["pool-override", "set", "--file", str(path)])
+
+    assert result.exit_code != 0
+    assert "not a record" in result.output
+    assert fake.calls == []
 
 
 @pytest.mark.parametrize(
@@ -133,7 +152,7 @@ def test_a_pool_without_its_site_is_refused_before_any_call(monkeypatch):
 
 
 def test_a_storefront_refusal_exits_nonzero_with_its_message(monkeypatch):
-    _install(monkeypatch, _Client(error=StorefrontClientError("HTTP 422: shapes refused")))
+    _install(monkeypatch, _Client(error=_refusal(422, "shapes refused")))
 
     result = runner.invoke(
         app, ["pool-override", "get", "--site", "s", "--pool", "p", "--mode", "bare_metal"]

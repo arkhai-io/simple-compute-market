@@ -1,9 +1,20 @@
 # Design: buyers-use-the-storefront-client
 
+> **Owed before this design is settled: reverification against
+> [`establish-shared-sdk-contract`](../establish-shared-sdk-contract/design.md)**,
+> which on 2026-12-28 took part of this change. It moves production buyers onto generated
+> storefront clients, deletes `core_buyer`'s transport, rewrites the tests bound to it, and
+> gives the heartbeat, the fulfillment reads and the seller's lifecycle commands generated
+> methods. That answers D1, D2, D3, D6 and D7 here, and Q1, Q2, Q4, Q5, Q6, Q7, Q9 and Q10.
+> This change keeps the four buyer command behaviours (D9, Q8), the buyer command tests
+> that replace a library's name rather than their module's factory (D8), and API credits'
+> `chain_name` (Q3). `contract-driven-authenticated-routing`, which the text below names, was
+> absorbed by that change and is removed.
+
 ## Context
 
-**The typed client.** `core/storefront-client` holds `StorefrontClient` and
-`SyncStorefrontClient` (`core/storefront-client/src/storefront_client/client.py`).
+**The typed client.** `arkhai-core-storefront-client` holds `StorefrontClient` and
+`SyncStorefrontClient` (its `client.py`).
 Each signs a request under the version 3 profile, addresses it to the publisher set it
 was constructed with (`expected_publishers`), verifies the signed response against the
 same set, and hands both signed messages to a `capture` its caller supplies. It
@@ -27,11 +38,11 @@ production buyer makes:
 | `POST /api/v1/negotiate/{id}` | by hand, the same loop | the same |
 | `POST /api/v1/settle/{escrow_uid}`, the Alkahest settle | by hand: `submit_settlement_request` (`core/buyer/src/core_buyer/orchestration.py`) | core's settle stage; the VM buyer (`settlement_stages.py`); the API-credit buyer (`settle_cli.py`) |
 | `POST /api/v1/settle/{negotiation_id}`, the Agreement settle | by hand, the same function | the API-credit buyer alone (`payments.py`) |
-| `GET /api/v1/settle/{ref}/status` | by hand: `poll_settlement_status` and the poll loop `wait_for_settlement` (`orchestration.py`) | core; the VM buyer (`settlement_stages.py`, `arkhai_payments.py`); the API-credit buyer (`payments.py`, `settle_cli.py`) |
+| `GET /api/v1/settle/{ref}/status` | by hand: the poll loop `wait_for_settlement` (`orchestration.py`) | core; the VM buyer (`settlement_stages.py`, `arkhai_payments.py`); the API-credit buyer (`payments.py`, `settle_cli.py`) |
 | `POST /api/v1/deals/{deal_ref}/heartbeat`, which the VM storefront alone serves | by hand: `send_heartbeat` over core's private `_signed_json` (`domains/vms/buyer/src/arkhai_vms_buyer/service_cli.py`) | the `market service` loop |
-| `GET /api/v1/fulfillments/{negotiation_id}/status`, `/access`, `/result`, which bare metal alone serves | by hand: `BareMetalFulfillmentTransport` over `core_buyer.signed_storefront_json`, with a request-ID memory of its own (`domains/bare_metal/buyer/src/arkhai_bare_metal_buyer/fulfillment.py`) | the `result` and `access` commands and the watchdog probe (`cli.py`) |
-| The lifecycle routes: `commit`, `hint`, `end_delivery`, read | typed: `LifecycleClient` (`kit/deal-lifecycle-client`) | the VM and bare-metal buyers |
-| The introduction routes: start, read, end | typed: `SyncIntroductionBuyerClient` over `SyncStorefrontClient.authenticated_request` (`kit/contact-exchange`) | the VM and bare-metal buyers |
+| `GET /api/v1/fulfillments/{negotiation_id}/status`, `/access`, `/result`, which bare metal alone serves | generated: the bare-metal storefront's client (`domains/bare_metal/buyer/src/arkhai_bare_metal_buyer/storefront_calls.py`, `BareMetalDeliveryCalls`), which reads the last two | the `result` and `access` commands and the watchdog probe (`cli.py`) |
+| The lifecycle routes: `commit`, `hint`, `end_delivery`, read | generated: each compute storefront's client, behind what `kit/deal-lifecycle-buyer` states (`LifecycleCalls`) | the VM and bare-metal buyers |
+| The introduction routes: start, read, end | generated: each compute storefront's client, behind what `kit/contact-exchange` states (`BuyerIntroductionCalls`) | the VM and bare-metal buyers |
 
 Nothing else a buyer calls is a storefront route: discovery and RFQs go to a registry
 through the registry client, login to the account issuer, approval to payments.
@@ -48,8 +59,9 @@ response verified in three places a buyer runs: `storefront_client.auth`, which
 serializes a body as RFC 8785 canonical JSON and sends with `httpx`;
 `_authenticated_json`, which serializes with `json.dumps` and sends with `urllib`;
 and `LifecycleClient`, which signs and verifies in its own `_request`. The memory
-that lets an exact retry repeat its origin exists three times as well: in the
-storefront client, in the lifecycle client and in `BareMetalFulfillmentTransport`.
+that lets an exact retry repeat its origin exists in the storefront client, in the
+lifecycle client, and in each buyer's own `storefront_calls.py`, over its generated
+client.
 
 **Where the two have diverged.**
 
@@ -128,7 +140,7 @@ bare-metal storefront's tests install the buyer package to drive the fulfillment
 reads (`domains/bare_metal/storefront/pyproject.toml`).
 
 **The seller's lifecycle clients.** `SellerLifecycleClient` and
-`SyncSellerLifecycleClient` (`kit/deal-lifecycle-client`, `seller.py`) are typed
+`SyncSellerLifecycleClient` (`arkhai-kit-deal-lifecycle-client`, `seller.py`) are typed
 methods over a storefront client's `authenticated_request`: `notice`, `read` and
 `list`, none taking a request ID. A lifecycle command has seven kinds (`CommandKind`
 in `kit/deal-lifecycle-contracts`). The tests of every other kind, and every
@@ -156,7 +168,7 @@ path and operation written out, or sign it raw
   surrounding handler catches `AgreementOffQuote` alone, so an invalid demand leaves a
   started run that nothing ends. `request-introduction` has the same order.
 - *`result` and `access`.* Both print the verified body as received
-  (`fulfillment.py`, each read returning `dict[str, Any]`). The response models are in
+  (`storefront_calls.py`, each read returning `dict[str, Any]`). The response models are in
   the storefront's package, which a buyer does not install
   (`domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/models.py`), and of
   the three only the access model is closed. The plugin registers a result codec the
@@ -166,8 +178,8 @@ path and operation written out, or sign it raw
 
 **The rules.** A capability that serves routes is five pieces, one of them its typed
 client, and a route's client is owned with its contract
-(`docs/guidance/engineering/implementation.md`, "Route contracts and their HTTP
-binding"; `docs/guidance/repository/production-code.md`). A typed client outside the
+(`docs/guidance/engineering/implementation.md`, "A service's specification is its API
+contract"; `docs/guidance/repository/production-code.md`). A typed client outside the
 storefront client's package is typed methods over `authenticated_request`, as contact
 exchange's and the seller's lifecycle clients are.
 
@@ -194,8 +206,8 @@ Every storefront request a production buyer sends is built, signed, sent and ver
 by a typed client: the storefront client's methods for negotiation, both settle forms
 and settle status, and a typed client over its `authenticated_request` for a route a
 domain contributes. `core_buyer`'s own transport goes: `_authenticated_json`,
-`AuthenticatedHTTPError`, `_signed_json`, `signed_storefront_json`,
-`submit_settlement_request` and `poll_settlement_status`, with the re-exports in the
+`AuthenticatedHTTPError`, `_signed_json`, `signed_storefront_json` and
+`submit_settlement_request`, with the re-exports in the
 VM buyer's `buy_orchestrator.py`. What stays in `core_buyer` is what is the buyer's
 and not a transport's: the negotiation loop and its policy chain, the settlement
 wait's poll loop, the stages and the run log.
@@ -796,7 +808,7 @@ built. Nothing here is proven on a real host (D11).
 |---|---|
 | D1 a production buyer reaches a storefront through typed clients alone | `openspec/specs/buyer-orchestration/spec.md`, the added requirement; `openspec/specs/buyer-orchestration/architecture.md`, "Identity-first execution" |
 | D2 the settle routes migrate here | `openspec/specs/buyer-orchestration/spec.md`, "An approved payment deal is handed off by its domain's route", "EVM settlement is the typed client's separate call", "The typed client settles Agreement deals apart from EVM deals" |
-| D3 the calling side of one contract per route | None: the change index's campaign records the filing, and `docs/guidance/engineering/implementation.md`, "Route contracts and their HTTP binding", states the rule |
+| D3 the calling side of one contract per route | None: the change index's campaign records the filing, and `docs/guidance/engineering/implementation.md`, "A service's specification is its API contract", states the rule |
 | D4 no change gates this one | None: the change index's "Depends on" records it |
 | D5 what is already delivered is not this change's | None: `contact-exchange-settlement`, `buyer-orchestration` and `marketplace-identity` already hold each item |
 | D6 buyer commands use the synchronous client | None: a convention of the buyer commands' code |

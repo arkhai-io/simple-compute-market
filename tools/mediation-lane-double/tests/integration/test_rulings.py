@@ -17,7 +17,7 @@ from market_arkhai_mediation.models import Filing, ReadAfter
 from market_arkhai_payments.canonical import agreement_hash
 from market_arkhai_payments.errors import PaymentsAPIError, PaymentsTransportError
 
-from support import AGREEMENT, HOUR, RATE_PRICE, T0, Failing, Lane, Recording, filing, run
+from support import ADJUDICATOR, AGREEMENT, HOUR, RATE_PRICE, T0, Failing, Lane, Recording, filing, run
 
 RULE = {"rule_id": "payee-end", "match": {"operation": "file", "filer": "payee",
                                           "kind": "delivery_end"}}
@@ -88,6 +88,26 @@ def test_the_delivery_end_falls_where_the_ruling_states_it_else_at_the_ruling(
 
     ruled = _record(lane, transaction)[1]
     assert ruled["outcome"][0]["effect"] == {"kind": "end_delivery", "at": recorded}
+
+
+@pytest.mark.parametrize("close", [True, False], ids=["closing", "left open"])
+def test_every_ruled_entry_of_an_adjudicators_ruling_names_the_adjudicator(close: bool) -> None:
+    """The entry the ruling is recorded by and, where the case stays open, the one
+    attesting its effects applied; a closed entry states the basis alone."""
+    lane = Lane()
+    transaction = lane.approve()
+    lane.controls().install_rule(Rule.model_validate(RULE | {"ruling": _ruling(
+        {"kind": "reverse", "part": 0, "amount": "400"}, close=close) | {
+            "basis": "adjudicator", "adjudicator": ADJUDICATOR}}))
+
+    _file(lane, transaction)
+
+    _, *decided = _record(lane, transaction)
+    assert [entry["kind"] for entry in decided] == ["ruled", "closed" if close else "ruled"]
+    assert {entry["basis"] for entry in decided} == {"adjudicator"}
+    assert [entry["adjudicator"] for entry in decided if entry["kind"] == "ruled"] == (
+        [ADJUDICATOR] if close else [ADJUDICATOR, ADJUDICATOR])
+    assert lane.part(transaction)["reversed"] == "400"
 
 
 def test_a_case_whose_ruling_is_not_yet_applied_is_not_closed() -> None:

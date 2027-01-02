@@ -7,11 +7,10 @@ role: it may spend and check credits, but not mint grants or revoke keys.
 
 Why this module exists here rather than being imported:
 
-``core/storefront-client`` already owns an equivalent mapping, and
-``kit/site-client`` and ``compute_provisioning`` each own another. This package
-cannot use any of them. It is a *published* library embedded in third-party
-seller applications, so it must not acquire a dependency on a marketplace
-storefront client to make an HTTP call. ``market_identity`` is a different
+``kit/signed-http`` signs what the marketplace's own clients send. This package
+does not use it, nor the credits service's client built on it. It is a *published*
+library embedded in third-party seller applications, so it must not acquire a
+dependency on a marketplace client to make an HTTP call. ``market_identity`` is a different
 matter: it is the identity contract itself, is transport neutral, and is the
 smallest thing that can produce a signature the service will accept.
 

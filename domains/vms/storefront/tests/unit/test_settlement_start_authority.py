@@ -14,8 +14,9 @@ from compute_delivery import AccessRefused
 
 import market_storefront.container as _container
 from market_storefront import delivery_ports
-from market_storefront.controllers.settle_controller import SettleController
+from market_storefront.controllers.settle_controller import settle_escrow
 from market_storefront.domain_runtime import build_vm_storefront_domain
+from market_storefront.generated.models import SettleRequest
 from market_storefront.models.settle_models import VmSettleRequest
 from market_storefront.utils import config as storefront_config
 
@@ -27,7 +28,8 @@ _ACCEPTED_SSH = "ssh-ed25519 AAAAaccepted buyer@test"
 
 def _admitted(principal=_BUYER) -> SimpleNamespace:
     """A settle request the admission core admitted, signed by ``principal``."""
-    return SimpleNamespace(request=SimpleNamespace(principal=principal), exact_retry=False)
+    admitted = SimpleNamespace(request=SimpleNamespace(principal=principal), exact_retry=False)
+    return SimpleNamespace(state=SimpleNamespace(authenticated_request=admitted))
 
 
 def _thread() -> dict:
@@ -53,18 +55,12 @@ def _thread() -> dict:
     }
 
 
-def _body(*, buyer=_BUYER) -> VmSettleRequest:
-    return VmSettleRequest(
+def _body(*, buyer=_BUYER) -> SettleRequest:
+    return SettleRequest(
         negotiation_id="neg-1",
         buyer_principal=buyer,
         buyer_evm_address="0x" + "33" * 20,
     )
-
-
-def _controller(db) -> SettleController:
-    controller = object.__new__(SettleController)
-    controller._db = db
-    return controller
 
 
 @pytest.mark.asyncio
@@ -76,8 +72,8 @@ async def test_settlement_start_rejects_cross_buyer_substitution() -> None:
     )
 
     with pytest.raises(HTTPException) as exc_info:
-        await _controller(db).settle_escrow(
-            "escrow-1", _body(buyer=_OTHER_BUYER), _admitted()
+        await settle_escrow(
+            "escrow-1", _body(buyer=_OTHER_BUYER), _admitted(), db
         )
 
     assert exc_info.value.status_code == 403
@@ -138,7 +134,7 @@ async def test_settlement_start_passes_only_persisted_inputs_to_coordinator(
         AsyncMock(side_effect=AccessRefused("not_available", "the deal is not available")),
     )
 
-    response = await _controller(db).settle_escrow("escrow-1", _body(), _admitted())
+    response = await settle_escrow("escrow-1", _body(), _admitted(), db)
 
     assert response.status_code == 202
     coordinator.start.assert_awaited_once_with(
@@ -181,7 +177,7 @@ async def test_a_chain_with_no_client_is_retryable_only_when_configured(
 
     with patch.dict(storefront_config.CHAINS, configured, clear=True):
         with pytest.raises(HTTPException) as exc_info:
-            await _controller(db).settle_escrow("escrow-1", _body(), _admitted())
+            await settle_escrow("escrow-1", _body(), _admitted(), db)
 
     assert exc_info.value.status_code == status_code
     coordinator.start.assert_not_awaited()
@@ -215,7 +211,7 @@ async def test_a_deal_settled_by_introduction_is_refused_before_its_stage_starts
     monkeypatch.setattr(_container, "resolved_settlement_composition", composition)
 
     with pytest.raises(HTTPException) as exc_info:
-        await _controller(db).settle_escrow("neg-1", _body(), _admitted())
+        await settle_escrow("neg-1", _body(), _admitted(), db)
 
     assert exc_info.value.status_code == 409
     assert exc_info.value.detail == (
@@ -275,7 +271,7 @@ async def test_a_settle_retried_after_its_chain_left_is_answered_with_its_settle
     )
 
     with patch.dict(storefront_config.CHAINS, {}, clear=True):
-        response = await _controller(db).settle_escrow("escrow-1", _body(), _admitted())
+        response = await settle_escrow("escrow-1", _body(), _admitted(), db)
 
     assert response.status_code == 200
     payload = json.loads(response.body)

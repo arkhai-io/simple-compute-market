@@ -5,11 +5,7 @@ import threading
 from dataclasses import replace
 from importlib.metadata import entry_points
 
-import httpx
 import pytest
-from fastapi import APIRouter, Depends
-from market_authenticated_requests import AdmissionCore, RouteAdmission
-from storefront_client import StorefrontClient
 from market_alkahest import ReleaseModelError
 from market_alkahest.dev_chain import anvil_address_book_path
 from market_core import DomainCapability
@@ -22,7 +18,7 @@ from core_storefront.identity_authority import (
 
 from market_capacity_publication import PoolBoundUnavailable
 from market_deal_servicing import PoolBound
-from market_identity import Ed25519Signer, Eip191Signer, ExactRetry, TrustedIdentitySet
+from market_identity import Ed25519Signer, Eip191Signer, TrustedIdentitySet
 from market_settlement_runtime import SettlementPublicationClause
 from settlement_compositions import alkahest_composition
 from custody_keysets import custody_store
@@ -60,6 +56,8 @@ from storefront_configuration import (
     publishable_configuration,
     write_configuration,
 )
+from bare_metal_storefront_client import signed_client, unsigned_client
+from served_storefront import DOCUMENT, run_cycle, served, system_status
 
 
 COMPOSITION_SIGNER = Eip191Signer(bytes.fromhex("66" * 32))
@@ -73,27 +71,15 @@ def _registry(domain=None):
     )
 
 
-def test_app_injects_validated_bare_metal_contract_and_router() -> None:
-    def routers(core: AdmissionCore) -> tuple[APIRouter, ...]:
-        router = APIRouter()
-        admission = RouteAdmission(core, operation="healthz_read", roles={"admin"}, exact_retry=ExactRetry.RERUN)
-
-        @router.get("/healthz", dependencies=[Depends(admission)])
-        def health() -> dict[str, str]:
-            return {"status": "ok"}
-
-        return (router,)
-
+def test_app_injects_validated_bare_metal_contract() -> None:
     app = build_bare_metal_storefront_app(
         registry=_registry(),
-        routers=routers,
         root_path="/bare-metal",
     )
 
-    assert app.title == "Arkhai Bare-Metal Storefront"
+    assert app.title == DOCUMENT["info"]["title"]
     assert app.root_path == "/bare-metal"
     assert app.state.storefront_binding.offering_mode == "bare_metal"
-    assert "/healthz" in {route.path for route in app.routes}
 
 
 def test_app_rejects_inconsistent_domain_before_startup() -> None:
@@ -111,7 +97,7 @@ def test_app_rejects_inconsistent_domain_before_startup() -> None:
 
 def test_runnable_http_contract_includes_fulfillment_claims() -> None:
     app = build_bare_metal_storefront_app(registry=_registry())
-    paths = set(app.openapi()["paths"])
+    paths = {route.path for route in app.routes}
 
     assert {
         "/api/v1/listings",
@@ -134,7 +120,7 @@ def test_runnable_http_contract_includes_fulfillment_claims() -> None:
     assert DomainCapability.FULFILLMENT in (
         get_market_domain_contract().declared_capabilities
     )
-    settle_schema = app.openapi()["components"]["schemas"]["BareMetalSettleRequest"]
+    settle_schema = DOCUMENT["components"]["schemas"]["SettleRequest"]
     assert set(settle_schema["properties"]) == {
         "negotiation_id",
         "buyer_principal",
@@ -1273,9 +1259,7 @@ async def test_a_storefront_configured_through_files_starts_and_serves(
 
     async with app.router.lifespan_context(app):
         runtime = app.state.storefront_container
-        async with StorefrontClient(
-            "http://seller", transport=httpx.ASGITransport(app=app)
-        ) as public:
+        async with unsigned_client("http://seller", transport=served(app)) as public:
             health = await public.get_health()
 
     assert runtime.negotiation_watchdog.interval_seconds == 45
@@ -1285,7 +1269,7 @@ async def test_a_storefront_configured_through_files_starts_and_serves(
     assert runtime.seller_principal == SELLER.identity
     assert health.status == "ok"
     assert {
-        family: status["state"] for family, status in health.site_projections[SITE_ID].items()
+        family: status.state for family, status in health.site_projections[SITE_ID].items()
     } == {"resource_pool": "loaded", "capacity_bucket": "loaded"}
     assert (tmp_path / "storefront.db").exists()
 
@@ -1380,18 +1364,18 @@ async def test_startup_does_not_wait_on_a_chain_whose_client_never_finishes_buil
 
     try:
         async with app.router.lifespan_context(app):
-            async with StorefrontClient(
+            async with signed_client(
                 "http://seller",
                 signer=ADMIN,
-                caller_role="admin",
-                expected_publishers=TrustedIdentitySet(identities=(SELLER.identity,)),
-                transport=httpx.ASGITransport(app=app),
+                role="admin",
+                trusted=TrustedIdentitySet(identities=(SELLER.identity,)),
+                transport=served(app),
             ) as admin:
                 health = await admin.get_health()
                 await asyncio.wait_for(
-                    admin.admin_run_lifecycle_cycle("alkahest-chain-probe"), timeout=5
+                    run_cycle(admin, "alkahest-chain-probe"), timeout=5
                 )
-                status = await admin.get_system_status()
+                status = await system_status(admin)
     finally:
         never_upgraded.set()
 
@@ -1399,7 +1383,7 @@ async def test_startup_does_not_wait_on_a_chain_whose_client_never_finishes_buil
     assert constructed_on and all(
         name.startswith("alkahest-client-") for name in constructed_on
     ), constructed_on
-    settlement = {item["mechanism"]: item for item in status.settlement}
+    settlement = {item["mechanism"]: item for item in status["settlement"]}
     assert settlement["alkahest.v1"]["ready"] is False
     assert ("alkahest.chain_unreachable", "reachability") in {
         (b["code"], b["kind"]) for b in settlement["alkahest.v1"]["blockers"]

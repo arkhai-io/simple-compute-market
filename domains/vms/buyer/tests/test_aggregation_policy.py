@@ -8,20 +8,17 @@ Verifies:
 
 These tests drive `run_buy` end-to-end so the orchestrator's currying
 and asyncio.run wiring is exercised, not just the policy in isolation.
-The urlopen stub routes by request host so parallel negotiations
+The stand-in seller answers by request host so parallel negotiations
 (asyncio.gather) don't depend on call order.
 """
 
 from __future__ import annotations
 
 import uuid
-import json
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass
 from unittest.mock import patch
-from urllib.request import Request
-from urllib.parse import urlparse
 
+import httpx
 from market_alkahest.plans import escrow_terms_to_settlement_obligation
 from market_alkahest.schemas import EscrowTerms
 from market_core.schemas import EscrowProposal, SettlementPlan
@@ -29,8 +26,8 @@ from arkhai_vms import VmProvisionTerms, make_vm_provision_terms
 from core_buyer.registry_config import RegistryAuthority
 from identity_helpers import (
     BUYER_SIGNER,
+    reaching,
     seller_principals,
-    signed_response_headers,
     with_accepted_agreement,
     accepted_alkahest_agreement,
 )
@@ -55,8 +52,6 @@ from arkhai_vms_buyer.buyer_client import NegotiationOutcome
 
 _BUYER_ADDR = "0x" + "cc" * 20
 _REGISTRY = "http://registry:4000"
-_SELLER_WALLET_A = "0x" + "aa" * 20
-_SELLER_WALLET_B = "0x" + "bb" * 20
 
 
 def _config(aggregation_policy: str | None = None) -> BuyConfig:
@@ -190,10 +185,9 @@ def _listing_with_identity(listing):
 
 
 @contextmanager
-def _patched_transport(urlopen):
+def _patched_transport(answer):
     def _query(registry_urls, **_kwargs):
-        response = urlopen(Request(f"{registry_urls[0]}/api/v1/listings"))
-        payload = json.loads(response.read().decode("utf-8"))
+        payload = answer(httpx.Request("GET", f"{registry_urls[0]}/api/v1/listings"))
         return [_listing_with_identity(item) for item in payload.get("items", [])]
 
     with ExitStack() as stack:
@@ -203,12 +197,7 @@ def _patched_transport(urlopen):
                 side_effect=_query,
             )
         )
-        stack.enter_context(
-            patch(
-                "core_buyer.negotiation_client.urllib.request.urlopen",
-                side_effect=urlopen,
-            )
-        )
+        stack.enter_context(reaching(answer))
         stack.enter_context(
             patch(
                 "core_buyer.orchestration.make_publisher_trust_resolver",
@@ -231,53 +220,20 @@ _ACCEPTED_ECHO_AGG = {
 }
 
 
-@dataclass
-class _FakeResp:
-    text: str
-    headers: dict[str, str] | None = None
-    status: int = 200
-
-    def read(self):
-        return self.text.encode("utf-8")
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_):
-        pass
-
-
 def _route_by_url(routes: dict[str, list]):
-    """urlopen stub: pick the next response from routes[host] each call.
+    """Answers each request with the next response of the first of ``routes`` whose key is in
+    its URL, so ``"seller-a"`` answers ``http://seller-a:8001/...``."""
 
-    routes maps a substring of the request URL to a list of responses.
-    First matching key wins (so `"seller-a"` matches `"http://seller-a:8001/..."`).
-    Each value is consumed in FIFO order — same convention as
-    `_urlopen_sequence` but indexed by URL substring.
-    """
-    def _fn(req, timeout=None):
-        url = req.full_url if hasattr(req, "full_url") else str(req)
+    def answer(request):
+        url = str(request.url)
         for key, queue in routes.items():
             if key in url:
                 if not queue:
                     raise AssertionError(f"No more responses for {key!r} ({url})")
-                nxt = queue.pop(0)
-                if isinstance(nxt, dict):
-                    nxt = with_accepted_agreement(req, nxt)
-                body = nxt if isinstance(nxt, str) else json.dumps(nxt)
-                headers = (
-                    signed_response_headers(req, nxt)
-                    if not isinstance(nxt, str)
-                    and any(
-                        name.lower() == "market-request-id"
-                        for name, _value in req.header_items()
-                    )
-                    else {}
-                )
-                return _FakeResp(body, headers=headers)
+                return with_accepted_agreement(request, queue.pop(0))
         raise AssertionError(f"Unrouted URL: {url}")
 
-    return _fn
+    return answer
 
 
 def test_best_price_picks_lowest_agreed_not_lowest_advertised():
@@ -304,8 +260,7 @@ def test_best_price_picks_lowest_agreed_not_lowest_advertised():
         "seller-b": [
             # /negotiate/new — seller-b accepts at 60 (better for buyer)
             {"negotiation_id": "neg-b", "action": "accept", "proposal": {"fields": {"amount": 60}}, **_accepted_echo(60)},
-            # Wallet + settle for the winner
-            {"agent_wallet_address": _SELLER_WALLET_B},
+            # Settle for the winner
             {"escrow_uid": "0xescrow", "status": "provisioning"},
             {"status": "ready", "fulfillment_uid": "0xattest"},
         ],
@@ -355,7 +310,6 @@ def test_cheapest_first_preserves_first_agreed_semantics():
         ],
         "seller-a": [
             {"negotiation_id": "neg-a", "action": "accept", "proposal": {"fields": {"amount": 50}}, **_accepted_echo(50)},
-            {"agent_wallet_address": _SELLER_WALLET_A},
             {"escrow_uid": "0xescrow", "status": "provisioning"},
             {"status": "ready", "fulfillment_uid": "0xattest"},
         ],
@@ -417,7 +371,6 @@ def test_custom_policy_can_short_circuit():
         ],
         # Policy didn't call negotiate, so no negotiate responses needed.
         "seller-b": [
-            {"agent_wallet_address": _SELLER_WALLET_B},
             {"escrow_uid": "0xescrow", "status": "provisioning"},
             {"status": "ready"},
         ],

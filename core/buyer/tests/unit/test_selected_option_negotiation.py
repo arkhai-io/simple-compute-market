@@ -10,6 +10,7 @@ does not advertise.
 from __future__ import annotations
 
 import uuid
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
@@ -89,6 +90,7 @@ def _hook(selection: SettlementSelection, revalidated: list[SettlementOption], *
     return make_negotiate_hook(
         **hooks,
         config=_config(),
+        storefront_calls=lambda _url, _trusted: pytest.fail("the seller must not be contacted"),
         constraints=BuyConstraints(),
         provision={"kind": "example.v1", "version": 1, "payload": {}},
         unit_count=1.0,
@@ -173,33 +175,32 @@ def test_the_selected_option_lets_the_opening_carry_an_amount() -> None:
 
     sent: list[dict[str, Any]] = []
 
-    def capture(_url: str, body: Any, **_kwargs: Any) -> dict[str, Any]:
+    def negotiate_new(body: dict[str, Any], *, request_id: str) -> dict[str, Any]:
         sent.append(body)
         return {"negotiation_id": "N1", "action": "exit", "reason": "test"}
 
     def opening(policy_params: dict[str, Any]) -> dict[str, Any]:
         sent.clear()
-        with patch("core_buyer.negotiation_client._authenticated_json", capture):
-            negotiate_with_seller(
-                seller_url="http://seller",
-                principal=BUYER.identity,
-                signer=BUYER,
-                listing_id="L1",
-                resolve_seller_principals=lambda: TrustedIdentitySet(
-                    identities=(SELLER.identity,)
-                ),
-                initial_price=250,
-                max_price=250,
-                unit_count=1,
-                provision_terms={"kind": "example.v1", "version": 1, "payload": {}},
-                escrow_proposal=None,
-                encode_escrow_proposal=lambda proposal: proposal,
-                settlement_selection=SettlementSelection(
-                    option_id=PAYMENT.option_id,
-                    settlement={"schema": PAYMENT.settlement_schema},
-                ),
-                policy_params=policy_params,
-            )
+        negotiate_with_seller(
+            seller_url="http://seller",
+            principal=BUYER.identity,
+            storefront_calls=lambda _url, _trusted: SimpleNamespace(negotiate_new=negotiate_new),
+            listing_id="L1",
+            resolve_seller_principals=lambda: TrustedIdentitySet(
+                identities=(SELLER.identity,)
+            ),
+            initial_price=250,
+            max_price=250,
+            unit_count=1,
+            provision_terms={"kind": "example.v1", "version": 1, "payload": {}},
+            escrow_proposal=None,
+            encode_escrow_proposal=lambda proposal: proposal,
+            settlement_selection=SettlementSelection(
+                option_id=PAYMENT.option_id,
+                settlement={"schema": PAYMENT.settlement_schema},
+            ),
+            policy_params=policy_params,
+        )
         return sent[0]["proposal"]
 
     selected = opening(

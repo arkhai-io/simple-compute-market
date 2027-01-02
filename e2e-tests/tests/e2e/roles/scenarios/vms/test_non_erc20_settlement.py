@@ -43,6 +43,8 @@ from tests.e2e.roles.scenarios.vms.host_registry import (
     provision_e2e_executor,
     refresh_storefront_projections,
 )
+from tests.helpers.provisioning import service_status
+from tests.helpers.storefront import open_negotiation, wait_for_settlement
 
 log = logging.getLogger(__name__)
 
@@ -297,17 +299,17 @@ def _create_on_chain_escrow(
 
 
 def _assert_services_ready(storefront_admin_client, provisioning_client) -> None:
-    health = storefront_admin_client.get_health()
+    health = storefront_admin_client.get_health_sync()
     assert health.status == "ok"
 
-    status = storefront_admin_client.get_system_status()
+    status = storefront_admin_client.get_system_status_sync()
     assert (status.checks or {}).get("registry") == "ok"
     assert "anvil" in ((status.checks or {}).get("alkahest", ""))
 
-    provisioning_health = provisioning_client.get_health()
+    provisioning_health = provisioning_client.get_health_sync()
     assert provisioning_health.status == "ok"
 
-    assert provisioning_client.get_system_status().execution.mocked
+    assert service_status(provisioning_client).execution.mocked
 
 
 @pytest.mark.parametrize("case", _settlement_cases(), ids=lambda c: c.name)
@@ -343,36 +345,38 @@ def test_scalar_non_erc20_settlement_reaches_ready(
     )
     refresh_storefront_projections(storefront_admin_client)
 
-    listing_resp = storefront_seller_client.create_listing(
-        listing_resource=_offer(case),
-        capacity_source=capacity_source_for(_offer(case)),
-        accepted_escrows=_accepted_escrows(case),
-        max_duration_seconds=_DURATION_SECONDS,
-        paused=True,
-    )
+    listing_resp = storefront_seller_client.create_listing_sync({
+        "listing_resource": _offer(case),
+        "capacity_source": capacity_source_for(_offer(case)),
+        "accepted_escrows": _accepted_escrows(case),
+        "max_duration_seconds": _DURATION_SECONDS,
+        "paused": True,
+    })
     listing_id = listing_resp.listing_id
     assert listing_id
 
-    listing = storefront_admin_client.get_listing(listing_id)
+    listing = storefront_admin_client.get_listing_sync(listing_id)
     assert listing.status == "open"
     assert listing.paused is True
 
-    result = storefront_admin_client.resume_listing(listing_id)
+    result = storefront_admin_client.resume_listing_sync(listing_id)
     assert result.paused is False
     assert result.registry_status == "published"
 
-    eval_result = storefront_admin_client.evaluate_negotiate(
+    eval_result = storefront_admin_client.evaluate_negotiation_sync(
         listing_id,
-        proposal=_proposal(case, _BUYER_INITIAL_AMOUNT, seller_wallet),
-        provision_terms={
-            "kind": "compute.v1",
-            "version": 1,
-            "payload": {
-                "duration_seconds": _DURATION_SECONDS,
-                "ssh_public_key": buyer_config["ssh_public_key"],
+        {
+            "proposal": _proposal(case, _BUYER_INITIAL_AMOUNT, seller_wallet),
+            "provision_terms": {
+                "kind": "compute.v1",
+                "version": 1,
+                "payload": {
+                    "duration_seconds": _DURATION_SECONDS,
+                    "ssh_public_key": buyer_config["ssh_public_key"],
+                },
             },
+            "buyer_principal": _buyer_signer().identity.model_dump(mode="json"),
         },
-        buyer_principal=_buyer_signer().identity,
     )
     assert eval_result.would_negotiate, (
         f"{case.name} evaluate-negotiate exited: {eval_result}"
@@ -385,12 +389,14 @@ def test_scalar_non_erc20_settlement_reaches_ready(
     expiration_unix = injected_time.now() + 3600
     # The VM seller infers nothing from an escrow's shape, so the opening names
     # the listing's Alkahest option explicitly, as the published copy lists it.
+    published = registry_client.get_listing_sync(listing_id).listing.additional_properties
     (alkahest_option,) = [
-        dict(option)
-        for option in registry_client.get_listing(listing_id).settlement_options
-        if dict(option)["settlement"]["schema"] == "alkahest.v1"
+        option
+        for option in published["settlement_options"]
+        if option["settlement"]["schema"] == "alkahest.v1"
     ]
-    negotiate_resp = storefront_client.negotiate_new(
+    negotiate_resp = open_negotiation(
+        storefront_client,
         listing_id=listing_id,
         initial_amount=_BUYER_INITIAL_AMOUNT,
         settlement_selection={
@@ -419,17 +425,17 @@ def test_scalar_non_erc20_settlement_reaches_ready(
     negotiation_id = negotiate_resp.get("negotiation_id")
     assert negotiation_id, negotiate_resp
 
-    force = storefront_admin_client.force_accept_negotiation(
+    force = storefront_admin_client.force_accept_negotiation_sync(
         listing_id,
         negotiation_id,
-        amount=_AGREED_AMOUNT,
+        {"amount": str(_AGREED_AMOUNT)},
     )
     assert force.action == "accept"
-    assert force.amount == _AGREED_AMOUNT
+    assert force.amount == str(_AGREED_AMOUNT)
 
-    detail = storefront_admin_client.get_negotiation(listing_id, negotiation_id)
+    detail = storefront_admin_client.get_negotiation_sync(listing_id, negotiation_id)
     assert detail.terminal_state == "success"
-    assert detail.negotiated_scalar == _AGREED_AMOUNT
+    assert detail.negotiated_scalar == str(_AGREED_AMOUNT)
 
     escrow_uid = _create_on_chain_escrow(
         case=case,
@@ -458,13 +464,15 @@ def test_scalar_non_erc20_settlement_reaches_ready(
         )
     )
 
-    evaluate = storefront_admin_client.evaluate_settle(
+    evaluate = storefront_admin_client.evaluate_settlement_sync(
         escrow_uid,
-        listing_id=listing_id,
-        ssh_public_key=buyer_config["ssh_public_key"],
-        duration_seconds=_DURATION_SECONDS,
-        negotiation_id=negotiation_id,
-    )
+        {
+            "listing_id": listing_id,
+            "ssh_public_key": buyer_config["ssh_public_key"],
+            "duration_seconds": _DURATION_SECONDS,
+            "negotiation_id": negotiation_id,
+        },
+    ).to_dict()
     assert evaluate.get("would_submit") is True, evaluate
     host_id = evaluate.get("host_id")
     assert host_id
@@ -474,7 +482,7 @@ def test_scalar_non_erc20_settlement_reaches_ready(
     assert job_eval.rule_matched == case.rule_id, job_eval
     assert job_eval.would_pause is True, job_eval
 
-    settle = storefront_client.settle_evm(
+    settle = storefront_client.settle_evm_sync(
         escrow_uid,
         negotiation_id=negotiation_id,
         buyer_evm_address=buyer_config["wallet_address"],
@@ -492,7 +500,7 @@ def test_scalar_non_erc20_settlement_reaches_ready(
     # host, so the event names the fulfillment rather than a resource.
     assert event.data.get("fulfillment_id"), event.data
 
-    status = storefront_client.get_settle_status(
+    status = storefront_client.get_settle_status_sync(
         escrow_uid,
     )
     # provisioning_job_id is always None for a fulfillment on the durable
@@ -506,15 +514,15 @@ def test_scalar_non_erc20_settlement_reaches_ready(
     # `advance` rather than `run`: a plain cycle cannot reach a row whose
     # claim lease is still live, which is the case straight after a pending
     # poll. See test_full_deal.py's stage 09a.
-    provisioning_client.advance_fulfillment_convergence_cycle()
-    fulfillment_status = provisioning_client.get_fulfillment_status(fulfillment_id).model_dump(mode="json")
+    provisioning_client.advance_fulfillment_convergence_cycle_sync()
+    fulfillment_status = provisioning_client.get_fulfillment_status_sync(fulfillment_id).to_dict()
     assert fulfillment_status.get("state") == "active", fulfillment_status
 
-    wait = storefront_admin_client.wait_for_settlement(escrow_uid, timeout=60.0)
+    wait = wait_for_settlement(storefront_admin_client, escrow_uid, timeout=60.0)
     assert wait.ready is True, wait
     assert wait.status == "ready", wait
 
-    final_status = storefront_client.get_settle_status(
+    final_status = storefront_client.get_settle_status_sync(
         escrow_uid,
     )
     assert final_status.status == "ready"
@@ -531,10 +539,10 @@ def test_scalar_non_erc20_settlement_reaches_ready(
             break
     else:
         raise AssertionError("capacity-event feed still truncated after five cycles")
-    final_listing = storefront_admin_client.get_listing(listing_id)
+    final_listing = storefront_admin_client.get_listing_sync(listing_id)
     assert final_listing.status == "closed"
 
-    final_detail = storefront_admin_client.get_negotiation(listing_id, negotiation_id)
+    final_detail = storefront_admin_client.get_negotiation_sync(listing_id, negotiation_id)
     primary = next((escrow for escrow in final_detail.escrows if escrow["is_primary"]), None)
     assert primary is not None
     assert primary["escrow_uid"] == escrow_uid

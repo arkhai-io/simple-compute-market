@@ -202,9 +202,9 @@ def _more_informative(kept: Exception | None, failure: Exception) -> Exception:
     it, so its failure is kept over a 404, which says only that one site
     does not know the reservation. Otherwise a caller could not tell a
     reservation claimed by release from one no site holds. Among failures of
-    the same rank the later one is kept. Core cannot import the site
-    client's error type, so the status the client's error carries is read
-    by attribute.
+    the same rank the later one is kept. Core cannot import a site client's
+    error type, so the status is read by the attribute that error carries it
+    in, ``status_code`` or ``status``.
     """
     if kept is not None and _failure_rank(kept) > _failure_rank(failure):
         return kept
@@ -212,7 +212,7 @@ def _more_informative(kept: Exception | None, failure: Exception) -> Exception:
 
 
 def _failure_rank(failure: Exception) -> int:
-    status = getattr(failure, "status_code", None)
+    status = getattr(failure, "status_code", getattr(failure, "status", None))
     if status == 404:
         return 0
     if status is None:

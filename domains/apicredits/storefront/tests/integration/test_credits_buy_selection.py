@@ -31,7 +31,6 @@ from arkhai_apicredits_buyer.cli import app as buyer_app
 from core_buyer import BuyResult, orchestration
 from core_buyer.buyer_config import ResolvedBuyerIdentity
 from core_buyer.registry_config import RegistryAuthority
-from fastapi import FastAPI
 from market_arkhai_payments import (
     ARKHAI_PAYMENTS_MECHANISM,
     ArkhaiPaymentsConfig,
@@ -43,11 +42,8 @@ from typer.testing import CliRunner
 
 import apicredits_storefront.container as container
 from apicredits_storefront import settlement_stages as seller_settlement_stages
-from apicredits_storefront.controllers.negotiate_controller import (
-    router as negotiate_router,
-)
 from apicredits_storefront.domain_runtime import get_market_domain_contract
-from tests.admission import admitted
+from tests.admission import application
 from apicredits_storefront.negotiation_runtime import (
     build_api_credit_negotiation_runtime,
 )
@@ -118,8 +114,6 @@ async def storefront(db, fake_capacity, key_records, monkeypatch):
         accepted_escrows=[dict(_ESCROW_ENTRY)],
         settlement_options=[payment_option(_PAYMENT_RATE).model_dump(mode="json")],
     )
-    app = FastAPI()
-    app.include_router(negotiate_router)
     with settings_overrides(
         **{
             "identity.scheme": "ed25519",
@@ -127,7 +121,7 @@ async def storefront(db, fake_capacity, key_records, monkeypatch):
             "capacity.hold_ttl_seconds": 300,
         }
     ):
-        with serving(admitted(app)) as base_url:
+        with serving(application()) as base_url:
             yield SimpleNamespace(base_url=base_url, db=db, holds=holds)
 
 

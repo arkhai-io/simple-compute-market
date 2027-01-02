@@ -293,7 +293,7 @@ VM and bare-metal execution MUST consume the common compute-provisioning envelop
 - **THEN** the domain's codec renders its variables and interprets its result, and the shared mechanics hold no VM or bare-metal meaning
 
 ### Requirement: Compute-owned caller contract
-Shared storefront/provisioner DTOs, the job, host, credential, lease, system-status, worker-control, and mock-rule wire models, and the family's route contracts MUST be owned by compute provisioning rather than the VM domain, in a contracts distribution that depends on no service, persistence, or web-framework package. Routes the provisioning service hosts for another capability, such as resource-pool administration and capacity-definition import, MUST keep that capability's models, contracts, and client; hosting a route does not make it compute provisioning's. The family's typed client MUST be a separate client distribution depending on no service, persistence, or web-framework package: only that contracts distribution, the core carrier package, the identity kit, its HTTP library, and its model library; it offers async and sync variants with identical operations, and the family kit itself MUST contain no client. The family's mock mechanism is the family's capability wherever it is mounted: the contracts distribution MUST own its route contracts as one template instantiated by a mount, a path prefix and an operation-name prefix, and the family client MUST offer its typed client over a mount; a compute domain MUST contribute only its mount for those routes, never declarations of its own. Each compute domain's client package MAY offer an extension over the family client's authenticated transport for other routes that domain mounts; direct VM operator APIs MAY retain VM-owned VM action, relay, and VM pool-configuration models; callers import compute-owned models from the contracts distribution. Compute provisioning MUST NOT name a domain's routes: a domain, an execution implementation, or another capability MUST contribute the route contracts of the routes it mounts, and for the mock mechanism's routes a domain contributes them through its mount. The service's request authentication MUST resolve requests against the table the provisioning service's composition root assembles from those contributions; each typed client MUST sign its routes from its owner's contracts. Where the owner's contracts are one declaration that both the service's table and the client read, as the compute family's, the resource-pool authority's, the Ansible implementation's, and each domain's are, operation, resource binding, and roles cannot diverge. Where an owner keeps separate server and client declarations, as the site capacity authority does, a contract-parity test MUST hold the two equal in method, path, operation, resource binding, and the models they exchange.
+Shared storefront/provisioner DTOs, the job, host, credential, lease, system-status, worker-control, and mock-rule wire models MUST be owned by compute provisioning rather than the VM domain, in a contracts distribution that depends on no service, persistence, or web-framework package. Routes the provisioning service hosts for another capability, such as resource-pool administration and capacity-definition import, MUST keep that capability's models; hosting a route does not make it compute provisioning's. The provisioning service's specification, which [service-api-contracts](../service-api-contracts/spec.md) governs, MUST declare every route it hosts, whoever contributes the handler: the family's, a domain's, an execution implementation's, another capability's, and the mock mechanism's under each domain's path and operation names. The service's one generated client MUST be a separate client distribution that offers all of them and depends on no service, persistence, or web-framework package; the family kit itself MUST contain no client. A domain, an execution implementation, or another capability MUST contribute the handlers of the routes it serves, and the family's mock mechanism MUST supply its handlers once, over a mount a compute domain names. Direct VM operator APIs MAY retain VM-owned VM action, relay, and VM pool-configuration models; callers import compute-owned models from the contracts distribution.
 
 #### Scenario: Bare-metal storefront installs the shared client
 - **WHEN** a bare-metal caller installs the compute-provisioning client without VM execution extras
@@ -309,23 +309,23 @@ Shared storefront/provisioner DTOs, the job, host, credential, lease, system-sta
 
 #### Scenario: A domain's routes are signed and authenticated
 - **WHEN** a compute domain mounts routes on the provisioning service
-- **THEN** it contributes their route contracts, and neither the compute-provisioning client nor the service's authentication needs a compute-provisioning change to sign or authorize them
+- **THEN** it contributes their handlers and the service's specification declares them, and neither the client nor the service's authentication holds code for them
 
 #### Scenario: An operator reads a lease
 - **WHEN** an operator reads a VM or bare-metal lease through the generic lease routes
 - **THEN** the response is the neutral lease view, carrying no VM-only field
 
 #### Scenario: A test reads a mock rule through the family client
-- **WHEN** a test lists or installs a bare-metal or VM mock rule through the family's mock-rule client, constructed with that domain's mount
-- **THEN** the request is signed with the domain's existing path and operation name, and the test receives the family's typed rule model from the contracts distribution
+- **WHEN** a test lists or installs a bare-metal or VM mock rule through the provisioning client
+- **THEN** the request is signed with the domain's existing path and operation name, and the test receives the rule as the client's typed class for it
 
 #### Scenario: A compute domain mounts the mock mechanism
 - **WHEN** a compute domain mounts the mock mechanism's routes
-- **THEN** it states its path prefix and operation-name prefix, and its route contracts and typed client come from the family without a declaration of its own
+- **THEN** it names its mount and takes the family's handlers, and the service's specification declares the routes under that domain's path and operation names
 
 #### Scenario: An operator runs a worker control
-- **WHEN** an operator checks leases, runs or advances a convergence cycle, or rotates the provisioning identity through the family client
-- **THEN** the answer is a typed model from the contracts distribution
+- **WHEN** an operator checks leases, runs or advances a convergence cycle, or rotates the provisioning identity through the provisioning client
+- **THEN** the answer is the client's typed class for it
 
 ### Requirement: Compute-owned provisioning service
 
@@ -1484,15 +1484,14 @@ connection requires for execution.
 A compute provisioning adapter MUST NOT depend on or import another provisioning
 adapter or the deployed provisioning service, including under `TYPE_CHECKING`. It
 receives its collaborators from composition. No neutral provisioning module MAY import a
-domain's operator client; compatibility flows from a domain client to the neutral
-contract.
+domain's package; compatibility flows from a domain to the neutral contract.
 
 #### Scenario: Package boundaries are checked
 
 - **WHEN** the import-boundary check runs
 - **THEN** neither the VM nor the bare-metal provisioning adapter imports
   `compute_provisioning_service` or the other adapter, and no `compute_provisioning`
-  module imports `vm_provisioning_operator`
+  module imports an adapter or a domain's vocabulary
 
 ### Requirement: Domains contribute their inventory views
 
@@ -1544,16 +1543,16 @@ reading or interpreting it.
 
 ### Requirement: Domain routes are bound through accessors
 
-A provisioning adapter that contributes routes MUST supply them as router factories
-taking zero-argument accessors for its collaborators, and MUST NOT import the deployed
+A provisioning adapter that contributes routes MUST supply their handlers, by operation,
+from factories taking zero-argument accessors for its collaborators, and MUST NOT import the deployed
 service's composition module to find them. A route whose collaborator is not yet
 composed MUST answer 503.
 
 #### Scenario: A route is mounted before composition
 
-- **WHEN** the service mounts an adapter's routes before its lifespan has composed the
+- **WHEN** the service binds an adapter's handlers before its lifespan has composed the
   adapter's collaborators
-- **THEN** the routes resolve them through the accessors at request time, and a request
+- **THEN** the handlers resolve them through the accessors at request time, and a request
   arriving before composition answers 503
 
 ### Requirement: What is held for a reservation is returned with its capacity
@@ -1740,11 +1739,10 @@ MUST be refused. The lease's target MUST be the one the reservation's fulfillmen
 
 ### Requirement: Every provisioning route admits the administrator
 
-Every route on the provisioning service's route table MUST admit the `admin` role, in
+Every signed operation of the provisioning service's specification MUST admit the `admin` role, in
 addition to any other role it admits, since every resource the service holds — hosts,
-relays, leases, jobs, and the capacity and pools it hosts — is its operator's. A route
-contract a domain contributes that does not admit `admin` MUST be refused when the table
-is assembled.
+relays, leases, jobs, and the capacity and pools it hosts — is its operator's. The
+service MUST refuse to start over one that does not, naming it.
 
 #### Scenario: An operator calls a storefront route
 
@@ -1754,8 +1752,8 @@ is assembled.
 
 #### Scenario: A domain contributes a seller-only route
 
-- **WHEN** a domain declares a route whose roles omit `admin`
-- **THEN** the provisioning service refuses to assemble its route table
+- **WHEN** the specification declares a domain's route whose roles omit `admin`
+- **THEN** the provisioning service refuses to start, naming the operation
 
 ### Requirement: Leases have one family surface that records and releases
 
@@ -2011,12 +2009,12 @@ The compute provisioning composition MUST supply the site authority's release gu
 
 ### Requirement: Host import belongs to the execution implementation that reads its format
 
-A host-import route that reads an implementation's inventory format MUST be contributed by that implementation, with its route contract, route service, and typed client; the compute family's host routes MUST serve only format-neutral host administration and connectivity.
+A host-import route that reads an implementation's inventory format MUST be contributed by that implementation, with its route service and wire models; the compute family's host routes MUST serve only format-neutral host administration and connectivity.
 
 #### Scenario: Hosts are imported from an Ansible inventory
 
 - **WHEN** an operator imports hosts from an Ansible INI inventory
-- **THEN** the Ansible implementation's import route parses it and registers the hosts through the host authority, and the family's host route contracts name no inventory format
+- **THEN** the Ansible implementation's import route parses it and registers the hosts through the host authority, and the family's host routes name no inventory format
 
 ### Requirement: Lease release delegates to durable fulfillment teardown
 
@@ -2288,62 +2286,52 @@ periodic watchdog processing MUST reconcile missed transitions.
 
 ### Requirement: The provisioning service answers an unroutable request by what failed to match
 
-The provisioning service's authentication middleware MUST answer a request that resolves to
-no route contract, without signing it, with 404 when no contract names its path, 405 naming
-the allowed methods when a contract names its path under another method, and 400 naming the
-field when its route's body resource cannot be bound. Such an answer is unsigned because no
-contract supplies the operation and resource a response proof binds.
-
-A route contract's path pattern MUST consist of literal segments, single-segment named
-captures (`[^/]+`), and finite alternations of literal segments, optionally ending in an
-optional trailing slash (`/?`), and building a contract from a declaration MUST refuse any
-other pattern. Composing the route table MUST compare the contracts of different
-contributions segment by segment, a pattern ending in an optional slash as both its forms,
-and MUST refuse, before the service accepts traffic, two whose method and segments can
-match one request. Within one contribution, the first matching contract MUST decide, in
-the order its owner gave.
+The provisioning service MUST answer a request that matches no operation it serves with
+404 when none names its path, 405 naming the allowed methods when one names its path under
+another method, and 400 naming the field when its operation's resource cannot be bound from
+the body. The answer is signed over the request identity the request states, and unsigned
+when it states none, as
+[marketplace-identity](../marketplace-identity/spec.md#requirement-a-public-operation-is-answered-signed-without-request-authentication)
+requires of every authority. How paths are written, ordered and refused at startup is
+[service-api-contracts](../service-api-contracts/spec.md).
 
 #### Scenario: An unknown path is requested
 
-- **WHEN** a request names a path no route contract matches
-- **THEN** the service answers an unsigned 404 before checking authentication
+- **WHEN** a request names a path no operation serves
+- **THEN** the service answers 404 and no handler runs
 
 #### Scenario: A known path is requested with another method
 
-- **WHEN** a request uses a method no contract binds to a path a contract names
-- **THEN** the service answers an unsigned 405 whose `Allow` names the contract's methods
+- **WHEN** a request uses a method no operation declares on a path the specification names
+- **THEN** the service answers 405 whose `Allow` names the declared methods
 
 #### Scenario: A route's body resource is missing
 
-- **WHEN** a request matches a route whose bound resource is a body field it omits
-- **THEN** the service answers an unsigned 400 naming the field
+- **WHEN** a request matches an operation whose resource is read from a body field it omits
+- **THEN** the service answers 400 naming the field
 
 #### Scenario: Two contributions claim one route
 
-- **WHEN** the route table is composed from two contributions whose contracts, compared
-  segment by segment, can both match one method and path
-- **THEN** composition is refused before the service accepts traffic
-
-#### Scenario: A contract's pattern is outside the grammar
-
-- **WHEN** a contribution declares a route whose pattern uses a construct other than a
-  literal segment, a single-segment capture, a literal alternation, or a terminal optional
-  slash
-- **THEN** building its contract is refused, naming the route
+- **WHEN** two contributions name a handler for one operation
+- **THEN** composition is refused before the service accepts traffic, naming the operation
 
 #### Scenario: The service's own route table composes
 
-- **WHEN** the provisioning composition root assembles the family's routes and every
-  contribution the service ships
-- **THEN** every contract is built under the grammar and composition succeeds
-- **AND** a path with or without a route's optional trailing slash resolves to that route
+- **WHEN** the provisioning composition root starts with every contribution the service ships
+- **THEN** every operation has one handler and the service starts
+
+#### Scenario: A contract's pattern is outside the grammar
+
+- **WHEN** the specification declares a path with a segment that is neither literal text nor
+  one parameter
+- **THEN** the service refuses to start, naming the path
 
 #### Scenario: One contribution orders overlapping routes
 
-- **WHEN** one contribution declares a literal route before a capture route that would also
-  match it
-- **THEN** composition succeeds and a request for the literal path resolves to the literal
-  route
+- **WHEN** one contribution serves a literal path and a parameter path that would also match
+  it
+- **THEN** a request for the literal path reaches the literal path's handler, whatever order
+  the contribution names them in
 
 ### Requirement: The family client names an unauthenticated answer
 
@@ -2353,9 +2341,9 @@ authentication is malformed or from another principal. It MUST still refuse the 
 and the report MUST contain no part of the response body, no header value, and no
 credential.
 
-#### Scenario: The client and service route tables differ
+#### Scenario: Something before the service answers
 
-- **WHEN** the client sends a request the service's table does not route and receives an
+- **WHEN** the client sends a request and a gateway before the service answers it with an
   unsigned 405
 - **THEN** the client refuses it and reports an unauthenticated 405
 
@@ -4142,7 +4130,7 @@ MUST be answered with it before the pool's delivery is checked.
 
 ### Requirement: A storefront hears from its site only through steps a pause holds
 
-Compute provisioning MUST send to a storefront only through its event delivery worker's consumers. A command or lease-watchdog cycle that records a lease-end or capacity-released event MUST, while event delivery is not paused, run the storefront consumers' delivery cycles for it before returning; a delivery that fails there MUST be logged, MUST NOT fail the command or cycle, and MUST be retried on the worker's timer. While event delivery is paused the event MUST stay recorded for the worker, and `POST /api/v1/system/event-delivery/run-cycle` MUST run its delivery attempt. A pause MUST hold every inline delivery that starts after the pause is acknowledged; an inline delivery already under way when the pause lands MAY still complete, and the worker's gate MAY count its timer cycles only. The capacity-reservation watchdog, which records a hold's expiry, MUST hold its timer at a gate while paused and MUST offer, through route contracts the provisioning client binds, a pause, a resume and one cycle that runs its production cycle, answering whether it is paused and at its gate, as the lease watchdog does.
+Compute provisioning MUST send to a storefront only through its event delivery worker's consumers. A command or lease-watchdog cycle that records a lease-end or capacity-released event MUST, while event delivery is not paused, run the storefront consumers' delivery cycles for it before returning; a delivery that fails there MUST be logged, MUST NOT fail the command or cycle, and MUST be retried on the worker's timer. While event delivery is paused the event MUST stay recorded for the worker, and `POST /api/v1/system/event-delivery/run-cycle` MUST run its delivery attempt. A pause MUST hold every inline delivery that starts after the pause is acknowledged; an inline delivery already under way when the pause lands MAY still complete, and the worker's gate MAY count its timer cycles only. The capacity-reservation watchdog, which records a hold's expiry, MUST hold its timer at a gate while paused and MUST offer, through operations the provisioning client offers, a pause, a resume and one cycle that runs its production cycle, answering whether it is paused and at its gate, as the lease watchdog does.
 
 #### Scenario: A terminate while event delivery is paused
 
@@ -4219,6 +4207,20 @@ The lease lifecycle MUST build the end context of a lease it claimed from what t
 - **WHEN** a deal misses its delivery deadline and no `lease_ended` report has reached its storefront
 - **THEN** nothing the site provides makes the seller's `delivery_end` filing wait for one
 
+### Requirement: The provisioning service's storefront calls fit both compute storefronts
+
+The provisioning service calls the one storefront it is configured with, which may be the VM or the bare-metal storefront, for four operations: capacity released, lease ended, health and system status. It MUST make them through one storefront client, without configuration naming the storefront's kind. A test MUST hold each of the four requests, and the parts of each answer the service reads, to both storefronts' specifications.
+
+#### Scenario: One storefront's callback changes
+
+- **WHEN** a change makes the bare-metal storefront's specification refuse the capacity-released request the provisioning service sends
+- **THEN** the provisioning service's tests fail, naming the storefront and the operation
+
+#### Scenario: Provisioning reports a lease's end to a bare-metal storefront
+
+- **WHEN** a lease ends at a provisioning service configured with a bare-metal storefront's address
+- **THEN** the storefront admits the report as it admits one from a service beside a VM storefront
+
 ## Evidence
 
 - Bare-metal obligation servicing resolved from the accepted Agreement: `domains/bare_metal/storefront/tests/test_obligation_servicing.py` and `test_app_composition.py`.
@@ -4226,7 +4228,7 @@ The lease lifecycle MUST build the end context of a lease it claimed from what t
 - Multidimensional scheduling eligibility, including secondary-dimension rejection and GPU-only requests: `provisioning/compute/service/tests/integration/test_scheduling_composition.py`.
 - Persisted asynchronous job lifecycle and polling: `provisioning/compute/service/tests/integration/test_vms_api.py`.
 - Executor-specific release, failed-release capacity retention, retry, and force release: `provisioning/compute/service/tests/integration/test_bare_metal_leases_api.py`, `test_leases_api.py`, and `test_ledger_lease_lifecycle.py`.
-- Adapter composition and generic import boundaries: `provisioning/compute/service/tests/unit/test_authority_composition.py`, `test_route_table_composition.py`, and `test_import_boundaries.py`.
+- Adapter composition and generic import boundaries: `provisioning/compute/service/tests/unit/test_authority_composition.py`, `test_routes.py`, and `test_import_boundaries.py`.
 - VM sizing precedence (committed reservation, pool default, unset), relay access-path selection, and teardown from the lease: `domains/vms/provisioning/adapter/tests/unit/test_vm_fulfillment_plan.py` (`TestSizingPrecedence`, `TestRelayAccessPath`, `TestTeardown`); the delivered credentials and endpoint: `provisioning/compute/service/tests/integration/test_fulfillment_api.py::TestStatusAndResultQueries`.
 - Relay administration, token confidentiality, rebinding, and definition-document reconciliation: `provisioning/compute/tests/integration/test_relay_administration.py`, `test_relay_port_allocator.py`, and `test_relay_port_leases.py`, over the family's own schema; VM's pool configuration's relay reference, `domains/vms/provisioning/adapter/tests/integration/test_relay_pool_configuration.py`; through the canonical client, `provisioning/compute/service/tests/integration/test_relays_api.py`; the service's importer, `provisioning/compute/service/tests/integration/test_definition_document_digest.py` and `test_definition_document_restart_safety.py`.
 - Relay ports held through fulfillment convergence, including a failed creation, and the reservation-released predicate reconciliation is given: `provisioning/compute/service/tests/integration/test_fulfillment_convergence.py`; their return with a reservation's capacity: `provisioning/compute/tests/integration/test_release.py` and `kit/site/tests/integration/test_ledger.py`.

@@ -1,6 +1,6 @@
 """System status reports every lifecycle loop and its last cycle's outcome.
 
-Driven through the canonical storefront client against the storefront's own
+Driven through the storefront's client against the storefront's own
 application instance, built by its app factory with every route and its
 response signing and administrator authentication, over a real SQLite
 database. The application's lifespan is not run, since composing the
@@ -25,13 +25,13 @@ from unittest.mock import patch
 
 import httpx
 import pytest
+from apicredits_storefront_client import CreditsStorefrontClient, RefusalError
 from market_alkahest import ALKAHEST_CHAIN_PROBE_LOOP, AlkahestChainProbe, ProbedChain
 from market_capacity_publication import SiteEventCycle
 from market_config.config_loader import ChainConfig
-from market_identity import Ed25519Signer, TrustedIdentitySet
+from market_identity import Ed25519Signer
 from market_settlement_runtime import SettlementServicingWorker
-from storefront_client import StorefrontClient
-from storefront_client.client import StorefrontClientError
+from market_signed_http.fixtures.answer_check import rejection_test
 
 import apicredits_storefront.container as container
 import apicredits_storefront.server as server
@@ -58,8 +58,9 @@ from apicredits_storefront.settlement_composition import (
     build_storefront_settlement_registry,
 )
 from apicredits_storefront.utils import config as storefront_config
-from tests.admission import trust_administrators
+from tests.admission import BASE_URL, client_of, served, trust_administrators
 from tests._settings_overrides import settings_overrides
+from tests.credits_authority import declared_resource
 from tests.site_authority import signed_site_answer, verified_site_request
 from tests.integration.test_publish_reconcile import _QuotaRuntime, _quota_service
 
@@ -152,13 +153,13 @@ async def storefront(db, monkeypatch):
         await loops.stop_loops()
 
 
-def _admin(app, *, raise_app_exceptions: bool = True) -> StorefrontClient:
-    return StorefrontClient(
-        "http://seller",
-        signer=ADMIN_SIGNER,
-        caller_role="admin",
-        expected_publishers=TrustedIdentitySet(identities=(STOREFRONT_SIGNER.identity,)),
-        transport=httpx.ASGITransport(app=app, raise_app_exceptions=raise_app_exceptions),
+def _admin(app, *, raise_app_exceptions: bool = True) -> CreditsStorefrontClient:
+    return client_of(
+        app,
+        ADMIN_SIGNER,
+        "admin",
+        publisher=STOREFRONT_SIGNER.identity,
+        transport=served(app, raise_app_exceptions=raise_app_exceptions),
     )
 
 
@@ -179,8 +180,8 @@ async def test_every_loop_is_reported_with_its_state(storefront):
         CAPACITY_EVENTS_POLLER,
         capacity_site_loop_name(_SITE),
     ):
-        assert lifecycle[name]["state"] == "paused", name
-        assert lifecycle[name]["last_outcome"] is None, name
+        assert lifecycle[name].state == "paused", name
+        assert lifecycle[name].last_outcome is None, name
 
 
 async def test_a_stepped_cycle_failing_on_an_unexpected_error_is_reported_by_type(storefront):
@@ -193,18 +194,18 @@ async def test_a_stepped_cycle_failing_on_an_unexpected_error_is_reported_by_typ
 
     async with _admin(app, raise_app_exceptions=False) as admin:
         await admin.admin_pause_lifecycle_loops()
-        with pytest.raises(StorefrontClientError) as failed:
+        with pytest.raises(RefusalError) as failed:
             await admin.admin_run_lifecycle_cycle("settlement-servicing")
         status = await admin.get_system_status()
 
-    assert failed.value.status_code == 500
+    assert failed.value.status == 500
     servicing = status.lifecycle[SETTLEMENT_SERVICING]
-    assert servicing["state"] == "paused"
-    outcome = servicing["last_outcome"]
-    assert outcome["trigger"] == "step"
-    assert outcome["completed"] is False
-    assert outcome["stage"] == "run"
-    assert outcome["error"] == {"type": "ConnectionError", "message": None}
+    assert servicing.state == "paused"
+    outcome = servicing.last_outcome
+    assert outcome.trigger == "step"
+    assert outcome.completed is False
+    assert outcome.stage == "run"
+    assert outcome.error.to_dict() == {"type": "ConnectionError", "message": None}
     assert _AUTHORITY_URL not in str(status)
 
 
@@ -221,11 +222,11 @@ async def test_a_sites_failing_capacity_event_feed_is_reported_under_its_loop(st
         status = await admin.get_system_status()
 
     poller = status.lifecycle[capacity_site_loop_name(_SITE)]
-    assert poller["state"] == "running"
-    assert poller["last_outcome"]["trigger"] == "timer"
-    assert poller["last_outcome"]["completed"] is False
-    assert poller["last_outcome"]["error"] == {"type": "ConnectionError", "message": None}
-    assert status.lifecycle[CAPACITY_EVENTS_POLLER]["last_outcome"] is None
+    assert poller.state == "running"
+    assert poller.last_outcome.trigger == "timer"
+    assert poller.last_outcome.completed is False
+    assert poller.last_outcome.error.to_dict() == {"type": "ConnectionError", "message": None}
+    assert status.lifecycle[CAPACITY_EVENTS_POLLER].last_outcome is None
     assert _AUTHORITY_URL not in str(status)
 
 
@@ -305,7 +306,7 @@ async def test_the_chain_probe_loop_steps_alkahest_from_unreachable_to_ready(
     await asyncio.wait_for(loops.await_quiescence(), timeout=1.0)
 
     def alkahest(status) -> dict:
-        (item,) = [m for m in status.settlement if m["mechanism"] == "alkahest.v1"]
+        (item,) = [m for m in status.settlement if m.mechanism == "alkahest.v1"]
         return item
 
     async with _admin(app) as admin:
@@ -317,15 +318,15 @@ async def test_the_chain_probe_loop_steps_alkahest_from_unreachable_to_ready(
         await admin.admin_run_lifecycle_cycle("alkahest-chain-probe")
         ready = alkahest(await admin.get_system_status())
 
-    assert held.lifecycle[ALKAHEST_CHAIN_PROBE_LOOP]["state"] == "paused"
-    assert [(b["code"], b["kind"]) for b in alkahest(held)["blockers"]] == [
+    assert held.lifecycle[ALKAHEST_CHAIN_PROBE_LOOP].state == "paused"
+    assert [(b.code, b.kind) for b in alkahest(held).blockers] == [
         ("alkahest.chain_unreachable", "reachability")
     ]
-    assert refused["public_details"]["chain_probe"]["anvil"]["result"] == (
+    assert refused.public_details["chain_probe"]["anvil"]["result"] == (
         "alkahest.chain_unreachable"
     )
-    assert ready["ready"] is True
-    assert ready["public_details"]["chain_probe"]["anvil"]["result"] == "reachable"
+    assert ready.ready is True
+    assert ready.public_details["chain_probe"]["anvil"]["result"] == "reachable"
 
 
 #: Nothing listens on the discard port, so every connection to it is refused.
@@ -395,12 +396,12 @@ async def test_startup_does_not_wait_for_an_unreachable_credits_service(
             status = await admin.get_system_status()
 
     assert health.checks["database"] == "ok"
-    assert first["state"] == WAITING
-    assert first["reason"] == CREDITS_SERVICE_UNANSWERED
+    assert first.to_dict()["state"] == WAITING
+    assert first.to_dict()["reason"] == CREDITS_SERVICE_UNANSWERED
     # Still waiting, and still trying: waiting does not give the seed up.
-    assert (second["state"], second["attempts"]) == (WAITING, 2)
-    outcome = status.lifecycle[LISTING_SEED]["last_outcome"]
-    assert (outcome["trigger"], outcome["completed"]) == ("step", True)
+    assert (second.to_dict()["state"], second.to_dict()["attempts"]) == (WAITING, 2)
+    outcome = status.lifecycle[LISTING_SEED].last_outcome
+    assert (outcome.trigger, outcome.completed) == ("step", True)
     # Status reports the credits service degraded, and never its URL.
     assert status.checks["credits_service"] == "unreachable"
     assert status.status == "degraded"
@@ -443,7 +444,7 @@ class _CreditsLedger:
             resource=resource_id,
         )
         return signed_site_answer(
-            verified, authority=_LEDGER_SIGNER, status=200, body={"resource_id": resource_id}
+            verified, authority=_LEDGER_SIGNER, status=200, body=declared_resource(resource_id, 100)
         )
 
 
@@ -496,23 +497,20 @@ async def test_the_seed_completes_once_the_credits_service_answers(
             done = await admin.admin_run_lifecycle_cycle("listing-seed")
             status = await admin.get_system_status()
 
-    assert (waiting["state"], waiting["reason"]) == (WAITING, CREDITS_SERVICE_UNANSWERED)
-    assert (done["state"], done["attempts"]) == (DONE, 2)
+    assert (waiting.to_dict()["state"], waiting.to_dict()["reason"]) == (WAITING, CREDITS_SERVICE_UNANSWERED)
+    assert (done.to_dict()["state"], done.to_dict()["attempts"]) == (DONE, 2)
     assert ledger.registrations == 1
-    listing = await db.load_listing(listing_id=done["listing_id"])
+    listing = await db.load_listing(listing_id=done.to_dict()["listing_id"])
     assert listing["status"] == "open"
-    binding = await db.load_listing_binding(listing_id=done["listing_id"])
+    binding = await db.load_listing_binding(listing_id=done.to_dict()["listing_id"])
     assert (binding.site_id, binding.physical_resource_id) == ("tokens", "demo-quota")
-    outcome = status.lifecycle[LISTING_SEED]["last_outcome"]
-    assert (outcome["trigger"], outcome["completed"]) == ("step", True)
+    outcome = status.lifecycle[LISTING_SEED].last_outcome
+    assert (outcome.trigger, outcome.completed) == ("step", True)
 
 
 async def test_an_unsigned_status_read_is_refused(storefront):
     # Rejection path: system status is the administrator's signed read, and a
     # request carrying no signature states no profile the storefront accepts.
     app = storefront[0]
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://seller"
-    ) as client:
-        response = await client.get("/api/v1/system/status")
-    assert response.status_code == 400
+    async with httpx.AsyncClient(transport=served(app), base_url=BASE_URL) as raw:
+        await raw.get("/api/v1/system/status", extensions=rejection_test(400, "unsupported_protocol"))

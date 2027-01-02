@@ -11,13 +11,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from typing import Any, Awaitable, Callable
 
 from market_identity import Identity
+from market_signed_http import RefusalError
 
-from arkhai_apicredits.settlement.credits_client import (
-    CreditIssuanceRequest,
-    CreditKeyTarget,
-    CreditsServiceClient,
-    CreditsServiceError,
-)
+from arkhai_apicredits.settlement.credits_client import CreditIssuanceRequest, CreditIssuer, CreditKeyTarget
 
 logger = logging.getLogger(__name__)
 
@@ -94,10 +90,8 @@ def encode_credit_fulfillment(
 async def fulfill_api_credits_obligation(
     *,
     evidence: SettlementEvidence,
+    credits_client: CreditIssuer,
     retry_uncertain: bool = False,
-    credits_client: CreditsServiceClient | None = None,
-    service_url: str | None = None,
-    admin_key: str | None = None,
     stage_event: StageEventFn,
     apply_failure_policy: ApplyFailurePolicyFn | None = None,
     held_reservation: dict[str, Any] | None = None,
@@ -114,10 +108,6 @@ async def fulfill_api_credits_obligation(
         else None
     )
     resource_id = listing_resource.get("resource_id")
-    if credits_client is None:
-        if service_url is None or admin_key is None:
-            raise ValueError("credits_client or service_url/admin_key is required")
-        credits_client = CreditsServiceClient(service_url, admin_key)
 
     async def _fail(reason: str, message: str) -> dict[str, Any]:
         if apply_failure_policy is not None:
@@ -165,13 +155,8 @@ async def fulfill_api_credits_obligation(
     )
     try:
         issuance = await credits_client.submit_credit_issuance(request)
-    except CreditsServiceError as error:
-        retryable = (
-            error.status_code == 0
-            or error.status_code in {408, 425, 429}
-            or error.status_code >= 500
-        )
-        if retry_uncertain and retryable:
+    except RefusalError as error:
+        if retry_uncertain and (error.status in {408, 425, 429} or error.status >= 500):
             stage_event(
                 "provision",
                 "issuance_retryable",
@@ -185,7 +170,8 @@ async def fulfill_api_credits_obligation(
                 "message": f"Issuance remains retryable: {error}",
                 "settlement_ref": settlement_ref,
             }
-        return await _fail(error.reason, f"Issuance refused: {error}")
+        reason = "unauthenticated_service" if error.unverified else error.code or f"http_{error.status}"
+        return await _fail(reason, f"Issuance refused: {error}")
     except Exception as error:
         if retry_uncertain:
             stage_event(

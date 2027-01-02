@@ -32,17 +32,18 @@ class VmRateListingCreated:
         lane's servicing declaration lets publication do."""
         require_state(deal_state, "_registry_reachable", "_supply_seeded")
         resource = deal_driver.listing_resource()
-        listing_id = storefront_seller_client.create_listing(
+        listing_id = deal_driver.create_listing(
+            storefront_seller_client,
             listing_resource=resource,
             capacity_source=capacity_source_for(resource),
             max_duration_seconds=DURATION_HOURS * 3600,
             settlements=[deal_driver.listing_settlement()],
         ).listing_id
         assert listing_id, "listing creation returned no listing id"
-        listing = storefront_admin_client.get_listing(listing_id)
+        listing = storefront_admin_client.get_listing_sync(listing_id)
         assert listing.status == "open" and listing.paused is False, listing
-        published = registry_client.get_listing(listing_id)
-        assert str(published.id) == listing_id, published
+        published = registry_client.get_listing_sync(listing_id).listing
+        assert published.listing_id == listing_id, published
         deal_state.seller_listing_id = listing_id
         deal_state.listing_published = True
         log.info("[03] Rate listing %s created for resource %s and published",

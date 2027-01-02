@@ -571,7 +571,7 @@ class _SettleStatus:
     def __init__(self, passwords: dict[str, str]) -> None:
         self.passwords = passwords
 
-    def get_settle_status(self, escrow_uid):
+    def get_settle_status_sync(self, escrow_uid):
         return SimpleNamespace(tenant_credentials={"password": self.passwords[escrow_uid],
                                                    "key_type": "provided"})
 

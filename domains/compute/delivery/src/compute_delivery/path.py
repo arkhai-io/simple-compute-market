@@ -18,7 +18,7 @@ import logging
 import sqlite3
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
-from typing import Any, TypeVar
+from typing import Any, TypeGuard, TypeVar
 
 from compute_provisioning_contracts import (
     FulfillmentAcceptanceResponse,
@@ -48,7 +48,7 @@ from market_deal_servicing import (
 from market_deal_servicing.evidence import EvidenceSession, in_transaction
 from market_deal_servicing.journal import ClassificationKind
 from market_identity import canonical_json
-from market_site_client import SiteCapacityAuthenticationError, SiteCapacityClientError
+from market_signed_http import RefusalError
 from pydantic import ValidationError
 
 from .outcome import AccessRefused, DeliveryOutcome, OutcomeKind, RepairReason
@@ -63,6 +63,7 @@ from .ports import (
     SiteFulfillment,
 )
 from .progress import Progress, ProgressUnreadable, read_progress, recorded_identities
+from .site_errors import SITE_ERRORS, site_reason
 from .window import (
     AgreementWindow,
     TimingInvalid,
@@ -88,14 +89,21 @@ _ENDING_LEASE_STATES = frozenset({LeaseState.RELEASING, LeaseState.RELEASED})
 T = TypeVar("T")
 
 
-def _site_refused(exc: SiteCapacityClientError) -> bool:
+@dataclass(frozen=True)
+class _Unanswered:
+    """A site call that returned no usable answer, and why."""
+
+    detail: str
+
+
+def _site_refused(exc: Exception) -> TypeGuard[RefusalError]:
     """A site answer that refuses the effect, as opposed to no usable answer.
 
-    A signed 404 or 409 is the site's decision. An unsigned answer, a transport
-    failure or any other status says nothing about what the site recorded, so
-    the effect may have happened and is repeated, never replaced.
+    A verified 404 or 409 is the site's decision. An answer that is not verified or not
+    readable, a transport failure or any other status says nothing about what the site
+    recorded, so the effect may have happened and is repeated, never replaced.
     """
-    return not isinstance(exc, SiteCapacityAuthenticationError) and exc.status_code in (404, 409)
+    return isinstance(exc, RefusalError) and exc.unverified is None and exc.status in (404, 409)
 
 
 @dataclass
@@ -321,15 +329,15 @@ class ComputeDeliveryPath:
         reservation_id = deal.progress.capacity_reservation_id
         assert reservation_id is not None
         answer = await self._site_commit(deal, reservation_id, claim)
-        if isinstance(answer, SiteCapacityClientError):
-            if not _site_refused(answer):
-                return self._outcome(OutcomeKind.PENDING, deal, detail=f"commit unanswered: {answer}")
+        if isinstance(answer, _Unanswered):
+            return self._outcome(OutcomeKind.PENDING, deal, detail=f"commit unanswered: {answer.detail}")
+        if isinstance(answer, RefusalError):
             return await self._hand_off(deal, self._commit_refused(reservation_id, answer))
         return self._committed(deal, reservation_id, answer)
 
     async def _site_commit(
         self, deal: _Deal, reservation_id: str, claim: ReserveClaim,
-    ) -> Mapping[str, Any] | SiteCapacityClientError:
+    ) -> Mapping[str, Any] | RefusalError | _Unanswered:
         """Commit the Agreement window and the deal's accepted delivery deadline.
 
         The deadline is sent as end service's delivery record holds it, and
@@ -348,10 +356,10 @@ class ComputeDeliveryPath:
                 deal_ref=dict(claim.deal_ref) or None,
                 delivery_deadline_seconds=deal.record.delivery_deadline_seconds,
             )
-        except SiteCapacityClientError as exc:
-            return exc
+        except SITE_ERRORS as exc:
+            return exc if _site_refused(exc) else _Unanswered(site_reason(exc))
         if committed is None:
-            return SiteCapacityClientError("the site answered the commit with no reservation")
+            return _Unanswered("the site answered the commit with no reservation")
         return committed
 
     def _committed(
@@ -407,10 +415,10 @@ class ComputeDeliveryPath:
         if isinstance(answer, Mapping):
             await self._record_reservation(deal, hold_id)
             return self._committed(deal, hold_id, answer) or True
-        if not _site_refused(answer):
+        if isinstance(answer, _Unanswered):
             return DeliveryOutcome(
                 OutcomeKind.PENDING, capacity_reservation_id=hold_id,
-                detail=f"hold commit unanswered: {answer}",
+                detail=f"hold commit unanswered: {answer.detail}",
             )
         lapsed = await self._hold_lapsed(deal, hold)
         if isinstance(lapsed, DeliveryOutcome):
@@ -441,15 +449,15 @@ class ComputeDeliveryPath:
                 lease_start_utc=placement.lease_start_utc,
                 lease_duration_seconds=placement.lease_duration_seconds,
             )
-        except SiteCapacityClientError as exc:
+        except SITE_ERRORS as exc:
             if _site_refused(exc):
                 return self._repair_deal(
                     deal, RepairReason.DOMAIN_RESULT_INVALID, f"accepted_hold:{nid}",
-                    f"the site refused the hold's recorded placement: {exc}",
+                    f"the site refused the hold's recorded placement: {site_reason(exc)}",
                 )
             return DeliveryOutcome(
                 OutcomeKind.PENDING, capacity_reservation_id=hold.capacity_reservation_id,
-                detail=f"hold replay unanswered: {exc}",
+                detail=f"hold replay unanswered: {site_reason(exc)}",
             )
         if replay is None or replay.get("capacity_reservation_id") != hold.capacity_reservation_id:
             # The site answers a replay that found a reservation under the key
@@ -480,14 +488,14 @@ class ComputeDeliveryPath:
                 lease_start_utc=deal.window.start_utc,
                 lease_duration_seconds=deal.window.duration_seconds,
             )
-        except SiteCapacityClientError as exc:
+        except SITE_ERRORS as exc:
             if _site_refused(exc):
                 return await self._hand_off(deal, _Failure(
                     kind="start_failure", cause="reserve_refused",
                     source_ref=f"delivery:reserve-refused:{nid}",
-                    evidence={"site_id": deal.site_id, "status_code": exc.status_code, "detail": str(exc)},
+                    evidence={"site_id": deal.site_id, "status_code": exc.status, "detail": site_reason(exc)},
                 ))
-            return self._outcome(OutcomeKind.PENDING, deal, detail=f"reserve unanswered: {exc}")
+            return self._outcome(OutcomeKind.PENDING, deal, detail=f"reserve unanswered: {site_reason(exc)}")
         if reserved is None:
             return await self._hand_off(deal, _Failure(
                 kind="start_failure", cause="capacity_unavailable",
@@ -521,14 +529,14 @@ class ComputeDeliveryPath:
             deal.progress, step=DeliveryStep.COMMIT, capacity_reservation_id=reservation_id,
         )
 
-    def _commit_refused(self, reservation_id: str, answer: SiteCapacityClientError) -> _Failure:
+    def _commit_refused(self, reservation_id: str, answer: RefusalError) -> _Failure:
         return _Failure(
             kind="start_failure", cause="commit_refused",
             source_ref=f"delivery:commit-refused:{reservation_id}",
             evidence={
                 "capacity_reservation_id": reservation_id,
-                "status_code": answer.status_code,
-                "detail": str(answer),
+                "status_code": answer.status,
+                "detail": site_reason(answer),
             },
         )
 
@@ -686,12 +694,12 @@ class ComputeDeliveryPath:
             activated = await self._capacity.activate_lease(
                 deal.accepted.binding, capacity_reservation_id=reservation_id,
             )
-        except SiteCapacityClientError as exc:
-            if _site_refused(exc) and exc.status_code == 409:
+        except SITE_ERRORS as exc:
+            if _site_refused(exc) and exc.status == 409:
                 return await self._activation_refused(deal, reservation_id, exc)
             return self._repair_deal(
                 deal, RepairReason.SITE_UNANSWERED, f"reservation:{reservation_id}",
-                f"the site has not activated the lease: {exc}",
+                f"the site has not activated the lease: {site_reason(exc)}",
             )
         if activated is None or activated.get("capacity_reservation_id") != reservation_id:
             return self._repair_deal(
@@ -710,7 +718,7 @@ class ComputeDeliveryPath:
         return None
 
     async def _activation_refused(
-        self, deal: _Deal, reservation_id: str, refusal: SiteCapacityClientError,
+        self, deal: _Deal, reservation_id: str, refusal: RefusalError,
     ) -> DeliveryOutcome:
         """Explain a refused activation from the lease as the site records it."""
         lease = await self._fulfillment.get_lease(reservation_id, site_id=deal.site_id)
@@ -718,7 +726,7 @@ class ComputeDeliveryPath:
             # Another lease's state cannot explain this one's refusal.
             return self._repair_deal(
                 deal, RepairReason.ACTIVATION_UNEXPLAINED, f"lease:{reservation_id}",
-                f"the site refused activation ({refusal}) and its lease read names another reservation",
+                f"the site refused activation ({site_reason(refusal)}) and its lease read names another reservation",
             )
         if lease.status in _ENDING_LEASE_STATES:
             return await self._hand_off(deal, _Failure(
@@ -726,12 +734,12 @@ class ComputeDeliveryPath:
                 source_ref=f"delivery:activation-lapsed:{reservation_id}",
                 evidence={
                     "capacity_reservation_id": reservation_id, "lease_status": lease.status.value,
-                    "refusal": str(refusal),
+                    "refusal": site_reason(refusal),
                 },
             ))
         return self._repair_deal(
             deal, RepairReason.ACTIVATION_UNEXPLAINED, f"lease:{reservation_id}",
-            f"the site refused activation ({refusal}) of a lease it reports {lease.status.value}",
+            f"the site refused activation ({site_reason(refusal)}) of a lease it reports {lease.status.value}",
         )
 
     async def _start_billing(self, deal: _Deal, ready: ReadyEvidenceRef) -> DeliveryOutcome | None:

@@ -62,9 +62,10 @@ The foundation's `market_deal_lifecycle.selection.AuthoritySelection` is a
 resource-free option-preference callback. The composition passes registry-local
 resolved `DisputeEntry` lists and installed `TermContext` capabilities. It checks
 the full authority identity and params, installed interface, advertised payment
-mechanism and lifecycle timing/capability rules before commitment. Unknown
-mechanisms cannot carry lifecycle terms. A missing authority list refuses hosted
-options with the diagnostic naming local entries and registry opt-in.
+mechanism and lifecycle timing/capability rules before commitment. An entry that
+states a `rule_system` accepts only options naming it; one that states none accepts
+any. Unknown mechanisms cannot carry lifecycle terms. A missing authority list refuses
+hosted options with the diagnostic naming local entries and registry opt-in.
 
 VM and API-credit policies inject it into `BuyerSettlementPolicy`; bare-metal
 validates its explicit option ID through the same helper. Core receives only a
@@ -82,8 +83,9 @@ without a wallet, registry connection, service credential or deployment.
 
 `BuyerLifecycle` receives a resolver for immutable `BuyerDeal` projections from
 retained Agreements, payment/dispute adapter tables, an `OperationStore` and a
-signed `BuyerPeer`. `FileEvidenceStore` also implements the atomic operation
-store; reopening it retains the same-key/content guard across process restarts.
+signed `BuyerPeer`. `StorefrontPeer` is that peer over `LifecycleCalls`, which a buyer
+supplies from its storefront's client, with `SignedExchanges` as the client's capture.
+`FileEvidenceStore` also implements the atomic operation store; reopening it retains the same-key/content guard across process restarts.
 The operation guard is retained even when evidence becomes eligible for pruning.
 The generic kit imports neither a mechanism nor a dispute implementation.
 
@@ -92,9 +94,11 @@ The generic kit imports neither a mechanism nor a dispute implementation.
 adapter. The returned outcome is the counterpart's unchanged answer, including
 mixed per-part protection, pending results and unknown lost responses. No local
 clock closes a filing window and no requested remedy is applied locally.
-`append(...)` asks the dispute adapter to package the supplied evidence; callers
-never manufacture interface-specific append JSON. Free-form filing requests are
-built by the owning dispute adapter and carried as an `InterfaceRequest` payload.
+`append(...)` asks the dispute adapter to package the supplied evidence, naming
+`BuyerDeal.buyer` as its producer; callers never manufacture interface-specific
+append JSON, and a deal naming no buyer is refused before anything is sent.
+Free-form filing requests are built by the owning dispute adapter and carried as an
+`InterfaceRequest` payload.
 
 After a potentially recorded filing the half sends a stable-key courtesy hint.
 An optional asynchronous `observe_hint(message, outcome)` receives its separate

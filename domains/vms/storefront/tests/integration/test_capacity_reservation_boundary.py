@@ -1,16 +1,14 @@
 """Real capacity-boundary integration coverage.
 
 `domains/vms/storefront/tests/fake_site.py` is an in-process fake used by
-almost every other storefront test -- and, by its own docstring, does not
-claim to pin the real wire shapes. It does not strip `resource_id` from
-reserve responses the way `kit/site`'s real router does, so a test built
-only against that fake cannot catch a placement-field-required
-regression on either side of the real wire boundary.
+almost every other storefront test, and decides matching, windows and
+releases itself, so a test built only against it cannot catch a regression in
+what the site's own ledger and handlers answer.
 
-This file mounts the real `market_site.router` into a real FastAPI app,
-authenticated by `kit/authenticated-requests`' admission core over the site's
-own route contracts as a hosting service composes it, and drives it with the
-real `market_site_client.SiteCapacityClient` over `ASGITransport` -- an actual
+This file serves the real `market_site.handlers` through
+`kit/authenticated-requests`' admission core, as a hosting service composes
+them, and drives them with the
+storefront's real `ProvisioningSite` over `ASGITransport` -- an actual
 wire round-trip, not a hand-rolled double -- so a future regression in either
 side of this boundary fails a test instead of shipping quietly again.
 """
@@ -22,13 +20,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from fastapi import FastAPI
+from compute_provisioning_client import ProvisioningSite
 from httpx import ASGITransport
 from market_authenticated_requests import (
     SQLITE_REPLAY_TABLE_MIGRATION,
     AdmissionCore,
-    Unauthenticated,
-    install,
     sqlite_replay_store,
 )
 from market_identity import Ed25519Signer, TrustedIdentitySet
@@ -39,11 +35,9 @@ from sqlalchemy.pool import StaticPool
 
 from market_resource_pools import DEFAULT_POOL_ID, ResourcePool, ResourcePoolFacts
 from market_resource_pools.db import Base as ResourcePoolBase
-from market_site.auth import CAPACITY_ROUTE_CONTRACTS, SiteRouteTable
 from market_site.db import Base
+from market_site.fixtures.application import site_application
 from market_site.ledger import CapacityLedgerService
-from market_site.router import make_capacity_router
-from market_site_client import SiteCapacityClient
 
 
 # Deterministic development keys; never used on a public network.
@@ -105,27 +99,19 @@ def site_app(tmp_path: Path) -> tuple[Any, CapacityLedgerService]:
         pool_id="default",
     )
 
-    app = FastAPI()
-    app.include_router(make_capacity_router(lambda: ledger), prefix="/api/v1")
     core = AdmissionCore(
         signer=lambda: SITE_AUTHORITY_SIGNER,
         trust=lambda role: _SELLERS,
         store=_replay_store(tmp_path / "replay.sqlite3"),
     )
-    authenticated = install(
-        app,
-        core,
-        routes=SiteRouteTable(CAPACITY_ROUTE_CONTRACTS),
-        unauthenticated=Unauthenticated.of(),
-    )
-    return authenticated, ledger
+    return site_application(lambda: ledger, core), ledger
 
 
-def _client(app: Any) -> SiteCapacityClient:
-    return SiteCapacityClient(
+def _client(app: Any) -> ProvisioningSite:
+    return ProvisioningSite(
         "http://test",
         signer=MARKETPLACE_SIGNER,
-        expected_authorities=SITE_AUTHORITIES,
+        trusted=SITE_AUTHORITIES,
         transport=ASGITransport(app=app),
     )
 

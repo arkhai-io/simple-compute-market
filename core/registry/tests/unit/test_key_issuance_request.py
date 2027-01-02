@@ -12,11 +12,8 @@ from datetime import UTC, datetime, timedelta, timezone
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
-from core_registry.api.key_issuance_routes import (
-    ApiKeyIssuanceRequest,
-    IssuanceId,
-    _instant,
-)
+from core_registry.api.key_issuance_model import ApiKeyIssuanceRequest
+from core_registry.api.key_issuance_routes import IssuanceId, _instant
 
 ISSUANCE_ID = TypeAdapter(IssuanceId)
 

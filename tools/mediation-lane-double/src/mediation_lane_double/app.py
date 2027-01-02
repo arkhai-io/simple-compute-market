@@ -1,7 +1,8 @@
 """The dispute authority's HTTP API and the double's control routes, over the service.
 
-The routes are thin: each authenticates its caller, hands the request's parts to
-``MediationDouble``, and answers its body or its refusal. A call to payments may
+The routes are thin: each but the public description and the health check
+authenticates its caller, hands the request's parts to ``MediationDouble``, and
+answers its body or its refusal. A call to payments may
 wait on the network, so the service runs in Starlette's thread pool, and the
 transport-fault middleware runs the classifier, whose filing match may read a
 transaction's parties, on a worker thread: nothing waits on payments on the event
@@ -88,6 +89,11 @@ def create_app(authority: AuthorityFixture, payments: PaymentsPeer, *,
     @app.get("/health")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.get("/")
+    async def describe() -> dict[str, Any]:
+        # Public: an authority describes itself to anyone, whatever the token.
+        return authority.description
 
     @app.post("/cases")
     async def file(request: Request) -> Any:

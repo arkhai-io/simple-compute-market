@@ -16,7 +16,9 @@ reinit: ## Sync this environment, refreshing the internal wheels its lock instal
 	python3 ../../scripts/uv_project.py reinit
 ```
 
-It syncs the environment and upgrades and reinstalls every internal package. It may
+It first makes the project's generated code current with its specification
+([`generated-code.md`, "Generated code is reused until an input changes"](../engineering/generated-code.md#generated-code-is-reused-until-an-input-changes)),
+which runs nothing where it is already. Then it syncs the environment and upgrades and reinstalls every internal package. It may
 rewrite `uv.lock` when an internal wheel's requirements changed without a version bump;
 commit that rewrite. `init` and `install` targets depend on `reinit` rather than syncing
 themselves; test and service targets use `uv run --find-links $(DIST_DIR)` against the

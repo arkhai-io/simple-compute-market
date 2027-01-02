@@ -61,7 +61,8 @@ from market_identity import (
     sign_market_response,
     verify_market_request,
 )
-from registry_client import ListingSummary
+from registry_client.fixtures.listings import build_listing, build_listing_detail
+from registry_client.generated.models.listing_detail import ListingDetail
 from typer.testing import CliRunner
 
 # Deterministic development keys and accounts for this test only; never use
@@ -81,7 +82,9 @@ _NEGOTIATION_ID = "negotiation-0001"
 _REGISTRY_URL = "https://registry.example"
 _REGISTRY_AUTHORITY = "registry-test"
 # A reserved documentation address standing in for the buyer's route to a host.
-_ACCESS = {"host": "192.0.2.10", "port": 22, "user": "tenant0000"}
+_ACCESS = {
+    "negotiation_id": _NEGOTIATION_ID, "method": "ssh", "host": "192.0.2.10", "port": 22, "username": "tenant0000",
+}
 
 _PAYMENTS = {
     # Never contacted: the approval's payments client is the in-memory fake.
@@ -155,7 +158,7 @@ class _Seller:
 
     def _accept(self, body: dict[str, Any]) -> dict[str, Any]:
         proposal = body["proposal"]
-        selection = proposal["settlement_selection"]
+        selection = body["settlement_selection"]
         now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         agreement = Agreement(
             negotiation_id=_NEGOTIATION_ID,
@@ -321,11 +324,10 @@ def test_a_deal_bought_is_recovered_from_the_run_log_buy_wrote(
 
     with _served(seller) as seller_url:
         publisher = TrustedIdentitySet(identities=(_SELLER.identity,))
-        listing = ListingSummary(
-            id=_LISTING_ID,
-            status="open",
+        listing = build_listing(
+            _LISTING_ID,
+            publisher=publisher,
             publisher_id=_PUBLISHER_ID,
-            publisher_principals=publisher,
             storefront_url=seller_url,
             settlement_options=[_OPTION.model_dump(mode="json")],
         )
@@ -336,9 +338,9 @@ def test_a_deal_bought_is_recovered_from_the_run_log_buy_wrote(
             assert identity.principal == _BUYER.identity
 
             class Registry:
-                def get_listing(self, listing_id: str) -> ListingSummary:
+                def get_listing_sync(self, listing_id: str) -> ListingDetail:
                     listing_reads.append(listing_id)
-                    return listing
+                    return build_listing_detail(listing)
 
             yield Registry()
 
@@ -348,6 +350,7 @@ def test_a_deal_bought_is_recovered_from_the_run_log_buy_wrote(
                 buyer_config.payer_account,
                 client_for_owner=payments,
                 terms_policy=terms_policy,
+                registry_url=buyer_config.registry_url,
             )
 
         def no_fresh_identity() -> ResolvedBuyerIdentity:
@@ -450,22 +453,21 @@ def _purchase(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, seller: _Seller, 
     payments = FakePaymentsClient(signer=_PAYMENTS_SERVICE)
 
     with _served(seller) as seller_url:
-        listing = ListingSummary(
-            id=_LISTING_ID, status="open", publisher_id=_PUBLISHER_ID,
-            publisher_principals=TrustedIdentitySet(identities=(_SELLER.identity,)),
+        listing = build_listing(
+            _LISTING_ID, publisher=_SELLER.identity, publisher_id=_PUBLISHER_ID,
             storefront_url=seller_url, settlement_options=[_OPTION.model_dump(mode="json")],
         )
 
         @contextmanager
         def registry_client(buyer_config: Any, identity: ResolvedBuyerIdentity) -> Iterator[Any]:
-            yield type("Registry", (), {"get_listing": lambda self, listing_id: listing})()
+            yield type("Registry", (), {"get_listing_sync": lambda self, listing_id: build_listing_detail(listing)})()
 
         monkeypatch.setattr(cli, "fresh_identity", lambda: _identity("fresh"))
         monkeypatch.setattr(cli, "recovery_identity", lambda run_id: _identity("recovery"))
         monkeypatch.setattr(cli, "registry_client", registry_client)
         monkeypatch.setattr(cli, "payment_approval", lambda buyer_config, *, terms_policy=None: PaymentApproval(
             buyer_config.arkhai_payments, buyer_config.payer_account, client_for_owner=payments,
-            terms_policy=terms_policy,
+            terms_policy=terms_policy, registry_url=buyer_config.registry_url,
         ))
         return CliRunner().invoke(cli.bare_metal_app, [
             "buy", _LISTING_ID, "--option-id", _OPTION.option_id,

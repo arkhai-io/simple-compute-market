@@ -23,6 +23,7 @@ from arkhai_vms_buyer.buy_orchestrator import BuyResult
 from arkhai_vms_buyer.buyer_client import ResumeState, negotiate_with_seller
 from arkhai_vms_buyer.cli import app
 from arkhai_vms_buyer.registry_listing import domain_listing_record
+from arkhai_vms_buyer.storefront_calls import vm_storefront_calls
 from identity_helpers import seller_principals
 from test_buy_resume_cli import _RESOLVED
 from test_negotiation_amounts import RATE_STRUCTURE, selection
@@ -161,7 +162,7 @@ def test_a_resumed_negotiation_anchors_its_bounds_to_the_recorded_opening(buyer_
     opening = {"fields": {"amount": "8000"}, "settlement_selection": selection(listing)}
     negotiate_with_seller(
         seller_url="http://seller.test", principal=_RESOLVED.principal,
-        signer=_RESOLVED.signer, listing_id="L-shape", listing=listing,
+        storefront_calls=vm_storefront_calls(_RESOLVED.signer), listing_id="L-shape", listing=listing,
         initial_price=800, max_price=1000,
         resume=ResumeState(
             negotiation_id="neg-1",

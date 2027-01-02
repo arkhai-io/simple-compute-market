@@ -249,7 +249,9 @@ class DealWatch:
                             fresh.append(event)
                             continue
                         items = EvidenceSession(conn).read(self.negotiation_id).items
-                        payload = self.dispute.build_append(event.case_ref, items)
+                        payload = self.dispute.build_append(
+                            event.case_ref, items, producer=end.read(self.negotiation_id).seller,
+                        )
                         if isinstance(payload, Rejected):
                             raise ValueError(payload.reason)
                         command = LifecycleCommand(

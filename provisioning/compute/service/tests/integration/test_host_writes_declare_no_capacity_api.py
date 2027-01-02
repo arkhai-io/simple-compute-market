@@ -1,4 +1,4 @@
-"""No host write declares capacity, through the canonical clients.
+"""No host write declares capacity, through its client.
 
 A host describes how to reach a machine and sells nothing: neither an INI
 import through ``POST /api/v1/hosts/import``, nor a host definitions document
@@ -7,8 +7,8 @@ the individual host API
 creates a capacity declaration, whatever pool the host is placed in. An
 inventory line still
 carrying ``gpus=`` and ``gpu_model=`` registers its host with those variables
-ignored. Capacity reads go through ``SiteCapacityAdminClient`` and the
-resource-pool projection through ``SiteCapacityClient``.
+ignored. The operator's client lists the declarations, and a storefront's reads the
+resource-pool projection.
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ from sqlalchemy import text
 from compute_provisioning_service import app_runtime
 
 from .test_capacity_api import CapacityApi, capacity  # noqa: F401
+from .conftest import stated
 
 _INI = (
     "[kvm_hosts]\n"
@@ -48,7 +49,7 @@ hosts:
 
 
 async def _declared(capacity: CapacityApi) -> list[dict]:
-    return await capacity.admin.list_resources()
+    return await capacity.resources()
 
 
 async def _projected(capacity: CapacityApi) -> list[str]:
@@ -63,7 +64,7 @@ async def _projected(capacity: CapacityApi) -> list[str]:
 async def test_an_ini_import_declares_nothing(client_and_queue, capacity: CapacityApi):
     client, _ = client_and_queue
 
-    imported = await client.host_import.import_hosts_from_text(_INI, ssh_key_type="path")
+    imported = await client.operator.import_hosts(("inventory.ini", _INI.encode()), ssh_key_type="path")
 
     hosts = {host.host_id: host for host in imported.hosts}
     assert (hosts["kvm1"].pool_id, hosts["kvm2"].pool_id) == ("default", None)
@@ -81,10 +82,10 @@ async def test_an_inventory_line_carrying_gpu_variables_records_nothing_for_them
     was recorded."""
     client, _ = client_and_queue
 
-    imported = await client.host_import.import_hosts_from_text(
-        "[kvm_hosts]\n"
+    imported = await client.operator.import_hosts(
+        ("inventory.ini", "[kvm_hosts]\n"
         "kvm1  ansible_host=10.0.0.1  ansible_user=ubuntu  "
-        "ansible_ssh_private_key_file=/keys/id  gpus=8  gpu_model=H200  pool_id=default\n",
+        "ansible_ssh_private_key_file=/keys/id  gpus=8  gpu_model=H200  pool_id=default\n".encode()),
         ssh_key_type="path",
     )
 
@@ -118,7 +119,7 @@ async def test_a_host_definitions_document_applied_at_startup_declares_nothing(
 
     app_runtime.import_host_definitions_if_configured()
 
-    listed = await client.family.list_hosts(include_disabled=True)
+    listed = await client.operator.list_hosts(include_disabled=True)
     assert {host.host_id: host.pool_id for host in listed.hosts} == {
         "kvm1": "default",
         "kvm2": None,
@@ -132,7 +133,7 @@ async def test_a_host_definitions_document_imported_through_the_api_declares_not
 ):
     client, _ = client_and_queue
 
-    imported = await client.family.import_host_definitions(_HOST_DOCUMENT)
+    imported = await client.operator.import_host_definitions({"yaml_text": _HOST_DOCUMENT})
 
     assert imported.applied is True
     assert sorted(imported.diff.created) == ["kvm1", "kvm2"]
@@ -145,14 +146,14 @@ async def test_creating_or_updating_a_host_through_the_api_declares_nothing(
 ):
     client, _ = client_and_queue
 
-    await client.family.register_host(HostCreate(
+    await client.operator.register_host(stated(HostCreate(
         host_id="kvm1",
         connection=ssh_connection(ssh_host="10.0.0.1", ssh_user="ubuntu", key_path="/keys/id"),
         pool_id="default",
-    ))
+    )))
     assert await _declared(capacity) == []
 
-    await client.family.update_host("kvm1", HostUpdate(enabled=False))
+    await client.operator.update_host("kvm1", stated(HostUpdate(enabled=False)))
 
     assert await _declared(capacity) == []
     assert await _projected(capacity) == []
@@ -164,14 +165,14 @@ async def test_a_declared_host_keeps_its_declaration_whatever_its_inventory_says
     """The operator's declaration is the only statement of what sells: a
     re-import changing the host's entry leaves it unchanged."""
     client, _ = client_and_queue
-    await client.host_import.import_hosts_from_text(_INI, ssh_key_type="path")
+    await client.operator.import_hosts(("inventory.ini", _INI.encode()), ssh_key_type="path")
     await capacity.register("kvm1-gpus", pool_id="default", total_units=2, host_id="kvm1")
 
-    await client.host_import.import_hosts_from_text(
-        _INI.replace("10.0.0.1", "10.0.0.99"), ssh_key_type="path"
+    await client.operator.import_hosts(
+        ("inventory.ini", _INI.replace("10.0.0.1", "10.0.0.99").encode()), ssh_key_type="path"
     )
 
     (declared,) = await _declared(capacity)
     assert (declared["resource_id"], declared["capacity"]) == ("kvm1-gpus", {"gpu_count": 2})
-    kvm1 = await client.family.get_host("kvm1")
+    kvm1 = await client.operator.get_host("kvm1")
     assert kvm1.connection.public["ssh_host"] == "10.0.0.99"

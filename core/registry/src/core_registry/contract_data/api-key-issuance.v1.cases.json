@@ -11,7 +11,7 @@
     "steps": {
       "\"response\": \"lost\"": "the request takes effect and the caller never reads its answer",
       "status": "the answer's status",
-      "schema": "the schema of the version's OpenAPI document the answer's body matches",
+      "schema": "the schema of the registry's specification, openapi.json, the answer's body matches",
       "empty": "the answer has no body",
       "body": "fields of the body and the values they equal",
       "matches": "string fields of the body and the patterns they match",
@@ -527,7 +527,7 @@
           },
           "expect": {
             "status": 401,
-            "schema": "HttpRefusal"
+            "schema": "Refusal"
           }
         },
         {
@@ -545,7 +545,7 @@
           },
           "expect": {
             "status": 401,
-            "schema": "HttpRefusal"
+            "schema": "Refusal"
           }
         },
         {
@@ -558,7 +558,7 @@
           },
           "expect": {
             "status": 401,
-            "schema": "HttpRefusal"
+            "schema": "Refusal"
           }
         },
         {
@@ -572,7 +572,7 @@
           },
           "expect": {
             "status": 401,
-            "schema": "HttpRefusal"
+            "schema": "Refusal"
           }
         },
         {
@@ -585,7 +585,7 @@
           },
           "expect": {
             "status": 401,
-            "schema": "HttpRefusal"
+            "schema": "Refusal"
           }
         },
         {
@@ -599,7 +599,7 @@
           },
           "expect": {
             "status": 401,
-            "schema": "HttpRefusal"
+            "schema": "Refusal"
           }
         },
         {
@@ -703,7 +703,7 @@
           },
           "expect": {
             "status": 422,
-            "schema": "HTTPValidationError"
+            "schema": "InputRefusal"
           }
         },
         {
@@ -717,7 +717,7 @@
           },
           "expect": {
             "status": 422,
-            "schema": "HTTPValidationError"
+            "schema": "InputRefusal"
           }
         }
       ]
@@ -767,7 +767,7 @@
           },
           "expect": {
             "status": 422,
-            "schema": "HTTPValidationError"
+            "schema": "InputRefusal"
           }
         },
         {
@@ -933,7 +933,7 @@
           },
           "expect": {
             "status": 404,
-            "schema": "HttpRefusal"
+            "schema": "Refusal"
           }
         }
       ]
@@ -986,7 +986,7 @@
           },
           "expect": {
             "status": 422,
-            "schema": "HTTPValidationError"
+            "schema": "InputRefusal"
           }
         },
         {
@@ -999,7 +999,7 @@
           },
           "expect": {
             "status": 422,
-            "schema": "HTTPValidationError"
+            "schema": "InputRefusal"
           }
         },
         {

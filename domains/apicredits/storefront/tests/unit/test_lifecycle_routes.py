@@ -1,8 +1,7 @@
-"""The API-credit lifecycle routes, driven through the canonical storefront client.
+"""The API-credit lifecycle routes, driven through the storefront's client.
 
-A component test, not an integration test: it mounts only the lifecycle router,
-behind this storefront's admission core over a real SQLite replay store, on an
-application it assembles
+A component test, not an integration test: it serves the storefront's routes behind
+its admission core over a real SQLite replay store, on an application it assembles
 itself, and starts the loops itself rather than through the storefront's
 lifespan. The loops are the storefront's own registrations -- each sweep's
 timer on the controller over the step its route runs, and the capacity-event
@@ -22,17 +21,15 @@ from dataclasses import dataclass
 
 import httpx
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
+from apicredits_storefront_client import CreditsStorefrontClient, RefusalError
+from market_authenticated_requests import AuthenticatedApplication
 from market_capacity_publication import SiteEventCycle
-from market_identity import Ed25519Signer, TrustedIdentitySet
+from market_identity import Ed25519Signer
 from market_settlement_runtime import SettlementServicingWorker
+from market_signed_http.fixtures.answer_check import rejection_test
 from market_storefront_kit import StorefrontLoopController
-from storefront_client import StorefrontClient
-from storefront_client.client import StorefrontClientError
 
 import apicredits_storefront.container as container
-from apicredits_storefront.controllers.lifecycle_controller import router
 from apicredits_storefront.lifecycle_steps import (
     CAPACITY_EVENTS_POLLER,
     NEGOTIATION_WATCHDOG,
@@ -44,7 +41,7 @@ from apicredits_storefront.lifecycle_steps import (
 )
 from apicredits_storefront.utils.migrations import migrate_storefront_database
 from apicredits_storefront.utils.sqlite_client import SQLiteClient
-from tests.admission import admitted, trust_administrators
+from tests.admission import BASE_URL, application, client_of, served, trust_administrators
 from tests._settings_overrides import settings_overrides
 
 # Deterministic development keys for this test only; never used on any network.
@@ -112,7 +109,7 @@ class _QuotaSites:
 
 @dataclass(frozen=True)
 class _Storefront:
-    app: FastAPI
+    app: AuthenticatedApplication
     loops: StorefrontLoopController
     obligations: _Obligations
     #: The capacity-event aggregate loop's task.
@@ -153,9 +150,7 @@ async def start_storefront(tmp_path, monkeypatch):
             register_api_credit_loops(loops, capacity_runtime=sites or _QuotaSites())
         capacity_aggregate = loops.start_loops()[CAPACITY_EVENTS_POLLER]
         started.append(loops)
-        app = FastAPI()
-        app.include_router(router)
-        return _Storefront(admitted(app), loops, obligations, capacity_aggregate)
+        return _Storefront(application(), loops, obligations, capacity_aggregate)
 
     yield start
     for loops in started:
@@ -167,13 +162,13 @@ async def storefront(start_storefront):
     return start_storefront()
 
 
-def _admin(app, *, raise_app_exceptions: bool = True) -> StorefrontClient:
-    return StorefrontClient(
-        "http://seller",
-        signer=ADMIN_SIGNER,
-        caller_role="admin",
-        expected_publishers=TrustedIdentitySet(identities=(STOREFRONT_SIGNER.identity,)),
-        transport=httpx.ASGITransport(app=app, raise_app_exceptions=raise_app_exceptions),
+def _admin(app, *, raise_app_exceptions: bool = True) -> CreditsStorefrontClient:
+    return client_of(
+        app,
+        ADMIN_SIGNER,
+        "admin",
+        publisher=STOREFRONT_SIGNER.identity,
+        transport=served(app, raise_app_exceptions=raise_app_exceptions),
     )
 
 
@@ -181,7 +176,7 @@ async def test_the_pause_holds_every_loop_and_each_step_runs_while_held(storefro
     app, loops, repository = storefront.app, storefront.loops, storefront.obligations
     async with _admin(app) as admin:
         paused = await admin.admin_pause_lifecycle_loops()
-        assert paused == {
+        assert paused.to_dict() == {
             "paused": True,
             "loops": {
                 NEGOTIATION_WATCHDOG: "paused",
@@ -193,40 +188,39 @@ async def test_the_pause_holds_every_loop_and_each_step_runs_while_held(storefro
         }
 
         stepped = await admin.admin_run_lifecycle_cycle("settlement-servicing")
-        assert stepped == {"loop": SETTLEMENT_SERVICING, "processed": 0}
+        assert stepped.to_dict() == {"loop": SETTLEMENT_SERVICING, "processed": 0}
         assert repository.sweeps == 1
         assert set(loops.states().values()) == {"paused"}
         outcome = loops.last_outcome(SETTLEMENT_SERVICING)
         assert (outcome.trigger, outcome.completed) == ("step", True)
 
         resumed = await admin.admin_resume_lifecycle_loops()
-        assert resumed["paused"] is False
-        assert set(resumed["loops"].values()) == {"running"}
+        assert resumed.paused is False
+        assert set(resumed.loops.values()) == {"running"}
 
 
 async def test_an_unknown_loop_is_not_found(storefront):
     app = storefront.app
     async with _admin(app) as admin:
-        with pytest.raises(StorefrontClientError) as refused:
+        with pytest.raises(RefusalError) as refused:
             await admin.admin_run_lifecycle_cycle("publication")
-    assert refused.value.status_code == 404
+    assert refused.value.status == 404
 
 
 async def test_a_loop_without_a_preview_offers_none(storefront):
     app = storefront.app
     async with _admin(app) as admin:
-        with pytest.raises(StorefrontClientError) as refused:
+        with pytest.raises(RefusalError) as refused:
             await admin.admin_dry_run_lifecycle_cycle("settlement-servicing")
-    assert refused.value.status_code == 404
+    assert refused.value.status == 404
 
 
 async def test_an_unsigned_pause_is_refused(storefront):
     app, loops = storefront.app, storefront.loops
     # Rejection path: an unsigned request states no profile the storefront
     # accepts, and is refused before any loop is held.
-    with TestClient(app) as client:
-        response = client.post("/api/v1/admin/lifecycle/pause")
-    assert response.status_code == 400
+    async with httpx.AsyncClient(transport=served(app), base_url=BASE_URL) as raw:
+        await raw.post("/api/v1/admin/lifecycle/pause", extensions=rejection_test(400, "unsupported_protocol"))
     assert not loops.is_pause_requested()
 
 
@@ -253,9 +247,9 @@ async def test_a_stepped_cycle_failing_on_an_unexpected_error_is_recorded_by_typ
     repository.error = ConnectionError(f"{_AUTHORITY_URL} refused the connection")
     async with _admin(app, raise_app_exceptions=False) as admin:
         await admin.admin_pause_lifecycle_loops()
-        with pytest.raises(StorefrontClientError) as failed:
+        with pytest.raises(RefusalError) as failed:
             await admin.admin_run_lifecycle_cycle("settlement-servicing")
-    assert failed.value.status_code == 500
+    assert failed.value.status == 500
     assert _AUTHORITY_URL not in str(failed.value)
 
     outcome = loops.last_outcome(SETTLEMENT_SERVICING).to_dict()

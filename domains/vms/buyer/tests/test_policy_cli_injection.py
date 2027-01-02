@@ -14,10 +14,11 @@ from market_policy.buyer_policy import (
     PolicyParam,
     inject_policy_cli_params,
 )
+from arkhai_vms_buyer.storefront_calls import vm_storefront_calls
 from identity_helpers import (
     BUYER_SIGNER,
+    reaching,
     seller_principals,
-    signed_response_headers,
     with_accepted_agreement,
 )
 
@@ -92,11 +93,9 @@ def test_negotiate_with_seller_delivers_policy_params_to_the_chain():
 
     from arkhai_vms_buyer.buyer_client import negotiate_with_seller
     from test_buyer_client import (
-        _MockResponse,
         _escrow_proposal,
         _provision,
     )
-    import json
 
     seen_intermediates = []
 
@@ -107,28 +106,20 @@ def test_negotiate_with_seller_delivers_policy_params_to_the_chain():
             proposal=dict(context.our_escrow_proposal or {}),
         ), context
 
-    def fake_urlopen(req, timeout=None):
+    def answer(request):
         body = {
             "negotiation_id": "neg-1",
             "action": "accept",
             "proposal": {"fields": {"amount": 100}},
             "accepted_provision_terms": _provision(3600).model_dump(mode="json"),
         }
-        body = with_accepted_agreement(req, body)
-        return _MockResponse(
-            status=200,
-            text=json.dumps(body),
-            headers=signed_response_headers(req, body),
-        )
+        return with_accepted_agreement(request, body)
 
-    with patch(
-        "core_buyer.negotiation_client.urllib.request.urlopen",
-        side_effect=fake_urlopen,
-    ):
+    with reaching(answer):
         negotiate_with_seller(
             seller_url="http://seller:8001",
             principal=BUYER_SIGNER.identity,
-            signer=BUYER_SIGNER,
+            storefront_calls=vm_storefront_calls(BUYER_SIGNER),
             resolve_seller_principals=seller_principals,
             listing_id="lst-1",
             initial_price=50,
@@ -208,13 +199,11 @@ def test_round_0_exit_never_contacts_the_seller():
     def refusing(history, context):
         return NegotiationDecision(action="exit", reason="not_today"), context
 
-    with patch(
-        "core_buyer.negotiation_client.urllib.request.urlopen",
-    ) as urlopen:
+    with reaching(None) as seller:
         outcome = negotiate_with_seller(
             seller_url="http://seller:8001",
             principal=BUYER_SIGNER.identity,
-            signer=BUYER_SIGNER,
+            storefront_calls=vm_storefront_calls(BUYER_SIGNER),
             resolve_seller_principals=seller_principals,
             listing_id="lst-1",
             initial_price=50,
@@ -226,14 +215,12 @@ def test_round_0_exit_never_contacts_the_seller():
 
     assert outcome.status == "exited"
     assert outcome.reason == "not_today"
-    urlopen.assert_not_called()
+    assert seller.received == []
 
 
 def test_chain_exhaustion_errors_and_releases_the_seller():
     """All-None mid-loop is a local error — but the seller's live thread
     gets a protocol-level exit before the error propagates."""
-    import json
-
     import pytest
 
     from market_policy.negotiation_middleware import (
@@ -243,7 +230,6 @@ def test_chain_exhaustion_errors_and_releases_the_seller():
 
     from arkhai_vms_buyer.buyer_client import negotiate_with_seller
     from test_buyer_client import (
-        _MockResponse,
         _escrow_proposal,
         _provision,
         _seller_proposal,
@@ -257,31 +243,20 @@ def test_chain_exhaustion_errors_and_releases_the_seller():
             ), context
         return None, context  # passes once the seller has countered
 
-    posted_bodies = []
-
-    def fake_urlopen(req, timeout=None):
-        posted_bodies.append(json.loads(req.data.decode("utf-8")))
-        body = {
+    def answer(request):
+        return {
             "negotiation_id": "neg-1",
             "action": "counter",
             "proposal": _seller_proposal(80),
             "accepted_provision_terms": _provision(3600).model_dump(mode="json"),
         }
-        return _MockResponse(
-            status=200,
-            text=json.dumps(body),
-            headers=signed_response_headers(req, body),
-        )
 
-    with patch(
-        "core_buyer.negotiation_client.urllib.request.urlopen",
-        side_effect=fake_urlopen,
-    ):
+    with reaching(answer) as seller:
         with pytest.raises(NegotiationChainExhausted):
             negotiate_with_seller(
                 seller_url="http://seller:8001",
                 principal=BUYER_SIGNER.identity,
-                signer=BUYER_SIGNER,
+                storefront_calls=vm_storefront_calls(BUYER_SIGNER),
                 resolve_seller_principals=seller_principals,
                 listing_id="lst-1",
                 initial_price=50,
@@ -291,5 +266,5 @@ def test_chain_exhaustion_errors_and_releases_the_seller():
                 chain=[opens_then_passes],
             )
 
-    assert posted_bodies[-1]["action"] == "exit"
-    assert posted_bodies[-1]["reason"] == "buyer_chain_no_decision"
+    assert seller.bodies()[-1]["action"] == "exit"
+    assert seller.bodies()[-1]["reason"] == "buyer_chain_no_decision"

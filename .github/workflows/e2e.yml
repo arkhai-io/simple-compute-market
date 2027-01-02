@@ -54,6 +54,7 @@ jobs:
       - uses: astral-sh/setup-uv@v3
         with:
           version: "0.12.22"
+      - uses: ./.github/actions/api-code-cache
       # Every lane needs it: the dev chain's baked state is generated against Anvil.
       - uses: foundry-rs/foundry-toolchain@v1
         with:
@@ -88,6 +89,7 @@ jobs:
       - uses: astral-sh/setup-uv@v3
         with:
           version: "0.12.22"
+      - uses: ./.github/actions/api-code-cache
       # Every lane needs it: the dev chain's baked state is generated against Anvil.
       - uses: foundry-rs/foundry-toolchain@v1
         with:
@@ -122,6 +124,7 @@ jobs:
       - uses: astral-sh/setup-uv@v3
         with:
           version: "0.12.22"
+      - uses: ./.github/actions/api-code-cache
       # Every lane needs it: the dev chain's baked state is generated against Anvil.
       - uses: foundry-rs/foundry-toolchain@v1
         with:
@@ -156,6 +159,7 @@ jobs:
       - uses: astral-sh/setup-uv@v3
         with:
           version: "0.12.22"
+      - uses: ./.github/actions/api-code-cache
       # The wheels and the provisioning image only: the gate needs no dev chain,
       # so no foundry.
       - name: Build the provisioning image

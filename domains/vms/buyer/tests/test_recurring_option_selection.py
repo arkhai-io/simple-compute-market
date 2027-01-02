@@ -1,4 +1,5 @@
-"""The VM buyer selects a seller's spot and on-demand options, or says why not.
+"""The VM buyer selects a seller's spot and on-demand options, or says why not, and
+holds an option to the rule system its authority's entry states.
 
 The options are the ones a storefront's preset helper derives, so the buyer's
 term context is checked against what sellers publish rather than a copy of it.
@@ -6,14 +7,21 @@ term context is checked against what sellers publish rather than a copy of it.
 
 from __future__ import annotations
 
+import json
+
 import pytest
 from core_buyer.registry_config import RegistryAuthority
 from market_arkhai_mediation.contract import INTERFACE as MEDIATION_INTERFACE
+from market_arkhai_payments import MandatePolicyError, PaymentSettlementData
 from market_arkhai_payments.fixtures import dispute_lifecycle, recurring_options
-from market_core.schemas import SettlementOption
+from market_arkhai_payments.settlement_config import ArkhaiPaymentsConfig
+from market_core.schemas import Agreement, SettlementOption
 from market_deal_lifecycle.configuration import DisputeEntry
+from market_identity import Ed25519Signer
+from market_settlement_runtime.rate_servicing import RateServicing, RateServicingDeclaration
 from typer.testing import CliRunner
 
+from arkhai_vms_buyer.arkhai_payments import payment_buyer
 from arkhai_vms_buyer.cli import app
 from arkhai_vms_buyer.settlement_composition import (
     buyer_compute_disclosure,
@@ -25,6 +33,7 @@ from test_buy_resume_cli import _RESOLVED
 
 MECHANISM = "arkhai.payments.v1"
 # Development accounts, never used on a public network.
+PAYER = "11111111-1111-4111-8111-111111111111"
 PAYEE = "22222222-2222-4222-8222-222222222222"
 DISPUTE = "33333333-3333-4333-8333-333333333333"
 REGISTRY = "http://registry"
@@ -79,6 +88,77 @@ def test_a_recurring_option_is_selected_and_disclosed_by_its_kind(kind):
         "Entitled with 120 seconds' notice" if kind == "spot" else "No entitled payment stop"
     )
     assert "Premature-stop penalty" in rows and "Term end" in rows
+    assert rows["Rule system"] == "none named; the authority's default applies"
+
+
+#: Public development payments terms; nothing listens at the address.
+PAYMENTS = {
+    "enabled": True, "service_url": "http://127.0.0.1:9", "fee_bps": 250, "development_auth": True,
+    "service_identity": Ed25519Signer(bytes([7]) * 32).identity.model_dump(mode="json"),
+}
+
+
+def _accepted(option: dict) -> tuple[bytes, dict]:
+    """An Agreement on ``option`` and the mandate its seller derives for it."""
+    parties = [Ed25519Signer(bytes([seed]) * 32).identity.model_dump(mode="json") for seed in (1, 2)]
+    agreement = Agreement.model_validate({
+        "negotiation_id": "rule-system-deal", "listing_id": "L-recurring", "listing_hash": "a" * 64,
+        "buyer": parties[0], "seller": parties[1], "settlement": option,
+        "settlement_params": {"payer_account": PAYER},
+        # One 15-minute period at the option's 60 USD/2 an hour.
+        "amount": 1500, "asset": "USD/2", "duration_seconds": 3600,
+        "accepted_at": "2027-01-15T08:00:00Z", "start_utc": "2027-01-15T08:00:00Z",
+        "provision_terms": {"kind": "example.v1", "version": 1, "payload": {}},
+    }).model_dump(mode="json", exclude_none=True)
+    servicing = RateServicing({MECHANISM: RateServicingDeclaration(
+        MECHANISM, frozenset({"charged", "returned"}),
+    )})
+    data = PaymentSettlementData.for_agreement(
+        agreement, ArkhaiPaymentsConfig.model_validate(PAYMENTS), rate_servicing=servicing,
+    )
+    return json.dumps(agreement).encode(), data.to_wire()
+
+
+def test_selection_and_approval_refuse_an_option_outside_the_entrys_rule_system(monkeypatch, tmp_path):
+    stated = _authority() | {"rule_system": "mechanical-only"}
+    document = {
+        **_document(stated),
+        "Settlement": {"schema_version": 1, "priority": [MECHANISM], "arkhai_payments": PAYMENTS},
+    }
+    # The payer account is read from the buyer's own configuration file.
+    (tmp_path / "arkhai").mkdir()
+    (tmp_path / "arkhai" / "buyer.toml").write_text(f'[vms]\npayer_account = "{PAYER}"\n', "utf-8")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    policy = resolve_buyer_settlement_policy(document)
+    approval = payment_buyer(policy, registry_url=REGISTRY)
+
+    def offered(**named) -> dict:
+        entry = DisputeEntry.model_validate(_authority() | named)
+        return recurring_options(entry, payee=PAYEE)["on-demand"]
+
+    def select(option: dict) -> list:
+        return policy.select_listings(
+            [_listing() | {"settlement_options": [option]}], expiration_unix=1_900_000_000,
+        )
+
+    same = offered(rule_system="mechanical-only")
+    ((_, selected),) = select(same)
+    assert selected.option.option_id == same["option_id"]
+    approval.check(*_accepted(same))
+    shown = dict(buyer_lifecycle_disclosure(SettlementOption.model_validate(same)))
+    assert shown["Rule system"] == "mechanical-only"
+
+    for option, named in (
+        (offered(rule_system="arbiter-first"), "arbiter-first"),
+        (offered(), "the authority's default applies"),
+    ):
+        policy.option_preference.authority.refusals.clear()
+        assert not select(option)
+        (refusal,) = policy.option_preference.authority.refusals
+        assert "mechanical-only" in refusal and named in refusal
+        with pytest.raises(MandatePolicyError) as refused:
+            approval.check(*_accepted(option))
+        assert str(refused.value) == refusal
 
 
 def test_buy_says_why_every_advertised_option_was_refused(monkeypatch, tmp_path):

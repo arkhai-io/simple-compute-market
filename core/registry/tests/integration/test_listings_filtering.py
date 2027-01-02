@@ -1,30 +1,24 @@
 """Integration tests for spec-driven filtering on GET /listings.
 
-These exercise the JSONPath-driven evaluator and the ETag-gated query
-path.  Most use raw httpx
-through ASGITransport so they can send the query syntax (arbitrary filter
-params) directly; the ETag's checks use the typed client, which sends it as
-the signed ``filter_spec_etag`` parameter.
+These exercise the JSONPath-driven evaluator and the ETag-gated query path.
 """
 
 from __future__ import annotations
 
 import json
 
-import httpx
 import pytest
-from registry_client import RegistryClientError
-from registry_client.models import ValidatePublishRequest
+from market_signed_http.fixtures.answer_check import rejection_test
+from registry_client import RefusalError
+from registry_client.generated.models.listing_candidate import ListingCandidate
 
 from core_registry.api.filter_spec import compute_etag, get_loaded_spec
 from core_registry.db.models import Listing, OrderStatusEnum
-from core_registry.main import app
+from tests.integration.conftest import search_listings
 
 
-@pytest.fixture
-def _raw_client():
-    """httpx.AsyncClient over the served application, over the test database."""
-    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
+async def _ids(registry_client, **filters: str) -> list[str]:
+    return [listing["listing_id"] for listing in await search_listings(registry_client, filters=filters)]
 
 
 def _make_listing(db_session, publisher, listing_id: str, **offer_extras) -> Listing:
@@ -57,23 +51,19 @@ def _make_listing(db_session, publisher, listing_id: str, **offer_extras) -> Lis
 
 @pytest.mark.asyncio
 async def test_gpu_model_filter_narrows_results(
-    _raw_client, db_session, maker_publisher
+    registry_client, db_session, maker_publisher
 ):
     _make_listing(db_session, maker_publisher, "a100-listing", gpu_model="A100")
     _make_listing(db_session, maker_publisher, "h200-listing", gpu_model="H200")
 
-    async with _raw_client as c:
-        resp = await c.get("/listings", params={"gpu_model": "A100"})
-    assert resp.status_code == 200
-    body = resp.json()
-    ids = [item["listing_id"] for item in body["items"]]
+    ids = await _ids(registry_client, gpu_model="A100")
     assert "a100-listing" in ids
     assert "h200-listing" not in ids
 
 
 @pytest.mark.asyncio
 async def test_filters_match_double_encoded_listing_resource(
-    _raw_client, db_session, maker_publisher
+    registry_client, db_session, maker_publisher
 ):
     """A listing whose listing_resource/accepted_escrows were stored as JSON
     *strings* (a publisher that double-encoded them) is still filterable and
@@ -104,10 +94,8 @@ async def test_filters_match_double_encoded_listing_resource(
     db_session.add(row)
     db_session.commit()
 
-    async with _raw_client as c:
-        resp = await c.get("/listings", params={"gpu_model": "A100"})
-    assert resp.status_code == 200
-    items = {item["listing_id"]: item for item in resp.json()["items"]}
+    found = await search_listings(registry_client, filters={"gpu_model": "A100"})
+    items = {listing["listing_id"]: listing for listing in found}
     assert "stringified-listing_resource" in items, (
         "double-encoded listing_resource should still match the gpu_model filter"
     )
@@ -117,69 +105,66 @@ async def test_filters_match_double_encoded_listing_resource(
 
 
 @pytest.mark.asyncio
-async def test_ram_gb_min_lower_bound_alias(_raw_client, db_session, maker_publisher):
+async def test_ram_gb_min_lower_bound_alias(registry_client, db_session, maker_publisher):
     _make_listing(db_session, maker_publisher, "small", ram_gb=128)
     _make_listing(db_session, maker_publisher, "big", ram_gb=1024)
 
-    async with _raw_client as c:
-        resp = await c.get("/listings", params={"ram_gb_min": "512"})
-    body = resp.json()
-    ids = [item["listing_id"] for item in body["items"]]
+    ids = await _ids(registry_client, ram_gb_min="512")
     assert ids == ["big"]
 
 
 @pytest.mark.asyncio
-async def test_unknown_filter_returns_400(_raw_client, db_session, maker_publisher):
+async def test_unknown_filter_returns_400(registry_client, db_session, maker_publisher):
     _make_listing(db_session, maker_publisher, "x", gpu_model="A100")
 
-    async with _raw_client as c:
-        resp = await c.get("/listings", params={"banana": "yellow"})
-    assert resp.status_code == 400
-    assert "banana" in resp.json()["detail"]
+    with pytest.raises(RefusalError) as refused:
+        await registry_client.list_listings(filters={"banana": "yellow"})
+    assert refused.value.status == 400
+    assert "banana" in refused.value.body["detail"]
 
 
 @pytest.mark.asyncio
 async def test_a_stale_filter_spec_etag_is_refused_412_naming_the_current_one(
     registry_client, db_session, maker_publisher
 ):
-    """registry-discovery "Cached filter spec is stale", through the typed
-    client, which sends the ETag as the signed ``filter_spec_etag`` parameter."""
+    """registry-discovery "Cached filter spec is stale"."""
     _make_listing(db_session, maker_publisher, "x", gpu_model="A100")
 
-    with pytest.raises(RegistryClientError) as stale:
-        await registry_client.list_listings(etag="deadbeef")
+    with pytest.raises(RefusalError) as stale:
+        await registry_client.list_listings(filter_spec_etag="deadbeef")
 
-    assert stale.value.status_code == 412
+    assert stale.value.status == 412
     # Current etag returned so the buyer can refresh and retry.
-    assert json.loads(stale.value.body)["detail"]["current_etag"] == compute_etag(get_loaded_spec())
+    assert stale.value.body["detail"]["current_etag"] == compute_etag(get_loaded_spec())
 
 
 @pytest.mark.asyncio
 async def test_the_current_filter_spec_etag_passes_through(registry_client, db_session, maker_publisher):
     _make_listing(db_session, maker_publisher, "x", gpu_model="A100")
 
-    page = await registry_client.list_listings(etag=compute_etag(get_loaded_spec()))
+    page = await registry_client.list_listings(filter_spec_etag=compute_etag(get_loaded_spec()))
 
-    assert len(page.listings) == 1
+    assert len(page.items) == 1
 
 
 @pytest.mark.asyncio
-async def test_a_listing_query_sending_the_etag_as_if_match_is_refused_naming_it(
-    _raw_client, db_session, maker_publisher
-):
+async def test_a_listing_query_sending_the_etag_as_if_match_is_refused_naming_it(raw, db_session, maker_publisher):
     """registry-discovery "A listing query sends the ETag as `If-Match`".
-    Rejection path: the typed client sends the ETag as its query parameter, so
-    the header is sent raw."""
+    Rejection test: the client sends the ETag as its query parameter."""
     _make_listing(db_session, maker_publisher, "x", gpu_model="A100")
 
-    async with _raw_client as c:
-        resp = await c.get("/listings", headers={"If-Match": f'"{compute_etag(get_loaded_spec())}"'})
+    answer = await raw.request(
+        "GET",
+        "/listings",
+        headers={"If-Match": f'"{compute_etag(get_loaded_spec())}"'},
+        extensions=rejection_test(400),
+    )
 
-    assert resp.status_code == 400
+    assert answer.json()["detail"].startswith("If-Match ")
 
 
 @pytest.mark.asyncio
-async def test_token_array_projection_filter(_raw_client, db_session, maker_publisher):
+async def test_token_array_projection_filter(registry_client, db_session, maker_publisher):
     """Filter on accepted_escrows[*].literal_fields.token works via JSONPath."""
     usdc = "0x" + "ab" * 20
     weth = "0x" + "cd" * 20
@@ -207,60 +192,49 @@ async def test_token_array_projection_filter(_raw_client, db_session, maker_publ
     ]
     db_session.commit()
 
-    async with _raw_client as c:
-        resp = await c.get("/listings", params={"token": weth})
-    body = resp.json()
-    ids = {item["listing_id"] for item in body["items"]}
+    ids = set(await _ids(registry_client, token=weth))
     assert "both" in ids
     assert "usdc-only" not in ids
 
 
 @pytest.mark.asyncio
-async def test_no_filters_returns_all_open(_raw_client, db_session, maker_publisher):
+async def test_no_filters_returns_all_open(registry_client, db_session, maker_publisher):
     _make_listing(db_session, maker_publisher, "a")
     _make_listing(db_session, maker_publisher, "b")
     _make_listing(db_session, maker_publisher, "c")
 
-    async with _raw_client as c:
-        resp = await c.get("/listings")
-    body = resp.json()
-    assert body["count"] == 3
-    assert body["total_after_filter"] == 3
+    page = await registry_client.list_listings()
+    assert page.count == 3
+    assert page.total_after_filter == 3
 
 
 # ---------------------------------------------------------------------------
-# Raw set-form URL syntax + strict.* override (a2)
+# Set-form filter values + strict.* override
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_set_form_in_multi_value(_raw_client, db_session, maker_publisher):
+async def test_set_form_in_multi_value(registry_client, db_session, maker_publisher):
     _make_listing(db_session, maker_publisher, "a100", gpu_model="A100")
     _make_listing(db_session, maker_publisher, "h200", gpu_model="H200")
     _make_listing(db_session, maker_publisher, "b200", gpu_model="B200")
 
-    async with _raw_client as c:
-        resp = await c.get("/listings", params={"gpu_model": "in:[A100,B200]"})
-    body = resp.json()
-    ids = {item["listing_id"] for item in body["items"]}
+    ids = set(await _ids(registry_client, gpu_model="in:[A100,B200]"))
     assert ids == {"a100", "b200"}
 
 
 @pytest.mark.asyncio
-async def test_set_form_range_full_interval(_raw_client, db_session, maker_publisher):
+async def test_set_form_range_full_interval(registry_client, db_session, maker_publisher):
     _make_listing(db_session, maker_publisher, "small", ram_gb=64)
     _make_listing(db_session, maker_publisher, "mid", ram_gb=256)
     _make_listing(db_session, maker_publisher, "big", ram_gb=1024)
 
-    async with _raw_client as c:
-        resp = await c.get("/listings", params={"ram_gb_min": "range:[128,512]"})
-    body = resp.json()
-    ids = {item["listing_id"] for item in body["items"]}
+    ids = set(await _ids(registry_client, ram_gb_min="range:[128,512]"))
     assert ids == {"mid"}
 
 
 @pytest.mark.asyncio
-async def test_set_form_not_in_excludes_token(_raw_client, db_session, maker_publisher):
+async def test_set_form_not_in_excludes_token(registry_client, db_session, maker_publisher):
     usdc = "0x" + "ab" * 20
     weth = "0x" + "cd" * 20
 
@@ -282,30 +256,24 @@ async def test_set_form_not_in_excludes_token(_raw_client, db_session, maker_pub
     ]
     db_session.commit()
 
-    async with _raw_client as c:
-        resp = await c.get("/listings", params={"token_exclude": f"not_in:[{usdc}]"})
-    body = resp.json()
-    ids = {item["listing_id"] for item in body["items"]}
+    ids = set(await _ids(registry_client, token_exclude=f"not_in:[{usdc}]"))
     assert "weth-listing" in ids
     assert "usdc-listing" not in ids
 
 
 @pytest.mark.asyncio
-async def test_set_form_exists_oracle(_raw_client, db_session, maker_publisher):
+async def test_set_form_exists_oracle(registry_client, db_session, maker_publisher):
     a = _make_listing(db_session, maker_publisher, "with-oracle", gpu_model="A100")
     a.oracle_address = "0x" + "ff" * 20
     _make_listing(db_session, maker_publisher, "no-oracle", gpu_model="A100")
     db_session.commit()
 
-    async with _raw_client as c:
-        resp = await c.get("/listings", params={"has_oracle": "exists:true"})
-    body = resp.json()
-    ids = {item["listing_id"] for item in body["items"]}
+    ids = set(await _ids(registry_client, has_oracle="exists:true"))
     assert ids == {"with-oracle"}
 
 
 @pytest.mark.asyncio
-async def test_strict_token_tightens_default(_raw_client, db_session, maker_publisher):
+async def test_strict_token_tightens_default(registry_client, db_session, maker_publisher):
     """token defaults to on_missing: pass; strict tightens for this query.
 
     A listing with no escrows passes the default token filter (lenient)
@@ -320,13 +288,8 @@ async def test_strict_token_tightens_default(_raw_client, db_session, maker_publ
     )  # default usdc-stand-in
     db_session.commit()
 
-    async with _raw_client as c:
-        loose = await c.get("/listings", params={"token": usdc})
-        strict = await c.get(
-            "/listings", params={"token": usdc, "strict.token": "true"}
-        )
-    loose_ids = {it["listing_id"] for it in loose.json()["items"]}
-    strict_ids = {it["listing_id"] for it in strict.json()["items"]}
+    loose_ids = await _ids(registry_client, token=usdc)
+    strict_ids = await _ids(registry_client, **{"token": usdc, "strict.token": "true"})
     # Lenient: both listings pass.
     assert "no-escrows" in loose_ids
     assert "has-escrows" in loose_ids
@@ -337,25 +300,25 @@ async def test_strict_token_tightens_default(_raw_client, db_session, maker_publ
 
 @pytest.mark.asyncio
 async def test_strict_unknown_filter_returns_400(
-    _raw_client, db_session, maker_publisher
+    registry_client, db_session, maker_publisher
 ):
     _make_listing(db_session, maker_publisher, "x", gpu_model="A100")
-    async with _raw_client as c:
-        resp = await c.get("/listings", params={"strict.banana": "true"})
-    assert resp.status_code == 400
-    assert "banana" in resp.json()["detail"]
+    with pytest.raises(RefusalError) as refused:
+        await registry_client.list_listings(filters={"strict.banana": "true"})
+    assert refused.value.status == 400
+    assert "banana" in refused.value.body["detail"]
 
 
 @pytest.mark.asyncio
 async def test_set_form_op_mismatch_returns_400(
-    _raw_client, db_session, maker_publisher
+    registry_client, db_session, maker_publisher
 ):
     """``gpu_model`` declares op: in; not_in:[...] in set-form must 400."""
     _make_listing(db_session, maker_publisher, "x", gpu_model="A100")
-    async with _raw_client as c:
-        resp = await c.get("/listings", params={"gpu_model": "not_in:[H100]"})
-    assert resp.status_code == 400
-    assert "op=" in resp.json()["detail"]
+    with pytest.raises(RefusalError) as refused:
+        await registry_client.list_listings(filters={"gpu_model": "not_in:[H100]"})
+    assert refused.value.status == 400
+    assert "op=" in refused.value.body["detail"]
 
 
 @pytest.mark.asyncio
@@ -371,8 +334,7 @@ async def test_ram_gb_lower_bound_matches_at_and_below_a_shapes_value(
     db_session.commit()
 
     async def matching(bound: int) -> list[str]:
-        page = await registry_client.list_listings(ram_gb_min=bound)
-        return [listing.id for listing in page.listings]
+        return await _ids(registry_client, ram_gb_min=str(bound))
 
     assert await matching(32) == ["shaped"]
     assert await matching(1) == ["shaped"]
@@ -382,7 +344,7 @@ async def test_ram_gb_lower_bound_matches_at_and_below_a_shapes_value(
 @pytest.mark.asyncio
 async def test_a_shaped_listing_validates_for_publication(registry_client):
     result = await registry_client.validate_publish_listing(
-        ValidatePublishRequest(
+        ListingCandidate(
             listing_id="shaped",
             storefront_url="http://seller",
             listing_resource={

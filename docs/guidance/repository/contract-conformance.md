@@ -24,3 +24,13 @@ field asserts, and the runners at
 `domains/apicredits/middleware/python/tests/conformance_runner.py`,
 `domains/apicredits/middleware/typescript/test/conformanceRunner.ts`,
 and `domains/apicredits/middleware/rust/tests/conformance.rs`.
+Beside it, `calls.json` records each call the ports' clients make of the API-credit
+service, the answer, and what the client makes of it. Each port also holds the requests
+it sends and the answers it reads to that service's `openapi.json`.
+
+**The signed profile is held the same way.** `kit/identity` ships two files of examples
+in `market_identity.fixtures`, which every signer and verifier replays, whatever its
+language: `market_v3.json`, whole signed requests and answers, and
+`signed_resources.json`, the resource a template gives for a request and the requests it
+refuses, one for each boundary of the rules
+([`service-api-contracts`, "The two extensions"](../../../openspec/specs/service-api-contracts/architecture.md#the-two-extensions)).

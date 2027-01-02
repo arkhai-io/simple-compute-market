@@ -16,6 +16,7 @@ An architecture companion does not replace a normative requirement. When explana
 |---|---|---|
 | API credits | [Spec](api-credits/spec.md) | [Architecture](api-credits/architecture.md) |
 | Build inventory (`build-inventory`) | [Spec](build-inventory/spec.md) | — |
+| OpenAPI build (`openapi-build`) | [Spec](openapi-build/spec.md) | — |
 | Buyer orchestration | [Spec](buyer-orchestration/spec.md) | [Architecture](buyer-orchestration/architecture.md) |
 | Buyer compute RFQs | [Spec](buyer-compute-rfqs/spec.md) | [Architecture](buyer-compute-rfqs/architecture.md) |
 | CLI query language | [Spec](cli-query-language/spec.md) | [Architecture](cli-query-language/architecture.md) |
@@ -40,6 +41,7 @@ An architecture companion does not replace a normative requirement. When explana
 | Registry discovery | [Spec](registry-discovery/spec.md) | [Architecture](registry-discovery/architecture.md) |
 | Resource-pool management | [Spec](resource-pool-management/spec.md) | [Architecture](resource-pool-management/architecture.md) |
 | Review artifacts | [Spec](review-artifacts/spec.md) | [Architecture](review-artifacts/architecture.md) |
+| Service API contracts | [Spec](service-api-contracts/spec.md) | [Architecture](service-api-contracts/architecture.md) |
 | Settlement configuration | [Spec](settlement-configuration/spec.md) | [Architecture](settlement-configuration/architecture.md) |
 | Settlement servicing | [Spec](settlement-servicing/spec.md) | [Architecture](settlement-servicing/architecture.md) |
 | Site capacity | [Spec](site-capacity/spec.md) | [Architecture](site-capacity/architecture.md) |

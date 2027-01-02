@@ -16,3 +16,13 @@ excludes files:
 [tool.hatch.build.targets.wheel]
 packages = ["src/example_package"]
 ```
+
+A package holding [generated code](generated-code.md) adds one entry. Hatchling omits what
+version control ignores, as it does generated code, unless the target lists it as an
+artifact:
+
+```toml
+[tool.hatch.build.targets.wheel]
+packages = ["src/example_package"]
+artifacts = ["src/example_package/generated/"]
+```

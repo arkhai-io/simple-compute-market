@@ -6,14 +6,15 @@ import importlib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 
 import pytest
 import yaml
-from compute_provisioning_client import ComputeProvisioningError
-from compute_provisioning_contracts import LeaseView
-from market_resource_pools_client import SyncResourcePoolClient
-from storefront_client.models import ListingSummary
+from bare_metal_storefront_client import BareMetalStorefrontClient
+from bare_metal_storefront_client.generated.models import Listing
+from compute_provisioning_client import ComputeProvisioningClient, RefusalError
+from compute_provisioning_contracts import HostCreate, HostUpdate
+from market_identity import Ed25519Signer
 
 from e2e_harness.real_provisioning_target import BareMetalHost, TargetInvalid, load_real_provisioning_target
 from e2e_harness.ssh_host_key import canonical_host_public_key
@@ -24,75 +25,65 @@ from tests.e2e.roles.scenarios.bare_metal.real_compute_deal_driver import (
     REAL_POOL_ID, REAL_REGION, REAL_RESOURCE_ID, RealBareMetalComputeDealDriver,
     RealBareMetalDealState, bare_metal_executor_is_real, target_connection,
 )
+from tests.unit.provisioning_fakes import FakePools, fulfillment_answer, lease_answer, refusal
 
 lane = importlib.import_module("tests.e2e.roles.scenarios.bare_metal.test_real_provisioning_deal")
 EXAMPLE = Path(__file__).resolve().parents[2] / "config/config-real-provisioning-target.yml.example"
+# A public development fixture, never used on any network.
+SELLER = Ed25519Signer(b"\x11" * 32).identity
 TARGET = BareMetalHost.model_validate(yaml.safe_load(EXAMPLE.read_text())["REAL_PROVISIONING_TARGET"]["hosts"][1])
 
 
-class Authority:
-    """Recording family transport, composed with the production pool client."""
+class Authority(FakePools):
+    """The site's pools, its one host and its relay."""
 
     def __init__(self):
-        self.pool = None
+        super().__init__()
         self.host = None
-        self.operations = []
         self.host_writes = []
         self.relay = SimpleNamespace(id=TARGET.access.relay_id, enabled=True, token_configured=True,
                                      relay_addr="192.0.2.100", grant_keys=SimpleNamespace(active=object()))
 
-    def authenticated_request(self, method, path, *args, **kwargs):
-        body = args[0].model_dump(exclude_none=True) if args else None
-        self.operations.append((method, path, body))
-        if method == "GET":
-            if self.pool is None:
-                raise ComputeProvisioningError("missing", status_code=404)
-        elif method == "POST":
-            self.pool = {**body, "enabled": True, "created_at": datetime.now(timezone.utc),
-                         "updated_at": datetime.now(timezone.utc)}
-        elif method == "PATCH":
-            self.pool.update(body)
-        else:
-            raise AssertionError(method)
-        return self.pool
-
-    def get_relay(self, relay_id):
+    def get_relay_sync(self, relay_id):
         assert relay_id == self.relay.id
         return self.relay
 
-    def get_host(self, host_id):
+    def get_host_sync(self, host_id):
         assert host_id == TARGET.host_id
         if self.host is None:
-            raise ComputeProvisioningError("missing", status_code=404)
+            raise refusal("get_host", 404)
         return self.host
 
-    def register_host(self, body):
+    def register_host_sync(self, body):
+        body = HostCreate.model_validate(body)
         self.host_writes.append(body)
         self.host = SimpleNamespace(host_id=body.host_id, pool_id=body.pool_id,
                                     enabled=body.enabled, connection=body.connection)
         return self.host
 
-    def update_host(self, host_id, body):
+    def update_host_sync(self, host_id, body):
+        body = HostUpdate.model_validate(body)
         assert host_id == TARGET.host_id
         self.host_writes.append(body)
         self.host.connection = body.connection
         self.host.pool_id = body.pool_id
         return self.host
 
-    def check_connectivity(self, host_id):
+    def check_connectivity_sync(self, host_id):
         return SimpleNamespace(host=host_id, reachable=True)
 
 
 def driver(target=TARGET):
     authority = Authority()
-    admin = MagicMock()
-    admin.admin_run_lifecycle_cycle.return_value = {"sites": {"site": {"resource_pool": {"state": "loaded"}}}}
+    admin = MagicMock(spec=BareMetalStorefrontClient)
+    admin.admin_run_lifecycle_cycle_sync.return_value.to_dict.return_value = {"sites": {"site": {"resource_pool": {"state": "loaded"}}}}
     site = MagicMock()
     site.snapshot.return_value = []
     return RealBareMetalComputeDealDriver(
-        site_operator=SyncResourcePoolClient(authority),
-        site_capacity_admin=SimpleNamespace(register_resource=AsyncMock(return_value={})),
-        provisioning_client=authority, storefront_admin_client=admin, fulfillment=MagicMock(),
+        site_operator=authority,
+        site_capacity_admin=MagicMock(spec=ComputeProvisioningClient),
+        provisioning_client=authority, storefront_admin_client=admin,
+        storefront_client=MagicMock(spec=BareMetalStorefrontClient),
         site_capacity=site, buyer_config={"ssh_public_key": "public-test-reference"}, site_id="site",
         target=target, jobs=JobWatch(authority),
     )
@@ -108,16 +99,16 @@ def test_registration_composes_typed_pool_host_and_declaration_and_reconciles():
     assert authority.pool["policy_tags"]["deliverable_modes"] == ["bare_metal"]
     assert authority.host.connection == target_connection(TARGET)
     assert authority.host.connection.public["host_keys"] == [TARGET.ssh_host_public_key]
-    call = instance.site_capacity_admin.register_resource.await_args
-    assert call.args == (REAL_RESOURCE_ID,)
-    assert call.kwargs["capacity"] == {"units": 1, **TARGET.capacity.model_dump()}
-    assert call.kwargs["attributes"]["physical_host_id"] == TARGET.physical_host_id
-    assert call.kwargs["host_id"] == TARGET.host_id
+    resource_id, declared = instance.site_capacity_admin.register_resource_sync.call_args.args
+    assert resource_id == REAL_RESOURCE_ID
+    assert declared["capacity"] == {"units": 1, **TARGET.capacity.model_dump()}
+    assert declared["attributes"]["physical_host_id"] == TARGET.physical_host_id
+    assert declared["host_id"] == TARGET.host_id
     assert not hasattr(instance, "arm_create_gate")
     assert not hasattr(instance, "provisioning_test_client")
     instance.seed_supply()
     assert len(authority.host_writes) == 1
-    assert [method for method, _path, _body in authority.operations] == ["GET", "POST", "GET"]
+    assert [operation for operation, _members in authority.operations] == ["get_pool", "create_pool", "get_pool"]
 
 
 @pytest.mark.parametrize("attribute,value", [("enabled", False), ("token_configured", False), ("grant_keys", SimpleNamespace(active=None))])
@@ -128,7 +119,7 @@ def test_unready_relay_prevents_every_supply_write(attribute, value):
         instance.seed_supply()
     assert instance.provisioning_client.operations == []
     assert instance.provisioning_client.host_writes == []
-    instance.site_capacity_admin.register_resource.assert_not_awaited()
+    instance.site_capacity_admin.register_resource_sync.assert_not_called()
 
 
 def test_another_declaration_for_the_host_requires_operator_reconciliation():
@@ -137,7 +128,7 @@ def test_another_declaration_for_the_host_requires_operator_reconciliation():
     with pytest.raises(AssertionError, match="another capacity declaration"):
         instance.seed_supply()
     assert instance.provisioning_client.operations == []
-    instance.site_capacity_admin.register_resource.assert_not_awaited()
+    instance.site_capacity_admin.register_resource_sync.assert_not_called()
 
 
 def test_registration_adopts_configured_resource_and_pool_without_a_second_declaration():
@@ -153,10 +144,10 @@ def test_registration_adopts_configured_resource_and_pool_without_a_second_decla
     instance.seed_supply()
     assert instance.provisioning_client.pool["id"] == target.pool_id
     assert instance.provisioning_client.host.pool_id == target.pool_id
-    registration = instance.site_capacity_admin.register_resource.await_args
-    assert registration.args == (target.resource_id,)
-    assert registration.kwargs["pool_id"] == target.pool_id
-    assert registration.kwargs["host_id"] == target.host_id
+    resource_id, declared = instance.site_capacity_admin.register_resource_sync.call_args.args
+    assert resource_id == target.resource_id
+    assert declared["pool_id"] == target.pool_id
+    assert declared["host_id"] == target.host_id
     instance.site_capacity.snapshot.return_value.append({
         "resource_id": "example-other-resource", "host_id": target.host_id,
     })
@@ -166,11 +157,11 @@ def test_registration_adopts_configured_resource_and_pool_without_a_second_decla
 
 def test_pool_authentication_failure_is_not_treated_as_missing():
     instance = driver()
-    instance.site_operator = MagicMock()
-    instance.site_operator.get_pool.side_effect = ComputeProvisioningError("forbidden", status_code=403)
-    with pytest.raises(ComputeProvisioningError):
+    instance.site_operator = MagicMock(spec=ComputeProvisioningClient)
+    instance.site_operator.get_pool_sync.side_effect = refusal("get_pool", 403)
+    with pytest.raises(RefusalError):
         instance.seed_supply()
-    instance.site_operator.create_pool.assert_not_called()
+    instance.site_operator.create_pool_sync.assert_not_called()
     assert instance.provisioning_client.host_writes == []
 
 
@@ -178,29 +169,32 @@ def listing(**changes):
     resource = {"host_id": TARGET.host_id, "physical_host_id": TARGET.physical_host_id,
                 "region": REAL_REGION, "capacity_backing": "backed", **TARGET.capacity.model_dump()}
     resource.update(changes)
-    return ListingSummary(listing_id="listing", status="open", listing_resource=resource)
+    return Listing.model_validate({
+        "listing_id": "listing", "status": "open", "paused": False,
+        "storefront_url": "http://storefront.example.invalid",
+        "seller_principal": SELLER.model_dump(mode="json"), "listing_resource": resource,
+    })
 
 
 def test_rerun_adopts_existing_public_machine_shape_without_a_public_resource_id():
     instance = driver()
     found = listing()
-    instance.storefront_admin_client.list_listings.return_value = SimpleNamespace(listings=[found])
+    instance.storefront_admin_client.list_listings_sync.return_value = SimpleNamespace(listings=[found])
     assert instance.open_listing_for_run() is found
-    instance.storefront_admin_client.pause_listing.assert_not_called()
-    instance.storefront_admin_client.create_listing.assert_not_called()
+    instance.storefront_admin_client.pause_listing_sync.assert_not_called()
 
 
 @pytest.mark.parametrize("rows", [[], [listing(), listing()]])
 def test_rerun_refuses_missing_or_ambiguous_open_listing(rows):
     instance = driver()
-    instance.storefront_admin_client.list_listings.return_value = SimpleNamespace(listings=rows)
+    instance.storefront_admin_client.list_listings_sync.return_value = SimpleNamespace(listings=rows)
     with pytest.raises(AssertionError, match="one open"):
         instance.open_listing_for_run()
 
 
 def test_rerun_refuses_old_machine_shape():
     instance = driver()
-    instance.storefront_admin_client.list_listings.return_value = SimpleNamespace(listings=[listing(ram_gb=999)])
+    instance.storefront_admin_client.list_listings_sync.return_value = SimpleNamespace(listings=[listing(ram_gb=999)])
     with pytest.raises(AssertionError, match="shape differs"):
         instance.open_listing_for_run()
 
@@ -227,9 +221,10 @@ def holding(**changes):
 def delivered_driver(lease):
     instance = driver()
     authority = instance.provisioning_client
-    authority.get_fulfillment_status = lambda identity: SimpleNamespace(capacity_reservation_id="reservation", state="active")
-    authority.list_relay_leases = lambda identity: SimpleNamespace(leases=[lease])
-    instance.fulfillment.access.return_value = {"host": authority.relay.relay_addr, "port": 6300, "username": "tenant"}
+    authority.get_fulfillment_status_sync = lambda identity: SimpleNamespace(capacity_reservation_id="reservation", state="active")
+    authority.list_relay_leases_sync = lambda identity: SimpleNamespace(leases=[lease])
+    instance.storefront_client.get_fulfillment_access_sync.return_value.to_dict.return_value = {
+        "host": authority.relay.relay_addr, "port": 6300, "username": "tenant"}
     return instance
 
 
@@ -249,7 +244,7 @@ def test_delivery_rejects_foreign_or_released_holdings(changes):
 def test_released_holding_retains_quarantine_expiry():
     instance = delivered_driver(holding(released_at=datetime.now(timezone.utc)))
     instance.assert_relay_released("fulfillment", SshEndpoint("192.0.2.100", 6300, "tenant"))
-    instance.provisioning_client.list_relay_leases = lambda identity: SimpleNamespace(leases=[holding(released_at=datetime.now(timezone.utc), grant_expires_at=None)])
+    instance.provisioning_client.list_relay_leases_sync = lambda identity: SimpleNamespace(leases=[holding(released_at=datetime.now(timezone.utc), grant_expires_at=None)])
     with pytest.raises(AssertionError, match="grant expiry"):
         instance.assert_relay_released("fulfillment", SshEndpoint("192.0.2.100", 6300, "tenant"))
 
@@ -271,7 +266,7 @@ def test_malformed_host_key_fails_in_target_loader_before_any_lane_fixture():
 
 def test_failure_finalizer_names_own_identities_and_never_releases_capacity_blindly():
     instance = driver()
-    instance.fulfillment.status.side_effect = RuntimeError("unreachable")
+    instance.storefront_client.get_fulfillment_status_sync.side_effect = RuntimeError("unreachable")
     state = RealBareMetalDealState(negotiation_id="our-negotiation", real_escrow_uid="our-escrow")
     with pytest.raises(AssertionError, match="operator recovery required.*our-negotiation"):
         instance.tear_down_after_failure(state)
@@ -288,13 +283,13 @@ def test_failed_run_recovers_only_its_lease_through_real_convergence_helper():
 
     def status(identity):
         assert identity == "our-fulfillment"
-        return SimpleNamespace(state=current["state"], capacity_reservation_id="our-reservation",
-                               model_dump=lambda **kwargs: {"state": current["state"]})
+        return fulfillment_answer(state=current["state"], reservation="our-reservation")
 
     def get_lease(identity):
         requests.append(("lease", identity))
         assert identity == "our-reservation"
-        return lease
+        return lease_answer(reservation=identity, status=lease.status, end=lease.lease_end_utc,
+                            release_job_id=lease.release_job_id)
 
     def check_leases():
         if current["state"] == "active":
@@ -307,15 +302,15 @@ def test_failed_run_recovers_only_its_lease_through_real_convergence_helper():
     def advance():
         current["state"] = {"teardown_dispatch_pending": "tearing_down", "tearing_down": "torn_down"}[current["state"]]
 
-    authority.get_fulfillment_status = status
-    authority.get_lease = get_lease
-    authority.check_leases = check_leases
-    authority.advance_fulfillment_convergence_cycle = advance
-    authority.list_jobs = lambda **kwargs: SimpleNamespace(jobs=[
+    authority.get_fulfillment_status_sync = status
+    authority.get_lease_sync = get_lease
+    authority.check_leases_sync = check_leases
+    authority.advance_fulfillment_convergence_cycle_sync = advance
+    authority.list_jobs_sync = lambda **kwargs: SimpleNamespace(jobs=[
         SimpleNamespace(job_id="our-grant", host_id=TARGET.host_id, status="succeeded"),
         SimpleNamespace(job_id="our-reclaim", host_id=TARGET.host_id, status="succeeded"),
     ])
-    authority.get_job = lambda identity: SimpleNamespace(job_id=identity, status="succeeded")
+    authority.get_job_sync = lambda identity: SimpleNamespace(job_id=identity, status="succeeded")
     state = RealBareMetalDealState(negotiation_id="our-negotiation", real_escrow_uid="our-escrow",
                                   fulfillment_id="our-fulfillment", create_job_id="our-grant")
     instance.tear_down_after_failure(state)
@@ -332,12 +327,12 @@ def test_host_key_comments_carry_no_trust_authority():
 @pytest.mark.parametrize("observed_job,accepted", [("observed-grant", True), ("another-grant", False)])
 def test_grant_job_stage_uses_actual_normalized_deal_lease(observed_job, accepted):
     end = datetime.now(timezone.utc) + timedelta(hours=1)
-    response = LeaseView(
-        capacity_reservation_id="development-reservation", deal_ref={"escrow_uid": "development-escrow"},
+    response = lease_answer(
+        reservation="development-reservation", deal_ref={"escrow_uid": "development-escrow"},
         offering_mode="bare_metal", executor_target=TARGET.physical_host_id,
-        lease_end_utc=end, create_job_id=observed_job, status="active",
+        end=end, create_job_id=observed_job, status="active",
     )
-    provider = SimpleNamespace(get_lease=MagicMock(return_value=response))
+    provider = SimpleNamespace(get_lease_sync=MagicMock(return_value=response))
     site = SimpleNamespace(
         list_reservations=MagicMock(return_value=[{
             "capacity_reservation_id": "development-reservation", "lease_end_utc": end.isoformat(),
@@ -352,7 +347,7 @@ def test_grant_job_stage_uses_actual_normalized_deal_lease(observed_job, accepte
     else:
         with pytest.raises(AssertionError):
             stage.test_09c3_lease_names_the_observed_grant(state)
-    provider.get_lease.assert_called_once_with("development-reservation")
+    provider.get_lease_sync.assert_called_once_with("development-reservation")
     site.list_reservations.assert_called_once_with(escrow_uid="development-escrow")
 
 

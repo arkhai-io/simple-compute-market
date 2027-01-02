@@ -5,8 +5,10 @@ from __future__ import annotations
 from collections.abc import Callable, Collection
 from typing import Any
 
+from core_storefront import multi_registry_client
+from core_storefront.registry_publication import listing_body, listing_update
 from core_storefront.stage_log import stage_event
-from market_identity import Identity
+from market_identity import Identity, Signer
 from arkhai_vms_listings.models import Listing
 from arkhai_vms_listings.reconciler import (
     VM_OFFERING_MODE,
@@ -22,12 +24,15 @@ from market_capacity_publication import (
     PublicationRuntime,
     ReconciliationPlan,
 )
-from registry_client import ListingRequest, UpdateListingRequest
 
 import market_storefront.container as container
 from market_storefront.services.shape_feasibility import vm_shape_feasibility
 from market_storefront.services.capacity_client import capacity_binding_for_listing
-from market_storefront.utils.config import BASE_URL_OVERRIDE, settings
+from market_storefront.utils.config import (
+    BASE_URL_OVERRIDE,
+    get_registry_authorities,
+    settings,
+)
 
 
 class VmPublicationHooks:
@@ -75,13 +80,16 @@ class VmPublicationHooks:
 
 
 def _make_registry_client():
-    from core_storefront.multi_registry_client import MultiRegistryClient
-    from market_storefront.utils.config import get_registry_authorities
-
     signer = container.resolved_marketplace_signer
     if signer is None:
         raise RuntimeError("marketplace signer is not initialized")
-    return MultiRegistryClient(
+    return build_registry_client(signer)
+
+
+def build_registry_client(signer: Signer) -> multi_registry_client.MultiRegistryClient:
+    """A fan-out over every configured registry, opened per operation, whose
+    requests ``signer`` signs as the seller."""
+    return multi_registry_client.MultiRegistryClient(
         list(settings.registry.urls),
         timeout=settings.registry.discovery_timeout,
         auth=settings.registry.auth,
@@ -105,8 +113,8 @@ def build_publication_runtime(
         enabled=True,
         registry_urls=tuple(settings.registry.urls),
         registry_client_factory=registry_client_factory,
-        listing_request_factory=ListingRequest,
-        update_listing_request_factory=UpdateListingRequest,
+        listing_request_factory=listing_body,
+        update_listing_request_factory=listing_update,
         storefront_url=BASE_URL_OVERRIDE,
         on_published=_record_listing_published_stage_event,
     )

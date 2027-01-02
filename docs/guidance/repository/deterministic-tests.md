@@ -70,8 +70,8 @@ held storefront judges Alkahest by the probe a stage last stepped.
 a dependency it needs cannot be reached.
 
 Every storefront composes its loops onto the one kit loop controller in
-`kit/storefront`, so the routes, response shapes, and the canonical
-`StorefrontClient` methods are the same for every storefront. The storefront
+`kit/storefront`, so the routes, response shapes, and the methods of each
+storefront's generated client are the same for every storefront. The storefront
 loops hold no claim between cycles, so their `run-cycle` is a step: it runs
 exactly the cycle the timer runs, through the same locked operation, whether or
 not the loops are held, and records its outcome as the timer's cycle does.
@@ -112,10 +112,10 @@ event-delivery cycle (`deliver_site_events`) and reads the storefront once, neve
 waiting for it. The VM lane's cleanup, which releases every reservation through the
 site's release route, steps one more cycle inside the hold, so the lease ends it
 records are sent within the module, never during the next. A stage reads a deal's
-site reports through a servicing step, whose recovery reads the site's lease, not
-through a pushed report: a storefront refuses a report for a reservation it holds no
-deal on, which parks the site's lease-end report destination until an operator
-resumes it.
+site reports through a servicing step, whose recovery reads the site's lease whether
+or not a report has arrived, not through a pushed report. A cycle also sends reports of
+reservations outside the scenario's deals; a storefront acknowledges one it holds no
+deal on, `200` with status `no_deal`, so it parks nothing.
 
 With convergence held, a stage makes each transition convergence would make. A buy
 scenario runs `market buy` in the background through `buy_to_ready`

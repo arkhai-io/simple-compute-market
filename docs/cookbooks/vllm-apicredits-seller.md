@@ -43,6 +43,9 @@ vLLM gateway.
   use a GPU host and the CUDA vLLM image.
 - An EVM chain and Alkahest address config. Local demos commonly use an
   Anvil dev image with contracts already deployed.
+- A signing credential, in a file of its own, for each party that signs: the
+  registry, the storefront, the credits service and the gateway
+  ([Identities](#identities)).
 
 ## Services
 
@@ -63,22 +66,53 @@ project:
 The storefront, credits service, gateway, and vLLM server are the seller
 side. The registry is not part of the seller's settlement authority.
 
+## Identities
+
+Every request between the seller's services is signed, and every answer is
+verified against the principals its caller pins. Each service reads its own
+credential from a file, and its counterparties' configuration names its public
+half:
+
+| Party | Credential file | Named by |
+|---|---|---|
+| Storefront | `api-credits.eip191` | The credits service, as its `seller` |
+| Credits service | `api-credits-service.ed25519` | The storefront, twice: as its credits service and as its capacity site; and the gateway |
+| Gateway | `api-credits-gated-app.ed25519` | The credits service, as its `service` |
+| Registry | `api-credits-registry.ed25519` | The storefront and the buyer |
+
+The examples use the committed development credentials of
+[`dev-env/identities/`](../../dev-env/identities/README.md), copied into
+`./secrets`. They are public and must never be used on a public network. A
+deployment generates its own and replaces both halves.
+
 ## Storefront config
 
-The API-credits storefront needs a registry, credits service, seed listing, and
-at least one complete settlement registration. Alkahest uses a seller wallet
-and chain. The local Alkahest demo config looks like this:
+The API-credits storefront needs its identity and administrators, a registry, a
+credits service, the capacity site holding its quota, a seed listing, and at
+least one complete settlement registration. The credits service holds the quota
+here, so `[credits]` and `[capacity.sites.default]` name the same URL and the
+same principal; they are stated apart because each is trusted for something
+different, and the storefront does not start without either. Alkahest uses a
+seller wallet and chain. The local Alkahest demo config,
+`config/storefront.credits.toml`, looks like this:
 
 ```toml
 agent_id = "vllm_seller"
 port = 8000
 base_url = "http://credits-storefront:8000/"
-db_path = "/tmp/credits-storefront.db"
-admin_api_key = "test-api-key"
+db_path = "/app/data/credits-storefront.db"
 
-[wallet]
-address = "0x90F79bf6EB2c4f870365E785982E1f101E93b906"
-private_key = "0x7c852118294e51e653712a81e05800f419141751be58f605c371e15141b007a6"
+[identity]
+scheme = "eip191"
+identifier = "0x90f79bf6eb2c4f870365e785982e1f101e93b906"
+credential_file = "/var/run/secrets/arkhai/storefront-identity/credential"
+
+# Who may pause, reconcile and administer the storefront. The demo administers
+# itself; name an operator's own principal in a deployment.
+[identity.administrators.storefront]
+principals = [
+  { scheme = "eip191", identifier = "0x90f79bf6eb2c4f870365e785982e1f101e93b906" },
+]
 
 [chains.anvil]
 rpc_url = "ws://anvil:8545"
@@ -98,18 +132,40 @@ address_books = { anvil = "/app/alkahest_anvil_addresses.json" }
 urls = ["http://api-credits-registry:8080"]
 discovery_timeout = 5.0
 
+[registry.authorities."http://api-credits-registry:8080"]
+authority = "api-credits-registry"
+identities = [
+  { scheme = "ed25519", identifier = "_NUDENxVX6u4cMd0xzoYyQAt10QDI47bfnYnu2lTVho" },
+]
+
+# The credits service that issues and administers the buyers' keys.
 [credits]
 service_url = "http://credits-service:8082"
-admin_key = "test-api-key"
+
+[credits.expected_authorities]
+identities = [
+  { scheme = "ed25519", identifier = "MheGyI4OZPRUijPSgdBucxha4zXw5mJ5hSELYon6x_c" },
+]
 
 [capacity]
 poll_interval = 1
+# The site the seed listing's quota is registered at.
+seed_site = "default"
 # 0 (the shipped default) places no capacity hold before the buyer's
 # escrow settles. Holds are not billed, so a buyer can acquire one with
 # two signed requests and never settle; leaving them enabled lets a
 # single actor hold your entire quota at no cost. Only raise this on a
 # deployment whose buyers you trust.
 hold_ttl_seconds = 0
+
+# The site holding the quota: the same credits service.
+[capacity.sites.default]
+url = "http://credits-service:8082"
+
+[capacity.sites.default.expected_authorities]
+identities = [
+  { scheme = "ed25519", identifier = "MheGyI4OZPRUijPSgdBucxha4zXw5mJ5hSELYon6x_c" },
+]
 
 [negotiation]
 policies = []
@@ -129,15 +185,42 @@ openapi_url = "http://vllm-gateway:8080/openapi.json"
 description = "Prepaid OpenAI-compatible vLLM chat credits"
 ```
 
+The wallet key goes in the storefront's secret overlay,
+`secrets/storefront.secrets.toml`, which is layered over that file:
+
+```toml
+[wallet]
+private_key = "0x7c852118294e51e653712a81e05800f419141751be58f605c371e15141b007a6"
+```
 
 For non-local deployments:
 
+- Replace the development credentials, and the principals that name them.
 - Replace the dev private key with the seller wallet.
 - Replace `chains.anvil` with the target chain, RPC URL, chain ID, and
   Alkahest address config.
 - Set `token` to the ERC-20 accepted for payment on that chain.
 - Set `base_url` and `openapi_url` to buyer-reachable gateway URLs.
-- Use a real `admin_api_key` shared only by seller infrastructure.
+
+## Credits service config
+
+The credits service signs its answers and admits signed callers once its profile
+names its credential and at least one trusted principal. Its profile,
+`config/config-vllm.yml`, admits the storefront to issue and administer keys and
+to hold quota, and the gateway to spend credits:
+
+```yaml
+database_url: "sqlite:////app/data/apicredits.db"
+site_signing_key_file: "/run/secrets/arkhai/api-credits-service/credential"
+
+trusted_principals:
+  seller:
+    - scheme: "eip191"
+      identifier: "0x90f79bf6eb2c4f870365e785982e1f101e93b906"
+  service:
+    - scheme: "ed25519"
+      identifier: "w75DsOFODAFDR0gVcITNTSeEvG_SRQU9GyTulF2w7IM"
+```
 
 ## Compose shape
 
@@ -149,10 +232,15 @@ api-credits-registry:
   environment:
     REGISTRY_FILTER_SPEC_PATH: /app/filter-spec-apicredits.yaml
     REGISTRY_DATABASE_URL: sqlite:////tmp/registry.db
-    REGISTRY_RPC_URL: http://anvil:8545
-    REGISTRY_CHAIN_ID: "31337"
+    REGISTRY_AUTHORITY_ID: api-credits-registry
+    REGISTRY_AUTHORITY_SCHEME: ed25519
+    REGISTRY_AUTHORITY_IDENTIFIER: _NUDENxVX6u4cMd0xzoYyQAt10QDI47bfnYnu2lTVho
+    REGISTRY_AUTHORITY_CREDENTIAL_FILE: /run/secrets/arkhai/registry-identity/credential
+    REGISTRY_DESCRIPTOR_BASE_URL: http://api-credits-registry:8080
+    REGISTRY_DESCRIPTOR_DISPLAY_NAME: vLLM credits registry
+    REGISTRY_DESCRIPTOR_OPERATOR_IDENTITY: vLLM credits demo
   volumes:
-    - ./config/filter-spec.apicredits.yaml:/app/filter-spec-apicredits.yaml:ro
+    - ./secrets/api-credits-registry.ed25519:/run/secrets/arkhai/registry-identity/credential:ro
 ```
 
 The seller infrastructure contains the storefront, credit ledger,
@@ -162,17 +250,25 @@ gateway, and model server:
 credits-service:
   image: ${ARKHAI_APICREDITS_SERVICE_IMAGE:-arkhai:apicredits-service}
   environment:
-    APICREDITS_DATABASE_URL: sqlite:////tmp/apicredits.db
-    APICREDITS_STOREFRONT_ADMIN_KEY: ${APICREDITS_ADMIN_KEY}
+    CONFIG_DIRECTORY: /app/config
+    ACTIVE_PROFILES: vllm
+  volumes:
+    - ./config/config-vllm.yml:/app/config/config-vllm.yml:ro
+    - ./secrets/api-credits-service.ed25519:/run/secrets/arkhai/api-credits-service/credential:ro
+    - credits-service-data:/app/data
 
 credits-storefront:
   image: ${ARKHAI_APICREDITS_STOREFRONT_IMAGE:-arkhai:apicredits-storefront}
+  # The storefront refuses a database its migration command has not built.
+  command: ["sh", "-c", "apicredits-storefront-migrate && exec apicredits-storefront serve --host 0.0.0.0 --port 8000"]
   environment:
     XDG_CONFIG_HOME: /etc
-    PYTHONPATH: /app
   volumes:
     - ./config/storefront.credits.toml:/etc/arkhai/storefront.toml:ro
+    - ./secrets/storefront.secrets.toml:/etc/arkhai/storefront.secrets.toml:ro
+    - ./secrets/api-credits.eip191:/var/run/secrets/arkhai/storefront-identity/credential:ro
     - ./config/alkahest_anvil_addresses.json:/app/alkahest_anvil_addresses.json:ro
+    - credits-storefront-data:/app/data
 
 vllm:
   image: ${VLLM_CPU_IMAGE:-public.ecr.aws/q9t5s3a7/vllm-cpu-release-repo:v0.10.2}
@@ -195,11 +291,23 @@ vllm-gateway:
   environment:
     VLLM_GATE_UPSTREAM_URL: http://vllm:8000
     APICREDITS_MIDDLEWARE_SERVICE_URL: http://credits-service:8082
-    APICREDITS_MIDDLEWARE_ADMIN_KEY: ${APICREDITS_ADMIN_KEY}
+    # The gateway signs as itself, and accepts the credits service's answers alone.
+    APICREDITS_MIDDLEWARE_IDENTITY_CREDENTIAL_FILE: /run/secrets/arkhai/api-credits-gated-app/credential
+    APICREDITS_MIDDLEWARE_AUTHORITY_PRINCIPALS: '[{"scheme":"ed25519","identifier":"MheGyI4OZPRUijPSgdBucxha4zXw5mJ5hSELYon6x_c"}]'
     APICREDITS_MIDDLEWARE_AMOUNT_PER_REQUEST: "1"
     APICREDITS_MIDDLEWARE_PURCHASE_SERVICE_NAME: vllm-chat
     APICREDITS_MIDDLEWARE_PURCHASE_STOREFRONT_URL: http://credits-storefront:8000
     APICREDITS_MIDDLEWARE_PURCHASE_REGISTRY_URL: http://api-credits-registry:8080
+  volumes:
+    - ./secrets/api-credits-gated-app.ed25519:/run/secrets/arkhai/api-credits-gated-app/credential:ro
+```
+
+The two databases live on named volumes, declared beside the services:
+
+```yaml
+volumes:
+  credits-service-data:
+  credits-storefront-data:
 ```
 
 For a GPU host, replace the `vllm` service with the CUDA image and an
@@ -239,12 +347,15 @@ common protected endpoints are:
 
 The middleware verifies the bearer credential against `credits-service`
 and consumes `APICREDITS_MIDDLEWARE_AMOUNT_PER_REQUEST` credits before
-proxying to vLLM. Keep the middleware admin key inside the seller
+proxying to vLLM, signing each request as the gateway. Use the Python
+middleware with its `signed` extra, `arkhai-apicredits-middleware[signed]`. Keep the gateway's credential inside the seller
 network; buyers should only receive issued bearer credentials.
 
 ## Buyer validation
 
-A buyer config points at the buyer wallet, chain, and chosen registry:
+A buyer config points at the buyer wallet, chain, and chosen registry, whose
+principal it pins. The buyer signs with a profile of its own
+([buyer quickstart](../buyer-quickstart.md)):
 
 ```toml
 [wallet]
@@ -264,6 +375,10 @@ address_books = { anvil = "/config/alkahest_anvil_addresses.json" }
 
 [registry]
 urls = ["http://api-credits-registry:8080"]
+
+[registry.authorities."http://api-credits-registry:8080"]
+authority = "api-credits-registry"
+principals = [{ scheme = "ed25519", identifier = "_NUDENxVX6u4cMd0xzoYyQAt10QDI47bfnYnu2lTVho" }]
 ```
 
 Run the purchase from a buyer environment:
@@ -306,12 +421,12 @@ After the purchased balance is spent, protected endpoints should return
 
 - The registry can be public, private, or co-located with the seller for
   convenience. Co-location does not make it part of the seller role.
-- The storefront's `admin_api_key` and credits service admin key are
+- The credential files and the storefront's secret overlay are
   seller-internal secrets.
 - The gateway should only expose the OpenAI-compatible API surface and
   public metadata endpoints to buyers.
-- In production, persist the storefront and credits-service databases.
-  Demo stacks often use `/tmp` databases so runs are repeatable.
+- Persist the storefront and credits-service databases, as the named volumes
+  here do, and the registry's, which this demo keeps in `/tmp`.
 - CPU vLLM is useful for compatibility demos but can be slow,
   especially under emulation. Use a GPU host for realistic throughput.
 

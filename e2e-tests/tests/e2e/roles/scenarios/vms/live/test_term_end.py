@@ -43,6 +43,10 @@ from tests.e2e.roles.helpers.compute_deal_stages import (
     Stage09c2_ArmTeardownGate,
     Stage09c_LeaseRecorded,
 )
+from tests.e2e.roles.helpers.live_stages import (
+    Live00_LabelledLiveEvidence,
+    LiveTermEnd07_PartEndsAtTheAgreementsEnd,
+)
 from tests.e2e.roles.helpers.recurring_purchase_stages import (
     Recurring04_MandateApproved,
     Recurring05_DeliveryRecoveredAtTheStart,
@@ -54,10 +58,6 @@ from tests.e2e.roles.scenarios.vms.host_registry import (
     E2E_LIVE_TERM_END_HOST,
     E2E_LIVE_TERM_END_POOL_ID,
     E2E_LIVE_TERM_END_RESOURCE_ID,
-)
-from tests.e2e.roles.scenarios.vms.live.stages import (
-    Live00_LabelledLiveEvidence,
-    LiveTermEnd07_PartEndsAtTheAgreementsEnd,
 )
 from tests.e2e.roles.scenarios.vms.rate_servicing.conftest import RateRow
 from tests.e2e.roles.scenarios.vms.rate_servicing.stages import (

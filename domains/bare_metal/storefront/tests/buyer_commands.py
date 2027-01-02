@@ -24,13 +24,16 @@ from arkhai_bare_metal_buyer.plugin import domain as bare_metal_buyer
 from core_buyer.cli import build_app
 from market_arkhai_payments import PaymentApproval
 from market_identity import Identity, Signer
+from registry_client.fixtures.listings import build_listing_detail
+from registry_client.generated.models.listing import Listing
+from registry_client.generated.models.listing_detail import ListingDetail
 from typer.testing import CliRunner
 
 
 class ListingRegistry:
     """The buyer's registry client, serving the one listing it was given."""
 
-    def __init__(self, listing: SimpleNamespace) -> None:
+    def __init__(self, listing: Listing) -> None:
         self.listing = listing
 
     def __enter__(self) -> ListingRegistry:
@@ -39,9 +42,9 @@ class ListingRegistry:
     def __exit__(self, *_exc: object) -> None:
         return None
 
-    def get_listing(self, listing_id: str) -> SimpleNamespace:
+    def get_listing_sync(self, listing_id: str) -> ListingDetail:
         assert listing_id == self.listing.listing_id
-        return self.listing
+        return build_listing_detail(self.listing)
 
 
 def last_json_line(result: Any) -> dict:
@@ -99,7 +102,7 @@ class BuyerCommands:
         self._app = build_app(domains=[bare_metal_buyer])
         self._runner = CliRunner()
 
-    def serve(self, listing: SimpleNamespace) -> None:
+    def serve(self, listing: Listing) -> None:
         """Serve ``listing`` from the buyer's registry client."""
         self._monkeypatch.setattr(
             buyer_cli, "registry_client", lambda config, identity: ListingRegistry(listing)
@@ -112,7 +115,7 @@ class BuyerCommands:
             "payment_approval",
             lambda config, *, terms_policy=None: PaymentApproval(
                 config.arkhai_payments, config.payer_account, client_for_owner=payments,
-                terms_policy=terms_policy,
+                terms_policy=terms_policy, registry_url=config.registry_url,
             ),
         )
 

@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 
 import pytest
 from core_storefront.models.listing_models import EvaluateNegotiateRequest
 from core_storefront.models.negotiation_models import ForceAcceptRequest
+from core_storefront.stage_log import stage_event
 from market_identity import Ed25519Signer
 from market_negotiation_runtime import (
     NegotiationStateError,
@@ -201,7 +203,7 @@ async def test_an_event_read_asking_for_a_stream_is_refused_before_the_log_is_re
         await StageEventRouteService(log).page(since_id=0, limit=10)
 
     assert refused.value.status_code == 400
-    assert "poll" in str(refused.value.detail)
+    assert "wait_seconds" in str(refused.value.detail)
     assert log.reads == 0
 
 
@@ -214,3 +216,57 @@ async def test_an_event_read_without_a_stream_is_answered_with_its_page(stream) 
 
     assert [row["id"] for row in page.events] == [2]
     assert log.reads == 1
+
+
+class GrowingLog(EventLog):
+    """An empty log whose ``grow_on``-th read is followed by one more row, written
+    as a storefront writes an event, before the read answers what it found."""
+
+    def __init__(self, *, grow_on, row=None, write=None):
+        super().__init__([])
+        self._grow_on, self._row = grow_on, row
+        self._write = write or (lambda: stage_event("provision", "job_submitted"))
+
+    async def list_stage_events_page(self, **query):
+        found = await super().list_stage_events_page(**query)
+        if self.reads == self._grow_on:
+            if self._row is not None:
+                self.rows.append(self._row)
+            await asyncio.to_thread(self._write)
+        return found
+
+
+async def test_a_held_read_is_answered_with_the_event_written_after_it_looked() -> None:
+    log = GrowingLog(grow_on=1, row={"id": 1})
+
+    async with asyncio.timeout(5):
+        page = await StageEventRouteService(log).page(since_id=0, limit=10, wait_seconds=30)
+
+    assert [row["id"] for row in page.events] == [1]
+    assert log.reads == 2
+
+
+async def test_an_event_the_read_does_not_match_leaves_it_held() -> None:
+    log = GrowingLog(grow_on=1)
+    held = asyncio.create_task(
+        StageEventRouteService(log).page(since_id=0, limit=10, wait_seconds=30)
+    )
+
+    async with asyncio.timeout(5):
+        while log.reads < 2:
+            await asyncio.sleep(0)
+        assert not held.done()
+        log.rows.append({"id": 2})
+        stage_event("provision", "job_submitted")
+        page = await held
+
+    assert [row["id"] for row in page.events] == [2]
+
+
+async def test_a_held_read_still_empty_when_its_wait_ends_is_answered_empty() -> None:
+    page = await StageEventRouteService(EventLog([])).page(
+        since_id=0, limit=10, wait_seconds=0.001
+    )
+
+    assert page.events == []
+    assert page.truncated is False

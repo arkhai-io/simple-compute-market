@@ -119,6 +119,15 @@ DISPUTE_WINDOW_BEFORE_DELIVERY_DEADLINE = RatePresetRefusal(
     "dispute_window_before_delivery_deadline",
     "the dispute window ends before the delivery deadline can be filed on",
 )
+#: Why an option whose dispute window neither its clause nor its authority's entry
+#: states is refused, alone, on either path; the detail names both places.
+DISPUTE_WINDOW_UNSTATED = "dispute_window_unstated"
+
+
+class DisputeWindowUnstated(ValueError):
+    """Neither the clause an option is built from nor the entry of its authority
+    states a dispute window. Its own type lets a seller's publication refuse that
+    option alone rather than the candidate it belongs to."""
 
 
 def published_delivery_deadline(configured: int | None, pool: int | None) -> int | None:
@@ -319,6 +328,8 @@ def derive_rate_preset(
         if option.settlement.get("period") != preset.period or option.settlement.get("reserve_ahead_seconds") != preset.reserve_ahead_seconds:
             raise ValueError("preset encoder changed the period or reserve")
         return option
+    except DisputeWindowUnstated as exc:
+        return RatePresetRefusal(DISPUTE_WINDOW_UNSTATED, str(exc))
     except ValueError as exc:
         return RatePresetRefusal("recurring_preset_unusable", str(exc))
 
@@ -381,8 +392,9 @@ class ClausePublication:
         one :class:`PoolDeliveryDeadline`: a preset helper's pricing through
         :func:`derive_rate_preset`, and the option builder as its
         ``pool_delivery_deadline`` resource. A lowered clause's deadline is
-        reported once its option is built, and an option whose dispute window cannot cover its deadline
-        plus the authority's minimum is refused alone, on either path.
+        reported once its option is built, and an option whose dispute window is stated
+        nowhere, or cannot cover its deadline plus the authority's minimum, is refused
+        alone, on either path.
         """
         mechanism = clause.mechanism if clause is not None else status.mechanism
         # A cap is reported only for an option that was built, so a report never
@@ -430,6 +442,9 @@ class ClausePublication:
             except DisputeWindowBeforeDeadline:
                 refusal = DISPUTE_WINDOW_BEFORE_DELIVERY_DEADLINE
                 diagnose({"code": refusal.code, "detail": refusal.detail, "mechanism": mechanism})
+                return ClauseArtifacts()
+            except DisputeWindowUnstated as exc:
+                diagnose({"code": DISPUTE_WINDOW_UNSTATED, "detail": str(exc), "mechanism": mechanism})
                 return ClauseArtifacts()
         if not isinstance(envelope, Mapping):
             raise ValueError(f"settlement option builder {status.mechanism} returned no envelope")

@@ -17,12 +17,11 @@ may be used on a public network.
 
 import json
 import time
-from types import SimpleNamespace
 
 from arkhai_bare_metal_buyer import cli as buyer_cli
 from market_arkhai_payments.fixtures import FakePaymentsClient
 from market_deal_lifecycle_buyer import FileEvidenceStore, WaitClock
-from market_identity import TrustedIdentitySet
+from registry_client.fixtures.listings import build_listing
 
 from buyer_commands import BuyerCommands
 from recurring_world import (
@@ -111,7 +110,7 @@ async def test_a_watched_purchase_is_monitored_from_available(tmp_path, monkeypa
     async with recurring_world(tmp_path, payments=payments, serve=True) as world:
         report = await world.publish()
         (listing_id,) = [item["listing_id"] for item in report["actions"] if item["action"] == "publish"]
-        options = (await world.admin.get_listing(listing_id)).extra["settlement_options"]
+        options = (await world.admin.get_listing(listing_id)).settlement_options
         on_demand = next(
             option for option in options
             if "period" in option["settlement"]
@@ -122,9 +121,8 @@ async def test_a_watched_purchase_is_monitored_from_available(tmp_path, monkeypa
             registry_principal=ADMIN_SIGNER.identity, settings=buyer_settings(),
         )
         buyer.pay_through(payments)
-        buyer.serve(SimpleNamespace(
-            listing_id=listing_id, storefront_url=world.url, publisher_id="publisher-1",
-            publisher_principals=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
+        buyer.serve(build_listing(
+            listing_id, publisher=SELLER_SIGNER.identity, storefront_url=world.url,
             settlement_options=[on_demand],
             max_duration_seconds=MAX_DURATION_SECONDS, available_until_utc=AVAILABLE_UNTIL,
         ))
@@ -158,7 +156,7 @@ async def test_a_watched_purchase_is_monitored_from_available(tmp_path, monkeypa
         assert access["negotiation_id"] == negotiation_id and access["method"] == "ssh"
         assert (access["host"], access["port"], access["username"]) == ("203.0.113.25", 2222, "tenant-a")
         refused = buyer.invoke("access", "--run-id", purchase["run_id"])
-        assert refused.exit_code != 0 and "outside an active lease" in str(refused.exception)
+        assert refused.exit_code == 1 and "outside an active lease" in refused.stderr
         assert "Watchdog running" in bought.stderr
         assert payments.count("approve") == 1 and payments.count("submit_event") == 2
 

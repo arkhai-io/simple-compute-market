@@ -1,23 +1,19 @@
-"""The VM storefront's admission core, through which every signed route admits.
+"""The VM storefront's admission core, through which every signed operation admits.
 
-Every route but health, the OpenAPI pages and the public listing reads takes a
-:func:`admission` naming its operation, the roles it admits, how an exact retry
-is resolved, and, where its operation acts on one object, how that object's
-identifier is derived; the pool-override routes, which serve several operations on
-one path, take :func:`contract_admission`. The core is built as the controllers are
-imported, before the lifespan resolves the signer, the database and the service
-peers, so each is read from the container per request.
+What each operation admits is its specification's to say; this module says whom its roles
+trust: the configured administrators' active principals, the storefront's own seller
+principal, every configured site's service-peer principals, and any buyer whose signature
+verifies. Each buyer and service handler checks the admitted principal against what it acts
+on -- the negotiation's or the Agreement's buyer, the callback's site -- and refuses another
+with 403.
 
-The storefront trusts per role: its configured administrators' active principals,
-its own seller principal, every configured site's service-peer principals, and any
-buyer. Each buyer and service route checks the admitted principal against what it
-acts on -- the negotiation's or the Agreement's buyer, the callback's site -- and
-refuses another with 403.
+The core is built as the application is, before the lifespan resolves the signer, the
+database and the service peers, so each is read from the container per request.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 
 import injected_time
 from core_storefront.admission import (
@@ -25,7 +21,6 @@ from core_storefront.admission import (
     BUYER_ROLE,
     SELLER_ROLE,
     SERVICE_ROLE,
-    STOREFRONT_UNAUTHENTICATED_PATHS,
     AnyVerifiedPrincipal,
     SignedOutcomeCaptures,
     storefront_admission_core,
@@ -38,54 +33,23 @@ from core_storefront.identity_authority import (
 )
 from core_storefront.identity_config import administrator_trust
 from core_storefront.service_peers import SERVICE_PEER_ROLE
-from fastapi import Depends
-from market_authenticated_requests import (
-    AuthenticatedApplication,
-    BoundRequest,
-    ContractAdmission,
-    RouteAdmission,
-    RouteBinding,
-    SignedOutcome,
-    Trust,
-    Unauthenticated,
-    body_resource,
-    install,
-    path_resource,
-)
-from market_authenticated_requests.routes import ResourceOf
+from fastapi import Request
+from market_authenticated_requests import Admitted, SignedOutcome, Trust
 from market_deal_servicing import LIFECYCLE_OPERATIONS, lifecycle_outcome_capture
-from market_identity import ExactRetry, Identity, Signer, TrustedIdentitySet
+from market_identity import Identity, Signer, TrustedIdentitySet
 
 import market_storefront.container as _container
 
 from market_storefront.utils.config import authenticated_requests, get_administrator_configs
 
 __all__ = [
-    "PUBLIC_PATHS",
-    "ADMIN_ROLE",
-    "BUYER_ROLE",
-    "SELLER_ROLE",
-    "SERVICE_ROLE",
     "administrator_configs",
-    "admission",
-    "body_resource",
-    "contract_admission",
+    "admitted_request",
     "core",
     "inactive_configured_principals",
     "initialize_administrator_identities",
-    "install_admission",
-    "path_resource",
     "site_peer_principals",
 ]
-
-
-#: The routes besides health anyone may call unauthenticated: health's versioned
-#: alias, and the storefront's own listings.
-PUBLIC_PATHS: tuple[str, ...] = (
-    "/api/v1/system/health",
-    "/api/v1/listings",
-    "/api/v1/listings/{listing_id}",
-)
 
 
 def _signer() -> Signer:
@@ -236,7 +200,7 @@ _TRUST: dict[str, Trust] = {
 
 
 def _trust(role: str) -> Trust:
-    # The core asks only for the roles a route admits, each one of these.
+    # The core asks only for a role some operation admits, each one of these.
     return _TRUST[role]
 
 
@@ -247,7 +211,7 @@ def _capture_negotiation(outcome: SignedOutcome) -> None:
 
 
 def _capture_lifecycle(outcome: SignedOutcome) -> None:
-    # Only a composition with deal servicing serves the lifecycle routes.
+    # Only a composition with deal servicing serves the lifecycle operations.
     lifecycle = getattr(_container.resolved_settlement_composition, "lifecycle", None)
     if lifecycle is not None:
         lifecycle_outcome_capture(lifecycle.routes)(outcome)
@@ -266,30 +230,8 @@ core = storefront_admission_core(
 )
 
 
-def admission(
-    operation: str,
-    *,
-    roles: Iterable[str],
-    exact_retry: ExactRetry,
-    resource: ResourceOf | None = None,
-):  # type: ignore[no-untyped-def]
-    """The dependency admitting one route's requests through the core."""
+def admitted_request(request: Request) -> Admitted:
+    """What the core admitted ``request`` as: its signer, its origin and its identity."""
 
-    return Depends(
-        RouteAdmission(core, operation=operation, roles=roles, exact_retry=exact_retry, resource=resource)
-    )
-
-
-def contract_admission(label: str, bind: Callable[[BoundRequest], RouteBinding]):  # type: ignore[no-untyped-def]
-    """The dependency admitting a route whose contract binds each request."""
-
-    return Depends(ContractAdmission(core, bind=bind, label=label))
-
-
-def install_admission(app: object) -> AuthenticatedApplication:
-    """``app`` wrapped in the storefront's core, for an application composed of
-    some of the storefront's routers rather than through the storefront kit."""
-
-    return install(
-        app, core, unauthenticated=Unauthenticated.of(*STOREFRONT_UNAUTHENTICATED_PATHS, *PUBLIC_PATHS)
-    )
+    admitted: Admitted = request.state.authenticated_request
+    return admitted

@@ -22,10 +22,10 @@ from market_deal_lifecycle.adapters import (
 )
 from market_deal_lifecycle.configuration import dispute_config
 from market_deal_lifecycle.terms import decode_terms
-from market_deal_lifecycle_buyer import BuyerDeal, BuyerLifecycle
-from market_deal_lifecycle_client import LifecycleClient
+from market_deal_lifecycle_buyer import BuyerDeal, BuyerLifecycle, SignedExchanges, StorefrontPeer
 from market_identity import Identity
 
+from . import storefront_calls
 from .evidence import evidence_store
 
 
@@ -76,13 +76,15 @@ class _MediationPort:
             await self.client.close()
 
 
-class _EvidencePeer(LifecycleClient):
-    def __init__(self, *args, store, **kwargs):
-        self.store = store
-        super().__init__(*args, capture=store.capture, **kwargs)
+class _EvidencePeer(StorefrontPeer):
+    """The seller's peer, whose site reports the buyer keeps in ``store`` as it reads them."""
 
-    async def read(self, negotiation_id, **kwargs):
-        result = await super().read(negotiation_id, **kwargs)
+    def __init__(self, calls, exchanges, *, store):
+        super().__init__(calls, exchanges)
+        self.store = store
+
+    async def read(self, negotiation_id):
+        result = await super().read(negotiation_id)
         for report in result.delivery.site_reports:
             # Without independent site trust these bytes are a kept seller
             # assertion, not a buyer-verified site or financial authority fact.
@@ -95,7 +97,7 @@ class _EvidencePeer(LifecycleClient):
 @asynccontextmanager
 async def buyer_lifecycle(
     *, agreement_bytes, settlement_data, seller_url, signer, publishers,
-    approval=None, commitment_ref=None, store=None, transport=None, timeout=60, disputes=None,
+    approval=None, commitment_ref=None, store=None, timeout=60, disputes=None,
 ):
     raw = json.loads(agreement_bytes)
     agreement = Agreement.model_validate(raw)
@@ -149,11 +151,14 @@ async def buyer_lifecycle(
         agreement.duration_seconds
     )
     try:
-        async with _EvidencePeer(
-            seller_url, signer, publishers, store=store, timeout=timeout, transport=transport,
-        ) as peer:
+        exchanges = SignedExchanges(store.capture)
+        async with storefront_calls.storefront_client(
+            seller_url, signer=signer, trusted=publishers, capture=exchanges, timeout=timeout,
+        ) as client:
             yield BuyerLifecycle(
-                deal=lambda _: deal, peer=peer, operations=store, evidence=store,
+                deal=lambda _: deal,
+                peer=_EvidencePeer(storefront_calls.VmLifecycleCalls(client), exchanges, store=store),
+                operations=store, evidence=store,
                 end_journal=store.end_journal, watchdog=store.watchdog,
                 payments=PaymentAdapterTable([(deal.payment.selector, lambda _: payment)] if payment else []),
                 disputes=DisputeAdapterTable(dispute_entries),

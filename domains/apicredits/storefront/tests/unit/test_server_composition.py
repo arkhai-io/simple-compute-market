@@ -10,7 +10,6 @@ import pytest
 from dynaconf import Dynaconf
 from market_alkahest import AlkahestChainProbe
 from market_identity import Ed25519Signer
-from storefront_client.settlement_routes import unmounted_settlement_routes
 
 import apicredits_storefront.container as container
 import apicredits_storefront.server as server
@@ -25,6 +24,7 @@ from apicredits_storefront.lifecycle_steps import (
 )
 from apicredits_storefront.listing_seed import ListingSeed
 from apicredits_storefront.retired_settings import retired_setting_problems
+from apicredits_storefront.routes import SPECIFICATION
 from apicredits_storefront.services.capacity_client import capacity_poll_interval
 from apicredits_storefront.startup_refusal import StorefrontStartupError
 from tests._settings_overrides import replaced_setting, settings_overrides
@@ -33,7 +33,7 @@ from tests._settings_overrides import replaced_setting, settings_overrides
 def test_api_credit_routes_use_shared_storefront_shell():
     app = server.app
 
-    assert app.title == "Arkhai API-Credits Storefront"
+    assert app.title == SPECIFICATION.document["info"]["title"]
     assert app.state.storefront_binding.offering_mode == "api_credits"
     paths = {route.path for route in app.routes}
     assert "/health" in paths
@@ -222,18 +222,6 @@ def test_an_unusable_servicing_interval_is_refused_by_its_key(value):
     assert refused.value.__context__ is None
 
 
-def test_every_settlement_route_contract_is_mounted() -> None:
-    """The settle, status, and refund routes are mounted where the contract declares them."""
-    mounted = [
-        (method, route.path)
-        for route in server.app.routes
-        if getattr(route, "path", None)
-        for method in (getattr(route, "methods", None) or ())
-    ]
-
-    assert unmounted_settlement_routes(mounted) == []
-
-
 #: A quota site's principal: a deterministic development key, never used on any
 #: network.
 _SITE_PRINCIPAL = Ed25519Signer(bytes.fromhex("11" * 32)).identity.model_dump(mode="json")
@@ -246,6 +234,8 @@ _QUOTA_SITE = {
         "expected_authorities": {"identities": [_SITE_PRINCIPAL]},
     }
 }
+
+_CREDITS_AUTHORITIES = {"identities": [_SITE_PRINCIPAL]}
 
 
 @contextmanager
@@ -277,6 +267,7 @@ def _refused(monkeypatch, tmp_path, **overrides):
     monkeypatch.delenv("ARKHAI_IDENTITY_CREDENTIAL", raising=False)
     db_path = tmp_path / "agent.db"
     sites = overrides.pop("sites", _QUOTA_SITE)
+    overrides.setdefault("credits.expected_authorities", _CREDITS_AUTHORITIES)
     with _capacity_sites(sites), settings_overrides(db_path=str(db_path), **overrides):
         with pytest.raises(StorefrontStartupError) as refused:
             server._build_api_credit_services(get_market_domain_contract())
@@ -332,6 +323,26 @@ def test_an_unset_credits_service_refuses_startup_before_anything_is_composed(
         "the storefront has no credits service to sell for: "
         "[credits].service_url is not configured"
     )
+    assert not created
+
+
+@pytest.mark.parametrize(
+    ("authorities", "problem"),
+    [
+        ({}, "[credits.expected_authorities] is not configured"),
+        (
+            {"identities": [{"scheme": "nope", "identifier": "x"}]},
+            "[credits.expected_authorities] must list one or two valid principals",
+        ),
+    ],
+)
+def test_a_credits_service_with_no_authority_to_verify_refuses_startup_by_key(
+    monkeypatch, tmp_path, authorities, problem
+):
+    refusal, created = _refused(monkeypatch, tmp_path, **{"credits.expected_authorities": authorities})
+
+    assert str(refusal) == f"the storefront has no credits service to sell for: {problem}"
+    assert refusal.__context__ is None
     assert not created
 
 

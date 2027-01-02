@@ -36,15 +36,13 @@ from datetime import datetime
 import httpx
 import pytest
 from market_deal_lifecycle.terms import DisputeAuthority
-from market_deal_lifecycle_client import LifecycleClient, SellerLifecycleClient
-from market_deal_lifecycle_contracts.models import Accepted, Unknown
 from market_deal_servicing import EndSession
 from market_deal_servicing.evidence import transaction
 from market_deal_servicing.watch import WatchSession, payment_record_ref
-from market_identity import TrustedIdentitySet
 
+from tests.admission import run_cycle
 from tests.integration.test_lifecycle_ends import filings, recorded_end
-from tests.integration.test_payment_settlement import BUYER, NEGOTIATION, SELLER, make
+from tests.integration.test_payment_settlement import BUYER, NEGOTIATION, _client, make
 from tests.integration.test_rate_delivery import PAYER, accepted_recurring_deal
 from tests.recurring_world import recurring_world, settlement
 
@@ -115,16 +113,12 @@ async def test_servicing_reads_running_while_the_pinned_authority_is_unreachable
     [summary] = (await h.lifecycle.seller.list()).deals
     assert summary.state == "running"
 
-    async with LifecycleClient(
-        "http://test", BUYER, TrustedIdentitySet(identities=(SELLER.identity,)),
-        transport=h.transport,
-    ) as buyer:
-        view = await buyer.read(NEGOTIATION)
+    async with _client(BUYER, "buyer", h.transport) as buyer:
+        view = await buyer.lifecycle_buyer_read(NEGOTIATION)
 
     assert view.commitment_ref == h.data.transaction_id
     assert view.authority.state == "running", view
-    assert not isinstance(view.authority.outcome, Accepted), view
-    assert isinstance(view.authority.outcome, Unknown), view
+    assert view.authority.outcome.status == "unknown", view
     assert "mediation transport" in view.authority.outcome.reason
 
 
@@ -156,7 +150,7 @@ async def _delivered_rate_deal(world, settled, clock):
     settled.payments.receipt = settled.payments.engine.approve(data.mandate, account=PAYER)
     await world.app.buyer.settle_agreement(negotiation_id)
     await settled.delivered(negotiation_id)
-    await world.app.client.admin_run_lifecycle_cycle("deal-servicing")
+    await run_cycle(world.app.client, "deal-servicing")
     with transaction(world.app.db.db_path) as conn:
         record = EndSession(conn).read(negotiation_id)
         view = WatchSession(conn).view(negotiation_id, payment_record_ref(record.commitment_ref))
@@ -174,7 +168,7 @@ def _unconfirmed(path, negotiation_id):
 
 
 async def _summary(world, negotiation_id):
-    page = await SellerLifecycleClient(world.app.client).list()
+    page = await world.app.client.lifecycle_list()
     return next(deal for deal in page.deals if deal.negotiation_id == negotiation_id)
 
 
@@ -191,11 +185,11 @@ async def test_a_rate_deal_whose_funded_instant_no_read_confirms_ends_at_its_poo
         # is recorded until the bound has passed.
         settled.payments.unavailable = True
         clock[0] = funded + BOUND - 1
-        await world.app.client.admin_run_lifecycle_cycle("deal-servicing")
+        await run_cycle(world.app.client, "deal-servicing")
         assert _unconfirmed(world.app.db.db_path, negotiation_id) == []
 
         clock[0] = funded + BOUND + 1
-        await world.app.client.admin_run_lifecycle_cycle("deal-servicing")
+        await run_cycle(world.app.client, "deal-servicing")
         [(local, classification)] = _unconfirmed(world.app.db.db_path, negotiation_id)
         assert (local.source_ref, local.cause, local.ended_at) == (
             f"funding-unconfirmed:{funded}", "funding_unconfirmed", funded + BOUND,
@@ -215,7 +209,7 @@ async def test_a_rate_deal_whose_funded_instant_no_read_confirms_ends_at_its_poo
         # resolves as its echo with nothing filed.
         settled.payments.unavailable = False
         settled.payments.observed_at = clock[0]
-        await world.app.client.admin_run_lifecycle_cycle("deal-servicing")
+        await run_cycle(world.app.client, "deal-servicing")
         stop, stop_classification = recorded_end(world.app.db.db_path, negotiation_id)
         [(local, classification)] = _unconfirmed(world.app.db.db_path, negotiation_id)
 
@@ -236,7 +230,7 @@ async def test_a_rate_deal_from_a_pool_stating_none_serves_on_while_its_authorit
 
         settled.payments.unavailable = True
         clock[0] = record.term_end - 1
-        await world.app.client.admin_run_lifecycle_cycle("deal-servicing")
+        await run_cycle(world.app.client, "deal-servicing")
 
         assert clock[0] > funded + BOUND
         assert _unconfirmed(world.app.db.db_path, negotiation_id) == []

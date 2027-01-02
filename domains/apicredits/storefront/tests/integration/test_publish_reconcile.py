@@ -14,7 +14,7 @@ from core_storefront.capacity import CapacityDelta
 from core_storefront.multi_registry_client import RegistryListings
 from market_capacity_publication import CapacityReconcileContext
 from market_core.schemas import SettlementOption
-from registry_client.models import ListingSummary
+from registry_client.fixtures.listings import build_listing
 
 import apicredits_storefront.container as container_module
 from apicredits_storefront.services import capacity_client as cc_module
@@ -105,8 +105,8 @@ class _SettlementComposition:
         self,
         _facts,
         _clauses,
-    ) -> tuple[list[dict], list[dict], tuple[()]]:
-        return [], [], ()
+    ) -> tuple[list[dict], list[dict], tuple[()], tuple[()]]:
+        return [], [], (), ()
 
     def release_conditions(self, _accepted_escrows, *, readiness) -> list[dict]:
         return []
@@ -190,6 +190,7 @@ class _ChainJudgedComposition(_SettlementComposition):
                     mechanism="alkahest.v1", configured=True, enabled=True, ready=True
                 ),
             ),
+            (),
         )
 
 
@@ -404,17 +405,13 @@ class _SweptRegistry:
     urls = (_REGISTRY_URL,)
 
     def __init__(self) -> None:
-        self.open: list[ListingSummary] = []
+        self.open: list[dict] = []
         self.closes: list[str] = []
         self.publisher_reads: list = []
 
     def plant(self, listing_id: str, offering_mode: str) -> None:
         self.open.append(
-            ListingSummary(
-                id=listing_id,
-                status="open",
-                listing_resource={"offering_mode": offering_mode},
-            )
+            build_listing(listing_id, listing_resource={"offering_mode": offering_mode}).to_dict()
         )
 
     async def __aenter__(self):
@@ -428,9 +425,9 @@ class _SweptRegistry:
         return [RegistryListings(_REGISTRY_URL, tuple(self.open))]
 
     async def update_listing_per_registry(self, *, listing_id, payloads):
-        assert {request.to_dict()["status"] for request in payloads.values()} == {"closed"}
+        assert {request["status"] for request in payloads.values()} == {"closed"}
         self.closes.append(listing_id)
-        self.open = [item for item in self.open if item.id != listing_id]
+        self.open = [item for item in self.open if item["listing_id"] != listing_id]
         return [{"registry_url": url, "success": True} for url in payloads]
 
 
@@ -455,7 +452,7 @@ async def test_the_sweep_closes_registry_listings_the_storefront_does_not_hold(
         await publication_module.retire_unheld_listings(db)
 
     assert registry.closes == ["L-orphaned"]
-    assert [item.id for item in registry.open] == ["L-live", "vm-1"]
+    assert [item["listing_id"] for item in registry.open] == ["L-live", "vm-1"]
     assert registry.publisher_reads == [SELLER_PRINCIPAL]
     assert (await db.load_listing(listing_id="L-live"))["status"] == "open"
 
@@ -644,7 +641,7 @@ class _PaymentComposition(_SettlementComposition):
         self._option = option
 
     async def publication_artifacts(self, _facts, _clauses):
-        return [], [dict(self._option)], ()
+        return [], [dict(self._option)], (), ()
 
 
 #: The API-credit registry's own listing schema, as the registry validates a
@@ -662,7 +659,7 @@ def _credits_schema_errors(body: dict) -> list[str]:
 
 class _RecordingRegistry:
     """Stands where ``MultiRegistryClient`` wraps the one configured registry,
-    recording each request as the JSON the client would send. While
+    recording each request it is sent. While
     ``failing`` the registry refuses every publication."""
 
     urls = (_REGISTRY_URL,)
@@ -680,7 +677,7 @@ class _RecordingRegistry:
     async def publish_listing_per_registry(self, *, payloads):
         results = []
         for url, request in payloads.items():
-            self.published.append(request.to_dict())
+            self.published.append(request)
             results.append(
                 {"registry_url": url, "success": False, "error": "unreachable"}
                 if self.failing

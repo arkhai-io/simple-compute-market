@@ -7,8 +7,6 @@ from typing import get_args
 import pytest
 from market_identity import Ed25519Signer
 from pydantic import ValidationError
-from storefront_client.fixtures.system_status import validate_identity_report
-from storefront_client.models import INACTIVE_CAUSES
 
 from core_storefront.identity_authority import (
     ADMINISTRATOR_AUTHORITY,
@@ -30,21 +28,29 @@ def _entry(cause: InactiveCause) -> dict:
     ).as_status()
 
 
-@pytest.mark.parametrize(
-    "entries",
-    [[], [_entry(cause) for cause in get_args(InactiveCause)]],
-    ids=["empty", "every-cause"],
-)
-def test_the_status_serializes_the_report_the_client_reads(entries) -> None:
+def test_the_status_serializes_every_inactive_principal_with_its_cause() -> None:
+    causes = get_args(InactiveCause)
     status = SystemStatusResponse(
-        status="healthy", identity={"inactive_configured": entries}
+        status="healthy", identity={"inactive_configured": [_entry(cause) for cause in causes]}
     )
 
-    validate_identity_report(status.model_dump(mode="json")["identity"])
+    assert status.model_dump(mode="json")["identity"] == {
+        "inactive_configured": [
+            {
+                "authority": ADMINISTRATOR_AUTHORITY,
+                "subject": "operator",
+                "principal": _OPERATOR.model_dump(mode="json"),
+                "cause": cause,
+            }
+            for cause in causes
+        ]
+    }
 
 
-def test_the_storefront_and_its_client_name_the_same_causes() -> None:
-    assert set(get_args(InactiveCause)) == INACTIVE_CAUSES
+def test_the_status_of_a_storefront_with_no_inactive_principal_says_so() -> None:
+    status = SystemStatusResponse(status="healthy", identity={"inactive_configured": []})
+
+    assert status.model_dump(mode="json")["identity"] == {"inactive_configured": []}
 
 
 @pytest.mark.parametrize(

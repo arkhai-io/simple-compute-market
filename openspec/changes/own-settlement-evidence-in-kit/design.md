@@ -112,7 +112,7 @@ API-credit thread's binding today.
 one module, `core/storefront/src/core_storefront/admission.py`: the role names, the
 verified-principal trust, the signed-outcome captures, the shared unauthenticated
 paths and `storefront_admission_core`. `kit/storefront` takes the core with the
-routers in `StorefrontRouteHooks` and installs it
+operations in `StorefrontOperations` and installs it
 (`kit/storefront/src/market_storefront_kit/composition.py`). Each storefront keeps a
 module of trust wiring (`admission.py`: 255 lines in the VM storefront, 172 in bare
 metal's, 192 in API credits'), which `marketplace-identity`'s companion states as

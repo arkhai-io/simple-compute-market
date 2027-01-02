@@ -1,8 +1,8 @@
 """The override routes' handling, without a web framework.
 
-Each storefront binds these three operations with its own router and its own
-administrator authentication, so the kit carries no framework dependency and
-makes no routing decision for the storefront. Every refusal is a
+Authentication is the storefront's admission core's. A storefront whose routes its
+specification states takes :mod:`market_pool_overrides.handlers`, and one that writes
+its own binds this service with its own router. Every refusal is a
 ``PoolOverrideRouteError`` carrying the HTTP status to answer with.
 
 Site and pool identifiers are operator-chosen strings with no character
@@ -64,7 +64,7 @@ class PoolOverrideRouteService:
         """Replace the whole override at the record's address.
 
         A body that is not a valid record is refused with 422. The service then
-        refuses, before storing anything, an unconfigured site, a mode no market
+        refuses, before storing anything, one stating nothing, an unconfigured site, a mode no market
         serves, or vocabulary or clauses that do not validate (422); a site that
         cannot answer usably (503, retryable); and a pool its live projection
         lacks (404).
@@ -90,19 +90,34 @@ class PoolOverrideRouteService:
         pool_id: str | None = None,
         offering_mode: str | None = None,
     ) -> PoolOverrideResponse | PoolOverrideListResponse:
-        """With a whole address, that override (404 when absent); otherwise a
-        list, optionally narrowed to a site or to one site's pool."""
-        service = self._require_service()
+        """With a whole address, :meth:`entry`; otherwise :meth:`listing`. For a storefront
+        serving both reads on one path."""
         if site_id is not None and pool_id is not None and offering_mode is not None:
-            address = self._address(site_id, pool_id, offering_mode)
-            override = await service.get(address)
-            if override is None:
-                raise PoolOverrideRouteError(
-                    404,
-                    f"no override for site {site_id!r} pool {pool_id!r} "
-                    f"mode {offering_mode!r}",
-                )
-            return PoolOverrideResponse.model_validate({"override": override})
+            return await self.entry(site_id=site_id, pool_id=pool_id, offering_mode=offering_mode)
+        return await self.listing(site_id=site_id, pool_id=pool_id)
+
+    async def entry(
+        self, *, site_id: str, pool_id: str, offering_mode: str
+    ) -> PoolOverrideResponse:
+        """The one override at this address; 404 when there is none."""
+        service = self._require_service()
+        override = await service.get(self._address(site_id, pool_id, offering_mode))
+        if override is None:
+            raise PoolOverrideRouteError(
+                404,
+                f"no override for site {site_id!r} pool {pool_id!r} "
+                f"mode {offering_mode!r}",
+            )
+        return PoolOverrideResponse.model_validate({"override": override})
+
+    async def listing(
+        self, *, site_id: str | None = None, pool_id: str | None = None
+    ) -> PoolOverrideListResponse:
+        """Every override, or those of one site or of one of its pools. A pool is an ID
+        only its own site gives meaning to, so one named without a site is refused with 400."""
+        service = self._require_service()
+        if pool_id is not None and site_id is None:
+            raise PoolOverrideRouteError(400, "pool_id requires site_id")
         return PoolOverrideListResponse.model_validate(
             {"overrides": await service.list(site_id=site_id, pool_id=pool_id)}
         )

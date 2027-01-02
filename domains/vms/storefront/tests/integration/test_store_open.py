@@ -31,6 +31,7 @@ from market_storefront.utils.migrations import (
     IncompatibleStorefrontDatabase,
     migrate_storefront_database,
 )
+from tests.admission import run_cycle, system_status
 from tests._settings_overrides import replaced_setting
 from tests.credential_files import credential_file
 from tests.integration.test_degraded_startup import (  # noqa: F401  (fixture)
@@ -82,8 +83,8 @@ async def test_starting_the_storefront_and_opening_its_stores_changes_no_schema(
             async with _admin(app) as admin:
                 health = await admin.get_health()
                 await admin.admin_pause_lifecycle_loops()
-                await admin.admin_run_lifecycle_cycle("publication")
-                await admin.get_system_status()
+                await run_cycle(admin, "publication")
+                await system_status(admin)
 
     assert health.checks["database"] == "ok"
     assert _snapshot(path) == migrated

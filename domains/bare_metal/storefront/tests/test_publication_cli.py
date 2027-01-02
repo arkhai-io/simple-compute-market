@@ -33,7 +33,6 @@ from core_storefront.multi_registry_client import (
     RegistryAuthorityTrust,
 )
 from market_identity import Eip191Signer, TrustedIdentitySet
-from storefront_client import SyncStorefrontClient
 from typer.testing import CliRunner
 
 from arkhai_bare_metal_storefront.cli import app as cli
@@ -53,6 +52,8 @@ from storefront_configuration import (
 from test_http_system import _app, _derivation_runtime, _runtime as _http_runtime
 from test_pool_overrides_api import _with_sites
 from test_publication_cycle import SELLER_WALLET, Site, alkahest_publication, member, pool
+from bare_metal_storefront_client import signed_client, unsigned_client
+from served_storefront import reached
 
 # A development key; never used on any public network.
 REGISTRY = Eip191Signer(bytes.fromhex("55" * 32))
@@ -134,13 +135,15 @@ def _configured_for(monkeypatch, tmp_path: Path, base_url: str) -> Iterator[Path
 
 def _publication_status(base_url: str) -> dict[str, Any]:
     """The publication loop as the running storefront's status reports it."""
-    with SyncStorefrontClient(
+    with signed_client(
         base_url,
         signer=SELLER,
-        caller_role="admin",
-        expected_publishers=TrustedIdentitySet(identities=(SELLER.identity,)),
+        role="admin",
+        trusted=TrustedIdentitySet(identities=(SELLER.identity,)),
+        transport=reached(base_url),
     ) as admin:
-        return admin.get_system_status().lifecycle[PUBLICATION]
+        status = admin.get_system_status_sync_without_preload_content().json()
+    return status["lifecycle"][PUBLICATION]
 
 
 def _sites(runtime: BareMetalStorefrontRuntime) -> dict[str, SourceSite]:
@@ -283,9 +286,9 @@ def test_abort_all_closes_every_open_listing_as_its_seller(monkeypatch, tmp_path
             published = runner.invoke(cli, ["publish"])
             aborted = runner.invoke(cli, ["publish", "--abort-all"])
             again = runner.invoke(cli, ["publish"])
-        with SyncStorefrontClient(base_url) as public:
-            still_open = public.list_listings(status="open").listings
-            closed = public.list_listings(status="closed").listings
+        with unsigned_client(base_url, transport=reached(base_url)) as public:
+            still_open = public.list_listings_sync(status="open").listings
+            closed = public.list_listings_sync(status="closed").listings
 
     assert published.exit_code == 0, published.output
     assert json.loads(published.output)["counts"]["publish"] == 2
@@ -296,7 +299,7 @@ def test_abort_all_closes_every_open_listing_as_its_seller(monkeypatch, tmp_path
     assert again.exit_code == 0, again.output
     assert json.loads(again.output)["counts"].get("publish") is None
     assert still_open == []
-    assert {listing.extra["closed_by"] for listing in closed} == {"seller"}
+    assert {listing.closed_by for listing in closed} == {"seller"}
 
 
 def test_abort_all_is_not_previewed(monkeypatch, tmp_path):

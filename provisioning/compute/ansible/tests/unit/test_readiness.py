@@ -16,7 +16,9 @@ from compute_provisioning_ansible.readiness import (
     ANSIBLE_COMPONENT,
     ANSIBLE_READINESS_KIND,
     AnsibleReadinessDetail,
+    _installed_ansible_version,
     ansible_readiness_component,
+    ansible_version,
     collect_ssh_keys_from_hosts,
 )
 
@@ -174,6 +176,65 @@ def test_mocked_executors_are_ready_without_ansible_or_playbooks(tmp_path):
 
     assert component.ready is True
     assert [p.mocked for p in _detail(component).playbooks] == [True]
+
+
+def test_ansible_is_asked_its_version_only_when_an_executor_is_real(tmp_path):
+    asked = []
+
+    def probe() -> str:
+        asked.append(True)
+        return "ansible [core 2.17.0]"
+
+    mocked = {"vm": (_executor(tmp_path / "absent.yaml", mocked=True),)}
+    component = _component(mocked, [], version_probe=probe)
+    assert asked == []
+    assert _detail(component).ansible_version is None
+
+    one_real = {**mocked, "bare_metal": (_executor(tmp_path / "absent.yaml", mocked=False),)}
+    component = _component(one_real, [], version_probe=probe)
+    assert asked == [True]
+    assert _detail(component).ansible_version == "ansible [core 2.17.0]"
+
+
+@pytest.fixture
+def stub_ansible(tmp_path, monkeypatch):
+    """A stub `ansible` alone on the path: exits with the status ``status`` holds,
+    and leaves a line in ``runs`` each time it is started."""
+    (tmp_path / "status").write_text("0")
+    program = tmp_path / "bin" / "ansible"
+    program.parent.mkdir()
+    program.write_text(
+        "#!/bin/sh\n"
+        f'echo "$*" >> "{tmp_path}/runs"\n'
+        "echo 'ansible [core 2.17.0]'\n"
+        "echo '  config file = None'\n"
+        f'read status < "{tmp_path}/status"\n'
+        "exit $status\n"
+    )
+    program.chmod(0o755)
+    monkeypatch.setenv("PATH", str(program.parent))
+    _installed_ansible_version.cache_clear()
+    yield tmp_path
+    _installed_ansible_version.cache_clear()
+
+
+def test_the_version_is_read_once(stub_ansible):
+    assert [ansible_version(), ansible_version()] == ["ansible [core 2.17.0]"] * 2
+    assert (stub_ansible / "runs").read_text().splitlines() == ["--version"]
+
+
+def test_a_failed_version_read_is_not_remembered(stub_ansible):
+    (stub_ansible / "status").write_text("1")
+    assert ansible_version() is None
+
+    (stub_ansible / "status").write_text("0")
+    assert ansible_version() == "ansible [core 2.17.0]"
+
+
+def test_no_ansible_on_the_path_is_no_version(stub_ansible):
+    (stub_ansible / "bin" / "ansible").unlink()
+
+    assert ansible_version() is None
 
 
 @pytest.mark.parametrize("mocked", [True, False], ids=["mocked", "real"])

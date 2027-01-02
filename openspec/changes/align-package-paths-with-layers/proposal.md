@@ -1,7 +1,7 @@
 ## Why
 
 `docs/guidance/repository/package-layers.md` makes a package's place in the tree its
-declaration of layer and scope. Most of the tree already conforms. Ten projects do
+declaration of layer and scope. Most of the tree already conforms. Nine projects do
 not, and `package-layers.md`'s "Where the current tree diverges" names them first
 because they are the ones where the directory says something false:
 
@@ -15,9 +15,8 @@ because they are the ones where the directory says something false:
   with persistence, FastAPI assembly, and an EVM transfer helper, and two kits
   depend on its hook shapes; `kit-owned-storefront-shell` carves what the kits
   import out of it, in its first section, before what remains moves.
-- `core/storefront-client` and `core/registry-client` are repository-wide client
-  kits, like `kit/site-client`, under `core/`.
-Beside the ten, the four vocabulary packages take one shape: `domains/vms/domain`
+- `core/registry-client` is a repository-wide client kit under `core/`.
+Beside the nine, the four vocabulary packages take one shape: `domains/vms/domain`
 sits in a subdirectory whose name is the scope word, while the other three sit at
 their scope directory's root. Settling that is a decision this change owns, and
 it may move one project or four.
@@ -29,7 +28,7 @@ the root and aggregate `Makefile`s, two CI workflows, `scripts/resolve-review-sc
 three Dockerfiles and two dockerignores, the registry's Compose and Helm files, the
 issue-discovery phase configuration, and the documentation. That is a mechanical
 change, and doing it now is cheaper than carrying an overrides table that exists
-only to describe these ten paths.
+only to describe these nine paths.
 
 ## What Changes
 
@@ -44,8 +43,7 @@ only to describe these ten paths.
   carrier alone. `core/storefront` moves only after
   `kit-owned-storefront-shell` has carved out of it what the kits import; moving
   it whole would put a package two kits depend on under a composition directory.
-- `core/storefront-client` → `kit/storefront-client`;
-  `core/registry-client` → `kit/registry-client`.
+- `core/registry-client` → `kit/registry-client`.
 - The vocabulary projects take one shape (decided in `design.md`): either every
   scope directory's root is its vocabulary project and `domains/vms/domain` moves to
   `domains/vms`, or every vocabulary project moves to `domains/<scope>/vocabulary`.
@@ -109,8 +107,7 @@ The paths this change creates, each marked possible where its design decides whe
 ## Impact
 
 - Affected files: on the current head, 11 files reference `provisioning/compute`,
-  15 reference `core/registry`, 10 reference `core/storefront`, 8 reference
-  `core/storefront-client`, 6 reference `core/buyer`, 5 reference
+  15 reference `core/registry`, 10 reference `core/storefront`, 6 reference `core/buyer`, 5 reference
   `core/registry-client`, and 4 reference `domains/vms/domain`, excluding tests,
   locks, and change documents. Most are the root `Makefile`, `core/Makefile`,
   `domains/Makefile`, and `.github/workflows/tests.yml`, which each reference several.
@@ -123,6 +120,11 @@ The paths this change creates, each marked possible where its design decides whe
 
 ## Dependencies and Related Changes
 
+- **`establish-shared-sdk-contract`** removes the shared storefront client, and with it the
+  move and the override row it had here. It adds client packages under
+  `domains/` whose paths already say their layer, leaves `core/registry-client` and
+  `provisioning/compute/client` where they are for this change to move, and puts each
+  service's specification inside the package this change moves.
 - `enforce-package-layers`'s audit should land first, so the override rows exist
   to be deleted and the check proves each move conforms. The moves are not blocked
   on it; without it, the acceptance test is the citation and packaging checks alone.

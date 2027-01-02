@@ -942,7 +942,7 @@ failures.
 - [x] 3x.4 Tests: six against `require_reservation_fields`, including that
       `resource_id` is *not* required and that a fully stripped payload is
       accepted. Storefront unit **1013 passed**, 1 pre-existing failure;
-      `core/storefront-client` 30 passed.
+      `arkhai-core-storefront-client` 30 passed.
 
 - [x] 3x.5 The next run settled all three, and none of them the way the
       counts suggested: same six failures, four different causes.
@@ -1712,7 +1712,7 @@ failures.
       investigated moving `core_storefront.capacity`/`capacity_remote.py` into
       `kit/` concretely and recorded it as a deliberate future decision,
       deferred on blast radius. The same change had already evacuated the
-      buyer-facing site HTTP client from this module into `kit/site-client`
+      buyer-facing site HTTP client from this module into `arkhai-kit-site-client`
       for the same reason.
 
 - [x] 3ao.2 **Moved the cheap slice, left the expensive one.**
@@ -1872,7 +1872,7 @@ failures.
 ## 3ar. Credits site authority — accepted into this change
 
 - [ ] 3ar.1 **The gap is the kit's, not the credits service's.** `kit/site`
-      ships the site-authority *routes*; `kit/site-client` ships a client
+      ships the site-authority *routes*; `arkhai-kit-site-client` ships a client
       that always signs its requests and requires signed responses. The
       server half of that contract exists once, hand-rolled inside the
       provisioning service and entangled with a SQLAlchemy replay store and
@@ -1882,7 +1882,7 @@ failures.
       marketplace-signed request, and the `401` itself unsigned.
 
 - [x] 3ar.7 **Where the shared contract table goes, decided against the
-      packaging rather than by preference.** `kit/site-client` already owns
+      packaging rather than by preference.** `arkhai-kit-site-client` already owns
       `CAPACITY_ROUTE_CONTRACTS` -- method, path, operation, resource for
       every capacity route -- and it depends on `kit/identity` alone.
       `kit/site` depends on `kit/resource-pools`, FastAPI, pydantic and
@@ -1896,7 +1896,7 @@ failures.
       contract module rather than a client.
 
       Decision: the roles table and the middleware live in `kit/site`,
-      keyed by the operation names `kit/site-client` already signs with,
+      keyed by the operation names `arkhai-kit-site-client` already signs with,
       with a parity test asserting the two tables name the same operations
       for the same method and path. `kit/site` gains `arkhai-kit-identity`,
       which it needs regardless to verify a signature and sign a response.
@@ -2138,7 +2138,7 @@ failures.
       holding it. It is for manual operation, debugging and intervention, held
       by an operator and the e2e suite; neither service component holds it.
 
-- [x] 3av.2 `kit/site/src/market_site/auth.py`: the route-contract table with roles beside the
+- [x] 3av.2 `market_site.auth`: the route-contract table with roles beside the
       router that defines the paths, a signed-auth middleware parameterised by
       a signer provider, a per-role expected-principal resolver, a replay-store
       port with an in-memory default, and a max skew. Every response signed,

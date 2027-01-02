@@ -2,8 +2,8 @@
 
 Nothing here is domain-specific. A site authority verifies signed requests and
 signs its own responses whether its inventory is virtual machines, bare metal
-or prepaid API credits, so the resolution belongs beside the route contracts the
-admission core reads rather than repeated in each service that mounts the router.
+or prepaid API credits, so the resolution belongs beside the site's handlers
+rather than repeated in each service that serves them.
 
 Deliberately takes plain values -- a credential reference, a pinned principal,
 a mapping of role to principal entries -- rather than a settings object. Each
@@ -35,8 +35,6 @@ from market_identity import (
     default_credential_registry,
 )
 
-from market_site.auth import TrustsNoOne
-
 logger = logging.getLogger(__name__)
 
 DEFAULT_SCHEME = "ed25519"
@@ -48,6 +46,19 @@ _RAW_SEED_BYTES = 32
 
 class SiteIdentityError(RuntimeError):
     """A site authority's identity configuration cannot be honoured."""
+
+
+class TrustsNoOne:
+    """The trust of a role no principal is configured for: it admits nobody, and
+    says so in the operator's log, since the refusal a caller receives names
+    only an untrusted principal."""
+
+    def __init__(self, role: str) -> None:
+        self._role = role
+
+    def allows(self, identity: Identity) -> bool:
+        logger.warning("No trusted principals configured for role %r; refusing %s", self._role, identity)
+        return False
 
 
 def parse_principal(entry: Any, *, default_scheme: str = DEFAULT_SCHEME) -> Identity:

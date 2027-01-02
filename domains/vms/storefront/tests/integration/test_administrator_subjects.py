@@ -21,10 +21,10 @@ import injected_time
 import pytest
 from core_storefront.identity_authority import ADMINISTRATOR_AUTHORITY
 from core_storefront.identity_config import AdministratorConfigurationError
-from market_identity import Ed25519Signer, RotationIntent, sign_rotation
+from market_identity import Ed25519Signer, Identity, RotationIntent, sign_rotation
 from market_identity.credential_file import RETIRED_CREDENTIAL_VARIABLE
-from storefront_client import StorefrontClientError
-from storefront_client.models import InactiveConfiguredPrincipal
+from core_storefront.identity_authority import InactiveConfiguredPrincipal
+from vm_storefront_client import RefusalError
 
 import market_storefront.server as server
 from market_storefront import lifecycle
@@ -35,6 +35,7 @@ from market_storefront.domain_runtime import (
 from market_storefront.utils import config as storefront_config
 from market_storefront.utils import sqlite_client as sqlite_module
 from market_storefront.utils.migrations import migrate_storefront_database
+from tests.admission import identity_of, retire, rotate, system_status
 from tests._settings_overrides import replaced_setting
 from tests.credential_files import credential_file
 from tests.integration.test_degraded_startup import (
@@ -63,7 +64,10 @@ def _administrators(**subjects: tuple[Ed25519Signer, ...]) -> dict:
 
 
 def _inactive(status) -> list[InactiveConfiguredPrincipal]:
-    return list(status.identity.inactive_configured)
+    return [
+        InactiveConfiguredPrincipal(**{**entry, "principal": Identity.model_validate(entry["principal"])})
+        for entry in status["identity"]["inactive_configured"]
+    ]
 
 
 def _entry(subject: str, signer: Ed25519Signer, cause: str) -> InactiveConfiguredPrincipal:
@@ -123,22 +127,23 @@ def storefront(tmp_path, monkeypatch, lifecycle_registry):
 
 async def _status(app, signer: Ed25519Signer):
     async with _admin(app, signer) as admin:
-        return await admin.get_system_status()
+        return await system_status(admin)
 
 
 async def _refused(app, signer: Ed25519Signer) -> int:
-    with pytest.raises(StorefrontClientError) as refused:
+    with pytest.raises(RefusalError) as refused:
         await _status(app, signer)
-    return refused.value.status_code
+    return refused.value.status
 
 
 async def _rotate_operator(app, *, nonce: str, overlap_seconds: int, expires_at: int):
     async with _admin(app, ADMIN) as admin:
-        return await admin.admin_initiate_identity_rotation(
+        return await rotate(
+            admin,
             authority=ADMINISTRATOR_AUTHORITY,
             subject="operator",
-            current_signer=ADMIN,
-            replacement_signer=_OPERATOR,
+            current=ADMIN,
+            replacement=_OPERATOR,
             nonce=nonce,
             overlap_seconds=overlap_seconds,
             expires_at=expires_at,
@@ -255,7 +260,7 @@ async def test_an_administrator_begins_rotation_and_both_principals_are_admitted
         "operator",
         "admin",
     )
-    assert rotated.primary == _OPERATOR.identity
+    assert identity_of(rotated.primary) == _OPERATOR.identity
     assert {
         binding.principal.identifier: binding.status for binding in rotated.bindings
     } == {ADMIN.identity.identifier: "overlap", _OPERATOR.identity.identifier: "primary"}
@@ -285,13 +290,13 @@ async def test_a_retirement_naming_another_rotation_is_refused_and_changes_nothi
             ),
         )
         async with _admin(app, _OPERATOR) as replacement:
-            with pytest.raises(StorefrontClientError) as refused:
-                await replacement.admin_complete_identity_rotation(rotation=another)
-            status = await replacement.admin_get_identity_status(
+            with pytest.raises(RefusalError) as refused:
+                await retire(replacement, another)
+            status = await replacement.get_identity_status(
                 authority=ADMINISTRATOR_AUTHORITY, subject="operator"
             )
 
-    assert refused.value.status_code == 409
+    assert refused.value.status == 409
     assert {binding.principal.identifier: binding.status for binding in status.bindings} == {
         ADMIN.identity.identifier: "overlap",
         _OPERATOR.identity.identifier: "primary",

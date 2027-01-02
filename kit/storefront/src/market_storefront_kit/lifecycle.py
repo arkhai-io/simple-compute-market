@@ -608,13 +608,17 @@ class StorefrontLoopController:
 
         self.request_pause(True)
         await self.await_quiescence()
-        return self.states()
+        states = self.states()
+        self._logger.info("[LIFECYCLE] loops paused: %s", states)
+        return states
 
     async def resume(self) -> dict[str, str]:
         """Return every loop to work. Nothing to wait for."""
 
         self.request_pause(False)
-        return self.states()
+        states = self.states()
+        self._logger.info("[LIFECYCLE] loops resumed: %s", states)
+        return states
 
     async def await_quiescence(self, timeout: float | None = None) -> None:
         """Wait, bounded, for every live loop to reach its gate.

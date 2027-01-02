@@ -265,10 +265,13 @@ market settlement alkahest chain check
 
 ## 7. On-demand and spot
 
-A seller paid through Arkhai payments may offer a VM by the period. An on-demand
-option runs until you stop it, your balance runs out, or the agreed term ends; a
-spot option may also be stopped by the seller, after a notice. Either is paid
+A seller paid through Arkhai payments may offer a VM or a whole host by the period. An
+on-demand option runs until you stop it, your balance runs out, or the agreed term
+ends; a spot option may also be stopped by the seller, after a notice. Either is paid
 period by period from your payer account's prepaid balance at the payments service.
+An option may also price a setup charge, as whole hosts usually do. You pay it once,
+at approval. The seller keeps it once the resource is delivered, however soon the deal
+ends; it is returned when the deal's dispute authority rules the deal never delivered.
 
 ```bash
 market buy \
@@ -280,10 +283,29 @@ market buy \
 
 `early_termination.payee=true` selects spot instead. `--duration-hours` is the
 longest the deal may run; omit it and the seller resolves that bound at the agreed
-start. Before negotiating, `buy` shows the option's class, price per period, initial
-reserve, delivery deadline, each party's stop and its notice, the treatment of a
-part-used period at each stop, the premature-stop penalty, and the dispute authority
-and window.
+start. For a whole host, find the listing with `market bare-metal list`, read its
+options with `market bare-metal show <listing-id>`, and buy one by its id:
+
+```bash
+market bare-metal buy <listing-id> \
+  --option-id <option-id> \
+  --duration-seconds 86400 \
+  --ssh-public-key "$(cat ~/.ssh/id_ed25519.pub)"
+```
+
+What follows is the same for both, `market bare-metal` in place of `market` in each
+command, but that a bare-metal `buy`, naming one option, reports that option's refusal
+where `market buy` goes on to another. Before negotiating, `buy` shows the option's class, price per period, setup
+charge, initial reserve, delivery deadline, each party's stop and its notice, the
+treatment of a part-used period at each stop, the premature-stop penalty, the dispute
+authority and window, and the rule system.
+
+**The rule system** decides who rules a case on the deal: a named chain of
+adjudicators at the dispute authority. The display names the one the option states, or
+says "none named; the authority's default applies". To insist on one, state it as
+`rule_system` in your own `[[Dispute]]` entry for the authority: `buy` then refuses an
+option naming another or none, when it selects an option and again before it approves
+([dispute authority preferences](../openspec/specs/settlement-configuration/configuration.md#dispute-authority-preferences)).
 
 **Default refusals.** A default buyer refuses an option lacking any of four
 protections. Each is waived alone, for one run:
@@ -302,8 +324,9 @@ listings matched" and exits 2. The default refusals are not printed: a buy whose
 options they alone ruled out prints only "No listings matched" and exits 0, and the
 table above is what to weigh a waiver against.
 
-**Funding.** Approval reserves the initial reserve from your balance; when the
-balance cannot cover it the payments service refuses the approval
+**Funding.** Approval takes any setup charge and reserves the initial reserve from
+your balance; when the balance cannot cover them the payments service refuses the
+approval
 (`insufficient_funds`) and nothing is bought. While the deal runs, the payments
 service keeps reserving ahead from your balance. A top-up at the payments service
 before the funded boundary keeps the deal running. Once the balance cannot reserve
@@ -316,7 +339,7 @@ saying so.
 the agreed notice and keeps service until the stop takes effect;
 `--end-now-regardless` gives the service up at once, and files the surrender as a
 case (below). `market buy --watchdog` stays in
-the foreground once the deal is available, probing whether the VM's SSH endpoint
+the foreground once the deal is available, probing whether the resource's SSH endpoint
 accepts connections every `--watchdog-interval` seconds, and sends that stop after
 `--watchdog-threshold` consecutive failed probes. Its bound is conditional: only
 while the command runs, the endpoint's loss is detected within at most interval ×
@@ -327,16 +350,20 @@ that, and billing continues until the stop lands.
 on-demand deal, or a spot deal without its notice — owes the option's premature-stop
 penalty, which every on-demand option a default buyer accepts states and a spot
 option may. The penalty is collectible only from the seller's earnings the payments
-service still holds: what the deal has earned and not yet paid out, after refunds.
-In its first period, with no setup charge, that is nothing. It is a ceiling, not a
-guaranteed payment.
+service still holds: what the deal has earned and not yet paid out, after refunds, a
+delivered deal's setup charge included. In its first period that is the setup charge
+alone, and nothing where the option prices none. It is a ceiling, not a guaranteed
+payment.
 
 **Disputes.** The remedy for a deal gone wrong is a case at the deal's dispute
 authority, which the option names and the accepted Agreement fixes. A case filed
 within the dispute window can hold the money it protects at the payments service;
 money already paid out is not recovered. `market end --end-now-regardless` files one
 case for you: the surrender it makes, at the instant the seller's signed receipt
-records, where the Agreement names a dispute authority. `market` files no other case
+records, where the Agreement names a dispute authority. Where the `case` it prints is
+`pending` or `unknown`, the filing has no answer yet, or the authority's clock has not
+reached the surrender: run the same command again until the case is filed, which
+repeats the same stop and the same claim. `market` files no other case
 on a running deal: file it through the dispute authority's own interface.
 
 

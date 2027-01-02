@@ -3,14 +3,14 @@
 The lifecycle routes re-run every exact retry (``LIFECYCLE_ROUTES``): a submit and
 a peer message are recognised by their ``operation_key``. Each case is the
 request, a later write to the same deal, then the request's exact retry -- the
-typed client's own call under the same request ID, which repeats its origin and
-re-signs it -- which must leave the servicing database as the later write left it
+party's own call under the same request ID, which repeats its origin and is
+signed again -- which must leave the servicing database as the later write left it
 and answer what the route answers now: the same call under a new request ID. The
 submit gains the variant whose retry follows the precondition its domain answers
 a recorded submit before: the Agreement authority's credential removed. A
 completeness test fails on any re-run mutation no case proves.
 
-Library integration: the router under a real admission core over the servicing
+Library integration: the handlers under a real admission core over the servicing
 database. The snapshot excludes the replay table, whose rows a retry
 legitimately touches, and the evidence items, since every signed request and
 answer the storefront receives or sends is kept as its own record; the cases
@@ -23,17 +23,17 @@ import sqlite3
 import uuid
 from unittest.mock import MagicMock
 
-import httpx
 import injected_time
 import pytest
 from market_authenticated_requests import REPLAY_TABLE
-from market_deal_lifecycle_client import LifecycleClient
-from market_deal_lifecycle_contracts.models import Accepted, CommitMessage, HintMessage, SubmitResponse
+from market_deal_lifecycle_contracts.models import (
+    Accepted, CommitMessage, EndDeliveryAcknowledgement, EndDeliveryMessage, HintMessage, SubmitResponse,
+)
 from market_deal_lifecycle_contracts.routes import LIFECYCLE_ROUTES
 from market_identity import ExactRetry, TrustedIdentitySet
 from request_replay.harness import DoubleDispatchCase, assert_complete, run_double_dispatch, sqlite_snapshot
 
-from lifecycle_app import administrator_client, lifecycle_app
+from lifecycle_app import LifecycleParty, lifecycle_app
 from market_deal_servicing import (
     DeliveryIngress, EvidenceSession, LifecycleRouteBinding, LifecycleRouteServices, PhysicalResult,
 )
@@ -80,8 +80,7 @@ def world(rig):
         end=rig["end"],
     )
     administrators = TrustedIdentitySet(identities=(rig["authority_signer"].identity,))
-    app, _ = lifecycle_app(rig["path"], lambda: services, seller=rig["seller"], administrators=administrators)
-    transport = httpx.ASGITransport(app=app)
+    app = lifecycle_app(rig["path"], lambda: services, seller=rig["seller"], administrators=administrators)
     publishers = TrustedIdentitySet(identities=(rig["seller"].identity,))
 
     def snapshot():
@@ -96,17 +95,16 @@ def world(rig):
 
 
 def submit_case(world, command, *, later_write, operation="lifecycle_submit"):
-    storefront, _ = administrator_client(world["transport"], world["rig"]["authority_signer"], world["publishers"])
+    administrator = LifecycleParty(
+        world["app"], world["rig"]["authority_signer"], "admin", trusted=world["publishers"],
+    )
     request_id = uuid.uuid4().hex
 
     async def send(body, request_id):
-        answer = await storefront.authenticated_request(
-            "POST", "/api/v1/admin/lifecycle/deal", role="admin", operation="lifecycle_submit",
-            resource="deal", body=body, request_id=request_id,
-        )
-        return answer["outcome"]
+        answer = await administrator.lifecycle_submit("deal", body, request_id=request_id)
+        return SubmitResponse.model_validate_json(answer).outcome.model_dump(mode="json")
 
-    return storefront, DoubleDispatchCase(
+    return administrator, DoubleDispatchCase(
         operation=operation,
         request=lambda: send(command, request_id),
         later_write=later_write(send),
@@ -148,19 +146,18 @@ def submit_after_credential_removed(world):
     return submit_case(world, append, later_write=later_write)
 
 
-def peer_case(world, message, later_message):
-    client = LifecycleClient("http://fixture", world["rig"]["buyer"], world["publishers"], transport=world["transport"])
+def peer_case(world, message, later_message, *, answered=SubmitResponse):
+    buyer = LifecycleParty(world["app"], world["rig"]["buyer"], "buyer", trusted=world["publishers"])
     request_id = uuid.uuid4().hex
-    send = client.commit if isinstance(message, CommitMessage) else client.hint
-    later = client.commit if isinstance(later_message, CommitMessage) else client.hint
 
     async def answer(request_id):
-        return (await send(message, request_id=request_id)).model_dump(mode="json")
+        body = await buyer.lifecycle_peer("deal", message.model_dump(mode="json"), request_id=request_id)
+        return answered.model_validate_json(body).model_dump(mode="json")
 
     async def later_write():
-        await later(later_message)
+        await buyer.lifecycle_peer("deal", later_message.model_dump(mode="json"), request_id=uuid.uuid4().hex)
 
-    return client, DoubleDispatchCase(
+    return buyer, DoubleDispatchCase(
         operation="lifecycle_peer",
         request=lambda: answer(request_id),
         later_write=later_write,
@@ -170,22 +167,11 @@ def peer_case(world, message, later_message):
 
 
 def end_delivery_case(world):
-    client = LifecycleClient("http://fixture", world["rig"]["buyer"], world["publishers"], transport=world["transport"])
-    request_id = uuid.uuid4().hex
-
-    async def answer(request_id):
-        acknowledgement = await client.end_delivery("deal", operation_key="end-1", request_id=request_id)
-        return acknowledgement.model_dump(mode="json")
-
-    async def later_write():
-        await client.hint(HintMessage(negotiation_id="deal", operation_key="after-end"))
-
-    return client, DoubleDispatchCase(
-        operation="lifecycle_peer",
-        request=lambda: answer(request_id),
-        later_write=later_write,
-        exact_retry=lambda: answer(request_id),
-        current_answer=lambda: answer(uuid.uuid4().hex),
+    return peer_case(
+        world,
+        EndDeliveryMessage(negotiation_id="deal", operation_key="end-1"),
+        HintMessage(negotiation_id="deal", operation_key="after-end"),
+        answered=EndDeliveryAcknowledgement,
     )
 
 

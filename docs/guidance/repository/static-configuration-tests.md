@@ -55,4 +55,6 @@ runner may lack skips without it, except under that tool's gate variable,
 needing another such tool gets its own gate, set in that job. So does an
 external-process test in the same suite: the stand-in packing image's, which needs
 Docker ([`chart-render-tests.md`, "The supported Helm"](chart-render-tests.md#the-supported-helm)),
-runs under `HELM_PACK_REQUIRED=1`.
+runs under `HELM_PACK_REQUIRED=1`. The build tool's tests that run a generator, a compiler
+or a comparison follow the same rule in a suite of their own, under
+`API_GENERATORS_REQUIRED=1`, which `tests.yml` sets for `test-openapi-build`.

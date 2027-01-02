@@ -151,7 +151,7 @@ def test_status_finds_a_token_however_its_url_is_spelled() -> None:
         configuration.reachability(SELLER, transport=httpx.MockTransport(answer))
     )
 
-    assert result == "http_502"
+    assert result == "unverified: http_503"
     assert [request.headers.get("authorization") for request in sent] == [f"Bearer {TOKEN}"]
     assert SIGNATURE in sent[0].headers
 

@@ -11,9 +11,10 @@ from __future__ import annotations
 
 from typing import Any
 
+import httpx
 import pytest
 
-from compute_provisioning_client import ComputeProvisioningError
+from compute_provisioning_client import RefusalError
 from compute_provisioning_contracts import (
     FulfillmentAcceptanceResponse,
     FulfillmentRequestBody,
@@ -38,10 +39,10 @@ class FakeFulfillmentSite:
     def _check(self, capacity_reservation_id: str) -> None:
         self.calls.append(capacity_reservation_id)
         if self.broken:
-            raise ComputeProvisioningError("site unreachable", status_code=503)
+            raise httpx.ConnectError("site unreachable")
         if capacity_reservation_id not in self.known_reservations:
-            raise ComputeProvisioningError(
-                "fulfillment_not_found", status_code=404,
+            raise RefusalError(
+                "refused with HTTP 404", operation_id="fulfillment", status=404,
             )
 
     async def schedule_resource(
@@ -68,7 +69,7 @@ class FakeFulfillmentSite:
     async def get_fulfillment_status(self, fulfillment_id: str) -> FulfillmentStatusResponse:
         self.calls.append(fulfillment_id)
         if self.broken:
-            raise ComputeProvisioningError("site unreachable", status_code=503)
+            raise httpx.ConnectError("site unreachable")
         return FulfillmentStatusResponse(
             fulfillment_id=fulfillment_id,
             capacity_reservation_id="whatever",
@@ -80,7 +81,7 @@ class FakeFulfillmentSite:
     ) -> VersionedEnvelope[dict[str, Any]]:
         self.calls.append(fulfillment_id)
         if self.broken:
-            raise ComputeProvisioningError("site unreachable", status_code=503)
+            raise httpx.ConnectError("site unreachable")
         return VersionedEnvelope[dict[str, Any]](
             kind="fulfillment.result.v1", schema_version=1, payload={},
         )
@@ -136,10 +137,25 @@ async def test_cold_cache_falls_back_to_every_site(
     assert reservation_sites["res-2"] == "west"
 
 
+async def test_a_site_answering_what_no_specification_describes_is_passed_over(
+    aggregate: AggregateFulfillmentClient, sites: dict[str, FakeFulfillmentSite], monkeypatch,
+):
+    async def unreadable(_request):
+        return FulfillmentScheduleResponse.model_validate({})
+
+    monkeypatch.setattr(sites["east"], "schedule_resource", unreadable)
+    sites["west"].known_reservations.add("res-1")
+
+    result = await aggregate.schedule_resource(
+        FulfillmentScheduleRequest(capacity_reservation_id="res-1", market="vms")
+    )
+    assert result.settlement_resource_id == "west-r1"
+
+
 async def test_every_site_refusing_raises_the_last_error(
     aggregate: AggregateFulfillmentClient,
 ):
-    with pytest.raises(ComputeProvisioningError):
+    with pytest.raises(RefusalError):
         await aggregate.schedule_resource(
             FulfillmentScheduleRequest(capacity_reservation_id="no-such-res", market="vms")
         )

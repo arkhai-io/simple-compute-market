@@ -1,4 +1,5 @@
-"""``market buy --watchdog`` against the composed VM storefront on a recurring option.
+"""``market buy`` against the composed VM storefront on a recurring option, watched
+and resumed, and under the rule system the buyer's dispute entry states.
 
 Application integration: the production VM buyer command runs against the VM
 storefront served on loopback, with its SQLite persistence and the installed
@@ -28,7 +29,8 @@ seams (``docs/development/ROADMAP.md`` records that gap):
   ``resolve_indexer_urls_for_schema``, ``resolve_registry_authorities`` and
   ``resolve_registry_api_keys``; ``buy_cli.query_registry_for_matches_multi``),
   serving the listing the storefront published, with its storefront URL the
-  served one;
+  served one, and the client reading each registry's recommendations
+  (``core_buyer.registry_config.signed_client``);
 * the registry read behind the publisher-trust refresh (``fetch_listing_dict``
   in ``core_buyer.orchestrator`` and ``core_buyer.orchestration``), serving
   the same listing;
@@ -46,22 +48,28 @@ may be used on a public network.
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
+import re
 import time
 import uuid
+from types import SimpleNamespace
 
+import pytest
 from arkhai_vms import VmConnectionDetails
 from arkhai_vms_buyer import arkhai_payments, buy_cli, common, settlement_stages
 from arkhai_vms_buyer.cli import app as buyer_app
 from arkhai_vms_buyer.run_log import list_runs, read_run
-from core_buyer import orchestration, orchestrator
+from core_buyer import orchestration, orchestrator, registry_config
 from core_buyer.buyer_config import ResolvedBuyerIdentity
 from core_buyer.profile_service import PROFILE_STORE_ENV
 from core_buyer.registry_config import RegistryAuthority
-from market_arkhai_payments import ArkhaiPaymentsConfig, PaymentApproval
+from market_arkhai_payments import ArkhaiPaymentsConfig, PaymentApproval, PaymentsTransportError
 from market_arkhai_payments.fixtures import FakePaymentsClient
 from market_arkhai_payments.models import AccountId
 from market_config.config_loader import load_user_config
+from market_core.schemas import Agreement
+from market_deal_lifecycle.configuration import DisputeEntry
 from market_deal_lifecycle_buyer import FileEvidenceStore, WaitClock
 from market_deal_servicing import EndSession
 from market_deal_servicing.evidence import transaction
@@ -70,9 +78,9 @@ from typer.testing import CliRunner
 
 from tests.fake_site import TEST_MARKETPLACE_SIGNER
 from tests.loopback import served
-from tests.publication_app import REGISTRY_SIGNER
+from tests.publication_app import BUYER_SIGNER, REGISTRY_SIGNER
 from tests.recurring_world import (
-    BUYER_SIGNER, DISPUTE_ENTRY, MECHANISM, PAYMENTS_SERVICE, recurring_world, settlement,
+    DISPUTE_ENTRY, MECHANISM, PAYMENTS_SERVICE, recurring_world, settlement,
 )
 
 #: The buyer's payer account.
@@ -82,6 +90,8 @@ SSH_KEY = "ssh-ed25519 AAAAPLACEHOLDER"
 #: The registry the buyer discovers through, on a reserved domain; nothing calls it.
 REGISTRY_URL = "https://registry.invalid"
 REGISTRY_AUTHORITY = "registry-a"
+#: The second registry of a buyer that takes its registries' recommendations.
+OTHER_REGISTRY_URL = "https://other-registry.invalid"
 _IDENTITY = ResolvedBuyerIdentity(
     profile_id=uuid.UUID("44444444-4444-4444-8444-444444444444"),
     principal=BUYER_SIGNER.identity,
@@ -105,14 +115,76 @@ class WallClockPayments(FakePaymentsClient):
         return self.receipt
 
 
-def _buyer_config(tmp_path, monkeypatch) -> None:
-    """The buyer's ``buyer.toml``: its payments mechanism, payer and dispute authority."""
+class LossyPayments(WallClockPayments):
+    """Loses its first approval: ``unreached`` before the service takes it, or
+    ``unacknowledged`` after it, so the buyer cannot tell which."""
+
+    def __init__(self, lost: str) -> None:
+        super().__init__(signer=PAYMENTS_SERVICE)
+        self.lost: str | None = lost
+
+    def approve(self, mandate, *, agreement=None):
+        lost, self.lost = self.lost, None
+        if lost == "unreached":
+            raise PaymentsTransportError("the payments service could not be reached")
+        receipt = super().approve(mandate, agreement=agreement)
+        if lost is not None:
+            raise PaymentsTransportError("the payments service's answer was lost")
+        return receipt
+
+
+def _recommending(monkeypatch, *, source: str, other: str) -> None:
+    """Have each of the buyer's two registries recommend the seller's authority under
+    its own rule system: ``source``, the registry the listing came from, and ``other``."""
+    rule_systems = {REGISTRY_URL: source, OTHER_REGISTRY_URL: other}
+
+    class Registry:
+        def __init__(self, url: str, **_fields) -> None:
+            self.entry = DISPUTE_ENTRY.model_copy(update={"rule_system": rule_systems[url]})
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc) -> None:
+            pass
+
+        def read_descriptor_sync(self):
+            return SimpleNamespace(recommended_dispute_authorities=[self.entry])
+
+    monkeypatch.setattr(registry_config, "signed_client", Registry)
+
+
+def _buyer_config(tmp_path, monkeypatch, rule_system: str | None, *, recommended: bool) -> None:
+    """The buyer's ``buyer.toml``: its payments mechanism and payer, and its dispute
+    authority, whose entry states ``rule_system`` when it is given, or, where it is
+    ``recommended``, the pins of the two registries it takes recommendations from."""
     service = PAYMENTS_SERVICE.identity.model_dump(mode="json")
+    registry = REGISTRY_SIGNER.identity.model_dump(mode="json")
     dispute = DISPUTE_ENTRY.model_dump(mode="json")
     directory = tmp_path / "buyer-config" / "arkhai"
     directory.mkdir(parents=True)
+    authority = (
+        "[[Dispute]]\n"
+        f'interface = "{dispute["interface"]}"\n'
+        f'origin = "{dispute["origin"]}"\n'
+        f'account = "{dispute["account"]}"\n'
+        f'record_key = "{dispute["record_key"]}"\n'
+        "params = {}\n"
+        + (f'rule_system = "{rule_system}"\n' if rule_system is not None else "") +
+        "[Dispute.advertisement]\n"
+        f'mechanisms = ["{MECHANISM}"]\n'
+        "minimum_dispute_window_seconds = 60\n"
+    )
+    urls = (REGISTRY_URL, OTHER_REGISTRY_URL)
+    registries = f"[registry]\nurls = {json.dumps(urls)}\n" + "".join(
+        f'[registry.authorities."{url}"]\n'
+        f'authority = "{REGISTRY_AUTHORITY}"\n'
+        f'identities = [{{scheme = "{registry["scheme"]}", identifier = "{registry["identifier"]}"}}]\n'
+        for url in urls
+    )
     (directory / "buyer.toml").write_text(
-        "[Settlement]\n"
+        ("use_registry_dispute_authorities = true\n" if recommended else "")
+        + "[Settlement]\n"
         "schema_version = 1\n"
         f'priority = ["{MECHANISM}"]\n'
         "[Settlement.arkhai_payments]\n"
@@ -123,26 +195,21 @@ def _buyer_config(tmp_path, monkeypatch) -> None:
         "development_auth = true\n"
         "[vms]\n"
         f'payer_account = "{PAYER}"\n'
-        "[[Dispute]]\n"
-        f'interface = "{dispute["interface"]}"\n'
-        f'origin = "{dispute["origin"]}"\n'
-        f'account = "{dispute["account"]}"\n'
-        f'record_key = "{dispute["record_key"]}"\n'
-        "params = {}\n"
-        "[Dispute.advertisement]\n"
-        f'mechanisms = ["{MECHANISM}"]\n'
-        "minimum_dispute_window_seconds = 60\n",
+        + (registries if recommended else authority),
         encoding="utf-8",
     )
     monkeypatch.setenv("XDG_CONFIG_HOME", str(directory.parent))
 
 
-def _buyer(tmp_path, monkeypatch, listing: dict, payments: FakePaymentsClient) -> None:
+def _buyer(
+    tmp_path, monkeypatch, listing: dict, payments: FakePaymentsClient,
+    *, rule_system: str | None = None, recommended: bool = False,
+) -> None:
     """Replace the buyer CLI's identity, registry and payments service, as the module says."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     # The buyer keeps its evidence beside its profile store; here, the test's.
     monkeypatch.setenv(PROFILE_STORE_ENV, str(tmp_path / "buyer" / "profiles.json"))
-    _buyer_config(tmp_path, monkeypatch)
+    _buyer_config(tmp_path, monkeypatch, rule_system, recommended=recommended)
     monkeypatch.setattr(common, "resolve_fresh_buyer_identity", lambda: _IDENTITY)
     monkeypatch.setattr(common, "resolve_recovery_buyer_identity", lambda _run_id: _IDENTITY)
     registry = RegistryAuthority(
@@ -157,12 +224,12 @@ def _buyer(tmp_path, monkeypatch, listing: dict, payments: FakePaymentsClient) -
     for module in (orchestrator, orchestration):
         monkeypatch.setattr(module, "fetch_listing_dict", lambda *_a, **_kw: dict(listing))
 
-    def payment_buyer(policy) -> PaymentApproval:
+    def payment_buyer(policy, *, registry_url: str | None = None) -> PaymentApproval:
         preference = getattr(policy, "option_preference", None)
         return PaymentApproval(
             ArkhaiPaymentsConfig.model_validate(policy.config.mechanism_config("arkhai_payments")),
             AccountId.model_validate(load_user_config()["vms"]["payer_account"]).root,
-            client_for_owner=payments, terms_policy=preference,
+            client_for_owner=payments, terms_policy=preference, registry_url=registry_url,
         )
 
     for module in (arkhai_payments, settlement_stages):
@@ -244,14 +311,16 @@ def _seams(monkeypatch, answers: list[bool], clock: FakeWaitClock) -> list:
     return built
 
 
-def _buy_arguments(*, timeout: int, interval: int) -> list[str]:
+def _buy_arguments(
+    *, timeout: int, interval: int, watchdog: bool = True, registry_urls: str | None = REGISTRY_URL,
+) -> list[str]:
     return [
         "buy", "--yes", "--ssh-public-key", SSH_KEY, "--duration-seconds", "3600",
         # The option's hourly 2.5, in base units: the seller's ask, which the
         # buyer prices per fifteen-minute period.
         "--initial-price", "2500000", "--max-price", "2500000",
-        "--registry-urls", REGISTRY_URL,
-        "--watchdog", "--watchdog-interval", "1", "--watchdog-threshold", "2",
+        *(["--registry-urls", registry_urls] if registry_urls is not None else []),
+        *(["--watchdog", "--watchdog-interval", "1", "--watchdog-threshold", "2"] if watchdog else []),
         "--settlement-timeout", str(timeout), "--poll-interval", str(interval),
     ]
 
@@ -302,6 +371,97 @@ async def test_a_purchase_never_delivered_times_out_in_its_clocks_time(tmp_path,
         opted_in = FileEvidenceStore(tmp_path / "buyer" / "evidence").watchdog.state(negotiation_id)
         assert opted_in is not None and opted_in.last_probe_at is None
         await settled.delivered(negotiation_id)
+
+
+@pytest.mark.parametrize("offered", ["mechanical-only", "arbiter-first"])
+async def test_a_buyer_buys_only_under_the_rule_system_its_entry_states(tmp_path, monkeypatch, offered):
+    payments = WallClockPayments(signer=PAYMENTS_SERVICE)
+    loop = asyncio.get_running_loop()
+    entry = DISPUTE_ENTRY.model_copy(update={"rule_system": offered})
+    async with recurring_world(tmp_path, dispute_entry=entry) as world, \
+            settlement(world, payments=payments) as settled, served(world.app.app) as url:
+        await world.publish()
+        (summary,) = (await world.app.client.list_listings(status="open")).listings
+        listing = _registry_listing(world, summary.listing_id, url)
+        _buyer(tmp_path, monkeypatch, listing, payments, rule_system="mechanical-only")
+
+        async def delivered() -> None:
+            (run,) = list_runs()
+            await settled.delivered(_negotiation(run.run_id))
+
+        clock = FakeWaitClock(on_sleep=lambda: on_test_loop(loop, delivered()))
+        _seams(monkeypatch, [], clock)
+
+        bought = await asyncio.to_thread(
+            CliRunner().invoke, buyer_app, _buy_arguments(timeout=600, interval=30, watchdog=False),
+        )
+
+        if offered != "mechanical-only":
+            # Refused at selection: no listing is left to buy, and nothing is paid.
+            assert bought.exit_code == 2, bought.output
+            assert "mechanical-only alone, and the option names arbiter-first" in bought.output
+            assert payments.count("approve") == 0
+            return
+        assert bought.exit_code == 0, bought.output
+        assert re.search(r"Rule system\W+mechanical-only", bought.output), bought.output
+        assert payments.count("approve") == 1
+        (run,) = list_runs()
+        [agreed] = [event for event in _events(run.run_id) if event["event"] == "negotiation_completed"]
+        accepted = Agreement.model_validate_json(base64.b64decode(agreed["agreement_bytes"]))
+        assert accepted.settlement.lifecycle["adjudication"]["rule_system"] == "mechanical-only"
+
+
+@pytest.mark.parametrize("lost, recommended, resumes", [
+    ("unreached", "mechanical-only", True),
+    ("unacknowledged", "arbiter-first", True),
+    ("unreached", "arbiter-first", False),
+])
+async def test_a_resumed_purchase_is_approved_under_its_waivers_and_the_current_recommendation(
+    tmp_path, monkeypatch, lost, recommended, resumes,
+):
+    payments = LossyPayments(lost)
+    loop = asyncio.get_running_loop()
+    entry = DISPUTE_ENTRY.model_copy(update={"rule_system": "mechanical-only"})
+    # The on-demand option carries no penalty, which only a run's waiver admits.
+    async with recurring_world(tmp_path, dispute_entry=entry, default_penalty_periods=0) as world, \
+            settlement(world, payments=payments) as settled, served(world.app.app) as url:
+        await world.publish()
+        (summary,) = (await world.app.client.list_listings(status="open")).listings
+        listing = _registry_listing(world, summary.listing_id, url)
+        _buyer(tmp_path, monkeypatch, listing, payments, recommended=True)
+        _recommending(monkeypatch, source="mechanical-only", other="arbiter-first")
+
+        async def delivered() -> None:
+            (run,) = list_runs()
+            await settled.delivered(_negotiation(run.run_id))
+
+        clock = FakeWaitClock(on_sleep=lambda: on_test_loop(loop, delivered()))
+        _seams(monkeypatch, [], clock)
+
+        bought = await asyncio.to_thread(CliRunner().invoke, buyer_app, [
+            *_buy_arguments(timeout=600, interval=30, watchdog=False, registry_urls=None),
+            "--allow-no-penalty",
+        ])
+        assert bought.exit_code != 0, bought.output
+        (run,) = list_runs()
+        assert "payment_approved" not in [event["event"] for event in _events(run.run_id)]
+
+        # The other registry recommends what the listing's own does not, and never decides.
+        other = "arbiter-first" if recommended == "mechanical-only" else "mechanical-only"
+        _recommending(monkeypatch, source=recommended, other=other)
+        resumed = await asyncio.to_thread(CliRunner().invoke, buyer_app, [
+            "buy", "--from", run.run_id, "--settlement-timeout", "600", "--poll-interval", "30",
+        ])
+
+        if resumes:
+            assert resumed.exit_code == 0, (resumed.output, resumed.exception)
+            assert _negotiation(run.run_id)
+            return
+        assert resumed.exit_code == 7, (resumed.output, resumed.exception)
+        assert "arbiter-first alone" in resumed.output
+        ended = _events(run.run_id)[-1]
+        assert (ended["event"], ended["status"]) == ("run_ended", "refused")
+        assert payments.count("approve") == 0
 
 
 async def test_a_watched_purchase_is_monitored_from_available(tmp_path, monkeypatch):

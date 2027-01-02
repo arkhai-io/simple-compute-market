@@ -159,26 +159,31 @@ PAYMENTS_CHECK_SUFFIX = "-payments-check"
 # proof before a payment deal's dispute servicing that the storefront reaches its
 # dispute authority, since it builds its mediation client only when a deal needs it.
 MEDIATION_CHECK_SUFFIX = "-mediation-check"
+# The registry, storefront, and provisioning charts' smoke test pods end in this: each
+# runs the e2e-tests image's smoke tests of its service, which no pipeline lane selects.
+SMOKE_TEST_SUFFIX = "-smoke-test"
 CHECK_POD_TIMEOUT = "5m"
 
 
 @dataclass(frozen=True)
 class CheckPods:
-    """One kind of storefront check test pod Helm validation runs after the scenarios.
+    """One kind of check test pod Helm validation runs after the scenarios.
 
     ``name`` names its steps, ``suffix`` ends its pods' names, ``evidence`` is
-    the summary's key for its records, and ``access`` what a pod of it shows.
+    the summary's key for its records, and ``shows`` what its pods show.
     """
 
     name: str
     suffix: str
     evidence: str
-    access: str
+    shows: str
 
 
 CHECK_PODS = (
-    CheckPods("payments check", PAYMENTS_CHECK_SUFFIX, "payments_checks", "payments access"),
-    CheckPods("mediation check", MEDIATION_CHECK_SUFFIX, "mediation_checks", "dispute authority access"),
+    CheckPods("payments check", PAYMENTS_CHECK_SUFFIX, "payments_checks", "a storefront's payments access"),
+    CheckPods("mediation check", MEDIATION_CHECK_SUFFIX, "mediation_checks",
+              "a storefront's dispute authority access"),
+    CheckPods("smoke test", SMOKE_TEST_SUFFIX, "smoke_tests", "a deployed service passing its smoke tests"),
 )
 _HOOK_POD = re.compile(r"^kind: Pod$", re.M)
 _HOOK_NAME = re.compile(r"^  name: (\S+)$", re.M)
@@ -1437,8 +1442,8 @@ def _run_check_pods(validation: Validation, run: HelmRun, check: CheckPods) -> N
 
     As with the scenario pod, `helm test` passes when its filter matches nothing,
     so a check counts as passed only with its pod's own exit status of 0. A
-    release that renders none is warned, never passed: nothing then shows its
-    storefronts have the access the check shows.
+    release that renders none is warned, never passed: nothing then shows what the
+    check does.
     """
     try:
         pods = check_pods(validation.read(
@@ -1450,7 +1455,7 @@ def _run_check_pods(validation: Validation, run: HelmRun, check: CheckPods) -> N
     validation.summary.evidence[check.evidence] = records
     if not pods:
         validation.warn(check.name, f"{run.release} renders no {check.suffix.lstrip('-')} pod, "
-                        f"so no storefront's {check.access} is shown")
+                        f"so nothing shows {check.shows}")
         return
     for pod in pods:
         step = validation.step(f"{check.name} {pod}", [

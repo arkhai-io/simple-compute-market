@@ -1,19 +1,14 @@
 """Credit negotiation through the core client: unit scaling, round-0
 payload, and the answer_key_challenge pass-through.
 
-Mocks the HTTP transport inside ``core_buyer.negotiation_client`` and
-drives ``negotiate_with_seller`` exactly as the credits CLI does: the
-API-credits default guards, ``unit_count`` = requested quantity, and the
-``api_credits.v1`` provision terms fixed at round 0.
+Drives ``negotiate_with_seller`` over a stand-in seller as the credits CLI
+does: the API-credits default guards, ``unit_count`` = requested quantity, and
+the ``api_credits.v1`` provision terms fixed at round 0.
 """
 
 from __future__ import annotations
 
 import base64
-import json
-from dataclasses import dataclass
-from urllib.parse import urlsplit
-from unittest.mock import patch
 
 from market_core.schemas import Agreement, SettlementOption, derive_settlement_option_id
 from market_policy.negotiation_middleware import load_negotiation_chain
@@ -25,13 +20,7 @@ from arkhai_apicredits.negotiation.buyer_policies import (  # noqa: F401 — reg
     answer_key_challenge,
 )
 from market_alkahest.schemas import EscrowProposal
-from market_identity import (
-    Eip191Signer,
-    Signer,
-    TrustedIdentitySet,
-    sign_market_response,
-    verify_market_request,
-)
+from market_identity import Eip191Signer, TrustedIdentitySet
 
 
 _BUYER_SIGNER = Eip191Signer(bytes.fromhex("11" * 32))
@@ -69,124 +58,74 @@ def _seller_proposal(amount: int, **extra) -> dict:
     }
 
 
-@dataclass
-class _MockResponse:
-    status: int
-    text: str
-    headers: dict[str, str]
+class _Seller:
+    """Answers the buyer's negotiation calls with each of ``responses`` in turn, completed as
+    a storefront completes it, and keeps the bodies in ``sent``."""
 
-    def read(self):
-        return self.text.encode("utf-8")
+    def __init__(self, responses: list[dict], sent: list[dict]) -> None:
+        self._responses = iter(responses)
+        self._sent = sent
+        self._opening: dict = {}
 
-    def __enter__(self):
+    def __call__(self, _seller_url, trusted) -> _Seller:
+        self._trusted = trusted
         return self
 
-    def __exit__(self, *_):
-        pass
+    def negotiate_new(self, body: dict, *, request_id: str) -> dict:
+        self._opening = body
+        answer = self._answer(body)
+        answer.setdefault("accepted_provision_terms", body["provision_terms"])
+        answer.setdefault("accepted_escrow_proposal", body["proposal"])
+        return self._agreed(answer, answer["negotiation_id"])
 
+    def negotiate_continue(self, negotiation_id: str, body: dict, *, request_id: str) -> dict:
+        return self._agreed(self._answer(body), negotiation_id)
 
-def _signed_answer(req, signer: Signer, payload: dict, *, operation: str, resource: str) -> _MockResponse:
-    """The seller's signed answer to ``req``, which it first verifies as the
-    storefront does: a version 3 request for ``operation`` on ``resource``,
-    addressed to the seller."""
+    def _answer(self, body: dict) -> dict:
+        assert _SELLER_SIGNER.identity in self._trusted()
+        self._sent.append(body)
+        return {
+            "buyer_principal": _BUYER_SIGNER.identity.model_dump(mode="json"),
+            "seller_principal": _SELLER_SIGNER.identity.model_dump(mode="json"),
+            **next(self._responses),
+        }
 
-    query = urlsplit(req.full_url).query
-    verified = verify_market_request(
-        method=req.get_method(),
-        headers=dict(req.header_items()),
-        body=req.data or b"",
-        query="?" + query if query else "",
-    )
-    assert verified.verified and verified.request is not None, verified.code
-    assert (verified.request.operation, verified.request.resource) == (operation, resource)
-    assert verified.request.addressed_to(signer.identity)
-    text = json.dumps(payload)
-    signed = sign_market_response(
-        signer=signer,
-        status=200,
-        body=text.encode("utf-8"),
-        request=verified.request.binding,
-        created=verified.request.created,
-    )
-    return _MockResponse(status=200, text=text, headers=signed.headers)
-
-
-def _urlopen_fake(responses, captured=None):
-    it = iter(responses)
-    state: dict[str, object] = {}
-
-    def _fn(req, timeout=None):
-        request_body = json.loads(req.data.decode("utf-8")) if req.data else {}
-        if captured is not None and req.data:
-            captured.append(request_body)
-        payload = dict(next(it))
-        is_opening = req.full_url.endswith("/api/v1/negotiate/new")
-        if is_opening:
-            state["listing_id"] = request_body.get("listing_id")
-            state["provision_terms"] = request_body.get("provision_terms")
-        payload.setdefault(
-            "buyer_principal",
-            _BUYER_SIGNER.identity.model_dump(mode="json"),
+    def _agreed(self, answer: dict, negotiation_id: str) -> dict:
+        if answer["action"] != "accept":
+            return answer
+        amount = int(answer["proposal"]["fields"]["amount"])
+        escrow = answer.setdefault("accepted_escrow_proposal", _seller_proposal(amount))
+        settlement = {"schema": "alkahest.v1", "accepted_escrow": escrow}
+        price = {"asset": _TOKEN, "rates": []}
+        agreement = Agreement(
+            negotiation_id=negotiation_id,
+            listing_id=self._opening["listing_id"],
+            listing_hash="0" * 64,
+            buyer=answer["buyer_principal"],
+            seller=answer["seller_principal"],
+            settlement=SettlementOption(
+                option_id=derive_settlement_option_id(price=price, settlement=settlement),
+                price=price,
+                settlement=settlement,
+            ),
+            amount=amount,
+            asset=_TOKEN,
+            duration_seconds=0,
+            start_utc="2025-01-01T00:00:00Z",
+            provision_terms=self._opening["provision_terms"],
+            accepted_at="2025-01-01T00:00:00Z",
         )
-        payload.setdefault(
-            "seller_principal",
-            _SELLER_SIGNER.identity.model_dump(mode="json"),
-        )
-        if is_opening:
-            payload.setdefault(
-                "accepted_provision_terms",
-                request_body["provision_terms"],
-            )
-            payload.setdefault(
-                "accepted_escrow_proposal",
-                request_body["proposal"],
-            )
-        if payload.get("action") == "accept" and payload.get("agreement") is None:
-            proposal = payload.get("proposal")
-            fields = proposal.get("fields") if isinstance(proposal, dict) else None
-            amount = int(fields.get("amount", 0)) if isinstance(fields, dict) else 0
-            negotiation_id = payload.get("negotiation_id") or req.full_url.rstrip("/").rsplit("/", 1)[-1]
-            params = {"accepted_escrow": payload.get("accepted_escrow_proposal") or _seller_proposal(amount)}
-            option = SettlementOption(
-                option_id=derive_settlement_option_id(
-                    price={"asset": _TOKEN, "rates": []},
-                    settlement={"schema": "alkahest.v1", **(params or {})},
-                ),
-                price={"asset": _TOKEN, "rates": []},
-                settlement={"schema": "alkahest.v1", **(params or {})},
-            )
-            payload.setdefault("accepted_escrow_proposal", _seller_proposal(amount))
-            payload.setdefault("settlement_plan", {
+        return {
+            **answer,
+            "settlement_plan": {
                 "obligations": [{"payer": "buyer", "claimant": "seller", "mechanism": "alkahest.v1",
                                  "amount": str(amount), "asset": _TOKEN, "expiration_unix": 1_800_000_000}],
-            })
-            agreement = Agreement(
-                negotiation_id=negotiation_id,
-                listing_id=state.get("listing_id") or request_body.get("listing_id") or "lst-credits-1",
-                listing_hash="0" * 64,
-                buyer=_BUYER_SIGNER.identity.model_dump(mode="json"),
-                seller=_SELLER_SIGNER.identity.model_dump(mode="json"),
-                settlement=option,
-                amount=amount,
-                asset=fields.get("token") if isinstance(fields, dict) else None,
-                duration_seconds=0,
-                start_utc="2025-01-01T00:00:00Z",
-                provision_terms=payload.get("accepted_provision_terms") or state.get("provision_terms"),
-                accepted_at="2025-01-01T00:00:00Z",
-            )
-            payload["agreement"] = agreement.model_dump(mode="json", exclude_none=True)
-            payload["agreement_bytes"] = base64.b64encode(
+            },
+            "agreement": agreement.model_dump(mode="json", exclude_none=True),
+            "agreement_bytes": base64.b64encode(
                 agreement.model_dump_json(exclude_none=True).encode("utf-8")
-            ).decode("ascii")
-        operation = "negotiate_new" if is_opening else "negotiate_continue"
-        resource = (
-            request_body["listing_id"]
-            if is_opening
-            else req.full_url.rsplit("/", 1)[-1]
-        )
-        return _signed_answer(req, _SELLER_SIGNER, payload, operation=operation, resource=resource)
-
-    return _fn
+            ).decode("ascii"),
+        }
 
 
 def _negotiate(
@@ -200,28 +139,26 @@ def _negotiate(
     key_id=None,
     max_rounds=10,
 ):
-    with patch("core_buyer.negotiation_client.urllib.request.urlopen") as mock_urlopen:
-        mock_urlopen.side_effect = _urlopen_fake(responses, captured)
-        return negotiate_with_seller(
-            seller_url="http://seller:8002",
-            principal=_BUYER_SIGNER.identity,
-            signer=_BUYER_SIGNER,
-            listing_id="lst-credits-1",
-            initial_price=initial,
-            max_price=ceiling,
-            unit_count=float(quantity),
-            provision_terms=make_api_credits_provision_terms(
-                quantity=quantity,
-                key_mode=key_mode,
-                key_id=key_id,
-            ),
-            escrow_proposal=_escrow_proposal(),
-            max_rounds=max_rounds,
-            chain=_chain(),
-            resolve_seller_principals=lambda: TrustedIdentitySet(
-                identities=(_SELLER_SIGNER.identity,),
-            ),
-        )
+    return negotiate_with_seller(
+        seller_url="http://seller:8002",
+        principal=_BUYER_SIGNER.identity,
+        storefront_calls=_Seller(responses, captured if captured is not None else []),
+        listing_id="lst-credits-1",
+        initial_price=initial,
+        max_price=ceiling,
+        unit_count=float(quantity),
+        provision_terms=make_api_credits_provision_terms(
+            quantity=quantity,
+            key_mode=key_mode,
+            key_id=key_id,
+        ),
+        escrow_proposal=_escrow_proposal(),
+        max_rounds=max_rounds,
+        chain=_chain(),
+        resolve_seller_principals=lambda: TrustedIdentitySet(
+            identities=(_SELLER_SIGNER.identity,),
+        ),
+    )
 
 
 def test_round0_payload_carries_quantity_key_and_scaled_amount():

@@ -5,7 +5,7 @@ from sys import float_info
 
 from held_loops import held_loop_controller
 from market_arkhai_payments.fixtures import build_signed_receipt
-from market_site_client import SiteCapacityClientError
+from market_signed_http import RefusalError
 from test_deal_controls import _client
 from test_http_settlement import ADMIN_SIGNER, _app, _CapacityClient, _payment_deal
 
@@ -16,7 +16,9 @@ async def test_wait_retries_failed_activation_before_reporting_a_paid_deal_ready
 
         async def activate_lease(self, **request):
             if self.refuse_activation:
-                raise SiteCapacityClientError("activation temporarily unavailable", status_code=503)
+                raise RefusalError(
+                    "activation temporarily unavailable", operation_id="activate_lease", status=503,
+                )
             return await super().activate_lease(**request)
 
     deal = await _payment_deal(tmp_path)

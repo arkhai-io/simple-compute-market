@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+import httpx
 import pytest
 from compute_provisioning_contracts import (
     FulfillmentAcceptanceResponse,
@@ -34,7 +35,7 @@ from market_deal_servicing import (
 )
 from market_deal_servicing.evidence import transaction
 from market_identity import Ed25519Signer
-from market_site_client import SiteCapacityClientError, SiteCapacityUnauthenticatedResponseError
+from market_signed_http import RefusalError, Unverified
 
 from compute_delivery import (
     AcceptedDeal,
@@ -53,7 +54,7 @@ BUYER = Ed25519Signer(bytes([1]) * 32)
 SITE = "site-a"
 
 
-class LostAcknowledgement(SiteCapacityClientError):
+class LostAcknowledgement(httpx.ReadError):
     """The site applied the effect and its answer never arrived."""
 
 
@@ -76,11 +77,20 @@ class FakeSite:
         #: Each commit's accepted delivery deadline, as sent.
         self.commit_deadlines: list[int | None] = []
         #: An answer raised before an operation takes effect.
-        self.refuse_first: dict[str, SiteCapacityClientError] = {}
+        self.refuse_first: dict[str, Exception] = {}
         #: Called as an operation arrives, before it takes effect.
         self.on_arrival: dict[str, Any] = {}
         #: Fields an answer is rewritten with, as a malformed answer would read.
         self.rewrite: dict[str, dict[str, Any]] = {}
+
+    @staticmethod
+    def refusal(status: int, detail: str, unverified: Unverified | None = None) -> RefusalError:
+        """The error a client raises for a site's answer of ``status``, verified unless it says why not."""
+
+        return RefusalError(
+            f"refused with HTTP {status}", operation_id="site_call", status=status,
+            body=None if unverified else {"detail": detail}, unverified=unverified,
+        )
 
     def _arrive(self, operation: str) -> None:
         self.calls.append(operation)
@@ -103,7 +113,7 @@ class FakeSite:
         if key in self.keys:
             reservation_id, recorded = self.keys[key]
             if recorded != request:
-                raise SiteCapacityClientError("placement replay changes the request", status_code=409)
+                raise self.refusal(409, "placement replay changes the request")
             return self._answer("reserve", self.rows[reservation_id])
         if not self.capacity:
             return None
@@ -129,9 +139,9 @@ class FakeSite:
         self._arrive("commit")
         row = self.rows.get(capacity_reservation_id)
         if row is None:
-            raise SiteCapacityClientError("unknown reservation", status_code=404)
+            raise self.refusal(404, "unknown reservation")
         if capacity_reservation_id in self.refuse_commit or row["state"] not in ("reserved", "leased"):
-            raise SiteCapacityClientError(f"reservation is {row['state']}; cannot commit", status_code=409)
+            raise self.refusal(409, f"reservation is {row['state']}; cannot commit")
         if row["state"] == "reserved":
             row.update(state="leased", lease_start_utc=lease_start_utc, lease_end_utc=lease_end_utc,
                        hold_expires_at=None)
@@ -154,14 +164,14 @@ class FakeSite:
     async def activate_lease(self, *, capacity_reservation_id, site_id=None):
         self._arrive("activate")
         if self.activation == "unsigned":
-            raise SiteCapacityUnauthenticatedResponseError("unsigned answer", status_code=404)
+            raise self.refusal(404, "unsigned answer", Unverified.UNAUTHENTICATED)
         if self.activation == "unreachable":
-            raise SiteCapacityClientError("site unreachable")
+            raise httpx.ConnectError("site unreachable")
         row = self.rows.get(capacity_reservation_id)
         if row is None or self.activation == "unknown":
-            raise SiteCapacityClientError("unknown reservation", status_code=404)
+            raise self.refusal(404, "unknown reservation")
         if row["state"] != "leased":
-            raise SiteCapacityClientError(f"reservation is {row['state']}; cannot activate", status_code=409)
+            raise self.refusal(409, f"reservation is {row['state']}; cannot activate")
         if row["activated_at_utc"] is None:
             row["activated_at_utc"] = utc_text(self.clock[0])
         return self._answer("activate", row)

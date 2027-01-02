@@ -1,9 +1,20 @@
 # Buyers call storefronts through the typed client
 
+> **Owed before this design is settled: reverification against
+> [`establish-shared-sdk-contract`](../establish-shared-sdk-contract/design.md)**,
+> which on 2026-12-28 took part of this change. It moves production buyers onto generated
+> storefront clients, deletes `core_buyer`'s transport, rewrites the tests bound to it, and
+> gives the heartbeat, the fulfillment reads and the seller's lifecycle commands generated
+> methods. That answers D1, D2, D3, D6 and D7 here, and Q1, Q2, Q4, Q5, Q6, Q7, Q9 and Q10.
+> This change keeps the four buyer command behaviours (D9, Q8), the buyer command tests
+> that replace a library's name rather than their module's factory (D8), and API credits'
+> `chain_name` (Q3). `contract-driven-authenticated-routing`, which the text below names, was
+> absorbed by that change and is removed.
+
 ## Why
 
 A storefront's routes have a typed client, `StorefrontClient` and
-`SyncStorefrontClient` in `core/storefront-client`, and every integration and system
+`SyncStorefrontClient` in `arkhai-core-storefront-client`, and every integration and system
 test of a storefront is required to call a route through it. A production buyer calls
 most routes another way: `core_buyer` signs, sends and verifies storefront requests
 with a transport of its own, and each buyer domain builds route strings and bodies on
@@ -151,7 +162,7 @@ None.
   half the roadmap still records as unowned.
 - `discover-open-ended-compute-listings` edits the same buyer packages. Whichever
   lands second reverifies against the other.
-- `align-package-paths-with-layers` moves `core/storefront-client` to the path its
+- `align-package-paths-with-layers` moves `arkhai-core-storefront-client` to the path its
   layer gives it; nothing here depends on the path.
 - **Builds on**, all archived: `settle-through-arkhai-payments` (the typed settle
   calls, and the first finding that the typed client could not express a request
@@ -163,14 +174,14 @@ None.
 
 ## Impact
 
-`core/storefront-client`; `core/buyer` (`negotiation_client.py`, `orchestration.py`
+`arkhai-core-storefront-client`; `core/buyer` (`negotiation_client.py`, `orchestration.py`
 and the package's exports), which gains the storefront client as a dependency; the VM
 buyer (`settlement_stages.py`, `arkhai_payments.py`, `buy_orchestrator.py`,
 `service_cli.py`, `common.py`, `escrow_client.py`); the API-credit buyer
 (`payments.py`, `settle_cli.py`, `escrow_client.py`), which gains the storefront
-client as a dependency; the bare-metal buyer (`fulfillment.py`, `cli.py`) and the
+client as a dependency; the bare-metal buyer (`storefront_calls.py`, `cli.py`) and the
 package that comes to hold its fulfillment client and response models (Q6);
-`kit/deal-lifecycle-client` (`seller.py`); the buyers' tests, the storefronts'
+`arkhai-kit-deal-lifecycle-client` (`seller.py`); the buyers' tests, the storefronts'
 heartbeat and fulfillment-read tests and `kit/deal-servicing`'s route tests. Under
 Q3's recommendation, the API-credit storefront's settle request model.
 

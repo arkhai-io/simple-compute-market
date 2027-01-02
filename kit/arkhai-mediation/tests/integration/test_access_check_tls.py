@@ -3,7 +3,8 @@
 The real check and mediation client against a real TLS listener on a loopback
 port, serving a leaf a private CA issues for this test, which no trust store
 holds: a real handshake, not a mocked transport. Given the CA's bundle as
-``ca_bundle_path``, the client verifies the listener and the check is ``ok``.
+``ca_bundle_path``, the client verifies the listener for both of the check's
+reads and it is ``ok``.
 Given another CA's bundle, or none, the handshake fails before any request is
 sent and the outcome names the transport step (spec scenario "The storefront
 does not trust the authority's certificate"), as it does for an origin whose
@@ -18,7 +19,8 @@ import socket
 import pytest
 from pydantic import SecretStr
 
-from market_deal_lifecycle.configuration import DisputeCredential
+from market_deal_lifecycle.configuration import DisputeCredential, DisputeEntry
+from market_deal_lifecycle.terms import DisputeAuthority
 
 from market_arkhai_mediation.access_check import check_mediation_access
 from market_arkhai_mediation.fixtures.authority import MediationContractFake
@@ -39,15 +41,26 @@ def _credential(origin: str, ca_bundle_path: str | None = None) -> DisputeCreden
     )
 
 
+async def _offered(authority: DisputeAuthority) -> DisputeEntry:
+    """The storefront's own entry, naming a rule system the listener describes."""
+    published = MediationContractFake().authority
+    return DisputeEntry.model_validate({
+        **published, "origin": authority.origin, "rule_system": "mechanical-only",
+        "advertisement": {"mechanisms": ["arkhai.payments.v1"],
+                          "minimum_dispute_window_seconds": 0},
+    })
+
+
 def test_the_configured_ca_bundle_verifies_the_authority(tmp_path):
     bundle, certificate, key = private_ca(tmp_path)
     requests: list[str] = []
     with serving(certificate, key, requests) as port:
         origin = f"https://127.0.0.1:{port}"
-        outcome = check_mediation_access([_credential(origin, str(bundle))], origin)
+        outcome = check_mediation_access([_credential(origin, str(bundle))], _offered, origin)
 
     assert outcome.ok, outcome.json_line()
-    assert [path.split("?")[0] for path in requests] == ["/respondent"]
+    assert outcome.rule_system == "mechanical-only"
+    assert [path.split("?")[0] for path in requests] == ["/respondent", "/"]
 
 
 @pytest.mark.parametrize("trust", ["another-ca", "default-store"])
@@ -63,7 +76,7 @@ def test_a_certificate_the_credentials_trust_does_not_cover_fails_the_transport_
     requests: list[str] = []
     with serving(certificate, key, requests) as port:
         origin = f"https://127.0.0.1:{port}"
-        outcome = check_mediation_access([_credential(origin, ca_bundle_path)], origin)
+        outcome = check_mediation_access([_credential(origin, ca_bundle_path)], _offered, origin)
 
     assert (outcome.outcome, outcome.step) == ("failed", "transport")
     assert requests == []
@@ -79,7 +92,7 @@ def test_an_origin_nothing_answers_at_fails_the_transport_step(tmp_path):
         port = probe.getsockname()[1]
     origin = f"https://127.0.0.1:{port}"
 
-    outcome = check_mediation_access([_credential(origin, str(bundle))], origin)
+    outcome = check_mediation_access([_credential(origin, str(bundle))], _offered, origin)
 
     assert (outcome.outcome, outcome.step) == ("failed", "transport")
     assert outcome.detail == "mediation authority could not be reached over a trusted connection"
@@ -98,7 +111,7 @@ def test_a_process_trust_bundle_that_cannot_be_loaded_fails_the_transport_step(
     monkeypatch.setenv("SSL_CERT_FILE", str(path))
     origin = "https://mediation.invalid"
 
-    outcome = check_mediation_access([_credential(origin)], origin)
+    outcome = check_mediation_access([_credential(origin)], _offered, origin)
 
     assert (outcome.outcome, outcome.step) == ("failed", "transport")
     assert outcome.detail == "the trust bundle SSL_CERT_FILE names could not be loaded"

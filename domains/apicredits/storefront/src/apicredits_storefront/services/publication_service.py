@@ -10,6 +10,8 @@ from arkhai_apicredits.listings.reconciler import (
     reopenable_credit_listing_ids,
     stale_open_credit_listing_ids,
 )
+from core_storefront import multi_registry_client
+from core_storefront.registry_publication import listing_body, listing_update
 from market_capacity_publication import (
     BoundListing,
     CapacityBindingError,
@@ -20,8 +22,7 @@ from market_capacity_publication import (
     RegistrySweep,
     backing_changed,
 )
-from market_identity import Identity
-from registry_client import ListingRequest, UpdateListingRequest
+from market_identity import Identity, Signer
 
 import apicredits_storefront.container as container
 from apicredits_storefront.listing_binding import (
@@ -77,11 +78,16 @@ class ApiCreditPublicationHooks:
 
 
 def _make_registry_client():
-    from core_storefront.multi_registry_client import MultiRegistryClient
     signer = container.resolved_marketplace_signer
     if signer is None:
         raise RuntimeError("storefront marketplace signer is not initialized")
-    return MultiRegistryClient(
+    return build_registry_client(signer)
+
+
+def build_registry_client(signer: Signer) -> multi_registry_client.MultiRegistryClient:
+    """A fan-out over every configured registry, opened per operation, whose
+    requests ``signer`` signs as the seller."""
+    return multi_registry_client.MultiRegistryClient(
         list(settings.registry.urls), caller_role="seller",
         expected_registries=resolve_registry_authorities(),
         timeout=settings.registry.discovery_timeout, auth=settings.registry.auth,
@@ -95,8 +101,8 @@ def build_publication_runtime(db: Any) -> PublicationRuntime[dict[str, Any]]:
         enabled=settings.enable_registry_discovery,
         registry_urls=tuple(settings.registry.urls),
         registry_client_factory=_make_registry_client,
-        listing_request_factory=ListingRequest,
-        update_listing_request_factory=UpdateListingRequest,
+        listing_request_factory=listing_body,
+        update_listing_request_factory=listing_update,
         storefront_url=BASE_URL_OVERRIDE,
     )
 

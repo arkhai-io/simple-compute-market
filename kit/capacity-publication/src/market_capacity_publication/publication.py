@@ -493,10 +493,10 @@ class PublicationRuntime(Generic[PayloadT]):
                     unreachable.append(read.registry_url)
                     continue
                 for listing in read.listings:
-                    listing_id = "" if listing.id is None else str(listing.id)
-                    if not listing_id or listing_id in held:
+                    listing_id = listing["listing_id"]
+                    if listing_id in held:
                         continue
-                    resource = listing.listing_resource or {}
+                    resource = listing.get("listing_resource") or {}
                     if resource.get("offering_mode") not in modes:
                         continue
                     urls = targets.setdefault(listing_id, [])

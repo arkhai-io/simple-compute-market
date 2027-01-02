@@ -7,35 +7,37 @@ stream request, which the client never sends, is a raw signed request.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import httpx
 import pytest
 from core_storefront.stage_log import stage_event
 from market_identity import TrustedIdentitySet
-from storefront_client import StorefrontClient, StorefrontClientError
 
+from served_storefront import served
 from signed_requests import signed_request, verifies
 from test_http_system import ADMIN_SIGNER, SELLER_SIGNER, _app, _runtime
+from bare_metal_storefront_client import BareMetalStorefrontClient, RefusalError, signed_client
 
 
 class _Rewriting(httpx.AsyncBaseTransport):
-    """The in-process transport, applying ``rewrite`` to each request as sent."""
+    """The checked transport to the application, applying ``rewrite`` to each request as sent."""
 
     def __init__(self, app: Any, rewrite: Any) -> None:
-        self._inner = httpx.ASGITransport(app=app)
+        self._inner = served(app)
         self._rewrite = rewrite
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         return await self._inner.handle_async_request(self._rewrite(request))
 
 
-def _admin(transport: httpx.AsyncBaseTransport) -> StorefrontClient:
-    return StorefrontClient(
+def _admin(transport: httpx.AsyncBaseTransport) -> BareMetalStorefrontClient:
+    return signed_client(
         "http://seller",
         signer=ADMIN_SIGNER,
-        caller_role="admin",
-        expected_publishers=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
+        role="admin",
+        trusted=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
         transport=transport,
     )
 
@@ -96,6 +98,24 @@ async def test_a_stream_request_is_refused_signed_and_reads_no_log(storefront) -
     assert reads == []
 
 
+async def test_a_held_read_is_answered_by_the_event_it_waits_for(storefront) -> None:
+    runtime, app = storefront
+    page = runtime.db.list_stage_events_page
+
+    async def written_after_the_first_read(**kwargs: Any) -> Any:
+        runtime.db.list_stage_events_page = page
+        found = await page(**kwargs)
+        stage_event("provision", "job_submitted")
+        return found
+
+    async with app.router.lifespan_context(app):
+        runtime.db.list_stage_events_page = written_after_the_first_read
+        async with _admin(httpx.ASGITransport(app=app)) as admin, asyncio.timeout(10):
+            read = await admin.get_events(stage="provision", wait_seconds=30)
+
+    assert [event.event for event in read.events] == ["job_submitted"]
+
+
 async def test_a_last_event_id_header_does_not_move_the_page(storefront) -> None:
     runtime, app = storefront
     async with app.router.lifespan_context(app):
@@ -111,7 +131,7 @@ async def test_a_query_altered_after_signing_is_refused(storefront) -> None:
     async with app.router.lifespan_context(app):
         _log_events(10)
         async with _admin(_Rewriting(app, _altering_query(b"since_id=5", b"since_id=0"))) as admin:
-            with pytest.raises(StorefrontClientError) as refused:
+            with pytest.raises(RefusalError) as refused:
                 await admin.get_events(since_id=5, limit=5)
 
-    assert refused.value.status_code == 401
+    assert refused.value.status == 401

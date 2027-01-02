@@ -1,4 +1,4 @@
-"""Live verification: a buyer's contested case on a running VM rate deal, ruled by policy.
+"""Live verification: a buyer's contested case on a running VM rate deal, ruled by its adjudicator.
 
 Extends ``e2e_vm_rate_dispute``'s buyer's contested case in the live
 verification form, against the run's external payments target in test mode and
@@ -8,21 +8,24 @@ period and term, and the deal is delivered, through the recurring purchase's
 shared stages; once the payments authority holds the first period's earnings,
 the buyer files ``delivery_end`` through the mediation kit's dispute adapter,
 and the storefront's respondent discovery contests the case, the inputs its
-lane twin gave the mediation double. Ruling a contested case is a person's
-decision, which reaches the scenario only through the ruling policy the
-topology applies; no operator endpoint is called. The authority's signed record,
-polled until the case is closed, and the payments snapshot are held to the lane
-twin's assertion: the authority's stop returning its period and a reversal, the
-extension lifted and the case closed
+lane twin gave the mediation double. The ``contested-payer-end`` adjudicator of
+the rule system the deal names rules the case on its own schedule, standing in
+for the person who rules one in production; no operator endpoint is called. The
+authority's signed record, polled until the case is closed, and the payments
+snapshot are held to the lane twin's assertion: the authority's stop returning
+its period and a reversal, the extension lifted and the case closed
 (``producer_assertions.assert_contested_case_ruled``). No stage runs after it.
 
 The module makes three observations: the buyer's filing, the storefront's
-contest and the policy's ruling. The filing's stages require all three, the
-contest the last two, and the ruling's own stage only the ruling, so a topology
-applying no ruling policy leaves the ruling unproven, naming the policy
-requirement, while the filing and the contest stand. The module logs each
-outcome at its end (``helpers/qualification.py``). In no lane: a lane-owned
-payments or mediation target is a blocked skip. Its topology requirements are
+contest and the adjudicator's ruling. The filing's stages require all three,
+the contest the last two, and the ruling's own stage only the ruling, so a case
+left unruled leaves the ruling unproven, naming the requirement, while the
+filing and the contest stand; a ruling on another basis, or by another
+adjudicator, fails it. A rule system without that adjudicator is a blocked skip
+at the module's ``rule_system`` fixture, before anything is bought, and leaves
+all three unproven. The module logs each outcome at its end
+(``helpers/qualification.py``). In no lane: a lane-owned payments or mediation
+target is a blocked skip. Its topology requirements are
 ``e2e-tests/README.md``'s "Live verification".
 """
 
@@ -54,6 +57,17 @@ from tests.e2e.roles.helpers.compute_deal_stages import (
     Stage09c2_ArmTeardownGate,
     Stage09c_LeaseRecorded,
 )
+from tests.e2e.roles.helpers.live_stages import (
+    ADJUDICATORS_RULING,
+    BUYERS_FILING,
+    CONTESTED_RULINGS,
+    STOREFRONTS_CONTEST,
+    Live00_LabelledLiveEvidence,
+    LiveContestedCase08_BuyerFiles,
+    LiveContestedCase09_StorefrontContests,
+    LiveContestedCase10_AdjudicatorRuling,
+    LiveDispute07_FirstPeriodHeld,
+)
 from tests.e2e.roles.helpers.live_verification import Provenance
 from tests.e2e.roles.helpers.recurring_purchase_stages import (
     Recurring04_MandateApproved,
@@ -67,16 +81,6 @@ from tests.e2e.roles.scenarios.vms.host_registry import (
     E2E_LIVE_CONTESTED_CASE_POOL_ID,
     E2E_LIVE_CONTESTED_CASE_RESOURCE_ID,
 )
-from tests.e2e.roles.scenarios.vms.live.stages import (
-    BUYERS_FILING,
-    POLICY_RULING,
-    STOREFRONTS_CONTEST,
-    Live00_LabelledLiveEvidence,
-    LiveContestedCase08_BuyerFiles,
-    LiveContestedCase09_StorefrontContests,
-    LiveContestedCase10_PolicyRuling,
-    LiveDispute07_FirstPeriodHeld,
-)
 from tests.e2e.roles.scenarios.vms.rate_servicing.conftest import RateRow
 from tests.e2e.roles.scenarios.vms.rate_servicing.stages import (
     VmRateCapacityEventCycle,
@@ -85,18 +89,21 @@ from tests.e2e.roles.scenarios.vms.rate_servicing.stages import (
 
 #: The observations this module makes; a stage requires all three unless its
 #: class declares fewer.
-OBSERVATIONS = (BUYERS_FILING, STOREFRONTS_CONTEST, POLICY_RULING)
+OBSERVATIONS = (BUYERS_FILING, STOREFRONTS_CONTEST, ADJUDICATORS_RULING)
+
+#: What the module needs of the rule system its deal names.
+RULE_SYSTEM_NEED = CONTESTED_RULINGS
 
 pytestmark = [
-    # The prerequisites first — the payments and mediation targets, the
-    # provenance, mock provisioning and the buyer's balance — so a topology
-    # missing one is a blocked skip naming it before the module's holds or
-    # purchase. Then the holds, taken before, and released after, every other
-    # fixture of the module; the cleanup follows them, so it runs while the
-    # holds stand.
+    # The prerequisites first — the payments and mediation targets, the rule
+    # system the deal names, the provenance, mock provisioning and the buyer's
+    # balance — so a topology missing one is a blocked skip naming it before
+    # the module's holds or purchase. Then the holds, taken before, and
+    # released after, every other fixture of the module; the cleanup follows
+    # them, so it runs while the holds stand.
     pytest.mark.usefixtures(
-        "payments_config", "mediation_target", "live_provenance", "mock_provisioning",
-        "funded_buyer",
+        "payments_config", "mediation_target", "rule_system", "live_provenance",
+        "mock_provisioning", "funded_buyer",
         "storefront_loops_held", "fulfillment_convergence_held", "lease_watchdog_held",
         "ensure_storefront_resumed", "reap_buyer_settle_subprocess",
         "release_reserved_resources", "purchase_cleanup",
@@ -235,5 +242,5 @@ class TestLiveContestedCase09_StorefrontContests(LiveContestedCase09_StorefrontC
     pass
 
 
-class TestLiveContestedCase10_PolicyRuling(LiveContestedCase10_PolicyRuling):
+class TestLiveContestedCase10_AdjudicatorRuling(LiveContestedCase10_AdjudicatorRuling):
     pass

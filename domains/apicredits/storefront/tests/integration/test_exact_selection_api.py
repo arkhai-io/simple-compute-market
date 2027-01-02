@@ -1,4 +1,4 @@
-"""Exact settlement selections through the canonical storefront client.
+"""Exact settlement selections through the storefront's client.
 
 The storefront's negotiation routes, response authentication, and the
 API-credit negotiation runtime run over a temporary SQLite database, composed
@@ -17,14 +17,14 @@ from __future__ import annotations
 import sqlite3
 from types import SimpleNamespace
 
-import httpx
 import pytest
 from apicredits_storefront.domain_runtime import get_market_domain_contract
 from apicredits_storefront.negotiation_runtime import (
     build_api_credit_negotiation_runtime,
 )
 from apicredits_storefront.settlement_composition import SELLER_STAGES
-from fastapi import FastAPI
+from apicredits_storefront_client import CreditsStorefrontClient, RefusalError
+from apicredits_storefront_client.generated import NegotiationOpened
 from market_alkahest import ALKAHEST_MECHANISM_ID
 from market_arkhai_payments import (
     ARKHAI_PAYMENTS_MECHANISM,
@@ -33,14 +33,10 @@ from market_arkhai_payments import (
 )
 from market_arkhai_payments.fixtures import FakePaymentsClient
 from market_core.schemas import RateValue, SettlementOption, derive_settlement_option_id
-from market_identity import Ed25519Signer, TrustedIdentitySet
-from storefront_client import StorefrontClient, StorefrontClientError
+from market_identity import Ed25519Signer
 
 import apicredits_storefront.container as container
-from apicredits_storefront.controllers.negotiate_controller import (
-    router as negotiate_router,
-)
-from tests.admission import admitted
+from tests.admission import application, client_of
 from tests._settings_overrides import settings_overrides
 from tests.integration.credit_negotiation import (
     BUYER_SIGNER,
@@ -115,40 +111,34 @@ async def storefront(db, fake_capacity, key_records, monkeypatch):
             payment_option().model_dump(mode="json"),
         ],
     )
-    app = FastAPI()
-    app.include_router(negotiate_router)
     with settings_overrides(
         **{
             "identity.scheme": "ed25519",
             "identity.identifier": SELLER_SIGNER.identity.identifier,
         }
     ):
-        yield SimpleNamespace(app=admitted(app), db=db)
+        yield SimpleNamespace(app=application(), db=db)
 
 
-def _buyer(app) -> StorefrontClient:
-    return StorefrontClient(
-        "http://seller",
-        signer=BUYER_SIGNER,
-        caller_role="buyer",
-        expected_publishers=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
-        transport=httpx.ASGITransport(app=app),
-    )
+def _buyer(app) -> CreditsStorefrontClient:
+    return client_of(app, BUYER_SIGNER, "buyer", publisher=SELLER_SIGNER.identity)
 
 
-async def _open_selecting(app, option: SettlementOption, **params) -> dict:
+async def _open_selecting(app, option: SettlementOption, **params) -> NegotiationOpened:
     async with _buyer(app) as buyer:
         # Three credits at the options' listed 100 per credit.
         return await buyer.negotiate_new(
-            listing_id=LISTING_ID,
-            initial_amount=300,
-            provision_terms=terms(3).model_dump(mode="json"),
-            settlement_selection={
-                "option_id": option.option_id,
-                "settlement": {"schema": option.settlement_schema, **(params or {})},
-                "expiration_unix": 1_900_000_000,
-            },
-            selection_only=True,
+            {
+                "listing_id": LISTING_ID,
+                "buyer_principal": BUYER_SIGNER.identity.model_dump(mode="json"),
+                "proposal": {"fields": {"amount": "300"}},
+                "provision_terms": terms(3).model_dump(mode="json"),
+                "settlement_selection": {
+                    "option_id": option.option_id,
+                    "settlement": {"schema": option.settlement_schema, **(params or {})},
+                    "expiration_unix": 1_900_000_000,
+                },
+            }
         )
 
 
@@ -165,11 +155,11 @@ async def test_an_exact_alkahest_selection_is_refused_with_nothing_recorded(
 ):
     await storefront.db.update_listing(listing_id=LISTING_ID, demands=demands)
 
-    with pytest.raises(StorefrontClientError) as refused:
+    with pytest.raises(RefusalError) as refused:
         await _open_selecting(storefront.app, _alkahest_option())
 
-    assert refused.value.status_code == 409
-    assert "settlement_selection_requires_plan" in str(refused.value)
+    assert refused.value.status == 409
+    assert "settlement_selection_requires_plan" in str(refused.value.body)
     assert _threads(storefront.db) == 0
 
 
@@ -178,12 +168,12 @@ async def test_an_exact_payment_selection_is_accepted_with_its_agreement(storefr
         storefront.app, payment_option(), payer_account=PAYER_ACCOUNT
     )
 
-    assert accepted["action"] == "accept"
-    assert accepted.get("settlement_plan") is None
-    assert accepted["agreement_bytes"]
-    assert accepted["settlement_data"]["mandate"]
+    assert accepted.action == "accept"
+    assert accepted.settlement_plan is None
+    assert accepted.agreement_bytes
+    assert accepted.settlement_data["mandate"]
     thread = await storefront.db.load_negotiation_thread_row(
-        negotiation_id=accepted["negotiation_id"]
+        negotiation_id=accepted.negotiation_id
     )
     assert thread["terminal_state"] == "success"
     assert thread["agreement_bytes"]

@@ -1,20 +1,19 @@
 """Lane-only seller preemption first use; no rate delivery is installed or offered.
 
-Sends the seller's notice through the typed seller lifecycle client, the client
-both compute storefronts' ``deals preempt`` verb delegates to, against signed
-lifecycle routes backed by the vendored payment authority and mediation contract
-doubles. The options are the shipped presets, approved by a default buyer under
+Sends the seller's notice, as both compute storefronts' ``deals preempt`` verb does,
+to signed lifecycle operations backed by the vendored payment authority and mediation
+contract doubles. The options are the shipped presets, approved by a default buyer under
 a lane-only servicing declaration. Every identity and credential below is a
 public deterministic development fixture, never usable on a public network. All
 state belongs to this invocation and is removed on exit.
+
+``lifecycle_app``, beside this file, is the storefront it calls.
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
-from collections.abc import Iterator
-from contextlib import contextmanager
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -24,12 +23,7 @@ import time
 import tomllib
 from typing import Any
 
-import httpx
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-from market_authenticated_requests import (
-    SQLITE_REPLAY_TABLE_MIGRATION, AdmissionCore, Unauthenticated, install, sqlite_replay_store,
-)
+from lifecycle_app import LifecycleParty, lifecycle_app
 from market_arkhai_mediation.adapter import MediationAdapter
 from market_arkhai_mediation.client import MediationClient, MediationCredential
 from market_arkhai_mediation.contract import INTERFACE
@@ -47,20 +41,18 @@ from market_deal_lifecycle.configuration import DisputeEntry
 from market_deal_lifecycle.operations import OperationKeys
 from market_deal_lifecycle.selection import AuthoritySelection
 from market_deal_lifecycle.terms import decode_terms
-from market_deal_lifecycle_contracts.models import Accepted, LifecycleCommand, SubmitResponse
-from market_deal_lifecycle_client import SyncSellerLifecycleClient
+from market_deal_lifecycle_contracts.models import Accepted, DealPage, LifecycleCommand, LifecycleRead, SubmitResponse
 from market_identity import Ed25519Signer, TrustedIdentitySet
 from market_settlement_runtime import SettlementPublicationClause
 from market_settlement_runtime.buyer_terms import BuyerTermsPolicy
 from market_settlement_runtime.rate_publication import PoolDeliveryDeadline, RatePresetRefusal, derive_rate_preset
 from market_settlement_runtime.rate_servicing import RateServicing, RateServicingDeclaration
+from market_signed_http import RefusalError
 from pydantic import SecretStr
-from storefront_client import StorefrontClientError, SyncStorefrontClient
 
 from market_deal_servicing import (
     DealWatch, DeliveryRecord, EndSession, LifecycleRouteBinding, LifecycleRouteServices,
-    SellerDeal, SellerServicing, SellerSession, SQLiteOperationStore, create_lifecycle_router, create_schema,
-    lifecycle_outcome_capture,
+    SellerDeal, SellerServicing, SellerSession, SQLiteOperationStore, create_schema,
     create_payment_observations,
 )
 from market_deal_servicing.evidence import transaction
@@ -177,7 +169,6 @@ def main(output: Path | None, profile_path: Path) -> None:
         with sqlite3.connect(path) as conn:
             create_schema(conn)
             create_payment_observations(conn)
-            SQLITE_REPLAY_TABLE_MIGRATION.apply(conn)
         agreements, adapters, doubles = {}, {}, {}
         for product_config in profile["products"]:
             product = product_config["name"]
@@ -243,41 +234,25 @@ def main(output: Path | None, profile_path: Path) -> None:
             binding=lambda nid: LifecycleRouteBinding(buyer=buyer.identity, seller=seller.identity, settlement=True),
             peer=peer,
         )
-        # The storefront's admission core: the seller signs, and its
-        # administrator alone is trusted for the seller's commands.
-        administrators = TrustedIdentitySet(identities=(administrator.identity,))
-        core = AdmissionCore(
-            signer=lambda: seller, trust=lambda _role: administrators,
-            store=sqlite_replay_store(lambda: sqlite3.connect(path)),
-            on_signed_outcome=lifecycle_outcome_capture(lambda: services),
+        application = lifecycle_app(
+            path, lambda: services, seller=seller, administrators=TrustedIdentitySet(identities=(administrator.identity,)),
         )
-        router_app = FastAPI()
-        router_app.include_router(create_lifecycle_router(lambda: services, core=core))
-        application = install(router_app, core, unauthenticated=Unauthenticated.of())
         trust = TrustedIdentitySet(identities=(seller.identity,))
-        with TestClient(application) as server:
-            def handle(request):
-                response = server.request(request.method, str(request.url), content=request.content, headers=request.headers)
-                return httpx.Response(response.status_code, content=response.content, headers=response.headers)
 
-            @contextmanager
-            def lifecycle_client(signer=administrator) -> Iterator[SyncSellerLifecycleClient]:
-                with SyncStorefrontClient(
-                    "http://testserver", signer=signer, caller_role="admin", expected_publishers=trust,
-                    transport=httpx.MockTransport(handle),
-                ) as core:
-                    yield SyncSellerLifecycleClient(core)
-
-            with lifecycle_client() as client:
-                observations.update(notice_observations(client, now, doubles))
-            with lifecycle_client(signer=buyer) as stranger:
+        async def notices() -> dict:
+            async with LifecycleParty(application, administrator, "admin", trusted=trust) as calls:
+                observed = await notice_observations(calls, now, doubles)
+            async with LifecycleParty(application, buyer, "admin", trusted=trust) as stranger:
                 try:
-                    stranger.notice("spot", operation_key="wrong-actor")
-                except StorefrontClientError as exc:
-                    assert exc.status_code == 403
+                    await notice(stranger, "spot", operation_key="wrong-actor")
+                except RefusalError as exc:
+                    assert exc.status == 403
                 else:
                     raise AssertionError("buyer acted as seller administrator")
-            observations.update({"delivery_without_rate_hook": "refused", "wrong_actor": "403"})
+            return observed
+
+        observations.update(asyncio.run(notices()))
+        observations.update({"delivery_without_rate_hook": "refused", "wrong_actor": "403"})
 
         # A payer's earlier effective stop remains controlling when the seller
         # repeats its original notice, even without a running storefront.
@@ -303,22 +278,31 @@ def main(output: Path | None, profile_path: Path) -> None:
     print(rendered, end="")
 
 
-def notice_observations(client: SyncSellerLifecycleClient, now: int, doubles: dict[str, LossyPayments]) -> dict:
-    """The seller's notice through the typed client: a lost response, its retry, and its refusals."""
+async def notice(
+    calls: LifecycleParty, negotiation_id: str, *, operation_key: str, at: int | None = None,
+) -> SubmitResponse:
+    """The administrator's notice to stop, no sooner than ``at``."""
+    command = LifecycleCommand(negotiation_id=negotiation_id, kind="notice", operation_key=operation_key, at=at)
+    answer = await calls.lifecycle_submit(negotiation_id, command.model_dump(mode="json", exclude_none=True))
+    return SubmitResponse.model_validate_json(answer)
+
+
+async def notice_observations(calls: LifecycleParty, now: int, doubles: dict[str, LossyPayments]) -> dict:
+    """The seller's notice: a lost response, its retry, and its refusals."""
     doubles["spot"].lose = True
-    first = client.notice("spot", operation_key="fixture-notice", at=now + 1)
+    first = await notice(calls, "spot", operation_key="fixture-notice", at=now + 1)
     assert first.outcome.status == "unknown", first
-    pending = client.read("spot")
-    listing = client.list()
+    pending = LifecycleRead.model_validate_json(await calls.lifecycle_seller_read("spot"))
+    listing = DealPage.model_validate_json(await calls.lifecycle_list())
     # The authority's notice minimum, not the requested instant, sets the stop.
     assert pending.authority.parts[0].pending_stop.at == now + 30
     assert listing.deals[1].parts[0].pending_stop == pending.authority.parts[0].pending_stop
-    retry = client.notice("spot", operation_key="fixture-notice", at=now + 1)
+    retry = await notice(calls, "spot", operation_key="fixture-notice", at=now + 1)
     assert retry.outcome.status == "accepted" and retry.outcome.records[0].at == now + 30, retry
-    refused = client.notice("on-demand", operation_key="fixture-refusal")
+    refused = await notice(calls, "on-demand", operation_key="fixture-refusal")
     assert refused.outcome.status == "rejected" and "delivery_end" in refused.outcome.reason, refused
     assert doubles["on-demand"].count("submit_event") == 0
-    changed = client.notice("spot", operation_key="fixture-notice", at=now + 300)
+    changed = await notice(calls, "spot", operation_key="fixture-notice", at=now + 300)
     assert changed.outcome.status == "rejected" and "retry changes content" in changed.outcome.reason, changed
     return {
         "lost_response": first.model_dump(mode="json"), "same_key_retry": retry.model_dump(mode="json"),

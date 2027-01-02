@@ -2,11 +2,10 @@
 
 Application integration: the composed service, its real database and the
 admission core's replay store over it, every request through a typed client.
-An exact retry reuses the request ID of the request it repeats, and the client
-sends it with that request's origin. A ``recorded`` route answers the retry
-with the outcome it recorded and runs nothing; a ``rerun`` route runs again,
-and its domain recognises what was already applied, so a retry after a later
-write changes nothing.
+An exact retry carries the request ID and the origin of the request it repeats.
+A ``recorded`` route answers the retry with the outcome it recorded and runs
+nothing; a ``rerun`` route runs again, and its domain recognises what was
+already applied, so a retry after a later write changes nothing.
 
 Identities are deterministic development fixtures, never used on a public
 network; host addresses are documentation-range placeholders nothing connects
@@ -19,19 +18,14 @@ import httpx
 import injected_time
 import pytest
 import pytest_asyncio
-from httpx import ASGITransport
 from injected_time import InjectedTime
 from market_fulfillment import SettlementRecordState
 from market_identity import Ed25519Signer, RotationIntent, sign_rotation
 from market_resource_pools_contracts import PoolUpdate
-from market_site_client import SiteCapacityClient
 
 from compute_provisioning.relays.db import Relay
 from compute_provisioning_ansible import ssh_connection
-from compute_provisioning_client import (
-    ComputeProvisioningAuthenticationError,
-    ComputeProvisioningError,
-)
+from compute_provisioning_client import RefusalError, request_identity
 from compute_provisioning_contracts import (
     FulfillmentScheduleRequest,
     HostCreate,
@@ -43,10 +37,8 @@ from compute_provisioning_contracts import (
     RelayUpdate,
 )
 from compute_provisioning_service import container as _container_module
-from compute_provisioning_service.controllers import hosts_controller
-from compute_provisioning_service.main import api, app
 
-from .conftest import SERVICE_AUTHORITIES, STOREFRONT_SIGNER
+from .conftest import seller_client, served, stated, STOREFRONT_SIGNER, storefront_site
 from .test_fulfillment_api import _reserved_capacity
 from .test_leases_api import _aggregate, _committed, seller  # noqa: F401 - a fixture these tests take
 
@@ -88,8 +80,8 @@ def _stored_token(relay_id: str) -> str | None:
         return db.get(Relay, relay_id).relay_token_encrypted
 
 
-async def _job_total(family) -> int:
-    return (await family.list_jobs(limit=1)).total
+async def _job_total(client) -> int:
+    return (await client.list_jobs(limit=1)).total
 
 
 class TestTermination:
@@ -100,32 +92,34 @@ class TestTermination:
         reservation_id = _committed("0xexact-terminate")
         _aggregate(reservation_id, SettlementRecordState.active.value, "fulfillment-exact")
 
+        once = request_identity(request_id="terminate-1", origin=injected_time.now())
         first = await seller.terminate_lease(
-            reservation_id, LeaseTermination(), request_id="terminate-1"
+            reservation_id, stated(LeaseTermination()), _headers=once
         )
-        jobs = await _job_total(clients.family)
+        jobs = await _job_total(clients.operator)
         retried = await seller.terminate_lease(
-            reservation_id, LeaseTermination(), request_id="terminate-1"
+            reservation_id, stated(LeaseTermination()), _headers=once
         )
 
         assert retried == first
-        assert await _job_total(clients.family) == jobs
-        assert (await clients.family.get_lease(reservation_id)) == first
+        assert await _job_total(clients.operator) == jobs
+        assert (await clients.operator.get_lease(reservation_id)) == first
 
 
 class TestRelays:
     async def test_a_create_retried_after_its_relay_moved_is_refused_under_its_id(
         self, client_and_queue
     ):
-        family = client_and_queue[0].family
-        await family.create_relay(_relay(), request_id="create-relay-1")
-        await family.update_relay("site-a", RelayUpdate(relay_addr="203.0.113.10", relay_port=7100))
+        operator = client_and_queue[0].operator
+        once = request_identity(request_id="create-relay-1", origin=injected_time.now())
+        await operator.create_relay(stated(_relay()), _headers=once)
+        await operator.update_relay("site-a", stated(RelayUpdate(relay_addr="203.0.113.10", relay_port=7100)))
 
-        with pytest.raises(ComputeProvisioningError) as refused:
-            await family.create_relay(_relay(), request_id="create-relay-1")
+        with pytest.raises(RefusalError) as refused:
+            await operator.create_relay(stated(_relay()), _headers=once)
 
-        assert refused.value.status_code == 409
-        relays = (await family.list_relays()).relays
+        assert refused.value.status == 409
+        relays = (await operator.list_relays()).relays
         assert [(r.id, r.relay_addr, r.relay_port) for r in relays] == [
             ("site-a", "203.0.113.10", 7100)
         ]
@@ -133,16 +127,21 @@ class TestRelays:
     async def test_a_token_rotation_retried_after_a_later_one_answers_as_recorded(
         self, client_and_queue
     ):
-        family = client_and_queue[0].family
-        await family.create_relay(_relay())
-        first = await family.rotate_relay_token(
-            "site-a", RelayTokenRotate(token="second-token"), request_id="rotate-token-1"
+        operator = client_and_queue[0].operator
+        await operator.create_relay(stated(_relay()))
+        once = request_identity(request_id="rotate-token-1", origin=injected_time.now())
+        first = await operator.rotate_relay_token(
+            "site-a",
+            stated(RelayTokenRotate(token="second-token")),
+            _headers=once,
         )
-        await family.rotate_relay_token("site-a", RelayTokenRotate(token="third-token"))
+        await operator.rotate_relay_token("site-a", stated(RelayTokenRotate(token="third-token")))
         later = _stored_token("site-a")
 
-        retried = await family.rotate_relay_token(
-            "site-a", RelayTokenRotate(token="second-token"), request_id="rotate-token-1"
+        retried = await operator.rotate_relay_token(
+            "site-a",
+            stated(RelayTokenRotate(token="second-token")),
+            _headers=once,
         )
 
         assert retried == first
@@ -151,34 +150,38 @@ class TestRelays:
     async def test_a_staging_retried_after_a_later_one_answers_as_recorded(
         self, client_and_queue
     ):
-        family = client_and_queue[0].family
-        await family.create_relay(_relay())
-        first = await family.stage_relay_grant_key("site-a", request_id="stage-1")
-        later = await family.stage_relay_grant_key("site-a")
+        operator = client_and_queue[0].operator
+        await operator.create_relay(stated(_relay()))
+        once = request_identity(request_id="stage-1", origin=injected_time.now())
+        first = await operator.stage_relay_grant_key("site-a", _headers=once)
+        later = await operator.stage_relay_grant_key("site-a")
 
-        retried = await family.stage_relay_grant_key("site-a", request_id="stage-1")
+        retried = await operator.stage_relay_grant_key("site-a", _headers=once)
 
         assert retried == first
-        assert (await family.get_relay("site-a")).grant_keys.staged.kid == later.kid
+        assert (await operator.get_relay("site-a")).grant_keys.staged.kid == later.kid
 
     async def test_an_activation_retried_after_a_later_staging_activates_nothing(
         self, client_and_queue
     ):
-        family = client_and_queue[0].family
-        await family.create_relay(_relay())
-        staged = await family.stage_relay_grant_key("site-a")
-        await family.activate_relay_grant_key(
-            "site-a", RelayGrantKeyActivate(kid=staged.kid), request_id="activate-1"
+        operator = client_and_queue[0].operator
+        await operator.create_relay(stated(_relay()))
+        staged = await operator.stage_relay_grant_key("site-a")
+        once = request_identity(request_id="activate-1", origin=injected_time.now())
+        await operator.activate_relay_grant_key(
+            "site-a", stated(RelayGrantKeyActivate(kid=staged.kid)), _headers=once
         )
-        later = await family.stage_relay_grant_key("site-a")
+        later = await operator.stage_relay_grant_key("site-a")
 
-        with pytest.raises(ComputeProvisioningError) as refused:
-            await family.activate_relay_grant_key(
-                "site-a", RelayGrantKeyActivate(kid=staged.kid), request_id="activate-1"
+        with pytest.raises(RefusalError) as refused:
+            await operator.activate_relay_grant_key(
+                "site-a",
+                stated(RelayGrantKeyActivate(kid=staged.kid)),
+                _headers=once,
             )
 
-        assert refused.value.status_code == 409
-        keys = (await family.get_relay("site-a")).grant_keys
+        assert refused.value.status == 409
+        keys = (await operator.get_relay("site-a")).grant_keys
         assert (keys.active.kid, keys.staged.kid) == (staged.kid, later.kid)
 
 
@@ -186,7 +189,7 @@ class TestPrincipalRotation:
     async def test_a_rotation_retried_after_its_intent_expired_answers_the_applied_rotation(
         self, held_time, client_and_queue
     ):
-        family = client_and_queue[0].family
+        operator = client_and_queue[0].operator
         replacement = Ed25519Signer(b"\x77" * 32)
         expires_at = START + 300
         request = sign_rotation(
@@ -202,10 +205,14 @@ class TestPrincipalRotation:
                 expires_at=expires_at,
             ),
         )
-        applied = await family.rotate_trusted_principal("seller", request, request_id="rotation-1")
+        applied = await operator.rotate_trusted_principal(
+            "seller", stated(request), _headers=request_identity(request_id="rotation-1", origin=START)
+        )
 
         held_time.set(expires_at + 1)
-        retried = await family.rotate_trusted_principal("seller", request, request_id="rotation-1")
+        retried = await operator.rotate_trusted_principal(
+            "seller", stated(request), _headers=request_identity(request_id="rotation-1", origin=START)
+        )
 
         assert retried == applied
 
@@ -217,15 +224,20 @@ class TestScheduling:
         clients, _ = client_and_queue
         reservation_id = await _reserved_capacity("pool-exact-schedule")
         request = FulfillmentScheduleRequest(capacity_reservation_id=reservation_id, market="vms")
-        assigned = await clients.family.schedule_resource(request, request_id="schedule-1")
-        await clients.pools.patch_pool(
+        once = request_identity(request_id="schedule-1", origin=injected_time.now())
+        assigned = await clients.operator.schedule_resource(
+            stated(request), _headers=once
+        )
+        await clients.operator.patch_pool(
             "pool-exact-schedule",
-            PoolUpdate(policy_tags={
+            stated(PoolUpdate(policy_tags={
                 "advertisable_modes": [], "deliverable_modes": [], "capacity_backing": "backed",
-            }),
+            })),
         )
 
-        retried = await clients.family.schedule_resource(request, request_id="schedule-1")
+        retried = await clients.operator.schedule_resource(
+            stated(request), _headers=once
+        )
 
         assert retried == assigned
 
@@ -235,17 +247,18 @@ class TestHostJobs:
         self, client_and_queue
     ):
         clients, job_queue = client_and_queue
-        await clients.family.register_host(HostCreate(
+        await clients.operator.register_host(stated(HostCreate(
             host_id="kvm1", connection=ssh_connection(ssh_host="192.0.2.40", key_path="/keys/id"),
-        ))
+        )))
 
-        first = await clients.vm.check_capacity("kvm1", request_id="capacity-1")
+        once = request_identity(request_id="capacity-1", origin=injected_time.now())
+        first = await clients.operator.check_capacity("kvm1", _headers=once)
         await job_queue.wait_until_idle()
-        jobs = await _job_total(clients.family)
-        retried = await clients.vm.check_capacity("kvm1", request_id="capacity-1")
+        jobs = await _job_total(clients.operator)
+        retried = await clients.operator.check_capacity("kvm1", _headers=once)
 
         assert retried.job_id == first.job_id
-        assert await _job_total(clients.family) == jobs
+        assert await _job_total(clients.operator) == jobs
 
 
 class TestSiteCapacity:
@@ -256,22 +269,20 @@ class TestSiteCapacity:
 
         class Recording(httpx.AsyncBaseTransport):
             def __init__(self) -> None:
-                self._inner = ASGITransport(app=app)
+                self._inner = served()
 
             async def handle_async_request(self, request):
                 sent.append(request)
                 return await self._inner.handle_async_request(request)
 
         clients, _ = client_and_queue
-        await clients.family.register_host(HostCreate(
+        await clients.operator.register_host(stated(HostCreate(
             host_id="kvm1", connection=ssh_connection(ssh_host="192.0.2.1", key_path="/keys/id"),
-        ))
-        await clients.site_admin.register_resource(
-            "compute-kvm1-001", pool_id="default", total_units=1, host_id="kvm1", attributes={},
+        )))
+        await clients.operator.register_resource(
+            "compute-kvm1-001", {"pool_id": "default", "total_units": 1, "host_id": "kvm1", "attributes": {}},
         )
-        site = SiteCapacityClient(
-            "http://test", STOREFRONT_SIGNER, SERVICE_AUTHORITIES, transport=Recording()
-        )
+        site = storefront_site(Recording())
         return site, sent
 
     async def test_the_site_client_s_requests_are_admitted_under_version_3(self, storefront):
@@ -287,20 +298,20 @@ class TestSiteCapacity:
         self, storefront
     ):
         site, _ = storefront
-        claim = {"offering_mode": "vm", "gpu_count": 1, "host_id": "kvm1"}
-        reserved = await site.reserve(
-            placement_key="deal-1:hold", claim=claim, deal_ref={}, request_id="reserve-1"
-        )
-        released = await site.release(
-            capacity_reservation_id=reserved["capacity_reservation_id"]
-        )
+        placement = {
+            "placement_key": "deal-1:hold",
+            "claim": {"offering_mode": "vm", "gpu_count": 1, "host_id": "kvm1"},
+        }
+        once = request_identity(request_id="reserve-1", origin=injected_time.now())
+        async with seller_client(served()) as seller:
+            reserved = await seller.reserve(placement, _headers=once)
+            capacity_reservation_id = reserved.reservation.capacity_reservation_id
+            released = await site.release(capacity_reservation_id=capacity_reservation_id)
 
-        retried = await site.reserve(
-            placement_key="deal-1:hold", claim=claim, deal_ref={}, request_id="reserve-1"
-        )
+            retried = await seller.reserve(placement, _headers=once)
 
-        assert retried["capacity_reservation_id"] == reserved["capacity_reservation_id"]
-        assert retried["state"] == released["state"]
+        assert retried.reservation.capacity_reservation_id == capacity_reservation_id
+        assert retried.reservation.state == released["state"]
         assert await site.list_reservations(state="held") == []
         assert (await site.snapshot())[0]["available_units"] == 1
 
@@ -311,65 +322,85 @@ class TestRouteFailureAfterAuthentication:
     nothing, while a ``rerun`` route runs again."""
 
     @pytest.fixture
-    def failing_hosts(self):
-        calls = {"update_host": 0, "get_host": 0}
+    def failing_hosts(self, client_and_queue, monkeypatch):
+        """The host registry, every read and write of it failing until ``mended``."""
+        working = _container_module.resolved_host_authority
 
         class Failing:
-            def update_host(self, host, body):
-                calls["update_host"] += 1
+            updates = reads = 0
+
+            def update_host(self, *_args, **_values):
+                self.updates += 1
                 raise RuntimeError("stored row unreadable: internal detail")
 
-            def get_host(self, host):
-                calls["get_host"] += 1
+            def get_host(self, *_args):
+                self.reads += 1
                 raise RuntimeError("stored row unreadable: internal detail")
 
-        api.dependency_overrides[hosts_controller._service] = Failing
-        yield calls
-        api.dependency_overrides.pop(hosts_controller._service, None)
+            def mended(self):
+                monkeypatch.setattr(_container_module, "resolved_host_authority", working)
+
+        failing = Failing()
+        monkeypatch.setattr(_container_module, "resolved_host_authority", failing)
+        return failing
 
     async def test_a_recorded_route_answers_its_retry_with_the_recorded_500(
         self, client_and_queue, failing_hosts
     ):
-        family = client_and_queue[0].family
+        operator = client_and_queue[0].operator
 
-        with pytest.raises(ComputeProvisioningError) as failed:
-            await family.update_host("kvm1", HostUpdate(enabled=False), request_id="update-1")
-        api.dependency_overrides.pop(hosts_controller._service)
-        with pytest.raises(ComputeProvisioningError) as retried:
-            await family.update_host("kvm1", HostUpdate(enabled=False), request_id="update-1")
+        once = request_identity(request_id="update-1", origin=injected_time.now())
+        with pytest.raises(RefusalError) as failed:
+            await operator.update_host(
+                "kvm1", stated(HostUpdate(enabled=False)), _headers=once
+            )
+        failing_hosts.mended()
+        with pytest.raises(RefusalError) as retried:
+            await operator.update_host(
+                "kvm1", stated(HostUpdate(enabled=False)), _headers=once
+            )
 
-        assert not isinstance(failed.value, ComputeProvisioningAuthenticationError)
-        assert failed.value.status_code == retried.value.status_code == 500
-        assert str(retried.value) == str(failed.value)
-        assert "internal detail" not in str(failed.value)
-        assert failing_hosts["update_host"] == 1
+        assert failed.value.unverified is None
+        assert failed.value.status == retried.value.status == 500
+        assert retried.value.body == failed.value.body
+        assert "internal detail" not in str(failed.value.body)
+        assert failing_hosts.updates == 1
 
     async def test_a_rerun_route_runs_its_retry_again(self, client_and_queue, failing_hosts):
-        family = client_and_queue[0].family
+        operator = client_and_queue[0].operator
 
+        once = request_identity(request_id="read-1", origin=injected_time.now())
         for _ in range(2):
-            with pytest.raises(ComputeProvisioningError) as failed:
-                await family.get_host("kvm1", request_id="read-1")
-            assert not isinstance(failed.value, ComputeProvisioningAuthenticationError)
-            assert failed.value.status_code == 500
+            with pytest.raises(RefusalError) as failed:
+                await operator.get_host("kvm1", _headers=once)
+            assert failed.value.unverified is None
+            assert failed.value.status == 500
 
-        assert failing_hosts["get_host"] == 2
+        assert failing_hosts.reads == 2
 
 
 class TestRetention:
     async def test_a_recorded_retry_past_the_retention_is_answered_410_and_runs_nothing(
         self, held_time, client_and_queue
     ):
-        family = client_and_queue[0].family
-        await family.create_relay(_relay())
-        await family.update_relay("site-a", RelayUpdate(label="first"), request_id="label-1")
-        await family.update_relay("site-a", RelayUpdate(label="later"))
+        operator = client_and_queue[0].operator
+        await operator.create_relay(stated(_relay()))
+        await operator.update_relay(
+            "site-a",
+            stated(RelayUpdate(label="first")),
+            _headers=request_identity(request_id="label-1", origin=START),
+        )
+        await operator.update_relay("site-a", stated(RelayUpdate(label="later")))
 
         held_time.set(START + RETENTION_SECONDS + 1)
-        with pytest.raises(ComputeProvisioningError) as expired:
-            await family.update_relay("site-a", RelayUpdate(label="first"), request_id="label-1")
+        with pytest.raises(RefusalError) as expired:
+            await operator.update_relay(
+                "site-a",
+                stated(RelayUpdate(label="first")),
+                _headers=request_identity(request_id="label-1", origin=START),
+            )
 
-        assert not isinstance(expired.value, ComputeProvisioningAuthenticationError)
-        assert expired.value.status_code == 410
+        assert expired.value.unverified is None
+        assert expired.value.status == 410
         assert expired.value.code == "exact_retry_expired"
-        assert (await family.get_relay("site-a")).label == "later"
+        assert (await operator.get_relay("site-a")).label == "later"

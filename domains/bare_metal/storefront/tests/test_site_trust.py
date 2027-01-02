@@ -18,14 +18,10 @@ import sqlite3
 import time
 from dataclasses import replace
 
-import httpx
 import pytest
 from core_storefront.identity_authority import SERVICE_PEER_AUTHORITY
 from market_identity import Eip191Signer, RotationIntent, TrustedIdentitySet, sign_rotation
 from market_deal_servicing import DeliveryRecord, EndSession
-from market_pool_overrides import PoolOverrideClient
-from storefront_client import StorefrontClient
-from storefront_client.client import StorefrontClientError
 
 from arkhai_bare_metal_storefront.domain_runtime import get_market_domain_contract
 from arkhai_bare_metal_storefront.migrations import migrate_storefront_database
@@ -44,6 +40,8 @@ from storefront_configuration import (
     publishable_configuration,
     write_configuration,
 )
+from bare_metal_storefront_client import BareMetalStorefrontClient, RefusalError, signed_client
+from served_storefront import retire, rotate, served
 
 pytestmark = pytest.mark.asyncio
 
@@ -55,13 +53,13 @@ OVERLAP_SECONDS = 600
 RESERVATION = "reservation-1"
 
 
-def _client(app, signer, role: str) -> StorefrontClient:
-    return StorefrontClient(
+def _client(app, signer, role: str) -> BareMetalStorefrontClient:
+    return signed_client(
         "http://seller",
         signer=signer,
-        caller_role=role,
-        expected_publishers=TrustedIdentitySet(identities=(SELLER.identity,)),
-        transport=httpx.ASGITransport(app=app),
+        role=role,
+        trusted=TrustedIdentitySet(identities=(SELLER.identity,)),
+        transport=served(app),
     )
 
 
@@ -86,7 +84,7 @@ async def _responses_verify(admin, site: SignedSite, signer: Eip191Signer) -> bo
     write is accepted only when the live projection it checks against does."""
     site.signer = signer
     try:
-        await PoolOverrideClient(admin).put_pool_override(
+        await admin.put_pool_override(
             {
                 "site_id": SITE_ID,
                 "pool_id": "pool-a",
@@ -94,8 +92,8 @@ async def _responses_verify(admin, site: SignedSite, signer: Eip191Signer) -> bo
                 "terms": {"max_duration_seconds": 3600},
             }
         )
-    except StorefrontClientError as exc:
-        assert exc.status_code == 503 and "did not verify" in str(exc), exc
+    except RefusalError as exc:
+        assert exc.status == 503 and "did not verify" in exc.reason, exc
         return False
     return True
 
@@ -105,11 +103,11 @@ async def _callback_applied(app, signer: Eip191Signer) -> bool:
     authenticated and applied."""
     async with _client(app, signer, "service") as site:
         try:
-            released = await site.notify_capacity_released(RESERVATION, site_id=SITE_ID)
-        except StorefrontClientError as exc:
-            assert exc.status_code == 403, exc
+            released = await site.report_capacity_released({"capacity_reservation_id": RESERVATION, "site_id": SITE_ID})
+        except RefusalError as exc:
+            assert exc.status == 403, exc
             return False
-    assert released == {"capacity_reservation_id": RESERVATION, "state": "released"}
+    assert (released.capacity_reservation_id, released.state) == (RESERVATION, "released")
     return True
 
 
@@ -161,26 +159,23 @@ async def test_a_rotation_through_the_routes_moves_responses_and_callbacks(
             assert not await _responses_verify(admin, site, SITE_NEXT)
 
             expires_at = int(time.time()) + 300
-            await admin.admin_initiate_identity_rotation(
+            await rotate(
+                admin,
                 authority=SERVICE_PEER_AUTHORITY,
                 subject=PEER,
-                current_signer=SITE,
-                replacement_signer=SITE_NEXT,
                 nonce=NONCE,
                 overlap_seconds=OVERLAP_SECONDS,
                 expires_at=expires_at,
+                current=SITE,
+                replacement=SITE_NEXT,
             )
-            during = await admin.admin_get_identity_status(
-                authority=SERVICE_PEER_AUTHORITY, subject=PEER
-            )
+            during = await admin.get_identity_status(SERVICE_PEER_AUTHORITY, PEER)
             # During the overlap either principal verifies.
             assert await _responses_verify(admin, site, SITE_NEXT)
             assert await _responses_verify(admin, site, SITE)
 
-            await admin.admin_complete_identity_rotation(rotation=_rotation(expires_at))
-            after = await admin.admin_get_identity_status(
-                authority=SERVICE_PEER_AUTHORITY, subject=PEER
-            )
+            await retire(admin, _rotation(expires_at))
+            after = await admin.get_identity_status(SERVICE_PEER_AUTHORITY, PEER)
             # The overlap has ended: only the replacement verifies, with no
             # configuration change and no restart.
             assert await _responses_verify(admin, site, SITE_NEXT)
@@ -190,7 +185,7 @@ async def test_a_rotation_through_the_routes_moves_responses_and_callbacks(
         assert not await _callback_applied(app, SITE)
         assert await _callback_applied(app, SITE_NEXT)
 
-    assert during.primary == SITE_NEXT.identity
+    assert during.primary.to_dict() == SITE_NEXT.identity.model_dump(mode="json")
     assert {
         binding.principal.identifier for binding in during.bindings if binding.active
     } == {SITE.identity.identifier, SITE_NEXT.identity.identifier}

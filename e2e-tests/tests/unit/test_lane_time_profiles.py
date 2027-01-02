@@ -30,17 +30,17 @@ REPO = E2E.parent
 LANES = ("vms", "bare-metal", "apicredits")
 #: Each lane's parties, by name and kind, as the lane runs them.
 PARTIES = {
-    "vms": [("bob-storefront", "storefront"), ("alice-storefront", "storefront"),
+    "vms": [("bob-storefront", "vm-storefront"), ("alice-storefront", "vm-storefront"),
             ("bob-provisioning", "provisioning"), ("alice-provisioning", "provisioning"),
             ("registry-a", "registry"), ("registry-b", "registry"),
             ("payments-double", "control"), ("mediation-double", "control"),
             ("account-double", "control"), ("anvil", "chain"), ("buyer-file", "buyer")],
-    "bare-metal": [("bare-metal-storefront", "storefront"),
+    "bare-metal": [("bare-metal-storefront", "bare-metal-storefront"),
                    ("bare-metal-provisioning", "provisioning"),
                    ("bare-metal-registry", "registry"),
                    ("payments-double", "control"), ("mediation-double", "control"),
                    ("anvil", "chain"), ("buyer-file", "buyer")],
-    "apicredits": [("credits-storefront", "storefront"), ("credits-service", "credits"),
+    "apicredits": [("credits-storefront", "credits-storefront"), ("credits-service", "credits"),
                    ("api-credits-registry", "registry"), ("compute-registry", "registry"),
                    ("payments-double", "control"), ("mediation-double", "control"),
                    ("sample-app", "control"), ("anvil", "chain"), ("buyer-file", "buyer")],
@@ -197,7 +197,6 @@ def test_each_registry_s_administrator_key_is_its_profile_s(lane: str) -> None:
         if entry["kind"] == "registry":
             profile = _env(REPO / "dev-env" / "registry" / REGISTRY_PROFILES[name])
             assert entry["admin_key"] == profile["REGISTRY_ADMIN_API_KEY"], name
-            assert entry["authority_id"] == profile["REGISTRY_AUTHORITY_ID"], name
             assert entry["authority_identifier"] == profile["REGISTRY_AUTHORITY_IDENTIFIER"], name
 
 

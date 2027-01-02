@@ -34,10 +34,9 @@ from market_core import (
     RegistryDescriptor,
 )
 from market_identity import AccountIssuer, Ed25519Signer, TrustedIdentitySet
-from registry_client import SyncRegistryClient
+from registry_client import RegistryClient, signed_client
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from starlette.testclient import TestClient
 from typer.testing import CliRunner
 
 from account_double import (
@@ -54,16 +53,17 @@ import core_buyer.rfq_cli as rfq_cli
 from core_buyer.account_certificates import registry_certificates
 from core_buyer.account_login import AccountLogin, CredentialChoice
 from core_registry.api import admission
-from core_registry.api.rfq_routes import router as rfq_router
 from core_registry.config import load_settings
 from core_registry.config import settings as registry_settings
 from core_registry.custody import open_registry_custody
 from core_registry.db.database import get_db
 from core_registry.db.migrations import migrate_database
 from core_registry.db.models import Rfq
-from core_registry.main import api, app
+from core_registry.main import create_application
 
 _URL = "http://registry.test"
+#: The registry, serving its RFQ operations as one started with RFQs on does.
+_registry = create_application({"rfqs": True, "injected-time": False})
 #: The secret profile carrying the registry's public development keyset, never
 #: for a public network.
 _KEYSET_PROFILE = Path(__file__).resolve().parents[4] / "dev-env" / "registry" / "config-introduction-custody.env"
@@ -78,20 +78,6 @@ _DOUBLE_ISSUER = AccountIssuer.model_validate({
               "kid": FIXTURE.signing_key.as_dict(private=False)["kid"],
               "x": FIXTURE.signing_key.as_dict(private=False)["x"]}],
 })
-
-
-class _Served(httpx.BaseTransport):
-    """The registry's served application, reached as a buyer's synchronous
-    client reaches a registry."""
-
-    def __init__(self) -> None:
-        self._client = TestClient(app, base_url=_URL)
-
-    def handle_request(self, request: httpx.Request) -> httpx.Response:
-        answer = self._client.request(
-            request.method, str(request.url), headers=request.headers, content=request.read()
-        )
-        return httpx.Response(answer.status_code, headers=answer.headers, content=answer.content)
 
 
 @pytest.fixture
@@ -126,10 +112,8 @@ def gated_registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[
     admission.bind(signer=_REGISTRY, store=sqlalchemy_replay_store(engine), account_issuers=(_DOUBLE_ISSUER,))
     monkeypatch.setattr(registry_settings, "require_write_api_key", True)
     monkeypatch.setattr(registry_settings, "registry_authority_id", "test-registry")
-    api.dependency_overrides[get_db] = served_session
-    served_routes = list(api.router.routes)
-    api.include_router(rfq_router)
-    api.state.registry_descriptor = RegistryDescriptor.model_validate({
+    _registry.dependency_overrides[get_db] = served_session
+    _registry.state.registry_descriptor = RegistryDescriptor.model_validate({
         "access": {"posture": "public"},
         "authority": {"name": "test-registry", "principals": [_REGISTRY.identity.model_dump(mode="json")]},
         "baseUrl": _URL,
@@ -141,9 +125,8 @@ def gated_registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[
         "rfqs": {"offered": True, "retention": {"window_seconds": 2_592_000, "basis": "reveal", "scope": "contacts"}},
     })
     yield sessions
-    del api.state.registry_descriptor
-    api.router.routes[:] = served_routes
-    api.dependency_overrides.pop(get_db, None)
+    del _registry.state.registry_descriptor
+    _registry.dependency_overrides.pop(get_db, None)
     engine.dispose()
 
 
@@ -176,17 +159,15 @@ def open_registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[N
     admission.bind(signer=_REGISTRY, store=sqlalchemy_replay_store(engine), account_issuers=())
     monkeypatch.setattr(registry_settings, "require_write_api_key", False)
     monkeypatch.setattr(registry_settings, "registry_authority_id", "test-registry")
-    api.dependency_overrides[get_db] = served_session
-    served_routes = list(api.router.routes)
-    api.include_router(rfq_router)
-    custody = api.state.registry_custody = open_registry_custody(
+    _registry.dependency_overrides[get_db] = served_session
+    custody = _registry.state.registry_custody = open_registry_custody(
         url,
         keyset=_development_keyset(monkeypatch),
         retention_seconds=_RETENTION["window_seconds"],
         deadline_interval_seconds=300,
         rfq_retention_seconds=7_776_000,
     )
-    api.state.registry_descriptor = RegistryDescriptor.model_validate({
+    _registry.state.registry_descriptor = RegistryDescriptor.model_validate({
         "access": {"posture": "public"},
         "authority": {"name": "test-registry", "principals": [_REGISTRY.identity.model_dump(mode="json")]},
         "baseUrl": _URL,
@@ -198,11 +179,10 @@ def open_registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[N
         "rfqs": {"offered": True, "retention": _RETENTION},
     })
     yield
-    del api.state.registry_descriptor
-    del api.state.registry_custody
+    del _registry.state.registry_descriptor
+    del _registry.state.registry_custody
     custody.engine.dispose()
-    api.router.routes[:] = served_routes
-    api.dependency_overrides.pop(get_db, None)
+    _registry.dependency_overrides.pop(get_db, None)
     engine.dispose()
 
 
@@ -254,11 +234,11 @@ def test_a_create_refused_for_want_of_a_grant_is_explained_naming_the_issuer_and
     monkeypatch.setattr(cli, "_account_service_client", lambda _settings: login_client(double))
     _, signer = profile_service(tmp_path).resolve_fresh_signer()
 
-    def client(certificates=None) -> SyncRegistryClient:
-        return SyncRegistryClient(
-            _URL, signer=signer, caller_role="buyer",
-            expected_registries=TrustedIdentitySet(identities=(_REGISTRY.identity,)),
-            registry_authority="test-registry", transport=_Served(), certificates=certificates,
+    def client(certificates=None) -> RegistryClient:
+        return signed_client(
+            _URL, signer=signer, role="buyer",
+            trusted=TrustedIdentitySet(identities=(_REGISTRY.identity,)),
+            transport=httpx.ASGITransport(_registry), certificates=certificates,
         )
 
     monkeypatch.setattr(rfq_cli, "registry_urls", lambda: [_URL])
@@ -266,7 +246,7 @@ def test_a_create_refused_for_want_of_a_grant_is_explained_naming_the_issuer_and
         rfq_cli,
         "registry_client",
         lambda url, role="buyer": client(
-            registry_certificates(url, read_descriptor=lambda: client().get_registry_descriptor())
+            registry_certificates(url, read_descriptor=lambda: client().read_descriptor_sync())
         ),
     )
     config = tmp_path / "buyer.toml"
@@ -291,11 +271,11 @@ def test_a_create_refused_for_want_of_a_grant_is_explained_naming_the_issuer_and
 def test_an_rfq_is_answered_selected_and_its_introduction_read_by_both_of_its_pair(
     tmp_path: Path, open_registry: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def client(url: str, role: str = "buyer") -> SyncRegistryClient:
-        return SyncRegistryClient(
-            url, signer=_OWNER if role == "buyer" else _RESPONDENT, caller_role=role,
-            expected_registries=TrustedIdentitySet(identities=(_REGISTRY.identity,)),
-            registry_authority="test-registry", transport=_Served(),
+    def client(url: str, role: str = "buyer") -> RegistryClient:
+        return signed_client(
+            url, signer=_OWNER if role == "buyer" else _RESPONDENT, role=role,
+            trusted=TrustedIdentitySet(identities=(_REGISTRY.identity,)),
+            transport=httpx.ASGITransport(_registry),
         )
 
     monkeypatch.setattr(rfq_cli, "registry_urls", lambda: [_URL])

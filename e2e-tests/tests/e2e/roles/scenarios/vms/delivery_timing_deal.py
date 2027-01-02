@@ -56,6 +56,8 @@ from tests.e2e.roles.helpers.escrow import create_buyer_escrow
 from tests.e2e.roles.scenarios.vms.compute_deal_driver import PROV_RULE_ID, REMOVE_RULE_ID
 from tests.e2e.roles.scenarios.vms.conftest import step_listing_reconciliation
 from tests.e2e.roles.scenarios.vms.lifecycle_deal import LifecyclePurchase
+from tests.helpers.provisioning import lease_view
+from tests.helpers.storefront import open_negotiation, wait_for_settlement
 
 log = logging.getLogger(__name__)
 
@@ -78,7 +80,7 @@ def _reopen_listing(storefront_admin_client, registry_client, listing_id: str) -
     second deal does: reconcile the release, then publish the reopening."""
     step_listing_reconciliation(storefront_admin_client)
     advance_storefront(storefront_admin_client, "publication")
-    listing = registry_client.get_listing(listing_id)
+    listing = registry_client.get_listing_sync(listing_id).listing
     assert listing.status == "open", f"the freed capacity did not reopen the listing: {listing}"
 
 
@@ -92,11 +94,12 @@ def _agree_and_escrow(
     one the deal starts at acceptance. ``before_escrow`` runs once the deal is
     accepted, with its negotiation id, before the escrow exists."""
     expiration = injected_time.now() + ESCROW_TTL_SECONDS
-    option, escrow = alkahest_opening(registry_client.get_listing(listing_id))
+    option, escrow = alkahest_opening(registry_client.get_listing_sync(listing_id).listing)
     terms = deal_driver.provision_terms()
     if start is not None:
         terms["payload"]["start_utc"] = start.isoformat().replace("+00:00", "Z")
-    opened = storefront_client.negotiate_new(
+    opened = open_negotiation(
+        storefront_client,
         listing_id=listing_id, initial_amount=BUYER_INITIAL_PRICE,
         escrow_expiration_unix=expiration, provision_terms=terms,
         token=DEAL_TOKEN["contract_address"], chain_name=escrow["chain_name"],
@@ -106,14 +109,14 @@ def _agree_and_escrow(
     )
     negotiation_id = opened["negotiation_id"]
     agreed = (BUYER_INITIAL_PRICE + BUYER_MAX_PRICE) // 2
-    accepted = storefront_admin_client.force_accept_negotiation(
-        listing_id, negotiation_id, amount=agreed,
+    accepted = storefront_admin_client.force_accept_negotiation_sync(
+        listing_id, negotiation_id, {"amount": str(agreed)},
     )
     assert accepted.action == "accept", accepted
-    detail = storefront_admin_client.get_negotiation(listing_id, negotiation_id)
-    agreement_start = utc_instant(detail.extra.get("requested_start_utc"))
+    detail = storefront_admin_client.get_negotiation_sync(listing_id, negotiation_id)
+    agreement_start = utc_instant(detail.requested_start_utc)
     agreement_end = agreement_start + timedelta(
-        seconds=int(detail.extra.get("agreed_duration_seconds") or 0)
+        seconds=int(detail.agreed_duration_seconds or 0)
     )
     if before_escrow is not None:
         before_escrow(negotiation_id)
@@ -133,7 +136,7 @@ def _assert_agreement_window(lease: Any, deal: AgreedDeal) -> None:
 
 
 def _dispatches(storefront_admin_client, negotiation_id: str, since_id: int) -> list[Any]:
-    events = storefront_admin_client.get_events(
+    events = storefront_admin_client.get_events_sync(
         stage="provision", negotiation_id=negotiation_id, since_id=since_id, limit=500,
     )
     return [event for event in events.events if event.event == "job_submitted"]
@@ -170,7 +173,7 @@ class Stage13a_ForwardDealCommittedAndWaiting:
             f"the Agreement does not start when the buyer asked: {deal} vs {asked}"
         )
         mark = latest_stage_event_id(storefront_admin_client, negotiation_id=deal.negotiation_id)
-        storefront_client.settle_evm(
+        storefront_client.settle_evm_sync(
             deal.escrow_uid, negotiation_id=deal.negotiation_id,
             buyer_evm_address=buyer_config["wallet_address"],
         )
@@ -185,16 +188,16 @@ class Stage13a_ForwardDealCommittedAndWaiting:
 
         (reservation,) = site_capacity.reservations_for_negotiation(deal.negotiation_id)
         assert reservation["state"] == "leased", f"the deal's reservation is not committed: {reservation}"
-        lease = provisioning_client.get_lease(reservation["capacity_reservation_id"])
+        lease = lease_view(provisioning_client, reservation["capacity_reservation_id"])
         _assert_agreement_window(lease, deal)
         assert lease.activated_at_utc is None, f"a lease was activated before its start: {lease}"
-        assert storefront_client.get_settle_status(deal.escrow_uid).fulfillment_id is None
+        assert storefront_client.get_settle_status_sync(deal.escrow_uid).fulfillment_id is None
         assert _dispatches(storefront_admin_client, deal.negotiation_id, mark) == []
 
         advance_storefront(storefront_admin_client, RESUME)
 
         assert injected_time.now_datetime() < deal.start, "the re-drive ran after the start"
-        assert storefront_client.get_settle_status(deal.escrow_uid).fulfillment_id is None
+        assert storefront_client.get_settle_status_sync(deal.escrow_uid).fulfillment_id is None
         assert _dispatches(storefront_admin_client, deal.negotiation_id, mark) == []
         again = site_capacity.reservations_for_negotiation(deal.negotiation_id)
         assert [r["capacity_reservation_id"] for r in again] == [
@@ -229,18 +232,18 @@ class Stage13b_ForwardDealDeliveredAtItsStart:
             negotiation_id=deal.negotiation_id,
             since_id=deal_state._forward_events_since, timeout=30.0,
         )
-        fulfillment_id = storefront_client.get_settle_status(deal.escrow_uid).fulfillment_id
+        fulfillment_id = storefront_client.get_settle_status_sync(deal.escrow_uid).fulfillment_id
         assert fulfillment_id, "the re-drive after the start dispatched no fulfillment"
 
         provisioning_test_client.drain(timeout=30)
         advance_fulfillment_to(provisioning_client, fulfillment_id, "active")
         advance_storefront(storefront_admin_client, RESUME)
-        ready = storefront_admin_client.wait_for_settlement(deal.escrow_uid, timeout=30.0)
+        ready = wait_for_settlement(storefront_admin_client, deal.escrow_uid, timeout=30.0)
         assert ready.ready and ready.status == "ready", ready
 
         reservations = site_capacity.reservations_for_negotiation(deal.negotiation_id)
         assert [r["capacity_reservation_id"] for r in reservations] == [reservation_id], reservations
-        lease = provisioning_client.get_lease(reservation_id)
+        lease = lease_view(provisioning_client, reservation_id)
         _assert_agreement_window(lease, deal)
         assert lease.activated_at_utc is not None, f"the delivered lease is not activated: {lease}"
         assert lease.activated_at_utc >= deal.start - WINDOW_TOLERANCE, (
@@ -267,16 +270,16 @@ class Stage13c_ForwardDealEndedAndReleased:
         assert ended["delivery"]["progress"] == "tearing_down", ended
         provisioning_test_client.drain(timeout=30)
         advance_fulfillment_to(provisioning_client, fulfillment_id, "torn_down")
-        existing = storefront_admin_client.get_events(stage="fulfillment", limit=500)
+        existing = storefront_admin_client.get_events_sync(stage="fulfillment", limit=500)
         since_id = max((event.id for event in existing.events), default=0)
         assert_event_delivery_held(provisioning_client)
-        provisioning_client.check_leases()
+        provisioning_client.check_leases_sync()
         deliver_site_events(provisioning_client)
         assert [
-            event for event in storefront_admin_client.get_events(stage="fulfillment", limit=500).events
+            event for event in storefront_admin_client.get_events_sync(stage="fulfillment", limit=500).events
             if event.event == "capacity_released" and event.id > since_id
         ], "the storefront recorded no capacity_released after the release was delivered"
-        assert provisioning_client.get_lease(reservation_id).status == "released"
+        assert provisioning_client.get_lease_sync(reservation_id).status == "released"
         deal_state._forward_deal_released = True
 
 
@@ -316,14 +319,14 @@ class Stage13d_SettlementFindsNoCapacity:
         )
         try:
             mark = latest_stage_event_id(storefront_admin_client, negotiation_id=deal.negotiation_id)
-            settled = storefront_client.settle_evm(
+            settled = storefront_client.settle_evm_sync(
                 deal.escrow_uid, negotiation_id=deal.negotiation_id,
                 buyer_evm_address=buyer_config["wallet_address"],
             )
             log.info("[13d] settle answered %s", settled)
             # Settle answers before its delivery runs; the long-poll returns once
             # the settlement is terminal.
-            waited = storefront_admin_client.wait_for_settlement(deal.escrow_uid, timeout=30.0)
+            waited = wait_for_settlement(storefront_admin_client, deal.escrow_uid, timeout=30.0)
             assert waited.ready and waited.status == "ended", waited
             purchase = LifecyclePurchase(deal.negotiation_id, "", held["hold"])
 
@@ -336,7 +339,7 @@ class Stage13d_SettlementFindsNoCapacity:
                 f"delivery placed a reservation for a deal with no capacity: {reservations}"
             )
             assert reservations[0]["state"] == "released", reservations
-            assert storefront_client.get_settle_status(deal.escrow_uid).fulfillment_id is None
+            assert storefront_client.get_settle_status_sync(deal.escrow_uid).fulfillment_id is None
             assert _dispatches(storefront_admin_client, deal.negotiation_id, mark) == []
 
             advance_storefront(storefront_admin_client, RESUME)

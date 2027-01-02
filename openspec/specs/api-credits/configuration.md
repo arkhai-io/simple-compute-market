@@ -32,6 +32,13 @@ The key is read from these two settings and no other source. Startup refuses:
   symbolic link included;
 - a file that cannot be read, or that holds nothing but white space.
 
+In this mode the service installs no admission core: it verifies no signature, and its
+answers are unsigned. Its routes are the ones its API specification declares in either
+mode. The specification's declarations describe the signed mode, and its introduction
+describes this one, whose callers are middlewares that send the key; every generated
+client signs, so none can call a service in this mode. The storefront always signs its own
+calls, and refuses to start without `credits.expected_authorities`.
+
 What the gate does follows from the key:
 
 - With a key, every route answers `401` to a request without it, the versioned health

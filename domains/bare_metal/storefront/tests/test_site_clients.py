@@ -8,14 +8,16 @@ authority, the one the storefront's rotation routes commit through.
 
 from __future__ import annotations
 
+import inspect
 import sqlite3
 import time
 from types import SimpleNamespace
 
 import pytest
-from compute_provisioning_client import ComputeProvisioningAuthenticationError
+from compute_provisioning_client import RefusalError, Unverified
 from core_storefront.identity_authority import SERVICE_PEER_AUTHORITY
 from core_storefront.service_peers import ServicePeerTrust
+from market_capacity_publication import SiteCapacityCalls
 from market_identity import (
     Eip191Signer,
     Identity,
@@ -23,12 +25,12 @@ from market_identity import (
     TrustedIdentitySet,
     sign_rotation,
 )
-from market_site_client import SiteCapacityAuthenticationError
 
 from arkhai_bare_metal_storefront.migrations import migrate_storefront_database
 from arkhai_bare_metal_storefront.site_clients import (
     DurableReservationSiteMap,
     SelectedSiteFulfillmentClient,
+    SiteClientFactories,
     build_trusted_site_clients,
     parse_site_bindings,
 )
@@ -436,12 +438,14 @@ async def test_each_sites_clients_verify_against_its_peers_active_principals(
         try:
             await capacity.site(site_id).resource_pool_projection_version()
             capacity_verified = True
-        except SiteCapacityAuthenticationError:
+        except RefusalError as refusal:
+            assert refusal.unverified is Unverified.PROOF_FAILED
             capacity_verified = False
         try:
             await fulfillment.get_lease("reservation-a")
             fulfillment_verified = True
-        except ComputeProvisioningAuthenticationError:
+        except RefusalError as refusal:
+            assert refusal.unverified is Unverified.PROOF_FAILED
             fulfillment_verified = False
         return capacity_verified, fulfillment_verified
 
@@ -470,6 +474,25 @@ async def test_each_sites_clients_verify_against_its_peers_active_principals(
     sites.sites["site-b"].signer = SITE_B
     await capacity.site("site-b").resource_pool_projection_version()
     sites.sites["site-b"].signer = SITE_A_NEXT
-    with pytest.raises(SiteCapacityAuthenticationError):
+    with pytest.raises(RefusalError) as unverified:
         await capacity.site("site-b").resource_pool_projection_version()
+    assert unverified.value.unverified is Unverified.PROOF_FAILED
+
+
+def test_the_capacity_client_answers_every_call_the_kit_makes_of_a_site() -> None:
+    client = SiteClientFactories().capacity(
+        "http://site-a", STOREFRONT, lambda: TrustedIdentitySet(identities=(SITE_A.identity,))
+    )
+    stated = {
+        name: inspect.signature(member).parameters
+        for name, member in inspect.getmembers(SiteCapacityCalls, inspect.isfunction)
+        if not name.startswith("_")
+    }
+
+    assert stated and client.base_url == "http://site-a"
+    for name, parameters in stated.items():
+        supplied = inspect.signature(getattr(type(client), name)).parameters
+        assert [(p.name, p.kind, p.default) for p in supplied.values()] == [
+            (p.name, p.kind, p.default) for p in parameters.values()
+        ], name
 

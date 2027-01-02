@@ -30,6 +30,7 @@ from tests.e2e.roles.helpers.compute_deal_stages import (
 )
 from tests.e2e.roles.helpers.domain_deal import require_state
 from tests.e2e.roles.helpers.escrow import create_buyer_escrow
+from tests.helpers.storefront import lifecycle_read, open_negotiation
 
 log = logging.getLogger(__name__)
 
@@ -70,7 +71,7 @@ class BareMetalRecoveryBeforeReadiness:
 
         assert _reservation_ids(deal_driver, deal_state) == before
         assert deal_driver.recorded_fulfillment(deal_state) == deal_state.fulfillment_id
-        status = provisioning_client.get_fulfillment_status(deal_state.fulfillment_id)
+        status = provisioning_client.get_fulfillment_status_sync(deal_state.fulfillment_id)
         assert status.state == "dispatching", (
             f"the unready fulfillment moved under a re-drive: {status}"
         )
@@ -95,7 +96,7 @@ class BareMetalRecoveryActivatesTheReadyDelivery:
         require_state(deal_state, "fulfillment_id", "provisioning_result_injected")
         reservations = _reservation_ids(deal_driver, deal_state)
         assert len(reservations) == 1, f"the deal should hold one reservation: {reservations}"
-        unactivated = provisioning_client.get_lease(reservations[0])
+        unactivated = provisioning_client.get_lease_sync(reservations[0])
         assert unactivated.activated_at_utc is None, (
             f"the lease was activated before the re-drive: {unactivated}"
         )
@@ -103,7 +104,7 @@ class BareMetalRecoveryActivatesTheReadyDelivery:
         _step_recovery(storefront_admin_client)
 
         assert _reservation_ids(deal_driver, deal_state) == reservations
-        lease = provisioning_client.get_lease(reservations[0])
+        lease = provisioning_client.get_lease_sync(reservations[0])
         assert lease.activated_at_utc is not None, (
             f"a re-drive of a ready delivery left its lease unactivated: {lease}"
         )
@@ -115,7 +116,7 @@ class BareMetalRecoveryActivatesTheReadyDelivery:
 class BareMetalSettlementFindsNoCapacity:
     def test_13a_a_settlement_placement_finding_no_capacity_is_the_seller_s_failure(
         self, storefront_client, storefront_admin_client, registry_client, deal_driver,
-        buyer_config, seller_wallet, buyer_fulfillment, deal_state,
+        buyer_config, seller_wallet, deal_state,
     ):
         """A deal whose machine is taken before settlement ends undelivered.
 
@@ -131,12 +132,12 @@ class BareMetalSettlementFindsNoCapacity:
         # and one publication pass reopens its listing.
         advance_storefront(storefront_admin_client, "site-projections")
         advance_storefront(storefront_admin_client, "publication")
-        assert registry_client.get_listing(listing_id).status == "open"
+        assert registry_client.get_listing_sync(listing_id).listing.status == "open"
 
         expiration = injected_time.now() + ESCROW_TTL_SECONDS
-        _option, escrow = alkahest_opening(registry_client.get_listing(listing_id))
-        opened = storefront_client.negotiate_new(
-            listing_id=listing_id, initial_amount=BUYER_INITIAL_PRICE,
+        _option, escrow = alkahest_opening(registry_client.get_listing_sync(listing_id).listing)
+        opened = open_negotiation(
+            storefront_client, listing_id=listing_id, initial_amount=BUYER_INITIAL_PRICE,
             escrow_expiration_unix=expiration, provision_terms=deal_driver.provision_terms(),
             token=DEAL_TOKEN["contract_address"], chain_name=escrow["chain_name"],
             escrow_address=escrow["escrow_address"], literal_fields=escrow["literal_fields"],
@@ -144,8 +145,8 @@ class BareMetalSettlementFindsNoCapacity:
         )
         negotiation_id = opened["negotiation_id"]
         agreed = (BUYER_INITIAL_PRICE + BUYER_MAX_PRICE) // 2
-        accepted = storefront_admin_client.force_accept_negotiation(
-            listing_id, negotiation_id, amount=agreed,
+        accepted = storefront_admin_client.force_accept_negotiation_sync(
+            listing_id, negotiation_id, {"amount": str(agreed)},
         )
         assert accepted.action == "accept", accepted
         blocker = deal_driver.reserve_released_capacity(
@@ -161,23 +162,23 @@ class BareMetalSettlementFindsNoCapacity:
                 token_contract_address=DEAL_TOKEN["contract_address"],
                 rpc_url=buyer_config["rpc_url"], expiration_unix=expiration,
             )
-            settled = storefront_client.settle_evm(
+            settled = storefront_client.settle_evm_sync(
                 escrow_uid, negotiation_id=negotiation_id,
                 buyer_evm_address=buyer_config["wallet_address"],
             )
             log.info("[13a] settle answered %s", settled)
 
-            delivery = buyer_fulfillment.delivery(negotiation_id)["delivery"]
-            end = delivery["recorded_end"]
+            delivery = lifecycle_read(storefront_client, negotiation_id).delivery
+            end = delivery.recorded_end
             assert end is not None, f"no end was recorded for the undeliverable deal: {delivery}"
-            assert end["cause"] == "capacity_unavailable" and end["source"] == "delivery", end
+            assert end.cause == "capacity_unavailable" and end.source == "delivery", end
             ours = deal_driver.site_capacity.reservations_for_negotiation(negotiation_id)
             assert ours == [], f"delivery reserved capacity it could not find: {ours}"
 
             advance_storefront(storefront_admin_client, RECOVERY)
 
-            again = buyer_fulfillment.delivery(negotiation_id)["delivery"]
-            assert again["recorded_end"] == end, (end, again)
+            again = lifecycle_read(storefront_client, negotiation_id).delivery
+            assert again.recorded_end == end, (end, again)
             assert deal_driver.site_capacity.reservations_for_negotiation(negotiation_id) == []
         finally:
             deal_driver.release_reserved(blocker)

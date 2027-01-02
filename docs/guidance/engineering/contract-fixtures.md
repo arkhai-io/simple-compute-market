@@ -26,6 +26,13 @@ when an incidental field shifts.
 real code: field presence, type, and any invariant the consumer depends on. It does
 not check incidental fields the consumer ignores.
 
+**Where a specification defines the shape**, as a service's API specification defines its
+answers, no validator is written: the specification is what both sides are held to. The
+producer's tests hold each real answer to it
+([Application integration tests, "Every answer is held to the specification"](integration-tests.md#every-answer-is-held-to-the-specification)).
+The builder remains, for the consumer's tests, and reads from the specification which
+members an answer must hold, so it refuses to build one the producer could not give.
+
 **Import direction flows from producer to consumer.** A fixture for a boundary inside
 one package lives with that package's tests; a fixture for a boundary a separate,
 higher-level package consumes ships inside the producer's own package, beside the

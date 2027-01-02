@@ -66,7 +66,6 @@ def introduction_driver(
     storefront_admin_client,
     registry_client,
     provisioning_client,
-    resource_pool_client,
     site_capacity_admin_client,
 ) -> VmIntroductionDriver:
     """VM's driver, with a buyer whose own sink is a file the scenario reads."""
@@ -116,7 +115,6 @@ def introduction_driver(
         storefront_admin_client=storefront_admin_client,
         registry_client=registry_client,
         provisioning_client=provisioning_client,
-        resource_pool_client=resource_pool_client,
         site_capacity_admin_client=site_capacity_admin_client,
     )
 

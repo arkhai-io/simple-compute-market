@@ -126,13 +126,13 @@ def real_target_resource(target: VmHost) -> dict[str, Any]:
 
 def ready_mechanisms(storefront_admin_client: Any) -> tuple[str, ...]:
     """The deal mechanisms the storefront reports ready, in its order."""
-    status = storefront_admin_client.get_system_status()
+    status = storefront_admin_client.get_system_status_sync()
     assert status.settlement is not None, (
         f"the storefront reports no settlement readiness in its system status: {status}"
     )
     return tuple(
-        item["mechanism"] for item in status.settlement
-        if item.get("ready") and item["mechanism"] in DEAL_MECHANISMS
+        item.mechanism for item in status.settlement
+        if item.ready and item.mechanism in DEAL_MECHANISMS
     )
 
 
@@ -140,7 +140,7 @@ def listing_mechanisms(listing: Any) -> tuple[str, ...]:
     """The mechanisms a storefront listing's settlement options name, one per option."""
     return tuple(
         (item.get("settlement") or {}).get("schema")
-        for item in listing.extra.get("settlement_options") or ()
+        for item in listing.settlement_options or ()
     )
 
 
@@ -182,22 +182,22 @@ def create_or_adopt_listing(
         f"for them: a listing on resource {resource['resource_id']!r} created without "
         "them never offers them"
     )
-    created = storefront_seller_client.create_listing(
-        listing_resource=dict(resource),
-        capacity_source=capacity_source_for(dict(resource)),
-        settlements=[dict(settlements[each]) for each in ready],
-        max_duration_seconds=max_duration_seconds,
-        paused=True,
-    )
+    created = storefront_seller_client.create_listing_sync({
+        "listing_resource": dict(resource),
+        "capacity_source": capacity_source_for(dict(resource)),
+        "settlements": [dict(settlements[each]) for each in ready],
+        "max_duration_seconds": max_duration_seconds,
+        "paused": True,
+    })
     assert created.listing_id, f"listing creation returned no id: {created}"
-    listing = storefront_admin_client.get_listing(created.listing_id)
+    listing = storefront_admin_client.get_listing_sync(created.listing_id)
     assert (listing.status, listing.paused) == ("open", True), listing
     # A mechanism may publish more than one option, so the mechanisms, not the
     # options, are what each ready mechanism must have.
     offered = set(listing_mechanisms(listing))
     assert offered == set(ready), (
         f"listing {listing.listing_id} offers {sorted(offered)}, where the storefront "
-        f"reported {list(ready)} ready: {listing.extra.get('settlement_options')}"
+        f"reported {list(ready)} ready: {listing.settlement_options}"
     )
     return listing, False
 
@@ -231,13 +231,13 @@ def _adopted(
     assert mechanism in offered, (
         f"listing {listing.listing_id} on this resource offers no {mechanism} option, "
         f"so this module cannot deal on it; its options: "
-        f"{listing.extra.get('settlement_options')}. A listing offers only what the "
+        f"{listing.settlement_options}. A listing offers only what the "
         "storefront reported ready when it was created, and its resource keeps it: "
         "rerun against a fresh stack composing the mechanism"
     )
     if not listing.paused:
-        storefront_admin_client.pause_listing(listing.listing_id)
-    adopted = storefront_admin_client.get_listing(listing.listing_id)
+        storefront_admin_client.pause_listing_sync(listing.listing_id)
+    adopted = storefront_admin_client.get_listing_sync(listing.listing_id)
     assert (adopted.status, adopted.paused) == ("open", True), adopted
     return adopted
 
@@ -247,7 +247,7 @@ def listings_on_resource(storefront_admin_client: Any, resource_id: str) -> list
     found: list[Any] = []
     offset = 0
     while True:
-        page = storefront_admin_client.list_listings(limit=_LISTING_PAGE, offset=offset).listings
+        page = storefront_admin_client.list_listings_sync(limit=_LISTING_PAGE, offset=offset).listings
         found += [
             listing for listing in page
             if listing.listing_resource.get("resource_id") == resource_id

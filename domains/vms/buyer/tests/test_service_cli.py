@@ -2,56 +2,46 @@
 
 from __future__ import annotations
 
-from unittest.mock import patch
-
-from market_identity import Ed25519Signer, TrustedIdentitySet
+import json
 
 from arkhai_vms_buyer import service_cli
+from identity_helpers import BUYER_SIGNER, SELLER_SIGNER, reaching, seller_principals
 
-SIGNER = Ed25519Signer(b"\x31" * 32)
-SELLER = Ed25519Signer(b"\x32" * 32).identity
 DEAL_REF = "deal-123"
 
 
-def test_heartbeat_uses_v2_body_bound_principals_and_refreshes_response_trust():
-    captured = {}
+def test_a_heartbeat_names_both_parties_and_trusts_the_seller_s_current_principals():
     refreshes = 0
 
     def resolve_seller_principals():
         nonlocal refreshes
         refreshes += 1
-        return TrustedIdentitySet(identities=(SELLER,))
+        return seller_principals()
 
-    def fake_signed_json(url, body, **kwargs):
-        captured.update(url=url, body=body, kwargs=kwargs)
-        kwargs["resolve_response_principals"]()
-        return {"heartbeat_count": 1, "next_expected_by_unix": 60}
+    def answer(request):
+        return {**json.loads(request.content), "deal_ref": DEAL_REF, "sent_at_unix": 1, "heartbeat_count": 1,
+                "next_expected_by_unix": 60}
 
-    with patch(
-        "core_buyer.orchestration._signed_json",
-        side_effect=fake_signed_json,
-    ):
+    with reaching(answer) as seller:
         ack = service_cli.send_heartbeat(
             seller_url="http://seller:8001/",
             deal_ref=DEAL_REF,
-            principal=SIGNER.identity,
-            signer=SIGNER,
-            seller_principal=SELLER,
+            principal=BUYER_SIGNER.identity,
+            signer=BUYER_SIGNER,
+            seller_principal=SELLER_SIGNER.identity,
             resolve_seller_principals=resolve_seller_principals,
         )
 
-    assert ack["heartbeat_count"] == 1
-    assert captured["url"] == f"http://seller:8001/api/v1/deals/{DEAL_REF}/heartbeat"
-    assert captured["body"]["buyer_principal"] == SIGNER.identity.model_dump(
-        mode="json"
-    )
-    assert captured["body"]["seller_principal"] == SELLER.model_dump(mode="json")
-    assert captured["body"]["payload"] == {
-        "schema": "vms.heartbeat.v1",
-        "status": "healthy",
-    }
-    assert captured["kwargs"]["operation"] == "deal_heartbeat"
-    assert captured["kwargs"]["resource"] == DEAL_REF
+    assert (ack.heartbeat_count, ack.next_expected_by_unix) == (1, 60)
+    [request] = seller.received
+    assert request.url == f"http://seller:8001/api/v1/deals/{DEAL_REF}/heartbeat"
+    assert seller.bodies() == [{
+        "buyer_principal": BUYER_SIGNER.identity.model_dump(mode="json"),
+        "seller_principal": SELLER_SIGNER.identity.model_dump(mode="json"),
+        "payload": {"schema": "vms.heartbeat.v1", "status": "healthy"},
+    }]
+    assert request.headers["market-operation"] == "deal_heartbeat"
+    assert request.headers["market-resource"] == DEAL_REF
     assert refreshes == 1
 
 

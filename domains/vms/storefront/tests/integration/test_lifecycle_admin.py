@@ -15,7 +15,6 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-from fastapi import FastAPI
 from market_arkhai_mediation.client import MediationClient, MediationCredential
 from market_arkhai_mediation.fixtures.authority import MediationContractFake
 from market_core.schemas import derive_settlement_option_id
@@ -26,13 +25,12 @@ from market_deal_servicing import EndSession
 from market_deal_servicing.evidence import transaction
 from market_identity import TrustedIdentitySet, canonical_json
 from pydantic import SecretStr
-from storefront_client import StorefrontClientError
+from vm_storefront_client import RefusalError
 
 import market_storefront.server  # noqa: F401 - controller composition order
 import tests.conftest  # noqa: F401 - explicit public storefront domain selection
-from market_storefront.admission import install_admission
-from market_storefront.controllers.admin_controller import router
 from market_storefront.admission import initialize_administrator_identities
+from tests.admission import application, served
 from tests.integration.test_payment_settlement import (
     NEGOTIATION,
     PAYEE,
@@ -155,17 +153,15 @@ async def test_admin_interrupt_obeys_entitlement_and_retries_filing_independentl
         h.lifecycle.seller.payments = PaymentAdapterTable([
             (PaymentSelector("arkhai.payments.v1"), lambda _: notice),
         ])
-    app = FastAPI()
-    app.include_router(router)
-    app = install_admission(app)
+    app = application()
     with patch(
         "market_storefront.admission.administrator_configs",
         return_value={"payment-admin": TrustedIdentitySet(identities=(SELLER.identity,))},
     ):
         initialize_administrator_identities(h.db.db_path)
-        async with _client(SELLER, "admin", httpx.ASGITransport(app=app)) as client:
+        async with _client(SELLER, "admin", served(app)) as client:
             async def interrupt(body):
-                return await client.admin_interrupt_deal(NEGOTIATION, **body)
+                return (await client.interrupt_deal(NEGOTIATION, body)).to_dict()
 
             body = {"reason": "development reclaim", "operation_key": "admin-demo", "interruption_kind": kind}
             # Nothing before the interruption has run the physical end.
@@ -182,8 +178,8 @@ async def test_admin_interrupt_obeys_entitlement_and_retries_filing_independentl
                 assert len(mediation.cases) == 1
             try:
                 await interrupt(body | {"reason": "changed reason"})
-            except StorefrontClientError as exc:
-                assert exc.status_code == 409
+            except RefusalError as exc:
+                assert exc.status == 409
             else:
                 raise AssertionError("same-key content change was accepted")
     with transaction(h.db.db_path) as conn:
@@ -226,17 +222,21 @@ async def test_admin_refuses_unentitled_preemption_and_unclassified_rate_before_
     else:
         h.serve()
         await h.settle()
-    app = FastAPI()
-    app.include_router(router)
-    app = install_admission(app)
+    app = application()
     with patch("market_storefront.admission.administrator_configs",
                return_value={"payment-admin": TrustedIdentitySet(identities=(SELLER.identity,))}):
         initialize_administrator_identities(h.db.db_path)
-        async with _client(SELLER, "admin", httpx.ASGITransport(app=app)) as client:
-            with pytest.raises(StorefrontClientError) as refused:
-                await client.admin_interrupt_deal(NEGOTIATION, interruption_kind=kind,
-                                                 reason="hardware failure", operation_key="refused")
-            assert refused.value.status_code == 409
+        async with _client(SELLER, "admin", served(app)) as client:
+            with pytest.raises(RefusalError) as refused:
+                await client.interrupt_deal(
+                    NEGOTIATION,
+                    {
+                        "interruption_kind": kind,
+                        "reason": "hardware failure",
+                        "operation_key": "refused",
+                    },
+                )
+            assert refused.value.status == 409
     with transaction(h.db.db_path) as conn:
         assert EndSession(conn).requests(NEGOTIATION) == []
         assert EndSession(conn).intents(NEGOTIATION) == []

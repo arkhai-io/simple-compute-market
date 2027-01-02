@@ -1,6 +1,6 @@
 [project]
 name = "arkhai-vms-storefront"
-version = "0.34.0"
+version = "0.37.0"
 license = "MIT"
 description = "Provider-side storefront server: hosts /orders, /negotiate, /settle, /alerts/resource endpoints. The provider-side counterpart to arkhai-vms-buyer."
 authors = [
@@ -9,60 +9,55 @@ authors = [
 requires-python = ">=3.12,<3.14"
 dependencies = [
     "arkhai-compute>=0.5.0",
-    "arkhai-compute-delivery>=0.3.0",
+    "arkhai-compute-delivery>=0.4.0",
     "arkhai-injected-time>=0.1.0",
-    "arkhai-kit-arkhai-mediation>=0.4.0",
-    "arkhai-kit-deal-servicing>=0.6.0",
-    "arkhai-kit-deal-lifecycle>=0.6.0",
+    "arkhai-kit-arkhai-mediation>=0.5.0",
+    "arkhai-kit-deal-servicing>=0.7.0",
+    "arkhai-kit-deal-lifecycle>=0.7.0",
     "arkhai-kit-deal-lifecycle-contracts>=0.4.0",
-    "arkhai-kit-deal-lifecycle-client>=0.3.0",
     "arkhai-compute-provisioning-contracts>=0.18.0",
-    "arkhai-kit-resource-pools-contracts>=0.7.0",
-    "arkhai-core-registry-client>=0.15.0",
-    "arkhai-core-storefront-client>=0.32.0",
-    "arkhai-core-storefront>=0.22.0",
-    "arkhai-kit-authenticated-requests>=0.2.0",
-    "arkhai-kit-capacity-publication==0.14.2",
-    "arkhai-kit-pool-overrides==0.4.2",
-    "arkhai-kit-site-client>=0.14.0",
+    "arkhai-kit-resource-pools-contracts>=0.8.0",
+    "arkhai-vms-storefront-client>=0.1.0",
+    "arkhai-core-storefront>=0.24.0",
+    "arkhai-kit-authenticated-requests>=0.3.0",
+    "arkhai-kit-capacity-publication==0.15.0",
+    "arkhai-kit-pool-overrides==0.5.0",
     "arkhai-core>=0.6.0",
-    "arkhai-kit-identity==0.9.0",
+    "arkhai-kit-identity==0.10.0",
     "arkhai-kit-alkahest>=0.14.0",
     "arkhai-kit-config>=0.6.0",
     "arkhai-kit-policy>=0.6.0",
-    "arkhai-kit-settlement-runtime>=0.9.0",
+    "arkhai-kit-settlement-runtime>=0.10.0",
     "arkhai-kit-schema-migrations>=0.2.0",
-    "arkhai-kit-storefront==0.13.2",
-    "arkhai-kit-negotiation-runtime==0.6.4",
-    "arkhai-kit-contact-exchange==0.6.3",
-    "arkhai-kit-contact-exchange-storefront==0.1.0",
-    "arkhai-kit-delivery==0.3.2",
-    "arkhai-kit-delivery-apprise==0.2.2",
-    # The first version whose ledger takes the pool reader its capacity-reservation
-    # and shape-feasibility integration tests build it with.
-    "arkhai-kit-site>=0.15.0",
+    "arkhai-kit-storefront==0.16.0",
+    "arkhai-kit-negotiation-runtime==0.6.5",
+    "arkhai-kit-contact-exchange==0.7.0",
+    "arkhai-kit-contact-exchange-storefront==0.2.0",
+    "arkhai-kit-delivery==0.3.3",
+    "arkhai-kit-delivery-apprise==0.2.3",
+    # The first version shipping the fixture application its capacity-reservation
+    # integration test serves the site from.
+    "arkhai-kit-site>=0.16.0",
     "arkhai-kit-capability-admissibility>=0.1.0",
     "arkhai-bare-metal>=0.10.0",
-    "arkhai-bare-metal-storefront==0.34.1",
+    "arkhai-bare-metal-storefront==0.37.0",
     "arkhai-vms>=0.9.0",
     "arkhai-vms-listings[overrides]>=0.11.0",
     "arkhai-vms-negotiation>=0.8.0",
     "arkhai-vms-settlement>=0.5.0",
-    "arkhai-compute-provisioning-client>=0.13.0",
+    "arkhai-compute-provisioning-client>=0.15.0",
     "arkhai-kit-fulfillment>=0.9.1",
-    "arkhai-kit-arkhai-payments>=0.10.0",
+    "arkhai-kit-arkhai-payments>=0.11.0",
     "opentelemetry-exporter-gcp-trace>=1.9.0,<2.0.0",
     "google-cloud-logging>=3.12.0,<4.0.0",
     "fastapi~=0.115.8",
-    # [all] carries typing-inspect, which fastapi_utils.cbv imports
-    # unconditionally under pydantic v2.
-    "fastapi-utils[all]>=0.8.0",
     "uvicorn~=0.34.0",
     "psycopg2-binary>=2.9.10,<3.0.0",
     "alkahest-py==1.1.2",
     "web3>=7.14.0",
     "websockets>=15.0.1",
     "httpx>=0.27",
+    "pydantic>=2.14",
     # CLI surface (`market-storefront` console script).
     "typer>=0.12.0",
     "rich>=13.7.0",
@@ -79,22 +74,27 @@ vms = "market_storefront.domain_runtime:VM_STOREFRONT_CONTRIBUTION"
 
 [dependency-groups]
 dev = [
-    # The site's typed lease-end report method its integration tests send through.
-    "arkhai-core-storefront-client>=0.32.0",
+    "arkhai-kit-authenticated-requests[class-agreement]>=0.3.0",
+    "arkhai-kit-signed-http[answer-check]>=0.1.0",
+    # The listings a registry serves, from its client's fixtures.
+    "arkhai-core-registry-client>=0.17.0",
     "pytest>=8.3.4,<9.0.0",
     "pytest-asyncio>=0.23.8,<1.0.0",
+    "pytest-xdist>=3.5",
     "nest-asyncio>=1.6.0,<2.0.0",
     "wandb>=0.23.0",
-    # The production VM buyer, its introduction client and its acceptance-bound
-    # pricing checks, which the introduction and buyer-selection integration
-    # tests drive over loopback.
-    "arkhai-vms-buyer>=0.14.0",
+    # The production VM buyer, its calls to this storefront and its
+    # acceptance-bound pricing checks, which the integration tests drive.
+    "arkhai-vms-buyer>=0.17.0",
     # The buyer core those tests compose with: its settlement selection and its
     # profile root, under which the VM buyer keeps its evidence.
     "arkhai-core-buyer>=0.9.0",
     # The buyer half the VM buyer composes, whose evidence store and watchdog
     # journal the buyer-command tests read back. Test-only.
-    "arkhai-kit-deal-lifecycle-buyer>=0.4.0",
+    "arkhai-kit-deal-lifecycle-buyer>=0.4.1",
+    # The bare-metal operator's storefront client, which the spot-notice tests run that
+    # command over. Test-only.
+    "arkhai-bare-metal-storefront-client>=0.1.0",
     # Validates documents against the generated Helm values schema, and
     # published listings against the compute registry's listing schema.
     "jsonschema>=4.0",
@@ -209,6 +209,7 @@ build-backend = "hatchling.build"
 
 
 [tool.pytest.ini_options]
+tmp_path_retention_policy = "failed"
 pythonpath = ["src"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
@@ -218,6 +219,7 @@ allow-direct-references=true
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/market_storefront"]
+artifacts = ["src/market_storefront/generated/"]
 
 # Internal distributions declared without an import, each with the runtime
 # reason it is installed. make check-architecture warns on one without a reason.

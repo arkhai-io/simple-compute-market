@@ -8,11 +8,12 @@ import pytest
 from fastapi import HTTPException
 
 import market_storefront.container as container
+from market_storefront.controllers.settle_controller import settle_escrow
 from market_storefront.domain_runtime import build_vm_storefront_domain
 from market_storefront.payment_repository import VmSettlementRepository
 from market_storefront.utils.migrations import migrate_storefront_database
 from tests.fulfillment_fixtures import vm_delivery_evidence
-from tests.unit.test_settlement_start_authority import _body, _controller, _admitted, _thread, _SELLER
+from tests.unit.test_settlement_start_authority import _SELLER, _admitted, _body, _thread
 
 
 @pytest.mark.asyncio
@@ -42,7 +43,7 @@ async def test_second_escrow_for_accepted_negotiation_returns_conflict(tmp_path,
         local_principal=_SELLER,
     ))
     with pytest.raises(HTTPException) as error:
-        await _controller(db).settle_escrow("escrow-2", _body(), _admitted())
+        await settle_escrow("escrow-2", _body(), _admitted(), db)
     assert error.value.status_code == 409
     assert await repository.load_vm_settlement_evidence(negotiation_id="neg-1") == first
     assert await repository.load_vm_delivery(negotiation_id="neg-1") is None

@@ -10,7 +10,7 @@ from pydantic import (
     BaseModel, ConfigDict, Field, JsonValue, SecretStr, field_validator, model_validator,
 )
 
-from .terms import AuthorityRequirements, DisputeAuthority, NonnegativeSeconds
+from .terms import AuthorityRequirements, DisputeAuthority, NonnegativeSeconds, RuleSystemName
 
 
 class AuthorityIdentity(BaseModel):
@@ -42,9 +42,26 @@ class AuthorityAdvertisement(BaseModel):
 
 
 class DisputeEntry(DisputeAuthority):
+    """One authority a role configures or a registry recommends, and the dispute
+    facts of the deals made under it.
+
+    ``rule_system`` is the authority's rule system those deals name. The window and
+    the case hold are one pair, for a seller's options that state no window of their
+    own: with a window stated, an absent hold is unbounded.
+    """
+
     advertisement: AuthorityAdvertisement
     not_offered: bool = False
     not_accepted: bool = False
+    rule_system: RuleSystemName | None = None
+    dispute_window_seconds: NonnegativeSeconds | None = None
+    case_hold_max_seconds: NonnegativeSeconds | None = None
+
+    @model_validator(mode="after")
+    def case_hold_belongs_to_a_window(self) -> DisputeEntry:
+        if self.case_hold_max_seconds is not None and self.dispute_window_seconds is None:
+            raise ValueError("case_hold_max_seconds requires dispute_window_seconds beside it")
+        return self
 
     @property
     def authority(self) -> DisputeAuthority:
@@ -59,6 +76,7 @@ class DisputeEntry(DisputeAuthority):
             frozenset(self.advertisement.mechanisms),
             self.advertisement.minimum_dispute_window_seconds,
             self.advertisement.minimum_case_hold_seconds,
+            self.rule_system,
         )
 
 
@@ -180,6 +198,15 @@ def dispute_config(document: Mapping, *, role: Literal["buyer", "seller"]) -> Di
             "use_registry_dispute_authorities", role == "seller"
         ),
     })
+
+
+class RegistriesUnread(Exception):
+    """Registries whose recommendations decide the entry a role takes for an authority
+    and could not be read, unreachable or malformed, so the role does not know it."""
+
+    def __init__(self, urls: Iterable[str]) -> None:
+        self.urls = tuple(urls)
+        super().__init__(f"recommendations could not be read from {', '.join(self.urls)}")
 
 
 def authorities_by_registry(

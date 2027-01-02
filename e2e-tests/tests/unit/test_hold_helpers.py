@@ -23,18 +23,18 @@ class _Storefront:
         self.resumes = 0
         self.lifecycle: dict = {}
 
-    def admin_pause_lifecycle_loops(self):
+    def admin_pause_lifecycle_loops_sync(self):
         self.pauses += 1
         answer = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
         if isinstance(answer, Exception):
             raise answer
-        return answer
+        return SimpleNamespace(to_dict=lambda: answer)
 
-    def admin_resume_lifecycle_loops(self):
+    def admin_resume_lifecycle_loops_sync(self):
         self.resumes += 1
 
-    def get_system_status(self):
-        return SimpleNamespace(lifecycle=self.lifecycle)
+    def get_system_status_sync(self):
+        return SimpleNamespace(to_dict=lambda: {"lifecycle": self.lifecycle})
 
 
 class _Provisioning:
@@ -43,15 +43,15 @@ class _Provisioning:
         self.resumes = 0
         self.lease_watchdog = lease_watchdog
 
-    def pause_lease_watchdog(self):
+    def pause_lease_watchdog_sync(self):
         if self.pause_error is not None:
             raise self.pause_error
         return SimpleNamespace(paused=True, at_gate=True)
 
-    def resume_lease_watchdog(self):
+    def resume_lease_watchdog_sync(self):
         self.resumes += 1
 
-    def get_system_status(self):
+    def get_system_status_sync(self):
         return SimpleNamespace(checks={"lease_watchdog": self.lease_watchdog})
 
 
@@ -162,7 +162,7 @@ class _Worker:
     def resume(self):
         self.resumes += 1
 
-    def get_system_status(self):
+    def get_system_status_sync(self):
         return SimpleNamespace(checks={self.check: self.state})
 
 
@@ -176,9 +176,9 @@ def _provisioning(worker: _Worker, pause: str, resume: str) -> _Worker:
     ("helper", "check", "pause", "resume"),
     [
         (compute_deal.event_delivery_held, "event_delivery",
-         "pause_event_delivery", "resume_event_delivery"),
+         "pause_event_delivery_sync", "resume_event_delivery_sync"),
         (compute_deal.capacity_reservation_watchdog_held, "capacity_reservation_watchdog",
-         "pause_capacity_reservation_watchdog", "resume_capacity_reservation_watchdog"),
+         "pause_capacity_reservation_watchdog_sync", "resume_capacity_reservation_watchdog_sync"),
     ],
 )
 def test_a_provisioning_worker_hold_resumes_after_a_failing_module(
@@ -212,28 +212,24 @@ class _RegistryClient:
         self.pause_error = pause_error
         self.paused: list[str] = []
         self.resumed: list[str] = []
-        self.keys: set[str] = set()
 
-    def get_admin_status(self, *, admin_key: str):
-        self.keys.add(admin_key)
+    def get_admin_status_sync(self):
         loops = self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]
         return SimpleNamespace(loops=loops)
 
-    def pause_loop(self, loop: str, *, admin_key: str):
-        self.keys.add(admin_key)
+    def pause_loop_sync(self, loop: str):
         if self.pause_error is not None:
             raise self.pause_error
         self.paused.append(loop)
         return {"loop": loop, "paused": True}
 
-    def resume_loop(self, loop: str, *, admin_key: str):
-        self.keys.add(admin_key)
+    def resume_loop_sync(self, loop: str):
         self.resumed.append(loop)
         return {"loop": loop, "paused": False}
 
 
 def _registry(client: _RegistryClient) -> SimpleNamespace:
-    return SimpleNamespace(name="registry-b", client=client, admin_key="admin-key")
+    return SimpleNamespace(name="registry-b", client=client)
 
 
 _RUNNING = {name: {"paused": False, "at_gate": False}
@@ -258,7 +254,6 @@ def test_the_registry_hold_pauses_every_loop_its_status_reports_until_each_is_at
     # Paused twice, once per reading until the deadline worker's cycle ended.
     assert client.paused == [*_RUNNING, *_RUNNING]
     assert client.resumed == list(_RUNNING)
-    assert client.keys == {"admin-key"}
 
 
 def test_a_registry_hold_whose_pause_fails_still_resumes_every_loop():

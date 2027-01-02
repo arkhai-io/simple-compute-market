@@ -35,6 +35,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 import httpx
+from registry_client.generated.models import Listing
 
 from tests.e2e.roles.buyer_cli import BuyerCli
 from tests.e2e.roles.helpers.domain_deal import require_state
@@ -111,7 +112,7 @@ class IntroductionDriver(Protocol):
     def discover(self, query: str) -> set[str]:
         """The listings a buyer finds with resource query ``query``."""
 
-    def listing(self, listing_id: str) -> Any:
+    def listing(self, listing_id: str) -> Listing:
         """One listing as the registry serves it to a buyer."""
 
     def request_introduction_args(self, listing_id: str, option_id: str) -> list[str]:
@@ -167,18 +168,17 @@ class Stage01_BackedAndUnbackedSupply:
         # and every listing that is returned publishes one.
         assert not set(introduction_state.rateless_listings) & found
         for listing_id in found:
-            listing = introduction_driver.listing(listing_id)
-            assert listing.extra.get("pricing", {}).get("asking_rate"), listing_id
+            published = introduction_driver.listing(listing_id).additional_properties
+            assert (published.get("pricing") or {}).get("asking_rate"), listing_id
 
     def test_03_the_unbacked_listing_offers_only_an_introduction(
         self, introduction_driver: IntroductionDriver, introduction_state: IntroductionState
     ):
         require_state(introduction_state, "unbacked_listing")
         listing = introduction_driver.listing(introduction_state.unbacked_listing)
-        mechanisms = [
-            dict(option)["settlement"]["schema"] for option in listing.settlement_options
-        ]
-        assert mechanisms == [CONTACT_MECHANISM], listing.settlement_options
+        options = listing.additional_properties["settlement_options"]
+        mechanisms = [option["settlement"]["schema"] for option in options]
+        assert mechanisms == [CONTACT_MECHANISM], options
 
 
 class Stage02_Reveal:
@@ -186,12 +186,8 @@ class Stage02_Reveal:
         self, introduction_driver: IntroductionDriver, introduction_state: IntroductionState
     ):
         require_state(introduction_state, "unbacked_listing")
-        (option,) = [
-            dict(option)
-            for option in introduction_driver.listing(
-                introduction_state.unbacked_listing
-            ).settlement_options
-        ]
+        listing = introduction_driver.listing(introduction_state.unbacked_listing)
+        (option,) = listing.additional_properties["settlement_options"]
         buyer = introduction_driver.buyer
 
         negotiated = buyer.run(

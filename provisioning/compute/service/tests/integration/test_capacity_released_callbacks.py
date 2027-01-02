@@ -37,7 +37,7 @@ from compute_provisioning_service.services.operator_events import (
 )
 
 from .bare_metal_deal import begun_bare_metal_deal, create_job_id
-from .conftest import SERVICE_SIGNER
+from .conftest import SERVICE_SIGNER, stated
 from .storefront_peer_double import CAPACITY_RELEASED, IN_PROGRESS, LEASE_ENDED, LOST
 from .test_capacity_api import capacity  # noqa: F401  (a fixture)
 from .test_lease_end_reports import IDENTITY, _Principals
@@ -76,13 +76,13 @@ async def test_a_release_delivers_its_callback_under_one_request_identity(
 ):
     reservation = _committed("fixture-callback")
 
-    released = await clients.family.force_release_lease(
-        reservation, LeaseForceRelease(reason="fixture host inspected")
+    released = await clients.operator.force_release_lease(
+        reservation, stated(LeaseForceRelease(reason="fixture host inspected"))
     )
-    await clients.family.force_release_lease(reservation, LeaseForceRelease(reason="retry"))
+    await clients.operator.force_release_lease(reservation, stated(LeaseForceRelease(reason="retry")))
 
     (callback,) = storefront_peer_double.taken(CAPACITY_RELEASED)
-    lease = await clients.family.get_lease(reservation)
+    lease = await clients.operator.get_lease(reservation)
     recorded = _container_module.resolved_capacity_ledger_service.get_reservation(reservation)
     assert callback.body == {
         "capacity_reservation_id": reservation,
@@ -94,7 +94,7 @@ async def test_a_release_delivers_its_callback_under_one_request_identity(
     )
     assert (callback.role, callback.signer) == ("service", SERVICE_SIGNER.identity.identifier)
     assert lease.status == LeaseState.FORCE_RELEASED == released.status
-    status = _status(await clients.family.get_event_deliveries())
+    status = _status(await clients.operator.get_event_deliveries())
     assert (status.destination, status.delivered, status.pending) == ("storefront", 1, 0)
 
 
@@ -108,26 +108,26 @@ async def test_a_callback_is_retried_with_backoff_until_acknowledged(
     reservation = _committed("fixture-callback-retried")
     released = injected_time.now()
 
-    await clients.family.force_release_lease(
-        reservation, LeaseForceRelease(reason="fixture host inspected")
+    await clients.operator.force_release_lease(
+        reservation, stated(LeaseForceRelease(reason="fixture host inspected"))
     )
-    assert (await clients.family.get_lease(reservation)).status == LeaseState.FORCE_RELEASED
-    status = _status(await clients.family.get_event_deliveries())
+    assert (await clients.operator.get_lease(reservation)).status == LeaseState.FORCE_RELEASED
+    status = _status(await clients.operator.get_event_deliveries())
     assert (status.pending, status.head.attempts) == (1, 1)
 
-    await clients.family.run_event_delivery_cycle()
+    await clients.operator.run_event_delivery_cycle()
     assert len(storefront_peer_double.taken(CAPACITY_RELEASED)) == 1
 
     source.set(injected_time.now() + 11)
-    await clients.family.run_event_delivery_cycle()
+    await clients.operator.run_event_delivery_cycle()
     source.set(injected_time.now() + 21)
-    await clients.family.run_event_delivery_cycle()
+    await clients.operator.run_event_delivery_cycle()
 
     attempts = storefront_peer_double.taken(CAPACITY_RELEASED)
     assert len(attempts) == 3
     assert len({(attempt.request_id, attempt.content) for attempt in attempts}) == 1
     assert {attempt.origin for attempt in attempts} == {released}
-    assert _status(await clients.family.get_event_deliveries()).delivered == 1
+    assert _status(await clients.operator.get_event_deliveries()).delivered == 1
 
 
 @pytest.mark.parametrize("refusal", [400, 404, 409])
@@ -141,13 +141,13 @@ async def test_a_refused_callback_is_abandoned_and_the_next_is_delivered(
     refused, accepted = _committed("fixture-refused"), _committed("fixture-accepted")
 
     with caplog.at_level(logging.WARNING, logger="eventing.finally"):
-        await clients.family.force_release_lease(refused, LeaseForceRelease(reason="fixture"))
-        await clients.family.force_release_lease(accepted, LeaseForceRelease(reason="fixture"))
+        await clients.operator.force_release_lease(refused, stated(LeaseForceRelease(reason="fixture")))
+        await clients.operator.force_release_lease(accepted, stated(LeaseForceRelease(reason="fixture")))
 
     assert [callback.resource for callback in storefront_peer_double.taken(CAPACITY_RELEASED)] == [
         refused, accepted,
     ]
-    status = _status(await clients.family.get_event_deliveries())
+    status = _status(await clients.operator.get_event_deliveries())
     assert (status.state, status.abandoned, status.delivered, status.pending) == (
         "active", 1, 1, 0,
     )
@@ -166,17 +166,17 @@ async def test_a_callback_the_storefront_still_holds_in_progress_is_retried(
     storefront_peer_double.answer(CAPACITY_RELEASED, IN_PROGRESS)
     reservation = _committed("fixture-callback-in-progress")
 
-    await clients.family.force_release_lease(
-        reservation, LeaseForceRelease(reason="fixture host inspected")
+    await clients.operator.force_release_lease(
+        reservation, stated(LeaseForceRelease(reason="fixture host inspected"))
     )
-    status = _status(await clients.family.get_event_deliveries())
+    status = _status(await clients.operator.get_event_deliveries())
     assert (status.abandoned, status.pending) == (0, 1)
 
     source.set(injected_time.now() + 11)
-    await clients.family.run_event_delivery_cycle()
+    await clients.operator.run_event_delivery_cycle()
 
     assert len(storefront_peer_double.taken(CAPACITY_RELEASED)) == 2
-    status = _status(await clients.family.get_event_deliveries())
+    status = _status(await clients.operator.get_event_deliveries())
     assert (status.abandoned, status.delivered, status.pending) == (0, 1, 0)
 
 
@@ -189,13 +189,13 @@ async def test_a_release_through_the_site_s_own_route_draws_no_callback(
     reservation = _committed("fixture-site-route-release")
 
     assert await capacity.release(capacity_reservation_id=reservation) is not None
-    await clients.family.run_event_delivery_cycle()
+    await clients.operator.run_event_delivery_cycle()
 
     assert storefront_peer_double.taken(CAPACITY_RELEASED) == []
-    (event,) = (await clients.family.list_events(
+    (event,) = (await clients.operator.list_events(
         kind="site.capacity_released", reference=f"lease:{reservation}")).events
-    assert event.attributes["lease_lifecycle"] is False
-    assert _status(await clients.family.get_event_deliveries()).pending == 0
+    assert event.to_dict()["attributes"]["lease_lifecycle"] is False
+    assert _status(await clients.operator.get_event_deliveries()).pending == 0
 
 
 def _worker_at(url: str, double):
@@ -227,8 +227,8 @@ async def test_a_callback_recorded_while_no_storefront_is_configured_waits_for_o
     authority = LedgerSiteAuthority(_container_module.resolved_capacity_ledger_service)
     assert authority.record_release_success(reservation, forced=True) is not None
 
-    await clients.family.run_event_delivery_cycle()
-    status = _status(await clients.family.get_event_deliveries())
+    await clients.operator.run_event_delivery_cycle()
+    status = _status(await clients.operator.get_event_deliveries())
     assert (status.state, status.pending) == ("active", 1)
     assert "no storefront is configured" in status.head.last_error
     assert storefront_peer_double.taken(CAPACITY_RELEASED) == []
@@ -238,11 +238,11 @@ async def test_a_callback_recorded_while_no_storefront_is_configured_waits_for_o
         _worker_at("http://127.0.0.1:0", storefront_peer_double),
     )
     injected_time.installed().set(injected_time.now() + 11)
-    await clients.family.run_event_delivery_cycle()
+    await clients.operator.run_event_delivery_cycle()
 
     (callback,) = storefront_peer_double.taken(CAPACITY_RELEASED)
     assert callback.resource == reservation
-    assert _status(await clients.family.get_event_deliveries()).delivered == 1
+    assert _status(await clients.operator.get_event_deliveries()).delivered == 1
 
 
 def _converge(capacity_reservation_id: str, state: SettlementRecordState) -> None:
@@ -262,7 +262,7 @@ async def test_teardown_completes_after_the_report(clients, storefront_peer_doub
     assert finished.status == "succeeded", finished.error
     _converge(reservation, SettlementRecordState.active)
 
-    lease = await clients.family.terminate_lease(reservation, LeaseTermination())
+    lease = await clients.operator.terminate_lease(reservation, stated(LeaseTermination()))
 
     assert (lease.status, lease.release_job_id) == (LeaseState.RELEASING, fulfillment_id)
     assert [request.resource for request in storefront_peer_double.taken(LEASE_ENDED)] == [
@@ -271,9 +271,9 @@ async def test_teardown_completes_after_the_report(clients, storefront_peer_doub
     assert storefront_peer_double.taken(CAPACITY_RELEASED) == []
 
     _converge(reservation, SettlementRecordState.torn_down)
-    await clients.family.check_leases()
+    await clients.operator.check_leases()
 
-    assert (await clients.family.get_lease(reservation)).status == LeaseState.RELEASED
+    assert (await clients.operator.get_lease(reservation)).status == LeaseState.RELEASED
     (callback,) = storefront_peer_double.taken(CAPACITY_RELEASED)
     assert callback.resource == reservation
     assert len(storefront_peer_double.taken(LEASE_ENDED)) == 1

@@ -158,7 +158,7 @@ class TestStage00_Account:
         account_state.account = account_controls.program_account(str(uuid.uuid4()))
 
     def test_00b_the_registry_lists_the_double_as_an_account_issuer(self, registry_client, account_state):
-        descriptor = registry_client.get_registry_descriptor()
+        descriptor = registry_client.read_descriptor_sync()
         assert _account_setting("ISSUER") in descriptor.account_issuers
         account_state.issuer_listed = True
 

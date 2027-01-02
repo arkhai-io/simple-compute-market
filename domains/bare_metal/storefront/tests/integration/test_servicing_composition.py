@@ -13,7 +13,6 @@ import pytest
 from market_deal_lifecycle.adapters import DisputeAdapterTable, PaymentAdapterTable
 from market_deal_lifecycle.terms import decode_terms
 from market_deal_lifecycle_contracts.models import Accepted, AuthorityView, CaseRecord, DisputeEvent, PaymentEvent, Unknown
-from market_deal_lifecycle_client import SellerLifecycleClient
 from market_deal_servicing import (
     Classification,
     EndSession,
@@ -36,6 +35,7 @@ from integration.test_lifecycle_ends import filings, recorded_end
 from recurring_world import PAYMENTS_SERVICE, POOL_ID, SITE, recurring_world
 
 from arkhai_bare_metal_storefront.lifecycle_records import register_agreement
+from served_storefront import buyer_read, deal_page, run_cycle
 
 
 @pytest.mark.asyncio
@@ -57,7 +57,7 @@ async def test_a_running_rate_deal_is_still_serviced_after_its_treatment_is_with
         payments.engine.submit(data.transaction_id, {
             "account": RATE_PAYER, "requestId": "buyer-stop", "event": {"kind": "stop"},
         })
-        await world.admin.admin_run_lifecycle_cycle("deal-servicing")
+        await run_cycle(world.admin, "deal-servicing")
         with transaction(world.db.db_path) as conn:
             end = EndSession(conn)
             record = end.read(negotiation_id)
@@ -211,7 +211,7 @@ async def test_a_deal_s_acceptance_records_its_pool_s_bound(tmp_path, stated, re
 
         reads = []
         world.db.pool_bound = lambda site_id, pool_id: reads.append((site_id, pool_id)) or 3600
-        await world.buyer_lifecycle.read(negotiation_id)
+        await buyer_read(world.buyer, negotiation_id)
 
         assert _bound(world, negotiation_id) == recorded
         assert reads == []
@@ -231,11 +231,11 @@ async def test_a_pool_unreadable_at_acceptance_is_frozen_by_the_next_cycle(tmp_p
         world.db.pool_bound = reader
         approve(payments, data)
         await world.buyer.settle_agreement(negotiation_id)
-        await world.admin.admin_run_lifecycle_cycle("deal-servicing")
+        await run_cycle(world.admin, "deal-servicing")
         assert _bound(world, negotiation_id) == BOUND
 
         world.db.pool_bound = lambda site_id, pool_id: 3600
-        await world.admin.admin_run_lifecycle_cycle("deal-servicing")
+        await run_cycle(world.admin, "deal-servicing")
         assert _bound(world, negotiation_id) == BOUND
 
 
@@ -296,7 +296,7 @@ async def _delivered_rate_deal(world, payments, clock):
     payments.engine.fund(RATE_PAYER, "USD/6", 2 * PERIOD_AMOUNT)
     payments.receipt = payments.engine.approve(data.mandate, account=RATE_PAYER)
     await world.buyer.settle_agreement(negotiation_id)
-    await world.admin.admin_run_lifecycle_cycle("deal-servicing")
+    await run_cycle(world.admin, "deal-servicing")
     with transaction(world.db.db_path) as conn:
         record = EndSession(conn).read(negotiation_id)
         view = WatchSession(conn).view(negotiation_id, payment_record_ref(record.commitment_ref))
@@ -314,7 +314,7 @@ def _unconfirmed(world, negotiation_id):
 
 
 async def _summary(world, negotiation_id):
-    page = await SellerLifecycleClient(world.admin).list()
+    page = await deal_page(world.admin)
     return next(deal for deal in page.deals if deal.negotiation_id == negotiation_id)
 
 
@@ -333,11 +333,11 @@ async def test_a_rate_deal_whose_funded_instant_no_read_confirms_ends_at_its_poo
         # is recorded until the bound has passed.
         payments.unavailable = True
         clock[0] = funded + BOUND - 1
-        await world.admin.admin_run_lifecycle_cycle("deal-servicing")
+        await run_cycle(world.admin, "deal-servicing")
         assert _unconfirmed(world, negotiation_id) == []
 
         clock[0] = funded + BOUND + 1
-        await world.admin.admin_run_lifecycle_cycle("deal-servicing")
+        await run_cycle(world.admin, "deal-servicing")
         [(local, classification)] = _unconfirmed(world, negotiation_id)
         assert (local.source_ref, local.cause, local.ended_at) == (
             f"funding-unconfirmed:{funded}", "funding_unconfirmed", funded + BOUND,
@@ -357,7 +357,7 @@ async def test_a_rate_deal_whose_funded_instant_no_read_confirms_ends_at_its_poo
         # resolves as its echo with nothing filed.
         payments.unavailable = False
         payments.observed_at = clock[0]
-        await world.admin.admin_run_lifecycle_cycle("deal-servicing")
+        await run_cycle(world.admin, "deal-servicing")
         stop, stop_classification = recorded_end(world.db.db_path, negotiation_id)
         [(local, classification)] = _unconfirmed(world, negotiation_id)
 
@@ -380,7 +380,7 @@ async def test_a_rate_deal_from_a_pool_stating_none_serves_on_while_its_authorit
 
         payments.unavailable = True
         clock[0] = record.term_end - 1
-        await world.admin.admin_run_lifecycle_cycle("deal-servicing")
+        await run_cycle(world.admin, "deal-servicing")
 
         assert clock[0] > funded + BOUND
         assert _unconfirmed(world, negotiation_id) == []

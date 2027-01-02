@@ -10,11 +10,14 @@ from __future__ import annotations
 
 from typing import Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 
 class EvaluateJobRequest(BaseModel):
     """Body for POST /test/evaluate-job."""
+
+    model_config = ConfigDict(strict=True)
+
     host: str
     vm_target: str = "eval-target"
     ssh_pubkey: Optional[str] = None

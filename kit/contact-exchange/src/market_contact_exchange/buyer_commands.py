@@ -4,26 +4,30 @@ Starting an introduction from an accepted run, re-reading it, re-delivering it,
 and ending it are the same in every domain, so they live here once and every domain buyer
 mounts them, as a mechanism's buyer commands are mounted under
 ``settlement <mechanism>``. What differs by domain -- how a recorded run is
-reloaded under that domain's configuration and registry trust, the storefront
-client it is signed and verified with, the run log, and the buyer's own sinks --
+reloaded under that domain's configuration and registry trust, the calls its
+storefront's client makes, the run log, and the buyer's own sinks --
 arrives through the context the domain supplies, so this kit depends on no buyer
-role package. The requests themselves are the mechanism's buyer client's
-(:mod:`market_contact_exchange.buyer_client`), which owns the routes.
+role package. What is done around those calls is
+:mod:`market_contact_exchange.introductions`'.
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Protocol
 
 import typer
 from market_core.schemas import SettlementPlan
 from market_settlement_runtime import derive_obligation_ref
+from market_signed_http import RefusalError
 from pydantic import BaseModel, ValidationError
 
-from .buyer_client import IntroductionPayloadsDeleted, SyncIntroductionBuyerClient
+from .calls import BuyerIntroductionCalls
+from .introductions import BuyerIntroductions, IntroductionPayloadsDeleted
+from .routes import IntroductionStart
 from .settlement_config import MECHANISM
 
 
@@ -31,15 +35,15 @@ from .settlement_config import MECHANISM
 class RecoveredIntroductionRun:
     """One accepted run, reloaded by the domain buyer for an introduction command.
 
-    ``client`` signs as the buyer and verifies the seller's answers against the
-    publisher set the domain resolved for this command. ``deliver`` is the
+    ``calls`` are signed as the buyer, and their answers verified against the
+    publisher set the domain resolves. ``deliver`` is the
     buyer's own delivery bound to this deal, or None when the command was not
     asked to deliver. ``record`` appends one event to the run's log.
     """
 
     negotiation_id: str
     settlement_plan: Mapping[str, Any] | None
-    client: SyncIntroductionBuyerClient
+    calls: BuyerIntroductionCalls
     record: Callable[..., None]
     deliver: Callable[[Mapping[str, Any]], None] | None = None
 
@@ -63,7 +67,7 @@ def parse_contact(entries: list[str]) -> dict[str, str]:
     """Read ``key=value`` contact entries, refusing anything else.
 
     Only the entries' form is checked here: the payload's bounds are the start
-    route's, which the buyer client applies before signing.
+    route's, which its request model applies before anything is sent.
     """
 
     payload: dict[str, str] = {}
@@ -101,7 +105,7 @@ def _answer(model: BaseModel) -> dict[str, Any]:
 
 
 def _contact_refused(error: ValidationError) -> typer.BadParameter:
-    """A start the client refused, as a usage error on ``--contact``.
+    """A start its request model refused, as a usage error on ``--contact``.
 
     The contact is the one thing the start carries that the operator typed: the
     negotiation and the obligation reference come from the accepted run, whose
@@ -110,6 +114,18 @@ def _contact_refused(error: ValidationError) -> typer.BadParameter:
 
     reasons = "; ".join(detail["msg"] for detail in error.errors())
     return typer.BadParameter(reasons, param_hint="--contact")
+
+
+@contextmanager
+def _reporting_refusal() -> Iterator[None]:
+    """Ends the command with the storefront's reason where it refuses the call."""
+
+    try:
+        yield
+    except RefusalError as refused:
+        said = str(refused)
+        typer.echo(said if refused.reason == said else f"{said}: {refused.reason}", err=True)
+        raise typer.Exit(1) from refused
 
 
 def _report_deleted(run: RecoveredIntroductionRun, deleted: IntroductionPayloadsDeleted) -> None:
@@ -156,16 +172,16 @@ def create_contact_command_group(
         run = context.recover(run_id, config, deliver=True)
         obligation_ref = introduction_obligation_ref(run)
         try:
-            projection = _answer(
-                run.client.start_introduction(
-                    obligation_ref,
-                    negotiation_id=run.negotiation_id,
-                    contact_payload=payload,
-                )
+            request = IntroductionStart(
+                negotiation_id=run.negotiation_id,
+                obligation_ref=obligation_ref,
+                contact_payload=payload,
             )
         except ValidationError as refused:
-            # The client refuses before signing, so nothing was sent.
             raise _contact_refused(refused) from refused
+        try:
+            with _reporting_refusal():
+                projection = _answer(BuyerIntroductions(run.calls).start(request))
         except IntroductionPayloadsDeleted as deleted:
             _report_deleted(run, deleted)
             return
@@ -202,7 +218,8 @@ def create_contact_command_group(
         run = context.recover(run_id, config, deliver=deliver)
         obligation_ref = introduction_obligation_ref(run)
         try:
-            projection = _answer(run.client.read_introduction(obligation_ref))
+            with _reporting_refusal():
+                projection = _answer(BuyerIntroductions(run.calls).read(obligation_ref))
         except IntroductionPayloadsDeleted as deleted:
             _report_deleted(run, deleted)
             return
@@ -224,9 +241,10 @@ def create_contact_command_group(
         context = context_factory()
         run = context.recover(run_id, config, deliver=False)
         obligation_ref = introduction_obligation_ref(run)
-        outcome = run.client.end_introduction(
-            obligation_ref, negotiation_id=run.negotiation_id
-        )
+        with _reporting_refusal():
+            outcome = BuyerIntroductions(run.calls).end(
+                obligation_ref, negotiation_id=run.negotiation_id
+            )
         run.record(
             "introduction_ended",
             obligation_ref=obligation_ref,

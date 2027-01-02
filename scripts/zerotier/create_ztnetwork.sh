@@ -10,6 +10,13 @@ for arg in "$@"; do
   esac
 done
 
+for tool in curl openssl; do
+  if ! command -v "$tool" &> /dev/null; then
+    echo "Error: $tool is required but not installed." >&2
+    exit 1
+  fi
+done
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENV_FILE="${SCRIPT_DIR}/.env"
 

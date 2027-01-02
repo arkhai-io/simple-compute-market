@@ -7,15 +7,16 @@ import json
 
 import httpx
 import pytest
-from market_pool_overrides import (
+from vm_storefront_client import RefusalError
+from vm_storefront_client.generated import (
     PoolOverride,
-    PoolOverrideDeleteResponse,
-    PoolOverrideListResponse,
-    PoolOverrideWriteResponse,
+    PoolOverrideDeleted,
+    PoolOverrideEntry,
+    PoolOverrideList,
+    PoolOverrideWritten,
     ProjectionGeneration,
     ShapeFeasibility,
 )
-from storefront_client import StorefrontClientError
 
 from market_storefront.groups import pool_overrides as group
 
@@ -35,25 +36,25 @@ class _Client:
         if self.error is not None:
             raise self.error
 
-    def put_pool_override(self, record):
-        self._call("put", record)
-        return PoolOverrideWriteResponse(
+    def put_pool_override_sync(self, record):
+        self._call("put", record.to_dict())
+        return PoolOverrideWritten(
             override=STORED,
             feasibility=[ShapeFeasibility(shape_digest="d", shape=SHAPE, feasible=self.feasible)],
             projection=ProjectionGeneration(revision=4, digest="gen-4"),
         )
 
-    def get_pool_override(self, site_id, pool_id, offering_mode):
+    def get_pool_override_sync(self, site_id, pool_id, offering_mode):
         self._call("get", site_id, pool_id, offering_mode)
-        return STORED
+        return PoolOverrideEntry(override=STORED)
 
-    def list_pool_overrides(self, *, site_id=None, pool_id=None):
+    def list_pool_overrides_sync(self, *, site_id=None, pool_id=None):
         self._call("list", site_id, pool_id)
-        return PoolOverrideListResponse(overrides=[STORED])
+        return PoolOverrideList(overrides=[STORED])
 
-    def delete_pool_override(self, site_id, pool_id, offering_mode):
+    def delete_pool_override_sync(self, site_id, pool_id, offering_mode):
         self._call("delete", site_id, pool_id, offering_mode)
-        return PoolOverrideDeleteResponse(
+        return PoolOverrideDeleted(
             site_id=site_id, pool_id=pool_id, offering_mode=offering_mode, deleted=True
         )
 
@@ -142,7 +143,12 @@ def test_the_mode_is_never_defaulted_and_a_pool_needs_its_site(runner, app, clie
 def test_a_storefront_refusal_exits_non_zero_and_names_it(runner, app, monkeypatch):
     _install(
         monkeypatch,
-        _Client(error=StorefrontClientError("returned 503: site unreachable", 503)),
+        _Client(
+            error=RefusalError(
+                "get_pool_override was refused with HTTP 503",
+                operation_id="get_pool_override", status=503, body={"detail": "site unreachable"},
+            )
+        ),
     )
 
     result = runner.invoke(
@@ -150,7 +156,7 @@ def test_a_storefront_refusal_exits_non_zero_and_names_it(runner, app, monkeypat
     )
 
     assert result.exit_code == 1
-    assert "site unreachable" in result.stderr
+    assert "HTTP 503: site unreachable" in result.stderr
 
 
 def test_a_storefront_nothing_answers_for_is_reported_without_a_traceback(

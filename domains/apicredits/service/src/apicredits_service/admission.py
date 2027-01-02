@@ -1,10 +1,7 @@
 """This service's admission core, through which every signed route admits.
 
-The service authenticates in the core's middleware form over one route table: its
-own contracts and the site's capacity contracts, each owner's beside the router
-that defines its paths. The core is built as the application is, while its replay
-store is the one the lifespan binds over the credits database once that database
-is found migrated, read per request.
+The core is built as the application is, while its replay store is the one the lifespan
+binds over the credits database once that database is found migrated, read per request.
 """
 
 from __future__ import annotations
@@ -15,7 +12,10 @@ from request_replay import Entry, Outcome, ReplayStore, Row
 import apicredits_service.container as _container_module
 from apicredits_service.config import settings
 from apicredits_service.identity import require_signer, trust
-from apicredits_service.middleware.route_contracts import CREDITS_TIME_OPERATION
+
+#: The signed name of the operation that sets the service's time, which the core verifies
+#: without its request timestamp's freshness while the service's source is injected.
+TIME_SETTING_OPERATION = "credits_system_time"
 
 
 class _ResolvedStore:
@@ -58,5 +58,5 @@ credits_core = AdmissionCore(
     store=_ResolvedStore(),
     settings=settings.authenticated_requests,
     max_skew_seconds=int(settings.get("max_timestamp_skew", 300)),
-    time_setting_operation=CREDITS_TIME_OPERATION,
+    time_setting_operation=TIME_SETTING_OPERATION,
 )

@@ -13,6 +13,9 @@ release before version 3 signed it, for a test of a reader of retained evidence 
 of an authority refusing an old client: version 2 is never signed or accepted on
 the wire, and these frame it only as such a message was framed.
 
+``load_signed_message_vectors()`` gives the published version 3 vectors themselves, for
+a signer or verifier held to their bytes.
+
 Usage in a consumer test::
 
     from market_identity.fixtures.messages import READ_QUERY, build_signed_request
@@ -30,8 +33,10 @@ never for a public network.
 from __future__ import annotations
 
 import hashlib
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass
+from importlib import resources
 from typing import Any
 
 from market_identity.canonical import (
@@ -79,6 +84,16 @@ _REQUEST_DEFAULTS: dict[str, Any] = {
     "resource": "pool-gpu-a100",
     "request_id": "0f6c2b1e7d4a4c1e9a523e8b6d0f1a77",
 }
+
+
+def load_signed_message_vectors() -> dict[str, dict[str, Any]]:
+    """Under each scheme, the headers of a signed request and of its answer, of a request
+    whose operation has no target and of its answer, and of a request carrying the
+    ``query`` beside them."""
+
+    text = resources.files("market_identity.fixtures").joinpath("market_v3.json").read_text("utf-8")
+    vectors: dict[str, dict[str, Any]] = json.loads(text)
+    return vectors
 
 
 def development_signer(scheme: str = "ed25519", *, index: int = _CALLER) -> Signer:

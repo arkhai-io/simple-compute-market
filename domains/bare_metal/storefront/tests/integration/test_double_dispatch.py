@@ -10,9 +10,8 @@ its domain answers a recorded settlement before. A completeness test fails on
 any non-GET re-run operation of the route table no case proves.
 
 Application integration over the composed storefront, through the canonical
-clients: each repeats a request's origin under the request ID it is given, so a
-retry is the client's own call under the same ID, and the route's current answer
-is the same call under a new one. The dry runs write nothing and owe no case;
+client: a retry is the client's own call stating the request ID and origin of its
+first, and the route's current answer is the same call under a new ID. The dry runs write nothing and owe no case;
 the lifecycle routes are proven by the deal-servicing kit's own suite, which
 owns them.
 """
@@ -25,20 +24,19 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
 
-import httpx
+import injected_time
 import pytest
-from compute_provisioning_contracts.lease_ends import LEASE_ENDED_CALLBACK, LeaseEndedEvent, sign_lease_end
+from compute_provisioning_contracts.lease_ends import LeaseEndedEvent, sign_lease_end
 from core_storefront.identity_authority import SERVICE_PEER_AUTHORITY
-from market_authenticated_requests import REPLAY_TABLE
+from market_authenticated_requests import REPLAY_TABLE, Access
 from market_deal_servicing import LIFECYCLE_OPERATIONS
-from market_contact_exchange import IntroductionAdminClient, IntroductionBuyerClient, IntroductionPayloadsDeleted
+from market_contact_exchange import INTRODUCTION_PAYLOADS_DELETED
 from market_identity import Eip191Signer, ExactRetry, TrustedIdentitySet
 from request_replay.harness import DoubleDispatchCase, assert_complete, run_double_dispatch, sqlite_snapshot
-from storefront_client import StorefrontClient, StorefrontClientError
 
-from arkhai_bare_metal_storefront.api import STOREFRONT_ROUTES
 from arkhai_bare_metal_storefront.domain_runtime import get_market_domain_contract
 from arkhai_bare_metal_storefront.migrations import migrate_storefront_database
+from arkhai_bare_metal_storefront.routes import SPECIFICATION
 from arkhai_bare_metal_storefront.runtime import build_runtime_from_configuration
 from arkhai_bare_metal_storefront.settlement_stages import SettlementRequestError
 from arkhai_bare_metal_storefront.server import (
@@ -76,6 +74,8 @@ from test_site_trust import (
     _client as _rotation_client,
     _rotation,
 )
+from bare_metal_storefront_client import BareMetalStorefrontClient, RefusalError, request_identity, signed_client
+from served_storefront import retire, rotate, served
 
 #: The dry runs: each previews what its operation would do and writes nothing,
 #: so its exact retry has nothing to undo.
@@ -93,6 +93,8 @@ DRY_RUNS = frozenset(
 SITE_THIRD = Eip191Signer(bytes.fromhex("47" * 32))
 
 PROVEN: set[str] = set()
+
+_IDENTITIES: dict[str, dict[str, str]] = {}
 
 
 def proves(operation: str) -> Callable[[Any], Any]:
@@ -116,11 +118,23 @@ def _snapshot(db_path: str, *, progress: frozenset[str] | set[str] = frozenset()
     return snapshot
 
 
+@pytest.fixture(autouse=True)
+def _identities() -> None:
+    """Each test's own request identities."""
+    _IDENTITIES.clear()
+
+
+def _identity_of(request_id: str) -> dict[str, str]:
+    """The headers naming the request ``request_id``, the same for each exact retry."""
+
+    return _IDENTITIES.setdefault(request_id, request_identity(request_id=request_id, origin=injected_time.now()))
+
+
 async def _status(call: Callable[[], Any]) -> int:
     try:
         await call()
-    except StorefrontClientError as exc:
-        return int(exc.status_code)
+    except RefusalError as exc:
+        return exc.status
     return 200
 
 
@@ -128,7 +142,7 @@ async def _status(call: Callable[[], Any]) -> int:
 
 
 def _settled_answer(answer: Any) -> tuple[Any, ...]:
-    return (answer.status, answer.settlement_ref, answer.escrow_uid, answer.pending)
+    return (answer.status, answer.settlement_ref, answer.escrow_uid)
 
 
 @proves("settle_escrow")
@@ -138,13 +152,13 @@ async def test_a_settle_retried_after_a_later_refund_reads_is_answered_as_now(ha
     h.serve()
 
     async def settle(request_id: str) -> tuple[Any, ...]:
-        return _settled_answer(await h.buyer.settle_agreement(h.negotiation_id, request_id=request_id))
+        return _settled_answer(await h.buyer.settle_agreement(h.negotiation_id, _headers=_identity_of(request_id)))
 
     await run_double_dispatch(
         DoubleDispatchCase(
             operation="settle_escrow",
             request=lambda: settle("settle-1"),
-            later_write=lambda: h.seller.refund_settlement(h.negotiation_id, request_id="refund-1"),
+            later_write=lambda: h.seller.refund_settlement(h.negotiation_id, _headers=_identity_of("refund-1")),
             exact_retry=lambda: settle("settle-1"),
             current_answer=lambda: settle("settle-2"),
         ),
@@ -182,7 +196,10 @@ async def test_a_settle_retried_after_its_listing_changed_is_answered_with_its_s
 
             async def settle(request_id: str) -> tuple[Any, ...]:
                 answer = await buyer.settle_evm(
-                    ESCROW_UID, negotiation_id=negotiation_id, buyer_evm_address=BUYER, request_id=request_id
+                    ESCROW_UID,
+                    negotiation_id=negotiation_id,
+                    buyer_evm_address=BUYER,
+                    _headers=_identity_of(request_id),
                 )
                 return (answer.status, answer.escrow_uid)
 
@@ -218,14 +235,14 @@ async def test_a_refund_retried_after_a_later_settle_is_answered_as_refunded(har
     h.serve()
 
     async def refund(request_id: str) -> tuple[Any, ...]:
-        answer = await h.seller.refund_settlement(h.negotiation_id, request_id=request_id)
+        answer = await h.seller.refund_settlement(h.negotiation_id, _headers=_identity_of(request_id))
         return (answer.status, answer.negotiation_id)
 
     await run_double_dispatch(
         DoubleDispatchCase(
             operation="refund_settlement",
             request=lambda: refund("refund-1"),
-            later_write=lambda: h.buyer.settle_agreement(h.negotiation_id, request_id="settle-1"),
+            later_write=lambda: h.buyer.settle_agreement(h.negotiation_id, _headers=_identity_of("settle-1")),
             exact_retry=lambda: refund("refund-1"),
             current_answer=lambda: refund("refund-2"),
         ),
@@ -239,23 +256,26 @@ async def test_an_interrupt_retried_after_a_later_interrupt_is_answered_from_its
     h = harness
     approve_rate(h)
     body = {"reason": "host reclaimed", "operation_key": "reclaim", "interruption_kind": "preemption"}
-    async with StorefrontClient(
-        "http://test", signer=ADMIN, caller_role="admin",
-        expected_publishers=TrustedIdentitySet(identities=(SELLER.identity,)),
-        transport=httpx.ASGITransport(app=h.app),
+    async with signed_client(
+        "http://test",
+        signer=ADMIN,
+        role="admin",
+        trusted=TrustedIdentitySet(identities=(SELLER.identity,)),
+        transport=served(h.app),
     ) as admin:
 
         async def interrupt(request_id: str) -> tuple[Any, ...]:
-            answer = await admin.admin_interrupt_deal(h.negotiation_id, request_id=request_id, **body)
-            return (answer["status"], answer["settlement_action"], answer["lifecycle_outcome"])
+            answer = await admin.interrupt_deal(h.negotiation_id, body, _headers=_identity_of(request_id))
+            return (answer.status, answer.settlement_action, answer.lifecycle_outcome)
 
         await run_double_dispatch(
             DoubleDispatchCase(
                 operation="admin_interrupt_deal",
                 request=lambda: interrupt("interrupt-1"),
-                later_write=lambda: admin.admin_interrupt_deal(
-                    h.negotiation_id, request_id="interrupt-later", reason="hardware failure",
-                    operation_key="failed", interruption_kind="failure",
+                later_write=lambda: admin.interrupt_deal(
+                    h.negotiation_id,
+                    {"reason": "hardware failure", "operation_key": "failed", "interruption_kind": "failure"},
+                    _headers=_identity_of("interrupt-later"),
                 ),
                 exact_retry=lambda: interrupt("interrupt-1"),
                 current_answer=lambda: interrupt("interrupt-2"),
@@ -264,7 +284,7 @@ async def test_an_interrupt_retried_after_a_later_interrupt_is_answered_from_its
         )
 
 
-@proves(LEASE_ENDED_CALLBACK["operation"])
+@proves("lease_ended")
 @pytest.mark.asyncio
 async def test_a_lease_end_retried_after_a_later_report_records_nothing_again(harness) -> None:
     h = harness
@@ -288,18 +308,20 @@ async def test_a_lease_end_retried_after_a_later_report_records_nothing_again(ha
         ), ROTATION_SITE).model_dump(mode="json")
 
     first_report, later_report = report("withdrawal-1"), report("withdrawal-2")
-    async with StorefrontClient(
-        "http://test", signer=ROTATION_SITE, caller_role="service",
-        expected_publishers=TrustedIdentitySet(identities=(SELLER.identity,)),
-        transport=httpx.ASGITransport(app=h.app),
+    async with signed_client(
+        "http://test",
+        signer=ROTATION_SITE,
+        role="service",
+        trusted=TrustedIdentitySet(identities=(SELLER.identity,)),
+        transport=served(h.app),
     ) as site:
 
         async def push(body: dict[str, Any], request_id: str) -> Any:
-            return await site.report_lease_ended(reservation, body, request_id=request_id)
+            return await site.report_lease_ended(reservation, body, _headers=_identity_of(request_id))
 
         await run_double_dispatch(
             DoubleDispatchCase(
-                operation=LEASE_ENDED_CALLBACK["operation"],
+                operation="lease_ended",
                 request=lambda: push(first_report, "lease-ended-1"),
                 later_write=lambda: push(later_report, "lease-ended-later"),
                 exact_retry=lambda: push(first_report, "lease-ended-1"),
@@ -323,8 +345,8 @@ async def test_a_release_retried_after_a_later_release_is_answered_as_released(t
         async with _client(app, SITE_SIGNER, "service") as site:
 
             async def release(request_id: str) -> Any:
-                return await site.notify_capacity_released(
-                    "reservation-a", site_id="site-a", request_id=request_id
+                return await site.report_capacity_released(
+                    {"capacity_reservation_id": "reservation-a", "site_id": "site-a"}, _headers=_identity_of(request_id)
                 )
 
             await run_double_dispatch(
@@ -382,24 +404,32 @@ async def test_a_rotation_retried_after_its_retirement_and_expiry_is_answered_as
         expires_at = injected_source.now() + 300
         async with _rotation_client(app, ROTATION_ADMIN, "admin") as admin:
 
-            async def rotate(request_id: str) -> tuple[Any, ...]:
-                return _identity(await admin.admin_initiate_identity_rotation(
-                    authority=SERVICE_PEER_AUTHORITY, subject=PEER, current_signer=ROTATION_SITE,
-                    replacement_signer=SITE_NEXT, nonce=NONCE, overlap_seconds=OVERLAP_SECONDS,
-                    expires_at=expires_at, request_id=request_id,
-                ))
+            async def rotated(request_id: str) -> tuple[Any, ...]:
+                return _identity(
+                    await rotate(
+                        admin,
+                        authority=SERVICE_PEER_AUTHORITY,
+                        subject=PEER,
+                        nonce=NONCE,
+                        overlap_seconds=OVERLAP_SECONDS,
+                        expires_at=expires_at,
+                        current=ROTATION_SITE,
+                        replacement=SITE_NEXT,
+                        headers=_identity_of(request_id),
+                    )
+                )
 
             async def retire_then_expire() -> None:
-                await admin.admin_complete_identity_rotation(rotation=_rotation(expires_at), request_id="retire-1")
+                await retire(admin, _rotation(expires_at), headers=_identity_of("retire-1"))
                 injected_source.set(expires_at + 1)
 
             await run_double_dispatch(
                 DoubleDispatchCase(
                     operation="admin_rotate_identity",
-                    request=lambda: rotate("rotate-1"),
+                    request=lambda: rotated("rotate-1"),
                     later_write=retire_then_expire,
-                    exact_retry=lambda: rotate("rotate-1"),
-                    current_answer=lambda: rotate("rotate-2"),
+                    exact_retry=lambda: rotated("rotate-1"),
+                    current_answer=lambda: rotated("rotate-2"),
                 ),
                 snapshot=_snapshot(database),
             )
@@ -419,33 +449,42 @@ async def test_a_retirement_retried_after_a_later_rotation_and_expiry_is_answere
         _a_deal_holding_the_reservation(database)
         expires_at = injected_source.now() + 300
         async with _rotation_client(app, ROTATION_ADMIN, "admin") as admin:
-            await admin.admin_initiate_identity_rotation(
-                authority=SERVICE_PEER_AUTHORITY, subject=PEER, current_signer=ROTATION_SITE,
-                replacement_signer=SITE_NEXT, nonce=NONCE, overlap_seconds=OVERLAP_SECONDS,
+            await rotate(
+                admin,
+                authority=SERVICE_PEER_AUTHORITY,
+                subject=PEER,
+                nonce=NONCE,
+                overlap_seconds=OVERLAP_SECONDS,
                 expires_at=expires_at,
+                current=ROTATION_SITE,
+                replacement=SITE_NEXT,
             )
 
-            async def retire(request_id: str) -> tuple[Any, ...]:
-                return _identity(await admin.admin_complete_identity_rotation(
-                    rotation=_rotation(expires_at), request_id=request_id
-                ))
+            async def retired(request_id: str) -> tuple[Any, ...]:
+                return _identity(await retire(admin, _rotation(expires_at), headers=_identity_of(request_id)))
 
             async def rotate_again_then_expire() -> None:
                 later_expiry = injected_source.now() + 300
-                await admin.admin_initiate_identity_rotation(
-                    authority=SERVICE_PEER_AUTHORITY, subject=PEER, current_signer=SITE_NEXT,
-                    replacement_signer=SITE_THIRD, nonce="rotate-site-a-2",
-                    overlap_seconds=OVERLAP_SECONDS, expires_at=later_expiry, request_id="rotate-later",
+                await rotate(
+                    admin,
+                    authority=SERVICE_PEER_AUTHORITY,
+                    subject=PEER,
+                    nonce="rotate-site-a-2",
+                    overlap_seconds=OVERLAP_SECONDS,
+                    expires_at=later_expiry,
+                    current=SITE_NEXT,
+                    replacement=SITE_THIRD,
+                    headers=_identity_of("rotate-later"),
                 )
                 injected_source.set(later_expiry + 1)
 
             await run_double_dispatch(
                 DoubleDispatchCase(
                     operation="admin_retire_identity",
-                    request=lambda: retire("retire-1"),
+                    request=lambda: retired("retire-1"),
                     later_write=rotate_again_then_expire,
-                    exact_retry=lambda: retire("retire-1"),
-                    current_answer=lambda: retire("retire-2"),
+                    exact_retry=lambda: retired("retire-1"),
+                    current_answer=lambda: retired("retire-2"),
                 ),
                 snapshot=_snapshot(database),
             )
@@ -464,7 +503,7 @@ async def test_a_time_setting_retried_after_a_later_one_moves_nothing_back(tmp_p
         async with _client(app, ALKAHEST_ADMIN, "admin") as admin:
 
             async def set_time(at: int, request_id: str) -> int:
-                return await _status(lambda: admin.set_time(at, request_id=request_id))
+                return await _status(lambda: admin.set_time({"now": at}, _headers=_identity_of(request_id)))
 
             await run_double_dispatch(
                 DoubleDispatchCase(
@@ -483,20 +522,22 @@ async def test_a_time_setting_retried_after_a_later_one_moves_nothing_back(tmp_p
 
 
 async def _started(
-    buyer: IntroductionBuyerClient, negotiation_id: str, obligation_ref: str, request_id: str
+    buyer: BareMetalStorefrontClient, negotiation_id: str, obligation_ref: str, headers: dict[str, str]
 ) -> tuple[Any, ...]:
-    """The buyer's start under ``request_id``: the contact it revealed, or the
+    """The buyer's start stating ``headers``: the contact it revealed, or the
     deleted outcome it was answered."""
 
+    start = {
+        "negotiation_id": negotiation_id,
+        "obligation_ref": obligation_ref,
+        "contact_payload": dict(_BUYER_CONTACT),
+    }
     try:
-        reveal = await buyer.start_introduction(
-            obligation_ref,
-            negotiation_id=negotiation_id,
-            contact_payload=dict(_BUYER_CONTACT),
-            request_id=request_id,
-        )
-    except IntroductionPayloadsDeleted as deleted:
-        return ("deleted", deleted.outcome())
+        reveal = await buyer.start_introduction(start, _headers=headers)
+    except RefusalError as refusal:
+        assert refusal.status == 410
+        assert refusal.body["detail"]["code"] == INTRODUCTION_PAYLOADS_DELETED
+        return ("deleted", refusal.body["detail"])
     return ("revealed", reveal.counterparty_contact)
 
 
@@ -517,15 +558,14 @@ async def test_an_introduction_start_retried_after_its_payloads_were_deleted_per
     option = await _insert_contact_listing(runtime)
     with serving(_contact_app(runtime)) as base_url:
         negotiation_id, obligation_ref = await _accept_typed(base_url, option)
-        async with _introductions_buyer(base_url) as storefront:
-            buyer = IntroductionBuyerClient(storefront)
+        async with _introductions_buyer(base_url) as buyer:
 
             async def start(request_id: str) -> tuple[Any, ...]:
-                return await _started(buyer, negotiation_id, obligation_ref, request_id)
+                return await _started(buyer, negotiation_id, obligation_ref, _identity_of(request_id))
 
             async def delete_payloads() -> None:
                 async with _introductions_admin(base_url) as admin:
-                    await IntroductionAdminClient(admin).delete_introduction_payloads(obligation_ref)
+                    await admin.delete_introduction_payloads(obligation_ref)
 
             await run_double_dispatch(
                 DoubleDispatchCase(
@@ -556,19 +596,18 @@ async def test_an_introduction_end_retried_after_a_later_start_changes_nothing(
     option = await _insert_contact_listing(runtime)
     with serving(_contact_app(runtime)) as base_url:
         negotiation_id, obligation_ref = await _accept_typed(base_url, option)
-        async with _introductions_buyer(base_url) as storefront:
-            buyer = IntroductionBuyerClient(storefront)
+        async with _introductions_buyer(base_url) as buyer:
 
             async def end(request_id: str) -> Any:
                 return await buyer.end_introduction(
-                    obligation_ref, negotiation_id=negotiation_id, request_id=request_id
+                    obligation_ref, {"negotiation_id": negotiation_id}, _headers=_identity_of(request_id)
                 )
 
-            first = await _started(buyer, negotiation_id, obligation_ref, "start-1")
+            first = await _started(buyer, negotiation_id, obligation_ref, _identity_of("start-1"))
             assert first[0] == "revealed"
 
             async def start_again() -> None:
-                again = await _started(buyer, negotiation_id, obligation_ref, "start-2")
+                again = await _started(buyer, negotiation_id, obligation_ref, _identity_of("start-2"))
                 assert again[0] == "deleted"
 
             await run_double_dispatch(
@@ -585,11 +624,11 @@ async def test_an_introduction_end_retried_after_a_later_start_changes_nothing(
 
 def test_every_rerun_mutation_has_a_case() -> None:
     rerun_mutations = {
-        route.operation
-        for route in STOREFRONT_ROUTES
-        if route.operation is not None
-        and route.exact_retry is ExactRetry.RERUN
-        and route.method != "GET"
+        operation.signed_operation
+        for operation in SPECIFICATION.operations
+        if operation.access is Access.SIGNED
+        and operation.exact_retry is ExactRetry.RERUN
+        and operation.method != "GET"
     } - DRY_RUNS - LIFECYCLE_OPERATIONS
     assert_complete(
         rerun_mutations,
