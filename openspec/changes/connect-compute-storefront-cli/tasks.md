@@ -1402,21 +1402,21 @@ provider's and nothing of section 7 onward. Its product is a section of `design.
 changes no production code, chart, stack file or setting, and names no setting, mount or
 reader, which are D17's to settle on these findings (design, "Open Questions").
 
-- [ ] 6b.1 Settle where the experiments run before any starts. They step a host's clock,
+- [x] 6b.1 Settle where the experiments run before any starts. They step a host's clock,
   stop its time daemon, and suspend and restart it, so they run only on a disposable machine
   or guest that nothing else uses, never on a shared host, on the VM the integrated Webapp
   validation uses, or on a cluster another change's validation runs in (D15). The machine
   runs a local cluster of its own.
   Where no such machine is available, stop, naming what is missing, and record nothing as
   observed. Evidence: the environment as 6b.4 records it.
-- [ ] 6b.2 List the existing tools that could meet D17's port and what each one's
+- [x] 6b.2 List the existing tools that could meet D17's port and what each one's
   documentation states of each property, citing the documented source version, and choose
   those worth running. A documented property is cited, not proven again
   ([`testing.md`, "A dependency's documented guarantee is cited; a double of it is verified live"](../../../docs/guidance/engineering/testing.md#a-dependencys-documented-guarantee-is-cited-a-double-of-it-is-verified-live));
   what is undocumented, or depends on the container or the host, is run. A time daemon's or
   the kernel's error estimate alone does not qualify (D17). Evidence: the list, with why each
   tool left out was left out.
-- [ ] 6b.3 Run the chosen tools in turn, each at one named source version on the local
+- [x] 6b.3 Run the chosen tools in turn, each at one named source version on the local
   Kubernetes cluster, until one qualifies or none is left, reading each from a container of
   the storefront's image beside a reading of the clock that container's process reads. Show:
   - its bound is about that system clock, and covers uncertainty and drift until the
@@ -1437,7 +1437,7 @@ reader, which are D17's to settle on these findings (design, "Open Questions").
   Evidence: one observation per item, each made, failed or unproven naming what was
   missing, never inferred from another. An item failed or unproven leaves the tool
   unqualified.
-- [ ] 6b.4 Write the record into `design.md`, under D17, as "Qualification of the host's
+- [x] 6b.4 Write the record into `design.md`, under D17, as "Qualification of the host's
   clock proof", so that another operator can rest on it without repeating it: the operating
   system, kernel, container runtime and cluster versions, the tool's source version and
   configuration, the storefront image's source commit and digest, each experiment's commands,
@@ -1449,10 +1449,35 @@ reader, which are D17's to settle on these findings (design, "Open Questions").
   generation's supply. Each of those is left to D17: a qualified tool goes to design
   to be named, and none qualifying returns the decision to design, with no substitute written
   here. Later work cites this record and runs no second study.
-- [ ] 6b.5 Verify the section: every item of 6b.3 has its observation,
+- [x] 6b.5 Verify the section: every item of 6b.3 has its observation,
   the disposable machine's cluster is taken down, no path outside the inert paths changed,
   and the section checks pass as stated above.
   End-to-end: none; nothing the pipeline deploys changes, and none is owed.
+
+**Notes (6b).** No tool qualified: design, D17, "Qualification of the host's clock proof",
+holds the record, and D17 returns to design for it. 9.1's item 5 is therefore unmet, and
+sections 9–10c stay closed.
+
+- 6b.1: one disposable KVM guest with its own local cluster, on a machine with no other
+  guest; removed afterwards. A clock step, a suspend, a pause and a restart touched that
+  guest alone.
+- 6b.2, 6b.3: ClockBound 2.0.3 and 3.0.0 run; the rest left out on their documentation.
+  Experiments at system level against the real tools on a local cluster; no repository
+  suite exercises them, and the readers were written for the study and are not kept.
+- 6b.4: the record. It states its results per item as made, failed or unproven; 3.0.0's
+  forward step, unreachable sources and pause are unproven, since its client already read
+  `FreeRunning` before each. A qualification that needs them settled would repeat those
+  three; the tool fails on other items without them.
+- A study of another tool settles each experiment's starting state first: a proof that has
+  not returned to `Synchronized` after a step or a daemon restart makes the next
+  observation worthless, and `kubectl exec -i` inside a piped script consumes the rest of
+  it. A reader holding the segment mapped does not see a recreated file.
+- The guest's own block on private network destinations was lost at its first restart and
+  restored before the 3.0.0 time-source run.
+- Section checks: `change-workflow run pre-commit ... --base origin/dev` passed, its
+  citations check disabled there as the configuration says, and its last command, `make
+  check-repository`, passing all eight checks. Strict OpenSpec validation passed.
+- End-to-end: none; nothing the pipeline deploys changes. No `Owed by validation:` line.
 
 ## 7. The connection service's client kit
 

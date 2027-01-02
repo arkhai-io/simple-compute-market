@@ -1356,6 +1356,140 @@ that gave instants, was settled in the triage of review 121, by the owner's word
 the coordinator, and the observation within the current second in the triage of review 129
 (F2), likewise.
 
+#### Qualification of the host's clock proof
+
+No tool qualified. Neither ClockBound 2.0.3 nor ClockBound 3.0.0 gives the proof this
+decision needs, so the decision returns to design. This record names no substitute.
+
+The connection service may cite this record, and must still show for itself that its own
+conditions are equivalent to those below.
+
+**Environment.** One disposable x86_64 KVM guest (QEMU 8.2.10, q35, 6 vCPUs, 12 GiB,
+virtio devices, user-mode networking, `kvm-clock`, no display or passthrough device, no
+VMClock device, S3 enabled), removed with its disk afterwards. Guest: Ubuntu 24.04.5 from
+the dated cloud image 20261017, kernel 6.8.0-147-generic, systemd 255, Docker 29.1.3,
+kind 0.33.0 with node image
+`kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5`
+(Kubernetes 1.37.0, containerd 2.3.4), chrony 4.5-1ubuntu4.2.
+
+**The container that read.** A pod of the VM storefront image built from source commit
+`b9c564cdc0f6a11f9e16f822594a53b259bc80a6` (`make dist-release-set`, `make build-storefront`),
+image id `sha256:485cccb3b84ef8b51de72b563bf0226ac042e44c71b71f79b2d5c8bd07625f71`. It ran as
+uid 1000 with a read-only root filesystem, every capability dropped and no privilege
+escalation, and mounted the guest's `/run/clockbound` read-only through the kind node at
+`/var/run/clockbound`. The guest's system clock is the clock its processes read.
+
+**Tools and configuration.**
+
+- **ClockBound 2.0.3**, crates `clock-bound-d` (SHA-256
+  `57d1b180cf45b60779c85fe5768cde1c399f286721103269268492af6e523f88`) and
+  `clock-bound-client`, built with `cargo install --locked` under rustc 1.101.0. The daemon
+  ran as chrony's user under a systemd unit with `RuntimeDirectory=clockbound` preserved
+  across restarts, as `--max-drift-rate 50 --disable-clock-disruption-support`. chrony kept
+  the distribution's pool sources and `makestep 1 3`, with `maxclockerror 50` added.
+- **ClockBound 3.0.0**, tag commit `281c8dd5be89c2e2992c63b599e1e8a2e6f2a2b8`, built the same
+  way with the `daemon` feature. The daemon ran as root with no configuration file, and no
+  other time daemon ran.
+
+**Readers, in the container.** A program calling each version's `ClockBoundClient::now()`
+every 250 ms; a Python dump of the shared-memory segment's documented fields beside
+`CLOCK_REALTIME`, `CLOCK_MONOTONIC`, `CLOCK_MONOTONIC_COARSE` and `CLOCK_BOOTTIME` every
+250 ms; and, for 2.0.3's steps, a Python loop reading the segment every millisecond. A
+reading counted as a proof only where the status was `Synchronized`, the most favourable
+rule a reader could apply.
+
+**Experiments**, each run in the guest from a settled proof unless the observation says
+otherwise:
+
+| Experiment | Command |
+|---|---|
+| Routine refresh | none for 20 s |
+| Step forward, step back | `date -s '+100 sec'`, `date -s '-100 sec'` |
+| A disruption and recovery no ordinary reader saw | the two steps run back to back |
+| Observer stopped, and restarted | `systemctl stop` then `start` of the ClockBound unit |
+| Step while the observer is stopped | `systemctl stop`, then `date -s '+100 sec'` |
+| Time daemon stopped (2.0.3) | `systemctl stop chrony` |
+| Time sources unreachable (3.0.0) | `iptables` dropping outbound UDP port 123 |
+| Host suspended | `echo mem > /sys/power/state`, woken after about 70 s by the QEMU monitor's `system_wakeup` |
+| Host paused without its knowledge | the QEMU monitor's `stop`, then `cont` after 60 s |
+| Host restarted | `systemctl reboot` |
+| Missing prerequisites | the segment removed; 2.0.3 started without chrony, and without `--disable-clock-disruption-support`; 3.0.0 started as `nobody` |
+
+**ClockBound 2.0.3: unqualified.** Its bound is chrony's
+`root_delay / 2 + root_dispersion + |current_correction|`, read every 100 ms and grown at
+the configured drift rate, about `CLOCK_REALTIME`.
+
+| Item | Result | Observation |
+|---|---|---|
+| The bound is about the system clock and covers uncertainty and drift while it holds | failed | After the pause it read `Synchronized` within ±84 ms while the clock was 61.6 s behind |
+| Source identity and generation readable around a reading | failed | The segment names no source. Its `generation` is a write sequence counter; `disruption_marker` is the only other such field |
+| States when it observed and until when it holds, on which clock, and how often | failed | `as_of` and `void_after` (`as_of` + 1000 s) are monotonic-clock readings, which do not advance in suspend, not readings of the system clock. `as_of` is when chrony was asked, every 100 ms, not when chrony measured; chrony polled its sources every 64 s when read |
+| Step forward reads as no proof | failed | In two runs the first read after the step was `Synchronized` with the old bound; `FreeRunning` followed 26 and 49 ms after the step |
+| Step back reads as no proof | failed | As forward, `FreeRunning` following after 13 ms. The status then stays `FreeRunning`, with the old bound, until chrony synchronizes again |
+| Stopped observer reads as no proof | failed | The client read `Synchronized` for 5 s after the stop, on a clock 100 s wrong when stepped in that time, then `FreeRunning`. The segment itself kept `Synchronized` |
+| Stopped time daemon reads as no proof | made | `FreeRunning` at once, `Unknown` after 5 s; a step in that state stayed `Unknown` |
+| Suspended host reads as no proof | failed | The first client read after resume was `Synchronized` with the bound from before the 72 s suspend; `FreeRunning` 250 ms later |
+| Paused host reads as no proof | failed | `Synchronized` with bounds of 38 to 84 ms for more than 5 minutes after the guest resumed, on a clock 61.6 s behind, chrony still reporting a normal leap status when asked about 3 minutes in. Then `FreeRunning` and `Unknown`, and once more `Synchronized` for 6 s, its bound by then about ±57 s |
+| Restarted host reads as no proof | made | No segment, then `Unknown` until synchronized; one restart began 61 s behind and read `Unknown` until chrony stepped the clock |
+| Generation changes across each disruption and never repeats | failed | Across steps, a time daemon stop, suspend, pause and the unseen step and back, nothing changed but what routine writes change, and `disruption_marker` stayed 0. It continued across an observer restart, and after a host restart began again near 0 |
+| Generation unchanged across a routine refresh | failed | It changes with every write: 81 distinct values sampled in 20 s |
+| Independent evidence for the time source | made | None. The source is whatever chrony is configured with, here unauthenticated public NTP pools; the segment carries nothing of it |
+| What the host runs and the container mounts | made | chrony and `clockbound` under chrony's user; on a host without VMClock, the disabling flag. The container mounts the segment's directory read-only and needs no privilege |
+| A host lacking what it needs | made | Without chrony the status is `Unknown`. Without VMClock and without the flag the daemon panics at start. With no segment the client fails to open. A client already holding a mapping goes on reading a removed segment |
+
+**ClockBound 3.0.0: unqualified.** It disciplines the system clock itself and publishes a
+time of its own computed from the CPU counter, with its bound.
+
+| Item | Result | Observation |
+|---|---|---|
+| The bound is about the system clock and covers uncertainty and drift while it holds | failed | The client's window is about ClockBound's estimate, not the system clock: after a step it stayed about true time, excluding the system clock by 100 s, and after the pause by 61.8 s |
+| Source identity and generation readable around a reading | failed | The segment names no source; `generation` is a write sequence counter |
+| States when it observed and until when it holds, on which clock, and how often | failed | `as_of` is ClockBound's own time at a counter value and `void_after` 1000 s later. A segment was written for each accepted sample, several seconds apart after a start; in one run none was written for about 9 minutes after an observer restart, cause not determined |
+| Step forward reads as no proof | unproven | The client read `FreeRunning`, as it already did before the step, and the segment kept `Synchronized` |
+| Step back reads as no proof | failed | `Synchronized` 30 s after the step, its window excluding the system clock by 100 s |
+| Stopped observer reads as no proof | failed | `Synchronized` 30 s after the stop, and on a clock stepped 100 s while it was stopped |
+| Unreachable time sources read as no proof | unproven | `FreeRunning` with a growing bound, which it also read between samples before the block |
+| Suspended host reads as no proof | failed | `Synchronized` after resume with a window about 600 s from the system clock and moving away. The daemon rejected every later sample as old and did not recover until restarted |
+| Paused host reads as no proof | unproven | `FreeRunning` before and after; the segment kept `Synchronized` |
+| Restarted host reads as no proof | made | No segment, then `Unknown` until synchronized |
+| Generation changes across each disruption and never repeats | failed | Unchanged by a step, a stop, suspend, pause and the unseen step and back; continued across an observer restart in the `shm1` segment the client read, though the `shm0` segment written for older clients began again; began again at 0 after a host restart |
+| Generation unchanged across a routine refresh | failed | It changes with every segment written |
+| Independent evidence for the time source | made | None. By default, outside its vendor's cloud, unauthenticated public NTP |
+| What the host runs and the container mounts | made | `clockbound` as root, with no other time daemon. The container mounts the segment's directory read-only and needs no privilege |
+| A host lacking what it needs | made | Unprivileged, the daemon panics at start. Before it reaches a source the status is `Unknown`. It needs no VMClock |
+
+**What ClockBound's documentation states**
+([protocol, at tag 3.0.0](https://github.com/aws/clock-bound/blob/281c8dd5be89c2e2992c63b599e1e8a2e6f2a2b8/docs/protocol.md),
+which also describes 2.0.3's layout; the
+[2.0.3 daemon's README](https://crates.io/crates/clock-bound-d/2.0.3)). For 2.0.3: a bound
+on `CLOCK_REALTIME` as of `as_of`, `as_of` and `void_after` on `CLOCK_MONOTONIC_COARSE`, a
+`generation` counting segment writes, a `disruption_marker` read from VMClock, and that
+`chronyd` must run. For 3.0.0: a bound on the daemon's `as_of` time, carried forward by the
+CPU counter, the same counter and marker, and no need of `chronyd`. Neither names a source,
+or says what a clock step, a suspend or a pause does to a published bound; those were run.
+
+**Tools left out**, each on its documentation:
+
+- **chrony 4.5 alone** states a bound, `|system_time_offset| + root_dispersion + (0.5 *
+  root_delay)`, assuming its source is correct
+  ([`chronyc`, "tracking"](https://gitlab.com/chrony/chrony/-/raw/4.5/doc/chronyc.adoc)). It
+  is a time daemon's estimate, which alone does not qualify, and it is what 2.0.3 publishes.
+  The kernel's `adjtimex` error estimate, and any other time daemon read alone, are left
+  out for the same reason.
+- **Meta's `fbclock`** (`facebook/time` at `fc3696acc7e5`) bounds the time of a network
+  card's PTP hardware clock, which neither this guest nor a seller host is required to have
+  ([its README](https://github.com/facebook/time/blob/fc3696acc7e5/fbclock/README.md)).
+- **Roughtime** clients (`cloudflare/roughtime` at `aaa1574b4fb5`) measure time from a
+  server; they publish no proof about the host's system clock
+  ([its README](https://github.com/cloudflare/roughtime/blob/aaa1574b4fb5/README.md)).
+- **VMClock alone** is a hypervisor's report of disruptions to a guest's clock, absent on
+  this hypervisor
+  ([`vmclock-abi.h`](https://github.com/torvalds/linux/blob/v6.13/include/uapi/linux/vmclock-abi.h)).
+
+**What the findings bear on**, each left to this decision: which tool gives the proof; the
+setting that names it; what the charts mount; and what supplies the generation, which
+neither tool does.
+
 ### D18 — The running storefront judges its clock proof; the CLI reads its status
 
 The host that sells is the storefront's, which for a chart seller is not the CLI's. So the
