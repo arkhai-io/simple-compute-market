@@ -1,6 +1,6 @@
 [project]
 name = "arkhai-apicredits-storefront-client"
-version = "0.1.0"
+version = "0.2.0"
 license = "MIT"
 description = "The API-credit storefront's client: a method for each operation of its API specification, with signing attached"
 requires-python = ">=3.12"
