@@ -18,6 +18,8 @@ A storefront connection service needs to issue and revoke dedicated publisher ke
 
 - `registry-discovery`: adds "A key issuer is admitted only to its own write-key operations", "A key issuer's issuances are isolated in its own namespace", "A key issuer's live keys are bounded by its configured limit", "A key issuer's identity holds through rotation, removal and name reuse", "Key issuers are configured as public settings", and "The key issuer contract is recorded in versioned artifacts".
 
+- `registry-discovery`, modified: "Administrator keys are issued, listed and revoked behind the administrator key", scoped to the administrator's routes, and "A key issuance is recovered by its issuance id without a second key", qualified by the reserved namespace.
+
 ## Non-goals
 
 No general account access, administrator access, list, read, other delete or unrelated mint for an issuer; no change to the administrator routes or the rows they wrote; no revocation on an issuer's removal; no deployment, new marketplace application, Webapp component, new seller role, automatic publication, live credentials, real funds or production activation.
@@ -28,7 +30,7 @@ Demonstrate allowed and denied operations, isolation across issuers and registri
 
 ## Dependencies
 
-`recover-registry-key-issuance`, the producer, owns the underlying routes, record and recovery contract. Planning waits until it has landed on `dev` with its contract artifacts reviewed and `dev` is merged into this change, which then records it in `Depends on` gating planning (design D15). No operation is implemented against an unreviewed publication. A second design review of this design precedes planning, and the producer's publication is reverified at the merge. After the merge, planning amends the delta with MODIFIED forms of the producer's "Administrator keys are issued, listed and revoked behind the administrator key" and "A key issuance is recovered by its issuance id without a second key". `serve-storefront-connections`, the consumer, re-verifies its D4 against D1, D2, D6 and D11 and pins D13's artifacts under its own gate. Do not alter either change's files.
+`recover-registry-key-issuance`, the producer, owns the underlying routes, record and recovery contract. It is on `dev` with its contract artifacts reviewed, and `dev` is merged into this change, where its publication was compared with this design (design D15). No operation is implemented against an unreviewed publication. The delta carries MODIFIED forms of the producer's "Administrator keys are issued, listed and revoked behind the administrator key" and "A key issuance is recovered by its issuance id without a second key". `serve-storefront-connections`, the consumer, re-verifies its D4 against D1, D2, D6 and D11 and pins D13's artifacts under its own gate. Do not alter either change's files.
 
 ## Impact
 

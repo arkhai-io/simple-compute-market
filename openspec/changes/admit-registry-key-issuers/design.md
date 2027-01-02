@@ -15,9 +15,10 @@ every registry it serves.
 recovery operations behind the administrator key: an idempotent issuance
 `PUT /admin/api-keys/issuances/{issuance_id}`, its withdrawal `DELETE` on the same
 path, and a conditional exact-key `DELETE /admin/api-keys/{key_id}`, persisted in
-`api_key_issuances` and recorded in versioned contract artifacts. Its design is
-settled and its first implementation round is reviewed; its contract artifacts are
-its second round, not yet written, and it has not landed on `dev`.
+`api_key_issuances` and recorded in versioned contract artifacts. It is implemented,
+reviewed, validated and on `dev`, archived at
+`openspec/changes/archive/2026-12-22-recover-registry-key-issuance/`, and this
+change's branch holds it (D15).
 
 Facts the design rests on:
 
@@ -451,7 +452,11 @@ The registry package carries, under `core_registry/contract_data/`,
 registry's principal and the issuer's principals as named bindings, never recorded,
 the secret checked by pattern and never recorded; and it declares the version it
 serves in the producer's served-version declaration, in the form that declaration's
-reviewed publication gives it. A registry integration test on both dialects fails
+reviewed publication gives it. That form is one declaration file per contract,
+`<contract>.served.json`, naming its one `contract` and each served version's
+documents and operations, as `api-key-issuance.served.json` does; the issuer's is
+therefore `api-key-issuer.served.json`, and the producer's file is unchanged. A
+registry integration test on both dialects fails
 when the served application's OpenAPI for these operations differs from the
 committed document, and replays every case over HTTP.
 
@@ -501,6 +506,16 @@ precedes planning too. The consumer, `serve-storefront-connections`, is already 
 its own design review with its own gate; it re-verifies its D4 against D1, D2, D6
 and D11 and pins D13's artifacts, a note the coordinator relays, and this change
 edits none of its files.
+
+The gate as met. The producer landed on `dev` at
+`813a6d17130ded3cdd7baf134863ce1709ee407c`, its contract artifacts reviewed and its
+archived task list recording its passing validation, and `dev` at
+`5964fc4ca2b0b5c07641343217e02d8e296b6d28` is merged into this change. Nothing under
+`core_registry/contract_data/` changed between the two. The merge compared the
+producer's routes, record, bodies, refusal codes, locking, logger and served-version
+file with this design and found no decision contradicted. The producer is archived,
+and the change index's `Depends on` lists no archived change, so the row names none
+and its Notes say the gate is met. The delta carries the two MODIFIED forms above.
 
 Rejected: planning now against files only the producer's branch holds, which may
 still change in its second round; ending the design blocked without its review.
@@ -577,4 +592,69 @@ state as first provisioning.
 
 ## Open Questions
 
-None.
+Planning found these in the settled text and stopped on them. Each is the design's to
+settle; no task answers any of them, and no task list is written yet.
+
+### Q1 — Does an artifact the record contradicts stop the registry, or hold its subject?
+
+D11 and the delta answer this both ways, for a valid, unexpired, unapplied artifact
+whose current principal is not the subject's recorded `primary`:
+
+- D11's rotation rule calls it "a defect in the configured value and a startup
+  refusal", beside a second open overlap and a replacement already bound under any
+  subject. No route of the registry then serves.
+- The delta's scenario "A held subject resumes only through its primary" says of the
+  same artifact that the subject "stays held", and a held subject is refused while
+  every other subject and route serves.
+
+None of those three conditions can be read from the configured value: each depends on
+what the record holds. A restore reaches the first with a correct configuration. A
+subject rotated from A to B, and B to C is delivered with an unexpired artifact; the
+registry is restored from a backup that holds A alone. The artifact's current
+principal, B, is not recorded, so D11's rule stops the whole registry, which is the
+outage the reconciliation rule exists to prevent, while the same rule's list of
+ambiguous cases holds a subject whose pinned principal the record does not bind.
+
+Options:
+
+1. Hold the subject, log the cause and apply nothing where the record contradicts an
+   otherwise valid artifact: its current principal is not the subject's `primary`, an
+   overlap is open, or its replacement is already bound under the same subject. Keep the
+   startup refusal for what is wrong whatever the subject's state: a malformed entry, a bad
+   proof, another authority, a bound exceeded, a recorded nonce with another intent,
+   and a principal, a replacement included, bound under another subject.
+2. Refuse startup in all of them, and reword the delta's scenario to a refusal. One
+   restored record or mistimed artifact then stops every route.
+
+Recommended: option 1. It keeps one issuer's state from stopping the registry, and
+grants nothing, since a held subject is refused. Its cost is that an operator who
+delivers a second rotation during an open overlap learns it from a log line, and the
+subject's requests are refused until the artifact is removed or the overlap ends and
+the registry restarts.
+
+### Q2 — What does the contract's "moved principal" case record?
+
+D13 lists a recorded HTTP case of "a moved principal" refused `403
+issuer_identity_conflict`. D11 and the delta's scenario "A principal is moved to
+another subject" make that configuration a startup refusal, so no served registry can
+answer the case.
+
+Options: drop the case from the recorded cases and prove the startup refusal in the
+registry's own tests, the reused subject staying as the recorded
+`issuer_identity_conflict`; or hold the second subject instead, which reverses D11.
+
+Recommended: drop the case.
+
+### Q3 — What exact text does a rotation intent's `subject` carry?
+
+D11 says the intent names the subject and does not give the text both keys sign. The
+registry's publisher rotation signs `publisher:<publisher id>`, a prefixed form
+(`core/registry/src/core_registry/api/publisher_routes.py`). The issuer's operator and
+the connection service sign this text, so it is part of the interface.
+
+Options: the configured subject exactly, such as `storefront-connections`; or a
+prefixed form, such as `key-issuer:storefront-connections`.
+
+Recommended: the prefixed form. Both rotations of one registry share an authority, and
+the prefix says in the signed text which kind of subject rotates, as the publisher's
+does. The bare form would also be unambiguous today, since D2's pattern admits no `:`.
