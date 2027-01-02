@@ -1,27 +1,8 @@
 """Which host keys answer at each endpoint a fulfillment delivers.
 
-``compute.endpoint-identity``, schema version 1, is a record of its own beside the
-access delivery: for one job-backed fulfillment and its capacity reservation, each
-endpoint the access delivery names, repeated exactly, bound to the OpenSSH public
-host keys a buyer's client must see there and to the source the keys' reporter
-asserts for them:
-
-- ``guest_generated_at_create`` asserts the keys are a VM guest's host key pair,
-  generated on the execution host at create and written into the guest's seed,
-  whose public half the create reports;
-- ``host_connection_pin`` asserts the keys are a bare-metal host's own sshd keys,
-  the host connection's pin as it stood when access was granted, so a later pin
-  change leaves the deal's record as it was.
-
-A gated fulfillment's record also carries the public half of its gate key. The
-record holds public keys only: no model here has a field for a private key or a
-credential, and a value that is not one OpenSSH public key line is refused.
-
-``EndpointIdentityReport`` is what a domain's codec reports for a successful create:
-the endpoints and the gate key. The service records it with the create job's
-success, and answers it as an ``EndpointIdentity`` for the fulfillment, with the
-instant it was recorded. A fulfillment whose create recorded none has no record;
-the service answers that as absent, never as an empty or inferred key.
+The ``compute.endpoint-identity`` contract, a record of its own beside the access
+delivery: what a domain's codec reports of a successful create, and what the
+provisioning service serves for the fulfillment.
 """
 
 from __future__ import annotations
@@ -37,7 +18,10 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 ENDPOINT_IDENTITY_KIND = "compute.endpoint-identity"
 ENDPOINT_IDENTITY_SCHEMA_VERSION = 1
 
-#: Where an endpoint's host keys came from.
+#: Where an endpoint's host keys came from, as whoever reports them asserts:
+#: ``guest_generated_at_create``, a VM guest's own host key, generated at its create;
+#: ``host_connection_pin``, a bare-metal host's sshd keys, its connection's pin when
+#: access was granted.
 EndpointIdentitySource = Literal["guest_generated_at_create", "host_connection_pin"]
 
 # How many length-prefixed fields each key type's blob holds, its type name first

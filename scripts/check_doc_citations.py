@@ -40,16 +40,6 @@ part of the branch, so a citation in one is not a citation the branch makes. A
 checkout's local workflow configuration (`LOCAL_ONLY`) is never on any branch, Git
 ignoring it, so a citation of it names a file each checkout holds for itself, and
 its absence is no unresolved citation.
-
-An unarchived change names what it will create before it exists: in that change's
-own documents only, a path at or beneath one its own proposal lists under
-`## New paths` resolves (`declared_paths`), the list read by `scripts/new_paths.py`
-as `scripts/check_citations.py` reads it. The proposal is what the pinned OpenSpec
-command lists as the change's `proposal` artifact (`scripts/openspec_command.py`),
-asked only for a citation in the change's documents that resolves no other way. A
-permanent document, another change's documents and an archived change never admit a
-declared path: what a change declared either exists once it is archived, or the
-citation is stale.
 """
 
 from __future__ import annotations
@@ -196,7 +186,11 @@ def _created_specs(root: Path, change: str) -> frozenset[str]:
 def declared_paths(root: Path, change_directory: Path) -> frozenset[str]:
     """Every path the change's own proposal lists under `## New paths`, the proposal
     being the files OpenSpec lists for the change's `proposal` artifact; a refusal
-    ends the check with its reason."""
+    ends the check with its reason.
+
+    A change names what it will create before it exists, so a path at or beneath a
+    declared one resolves in that unarchived change's own documents only: anywhere
+    else, what a change declared either exists by then or the citation is stale."""
     try:
         proposals = artifact_files(root, change_directory.name, PROPOSAL_ARTIFACT)
     except OpenSpecRefused as exc:

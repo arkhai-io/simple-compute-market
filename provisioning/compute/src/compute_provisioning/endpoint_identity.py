@@ -1,15 +1,4 @@
-"""A job-backed fulfillment's endpoint identity, as the provisioning service serves it.
-
-The identity is assembled from what the fulfillment's create job recorded in its
-transition to ``succeeded``: the endpoints, each bound to the host keys it presents
-and their source, and a gated fulfillment's gate key, with that transition's
-instant as when it was recorded. The create job is the one the fulfillment's
-reservation records as its create, the job its access delivery is read from, so
-the identity and the delivery describe one create. It is served only for an
-``active`` fulfillment, whose access delivery it accompanies. A fulfillment that is
-not active, or whose create's row holds no identity, has none, never an empty or
-inferred one, and a reader requiring it fails closed.
-"""
+"""A job-backed fulfillment's endpoint identity, as the provisioning service serves it."""
 
 from __future__ import annotations
 
@@ -81,7 +70,8 @@ class EndpointIdentityRouteService:
 
         Refused 404 ``fulfillment_not_found`` for an unknown fulfillment, and 404
         ``endpoint_identity_not_recorded`` for one that is not active or whose
-        create recorded none.
+        create recorded none. See the compute-provisioning-contract specification,
+        "Provisioning serves each fulfillment's endpoint identity".
         """
         try:
             status = self._fulfillments.get_fulfillment_status(fulfillment_id)
@@ -95,6 +85,8 @@ class EndpointIdentityRouteService:
             ) from exc
         if status.state != SettlementRecordState.active.value:
             raise _not_recorded()
+        # The create the reservation records is the one the access delivery is read
+        # from, so the identity and the delivery describe one create.
         reservation = self._reservations.get_reservation(status.capacity_reservation_id)
         create_job_id = None if reservation is None else reservation.get("create_job_id")
         recorded = (

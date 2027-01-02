@@ -22,13 +22,6 @@ compute family's fact reader, never from a search of the whole output: the
 tenant account and the forwarded or relayed port are that fact's. A create
 yields evidence only from a fact that names the job's own guest and reports
 success; any other fact yields none, and the detail names what differed.
-
-A create that yields evidence also reports the guest's endpoint identity when
-its fact carries the guest's public host key, which the role generates on the
-execution host and writes into the guest's seed: each delivered endpoint,
-built from the very values of its ``AccessEndpoint``, bound to that key, with
-the source ``guest_generated_at_create``. A create from a golden image has no
-seed and reports no key, and so no identity.
 """
 
 from __future__ import annotations
@@ -727,7 +720,9 @@ def create_endpoint_identity(
     Only a create that yields evidence has endpoints to bind, and only a fact
     carrying one OpenSSH public key as ``guest_host_key`` has a key to bind
     them to; anything else, a golden-image create's empty key among them,
-    reports none rather than an inferred one.
+    reports none rather than an inferred one. See the physical-provisioning
+    specification, "A VM guest's host key is generated at create and only its
+    public half reported".
     """
     key = _text(fact, "guest_host_key")
     if evidence is None or key is None:

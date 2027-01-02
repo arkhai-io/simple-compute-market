@@ -1,16 +1,4 @@
-"""Verifying a deal's delivery at its own endpoint.
-
-``DeliveryVerifier.verify`` checks, for the deal's recorded reservation and
-fulfillment, that the endpoint provisioning delivers is the one its endpoint
-identity names; that the server there presents a host key the identity binds; and
-that it would accept the buyer's exact public key for the delivered tenant user,
-asked without a signature. It reads provisioning's delivery and identity directly,
-and discards what the delivery carries: the buyer's credential read is never used.
-
-A pass records only those observations. It adds no key, opens no session, holds no
-credential and says nothing of a workload or of the buyer's own path. A failure is a
-reason, never a verdict on the deal.
-"""
+"""Verifying a deal's delivery at its own endpoint."""
 
 from __future__ import annotations
 
@@ -83,7 +71,11 @@ class DeliveryVerifier:
         self, *, negotiation_id: str, target: VerificationTarget, capacity_reservation_id: str,
         fulfillment_id: str, site_id: str,
     ) -> VerificationResult:
-        """Check the deal's delivery now; every failure to check is a reason, a pass a record."""
+        """Check the deal's delivery now; every failure to check is a reason, a pass a record.
+
+        What a pass establishes is the compute-delivery specification, "Delivery is
+        verified at the deal's own endpoint".
+        """
         try:
             identity_envelope = await self._fulfillment.get_fulfillment_endpoint_identity(
                 fulfillment_id, capacity_reservation_id=capacity_reservation_id, site_id=site_id,

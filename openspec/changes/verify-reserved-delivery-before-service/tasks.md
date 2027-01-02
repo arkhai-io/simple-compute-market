@@ -185,6 +185,9 @@ and `scripts/tests/test_check_doc_citations.py`.
       - not taken from either: splitting the status parsing into a pure function with
         unit tests.
 
+Merge review (82 F2): what `check_doc_citations.py`'s module docstring said of declared
+new paths is now beside `declared_paths`.
+
 ## 2. Provisioning serves a fulfillment's endpoint identity
 
 Delivers the `compute.endpoint-identity` record, schema version 1, and its read (D25;
@@ -344,6 +347,10 @@ request (#426); keep its retry contract.
       - The service's suite installs the kit from `.dist`. Rebuild with `make
         dist-compute-provisioning dist-compute-provisioning-ansible` before its `make
         test`, or its collection fails on the new names.
+
+Merge review (82 F2): both `endpoint_identity.py` module docstrings say only what their
+module is for; the source meanings sit beside `EndpointIdentitySource`, and the create the
+identity is read from beside the read.
 
 ## 3. Each domain records its buyer-facing host keys
 
@@ -573,6 +580,9 @@ The codecs carry both into the record section 2 serves. Touches:
       that session decides which, within the mock executor's rule that it reads no
       pin.
 
+Merge review (82 F2): the two codecs' module docstrings lost their endpoint-identity
+paragraphs; their identity functions name the `physical-provisioning` heading.
+
 ## 4. An SSH access probe
 
 Delivers the standalone probe tool D4 names: an established SSH client that checks a
@@ -663,6 +673,11 @@ others, matching a pin exactly as before; a pin of a type the client never offer
 reported unpinned. External-process integration against a real `sshd` holding three
 host keys (`test_against_sshd.py`): the RSA and ECDSA pins failed before the fix, which
 `test-before` at `a944d227` shows too (2 failed, 7 passed).
+
+Merge review (82 F1): `test_probe_request.py` holds the probe's request and its result for
+each library error over a double autospecced from `asyncssh.connect`, as a unit test. It
+guards existing behaviour, so no `test-before` applies; with `agent_path=None` removed in a
+copy of the tool it failed. Design D4 states what that test alone proves.
 
 ## 5. Delivery is verified at the deal's endpoint and recorded as evidence
 
@@ -794,6 +809,10 @@ Triage of round 1 (67 F4, F6, F7):
   mapping (`tests/unit/test_access_probe.py`) and a closed loopback port through the
   real probe (`tests/integration/test_access_probe.py`). These pass before and after
   the other fixes; they hold the adapter, and reproduce no defect.
+
+Merge review (82 F2): `verification.py`'s module docstring says what the module is for,
+and `verify` names the requirement; the storefronts' `access_probe.py` docstrings no longer
+list the probe's guarantees.
 
 ## 6. The service end every classifier reads
 
@@ -1147,6 +1166,20 @@ Triage of round 1, the fix commit's checks, run once for the fixes noted under s
   diagnosed by its settlement job, since it has no verification target; bare metal's
   caller of a drive waits for the check, as decided. It did not read every document
   `config load` names, nor `path.py` whole.
+
+Merge review (82 F1, F2), the fix commit's checks, run once for the fixes noted under
+sections 1 to 5. F2 was checked over the docstrings and comments the change added to
+non-test source, from a listing of them.
+- Suites, all passing: SSH access probe unit 44, integration and real `sshd` 12
+  (external-process integration); provisioning contracts 218; `compute_provisioning` 648;
+  `compute_delivery` 169; bare-metal adapter 150 (run again after the last edit); VM adapter
+  312; bare-metal storefront 822; VM storefront 783 in its last summary;
+  `test_check_doc_citations.py` 19 (unit).
+- Fresh-context check, one run, reading only. Fixed: the test cites `connect`'s `config`
+  contract; the bare-metal identity docstring keeps why the pin read is sound; D4 names the
+  failures the unit test alone proves. It found no other problem.
+- `change-workflow run pre-commit --base origin/dev`: `after-functional-change`,
+  `pre-commit-functional` and `pre-commit` each passed, exit 0.
 
 ## 10. The paid-term rule is explicit in the signed terms
 

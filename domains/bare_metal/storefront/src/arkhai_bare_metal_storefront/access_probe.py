@@ -2,8 +2,7 @@
 
 It adapts the standalone SSH access probe to the delivery library's port: the
 probe checks the key a server presents against the keys pinned for the deal and
-asks, without a signature, whether the buyer's key would be accepted. It adds no
-key, opens no session and holds no private key.
+asks, without a signature, whether the buyer's key would be accepted.
 """
 
 from __future__ import annotations

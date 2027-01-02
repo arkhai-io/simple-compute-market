@@ -310,6 +310,11 @@ Rejected: the same probe run by provisioning (it misses the relay and public pat
 provisioning's claim relayed); an in-guest `authorized_keys` check (nothing on the buyer's
 path); a login with a seller-held key (pollutes the tenant's access).
 
+The probe tool's unit test over a double of the SSH client's `connect` takes the options'
+effects from that library's documentation. That a connection lost, disconnected, reset or
+timed out after the pinned key is answered as no answer is proven by that test alone: the
+real `sshd` cannot be asked to produce those failures.
+
 ### D5 — A separate signed delivery read, bound to the deal
 
 A new buyer-scoped operation, `lifecycle_buyer_delivery_read` on `GET

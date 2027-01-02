@@ -29,16 +29,6 @@ result is its fact, or only the mismatch when the fact does not match
 its job. No result carries a credential: the buyer already holds the private
 half of the key that was installed.
 
-A grant that yields evidence also reports the endpoint identity when its host
-connection is pinned: the buyer reaches the host's own sshd, so each delivered
-endpoint, built from the very values of its ``AccessEndpoint``, is bound to the
-connection's ``host_keys`` with the source ``host_connection_pin``. The keys are
-copied from the host the job ran against as the run saw it, which for a real run
-is the pin its host key was just verified against, and the service records the
-copy with the grant's success, so a pin replaced later leaves the deal's record
-as it was. The pin is read here rather than passed through the playbook, which
-needs no knowledge of it. A host with no pin reports no identity.
-
 A failed task is classified from its record by the tags the role puts on the
 tasks that can raise a domain class: the bounded working-data helper's tasks
 carry ``failure_class:cleanup_refused``, the one class an operator can repair —
@@ -246,6 +236,11 @@ def grant_endpoint_identity(
 
     A connection may pin a key of a type the identity record does not carry,
     such as DSA; such a pin binds no endpoint, and the grant reports none.
+
+    The pin is read from the host as the run saw it, which for a real run is the
+    pin its host key was just verified against, so the playbook needs no
+    knowledge of it. See the physical-provisioning specification, "A bare-metal grant
+    records its host's pin as the endpoint identity".
     """
     if evidence is None or not host.host_keys:
         return None
