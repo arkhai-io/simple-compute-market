@@ -367,8 +367,10 @@ _INIT_USER_TEMPLATE = """\
 #                                              # erc1155 = "erc1155_bisection"
 #                                              # [negotiation.policies.erc721]
 #                                              # chain = ["accept_exact_listing"]
-# seller_model_path = "domains/vms/negotiation/src/arkhai_vms_negotiation/rl/models/arkhai_negotiator_seller.pt"
-# buyer_model_path  = "domains/vms/negotiation/src/arkhai_vms_negotiation/rl/models/arkhai_negotiator_buyer.pt"
+
+[negotiation.rl]
+# node_types = 5                               # GPU node-type slots the checkpoint was trained with
+# seller_model_path = ""                       # absolute path; empty runs the packaged checkpoint
 
 [pricing]
 # settlements = [                             # complete structured publication

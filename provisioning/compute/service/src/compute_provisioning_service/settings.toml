@@ -37,6 +37,10 @@ ansible_timeout_seconds = 1800
 vm_playbook_path = "/opt/domains/vms/provisioning/iac/ansible/playbooks/single-tenant/vm-operations.yaml"
 bare_metal_playbook_path = "/opt/domains/bare_metal/provisioning/iac/ansible/playbooks/node-access.yaml"
 management_vars_path = "/opt/domains/vms/provisioning/iac/ansible/inventory/management-vars.yaml"
+# The directory of the compute family's shared roles, which the domains'
+# playbooks name bare. Exported as ANSIBLE_ROLES_PATH at startup; any profile may
+# override it, and an empty one exports nothing.
+ansible_roles_path = "/opt/provisioning/compute/iac/ansible/roles"
 
 # Bare-metal account policy, frozen at grant for bounded working data.
 # Options:

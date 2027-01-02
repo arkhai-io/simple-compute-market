@@ -123,7 +123,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-core-buyer"
-version = "0.11.1"
+version = "0.11.2"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -140,7 +140,7 @@ dependencies = [
     { name = "typer" },
 ]
 wheels = [
-    { path = "arkhai_core_buyer-0.11.1-py3-none-any.whl" },
+    { path = "arkhai_core_buyer-0.11.2-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -180,7 +180,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-alkahest"
-version = "0.14.2"
+version = "0.14.3"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "alkahest-py" },
@@ -194,7 +194,7 @@ dependencies = [
     { name = "web3" },
 ]
 wheels = [
-    { path = "arkhai_kit_alkahest-0.14.2-py3-none-any.whl" },
+    { path = "arkhai_kit_alkahest-0.14.3-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -216,7 +216,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-arkhai-payments"
-version = "0.10.3"
+version = "0.10.4"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -230,7 +230,7 @@ dependencies = [
     { name = "rfc8785" },
 ]
 wheels = [
-    { path = "arkhai_kit_arkhai_payments-0.10.3-py3-none-any.whl" },
+    { path = "arkhai_kit_arkhai_payments-0.10.4-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -460,7 +460,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-vms-buyer"
-version = "0.15.2"
+version = "0.15.3"
 source = { editable = "." }
 dependencies = [
     { name = "alkahest-py" },
@@ -527,7 +527,7 @@ requires-dist = [
     { name = "arkhai-kit-settlement-runtime", specifier = "==0.9.3" },
     { name = "arkhai-vms", specifier = ">=0.9.0" },
     { name = "arkhai-vms-listings", specifier = ">=0.9.0" },
-    { name = "arkhai-vms-negotiation", specifier = ">=0.7.0" },
+    { name = "arkhai-vms-negotiation", specifier = ">=0.8.0" },
     { name = "eth-account", specifier = ">=0.13.0" },
     { name = "pyyaml", specifier = ">=6.0.0" },
     { name = "rich", specifier = ">=13.7.0" },
@@ -563,7 +563,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-vms-negotiation"
-version = "0.7.2"
+version = "0.8.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -575,7 +575,7 @@ dependencies = [
     { name = "arkhai-vms-listings" },
 ]
 wheels = [
-    { path = "arkhai_vms_negotiation-0.7.2-py3-none-any.whl" },
+    { path = "arkhai_vms_negotiation-0.8.0-py3-none-any.whl" },
 ]
 
 [[package]]

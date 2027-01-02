@@ -336,7 +336,7 @@ def test_the_commits_run_is_kept_as_its_pipeline_evidence(tmp_path: Path) -> Non
     directory, summary = fetcher.fetch_evidence(HEAD, root=tmp_path, after_run=42, now=_now,
                                                 runner=runner)
 
-    kept = Path(".snapshot/evidence") / HEAD / "pipeline" / ATTEMPT
+    kept = Path(".artifacts/evidence") / HEAD / "pipeline" / ATTEMPT
     assert directory == tmp_path / kept
     assert summary == {
         "kind": "pipeline", "commit": HEAD, "attempt": ATTEMPT, "workflow": "e2e.yml",
@@ -357,7 +357,7 @@ def test_a_short_commit_is_kept_under_its_full_name(tmp_path: Path) -> None:
     directory, summary = fetcher.fetch_evidence(EARLIER[:7], root=tmp_path, now=_now,
                                                 runner=runner)
 
-    assert directory == tmp_path / ".snapshot/evidence" / EARLIER / "pipeline" / ATTEMPT
+    assert directory == tmp_path / ".artifacts/evidence" / EARLIER / "pipeline" / ATTEMPT
     assert (summary["run"], summary["conclusion"], summary["passed"]) == (42, "failure", False)
 
 
@@ -385,7 +385,7 @@ def test_the_evidence_fetch_exits_by_the_runs_conclusion(
 
     out = capsys.readouterr().out
     assert f"pipeline evidence for the commit {HEAD[:12]}: run 42 concluded {conclusion}" in out
-    assert len(list((tmp_path / ".snapshot/evidence" / HEAD / "pipeline").iterdir())) == 1
+    assert len(list((tmp_path / ".artifacts/evidence" / HEAD / "pipeline").iterdir())) == 1
 
 
 @pytest.mark.parametrize("arguments", [["--run-id", "77"], ["--commit", HEAD]])

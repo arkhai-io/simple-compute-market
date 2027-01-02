@@ -19,13 +19,11 @@ mcp_server_url  = "http://localhost:8080/mcp"
 zerotier_network = ""
 
 # Storage / logging
-# Persist by default: this is the path the seller compose mounts a named
-# volume at (compose/seller.yml -> .../data/storefront) and the one the
-# quickstart documents, so a config that omits db_path still survives a
-# container recreate. `market-storefront-migrate` creates the parent dir. An
-# ephemeral default (e.g. /tmp) silently loses all listing/deal state on
-# restart. Operators running outside the container should set an absolute
-# db_path in storefront.toml.
+# Relative to the working directory, `/app` in the image, which no volume backs:
+# a deployment keeps its listings and deals across restarts by stating a db_path
+# under the directory its volume mounts, as the storefront chart does for an
+# agent whose configuration omits one. `market-storefront-migrate` creates the
+# parent directory.
 db_path         = "./src/market_storefront/data/storefront/agent.db"
 log_file_path   = ""
 log_level       = "INFO"
@@ -212,13 +210,21 @@ webhook_timeout = 5.0
 # use [negotiation.policies.<kind>] chain = [...] when a kind needs
 # its own guard + terminal sequence.
 policies           = ["has_matching_inventory_guard", "escrow_shape_guard", "bisection"]
-seller_model_path  = "domains/vms/negotiation/src/arkhai_vms_negotiation/rl/models/arkhai_negotiator_seller.pt"
-buyer_model_path   = "domains/vms/negotiation/src/arkhai_vms_negotiation/rl/models/arkhai_negotiator_buyer.pt"
 extra_policy_paths = []
 # One commercial floor for every shape priced by the advertised rate structure,
 # in basis points of the advertised rates: an integer from 0 to 10000, so the
 # advertised rates are always a price the storefront accepts.
 multiplier_floor_bps = 10000
+
+[negotiation.rl]
+# What the `rl` policy runs. Read at startup whether or not a policy names it;
+# any other key here is refused.
+# How many GPU node-type slots the checkpoint was trained with, an integer of 1
+# or more. A checkpoint trained with another count does not load.
+node_types        = 5
+# Absolute path of the seller's checkpoint; empty runs the one the negotiation
+# package ships.
+seller_model_path = ""
 
 [pricing]
 # Structured settlement option defaults. Each entry is one complete clause;

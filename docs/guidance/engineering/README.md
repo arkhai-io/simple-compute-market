@@ -36,7 +36,7 @@ the code imports carries its language's tag.
 | `engineering` | layer | Holds in a repository that uses neither the change workflow nor OpenSpec |
 | `documentation` | topic | Permanent documents: the kind of material each holds, current state, provenance, citations and relative links, maintaining written rules |
 | `comments` | topic | Comments and docstrings: what they say and what they never say |
-| `diagrams` | topic | Diagrams, their sources, and what holds them to what they draw |
+| `diagrams` | topic | Diagrams, their sources and exports, what holds them to what they draw, and what they draw and label |
 | `dependencies` | topic | Imports and declared dependencies, and where a package belongs |
 | `testing` | topic | Test levels, the coverage between them, seams, doubles, and determinism |
 | `implementation` | topic | How production code is written: guards, libraries, composition and class hierarchies, service layering, operations safe to repeat, the time a process reads, operator controls |
@@ -50,8 +50,9 @@ the code imports carries its language's tag.
 | `packaging` | topic | Builds, artifacts, locks, environments, and images |
 | `deployment` | topic | How a service is deployed and started: dependencies, startup refusals, the check before deploying, rehearsal |
 | `versioning` | topic | Version numbers, compatibility commitments, versioned contracts, and retiring compatibility |
-| `releasing` | topic | How built artifacts become a release: where they are stored, how their qualification is recorded, and how the release is described to its users |
+| `releasing` | topic | How built artifacts become a release: where they are stored, how a build is described, loaded and promoted, where what runs is recorded, how their qualification is recorded, and how the release is described to its users |
 | `operational-commands` | topic | Commands, build targets, and scripts an operator, a job, or a deployment runs to change a system's state outside its routine work: how they guard their effects and how they are accepted |
+| `cross-repository` | topic | What one repository offers others, and how it takes in another's artifacts |
 | `python` | tool | The Python language and the libraries Python code imports |
 | `uv` | tool | The uv package and project manager |
 | `hatchling` | tool | The Hatchling build backend |

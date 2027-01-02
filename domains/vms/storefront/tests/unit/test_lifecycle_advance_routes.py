@@ -1,10 +1,8 @@
 """Each registered loop step reports a loop name the lifecycle controller knows.
 
-A loop's name is spelled where `lifecycle_steps.py` registers its timer, which
-the controller gates under, and in what its step reports. The first is covered
-by `test_loop_gate_wiring.py`; this covers the second, which had already
-drifted once -- a route named an engine that no longer existed and reported a
-name nothing used any more.
+The lifecycle timer registration and the route's step response must agree
+on the loop name. `test_loop_gate_wiring.py` covers the registration. This
+suite covers the response.
 
 The response name is load-bearing, not cosmetic: a caller advances a loop and
 then reads the loop states to see whether it is held, and a reported name that

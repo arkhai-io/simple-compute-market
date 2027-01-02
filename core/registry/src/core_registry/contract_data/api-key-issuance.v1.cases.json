@@ -1,0 +1,1338 @@
+{
+  "contract": "api-key-issuance.v1",
+  "vocabulary": {
+    "replay": "Each case is replayed against registries holding no key and no issuance, its steps in order. A step goes to the registry under test, or, naming \"registry\": \"other\", to a second registry of another authority.",
+    "bindings": {
+      "$admin_key": "the administrator key of the registry the step goes to, supplied by the replayer",
+      "$registry_authority": "the authority principal the signed descriptor of the registry under test names",
+      "$other_registry_authority": "the authority principal the signed descriptor of the second registry names",
+      "capture": "names fields of a step's answer as further bindings for the case's later steps"
+    },
+    "steps": {
+      "\"response\": \"lost\"": "the request takes effect and the caller never reads its answer",
+      "status": "the answer's status",
+      "schema": "the schema of the version's OpenAPI document the answer's body matches",
+      "empty": "the answer has no body",
+      "body": "fields of the body and the values they equal",
+      "matches": "string fields of the body and the patterns they match",
+      "absent": "fields the body does not have",
+      "non_null": "fields of the body that are not null",
+      "same_key_as_step": "the answer names the key id the step at that index, counted from 0, answered",
+      "same_as_step": "fields of the body equal to the same field of the step at that index"
+    }
+  },
+  "cases": [
+    {
+      "name": "first_issue",
+      "steps": [
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/admin/api-keys/issuances/case-first-01",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$registry_authority"
+            },
+            "body": {
+              "name": "storefront-a",
+              "scope": "write"
+            }
+          },
+          "expect": {
+            "status": 201,
+            "schema": "IssuedApiKey",
+            "body": {
+              "registry_authority": "$registry_authority",
+              "issuance_id": "case-first-01",
+              "name": "storefront-a",
+              "scope": "write",
+              "revoked_at": null
+            },
+            "matches": {
+              "key": "^[A-Za-z0-9_-]{43}$"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "exact_replay",
+      "steps": [
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/admin/api-keys/issuances/case-replay-01",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$registry_authority"
+            },
+            "body": {
+              "name": "storefront-a",
+              "scope": "write"
+            }
+          },
+          "expect": {
+            "status": 201,
+            "schema": "IssuedApiKey",
+            "body": {
+              "registry_authority": "$registry_authority",
+              "issuance_id": "case-replay-01",
+              "name": "storefront-a",
+              "scope": "write",
+              "revoked_at": null
+            },
+            "matches": {
+              "key": "^[A-Za-z0-9_-]{43}$"
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/admin/api-keys/issuances/case-replay-01",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$registry_authority"
+            },
+            "body": {
+              "name": "storefront-a",
+              "scope": "write"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "schema": "ApiKeyIssuanceReceipt",
+            "same_key_as_step": 0,
+            "absent": [
+              "key"
+            ],
+            "body": {
+              "revoked_at": null,
+              "name": "storefront-a",
+              "scope": "write"
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/admin/api-keys/issuances/case-replay-01",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$registry_authority"
+            },
+            "body": {
+              "name": "storefront-a",
+              "scope": "write"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "schema": "ApiKeyIssuanceReceipt",
+            "same_key_as_step": 0,
+            "absent": [
+              "key"
+            ],
+            "same_as_step": {
+              "created_at": 1
+            },
+            "body": {
+              "registry_authority": "$registry_authority",
+              "issuance_id": "case-replay-01"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "conflict",
+      "steps": [
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/admin/api-keys/issuances/case-conflict-01",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$registry_authority"
+            },
+            "body": {
+              "name": "storefront-a",
+              "scope": "write"
+            }
+          },
+          "expect": {
+            "status": 201,
+            "schema": "IssuedApiKey",
+            "body": {
+              "registry_authority": "$registry_authority",
+              "issuance_id": "case-conflict-01",
+              "name": "storefront-a",
+              "scope": "write",
+              "revoked_at": null
+            },
+            "matches": {
+              "key": "^[A-Za-z0-9_-]{43}$"
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/admin/api-keys/issuances/case-conflict-01",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$registry_authority"
+            },
+            "body": {
+              "name": "storefront-a",
+              "scope": "read"
+            }
+          },
+          "expect": {
+            "status": 409,
+            "schema": "IssuanceRefusal",
+            "body": {
+              "code": "issuance_conflict",
+              "issuance_id": "case-conflict-01"
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/admin/api-keys/issuances/case-conflict-01",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$registry_authority"
+            },
+            "body": {
+              "name": "storefront-b",
+              "scope": "write"
+            }
+          },
+          "expect": {
+            "status": 409,
+            "schema": "IssuanceRefusal",
+            "body": {
+              "code": "issuance_conflict",
+              "issuance_id": "case-conflict-01"
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/admin/api-keys/issuances/case-conflict-01",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$registry_authority"
+            },
+            "body": {
+              "name": "storefront-a",
+              "scope": "write"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "schema": "ApiKeyIssuanceReceipt",
+            "same_key_as_step": 0,
+            "absent": [
+              "key"
+            ],
+            "body": {
+              "revoked_at": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdrawn_absence",
+      "steps": [
+        {
+          "request": {
+            "method": "DELETE",
+            "path": "/admin/api-keys/issuances/case-absent-01",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$registry_authority"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "schema": "ApiKeyIssuanceWithdrawal",
+            "body": {
+              "registry_authority": "$registry_authority",
+              "issuance_id": "case-absent-01",
+              "key": null
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "DELETE",
+            "path": "/admin/api-keys/issuances/case-absent-01",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$registry_authority"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "schema": "ApiKeyIssuanceWithdrawal",
+            "body": {
+              "registry_authority": "$registry_authority",
+              "issuance_id": "case-absent-01",
+              "key": null
+            },
+            "same_as_step": {
+              "withdrawn_at": 0
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdrawn_refusal",
+      "steps": [
+        {
+          "request": {
+            "method": "DELETE",
+            "path": "/admin/api-keys/issuances/case-withdrawn-01",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$registry_authority"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "schema": "ApiKeyIssuanceWithdrawal",
+            "body": {
+              "registry_authority": "$registry_authority",
+              "issuance_id": "case-withdrawn-01",
+              "key": null
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/admin/api-keys/issuances/case-withdrawn-01",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$registry_authority"
+            },
+            "body": {
+              "name": "storefront-a",
+              "scope": "write"
+            }
+          },
+          "expect": {
+            "status": 409,
+            "schema": "IssuanceRefusal",
+            "body": {
+              "code": "issuance_withdrawn",
+              "issuance_id": "case-withdrawn-01"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "minted_then_withdrawn",
+      "steps": [
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/admin/api-keys/issuances/case-minted-01",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$registry_authority"
+            },
+            "body": {
+              "name": "storefront-a",
+              "scope": "write"
+            }
+          },
+          "expect": {
+            "status": 201,
+            "schema": "IssuedApiKey",
+            "body": {
+              "registry_authority": "$registry_authority",
+              "issuance_id": "case-minted-01",
+              "name": "storefront-a",
+              "scope": "write",
+              "revoked_at": null
+            },
+            "matches": {
+              "key": "^[A-Za-z0-9_-]{43}$"
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "DELETE",
+            "path": "/admin/api-keys/issuances/case-minted-01",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$registry_authority"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "schema": "ApiKeyIssuanceWithdrawal",
+            "body": {
+              "registry_authority": "$registry_authority",
+              "issuance_id": "case-minted-01"
+            },
+            "same_key_as_step": 0
+          }
+        },
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/admin/api-keys/issuances/case-minted-01",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$registry_authority"
+            },
+            "body": {
+              "name": "storefront-a",
+              "scope": "write"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "schema": "ApiKeyIssuanceReceipt",
+            "same_key_as_step": 0,
+            "absent": [
+              "key"
+            ],
+            "body": {
+              "revoked_at": null
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "DELETE",
+            "path": "/admin/api-keys/issuances/case-minted-01",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$registry_authority"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "schema": "ApiKeyIssuanceWithdrawal",
+            "same_key_as_step": 0,
+            "same_as_step": {
+              "withdrawn_at": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "lost_response",
+      "steps": [
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/admin/api-keys/issuances/case-lost-01",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$registry_authority"
+            },
+            "body": {
+              "name": "storefront-a",
+              "scope": "write"
+            }
+          },
+          "response": "lost"
+        },
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/admin/api-keys/issuances/case-lost-01",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$registry_authority"
+            },
+            "body": {
+              "name": "storefront-a",
+              "scope": "write"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "schema": "ApiKeyIssuanceReceipt",
+            "same_key_as_step": 0,
+            "absent": [
+              "key"
+            ],
+            "body": {
+              "registry_authority": "$registry_authority",
+              "issuance_id": "case-lost-01"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "unauthorized",
+      "steps": [
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/admin/api-keys/issuances/case-unauthorized-01",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$registry_authority"
+            },
+            "body": {
+              "name": "storefront-a",
+              "scope": "write"
+            }
+          },
+          "expect": {
+            "status": 201,
+            "schema": "IssuedApiKey",
+            "body": {
+              "registry_authority": "$registry_authority",
+              "issuance_id": "case-unauthorized-01",
+              "name": "storefront-a",
+              "scope": "write",
+              "revoked_at": null
+            },
+            "matches": {
+              "key": "^[A-Za-z0-9_-]{43}$"
+            },
+            "capture": {
+              "key_id": "id"
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/admin/api-keys/issuances/case-unauthorized-02",
+            "headers": {
+              "Expected-Registry-Authority": "$registry_authority"
+            },
+            "body": {
+              "name": "storefront-a",
+              "scope": "write"
+            }
+          },
+          "expect": {
+            "status": 401,
+            "schema": "HttpRefusal"
+          }
+        },
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/admin/api-keys/issuances/case-unauthorized-02",
+            "headers": {
+              "Authorization": "Bearer not-the-administrator-key",
+              "Expected-Registry-Authority": "$registry_authority"
+            },
+            "body": {
+              "name": "storefront-a",
+              "scope": "write"
+            }
+          },
+          "expect": {
+            "status": 401,
+            "schema": "HttpRefusal"
+          }
+        },
+        {
+          "request": {
+            "method": "DELETE",
+            "path": "/admin/api-keys/issuances/case-unauthorized-03",
+            "headers": {
+              "Expected-Registry-Authority": "$registry_authority"
+            }
+          },
+          "expect": {
+            "status": 401,
+            "schema": "HttpRefusal"
+          }
+        },
+        {
+          "request": {
+            "method": "DELETE",
+            "path": "/admin/api-keys/issuances/case-unauthorized-03",
+            "headers": {
+              "Authorization": "Bearer not-the-administrator-key",
+              "Expected-Registry-Authority": "$registry_authority"
+            }
+          },
+          "expect": {
+            "status": 401,
+            "schema": "HttpRefusal"
+          }
+        },
+        {
+          "request": {
+            "method": "DELETE",
+            "path": "/admin/api-keys/$key_id",
+            "headers": {
+              "Expected-Registry-Authority": "$registry_authority"
+            }
+          },
+          "expect": {
+            "status": 401,
+            "schema": "HttpRefusal"
+          }
+        },
+        {
+          "request": {
+            "method": "DELETE",
+            "path": "/admin/api-keys/$key_id",
+            "headers": {
+              "Authorization": "Bearer not-the-administrator-key",
+              "Expected-Registry-Authority": "$registry_authority"
+            }
+          },
+          "expect": {
+            "status": 401,
+            "schema": "HttpRefusal"
+          }
+        },
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/admin/api-keys/issuances/case-unauthorized-01",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$registry_authority"
+            },
+            "body": {
+              "name": "storefront-a",
+              "scope": "write"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "schema": "ApiKeyIssuanceReceipt",
+            "same_key_as_step": 0,
+            "absent": [
+              "key"
+            ],
+            "body": {
+              "revoked_at": null
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/admin/api-keys/issuances/case-unauthorized-02",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$registry_authority"
+            },
+            "body": {
+              "name": "storefront-a",
+              "scope": "write"
+            }
+          },
+          "expect": {
+            "status": 201,
+            "schema": "IssuedApiKey",
+            "body": {
+              "registry_authority": "$registry_authority",
+              "issuance_id": "case-unauthorized-02",
+              "name": "storefront-a",
+              "scope": "write",
+              "revoked_at": null
+            },
+            "matches": {
+              "key": "^[A-Za-z0-9_-]{43}$"
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/admin/api-keys/issuances/case-unauthorized-03",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$registry_authority"
+            },
+            "body": {
+              "name": "storefront-a",
+              "scope": "write"
+            }
+          },
+          "expect": {
+            "status": 201,
+            "schema": "IssuedApiKey",
+            "body": {
+              "registry_authority": "$registry_authority",
+              "issuance_id": "case-unauthorized-03",
+              "name": "storefront-a",
+              "scope": "write",
+              "revoked_at": null
+            },
+            "matches": {
+              "key": "^[A-Za-z0-9_-]{43}$"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "malformed_issuance_id",
+      "steps": [
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/admin/api-keys/issuances/-case-malformed-01",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$registry_authority"
+            },
+            "body": {
+              "name": "storefront-a",
+              "scope": "write"
+            }
+          },
+          "expect": {
+            "status": 422,
+            "schema": "HTTPValidationError"
+          }
+        },
+        {
+          "request": {
+            "method": "DELETE",
+            "path": "/admin/api-keys/issuances/-case-malformed-01",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$registry_authority"
+            }
+          },
+          "expect": {
+            "status": 422,
+            "schema": "HTTPValidationError"
+          }
+        }
+      ]
+    },
+    {
+      "name": "missing_scope_under_a_minted_id",
+      "steps": [
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/admin/api-keys/issuances/case-scope-01",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$registry_authority"
+            },
+            "body": {
+              "name": "storefront-a",
+              "scope": "write"
+            }
+          },
+          "expect": {
+            "status": 201,
+            "schema": "IssuedApiKey",
+            "body": {
+              "registry_authority": "$registry_authority",
+              "issuance_id": "case-scope-01",
+              "name": "storefront-a",
+              "scope": "write",
+              "revoked_at": null
+            },
+            "matches": {
+              "key": "^[A-Za-z0-9_-]{43}$"
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/admin/api-keys/issuances/case-scope-01",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$registry_authority"
+            },
+            "body": {
+              "name": "storefront-a"
+            }
+          },
+          "expect": {
+            "status": 422,
+            "schema": "HTTPValidationError"
+          }
+        },
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/admin/api-keys/issuances/case-scope-01",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$registry_authority"
+            },
+            "body": {
+              "name": "storefront-a",
+              "scope": "write"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "schema": "ApiKeyIssuanceReceipt",
+            "same_key_as_step": 0,
+            "absent": [
+              "key"
+            ],
+            "body": {
+              "revoked_at": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "revoke_repeated_after_a_lost_answer",
+      "steps": [
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/admin/api-keys/issuances/case-revoke-01",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$registry_authority"
+            },
+            "body": {
+              "name": "storefront-a",
+              "scope": "write"
+            }
+          },
+          "expect": {
+            "status": 201,
+            "schema": "IssuedApiKey",
+            "body": {
+              "registry_authority": "$registry_authority",
+              "issuance_id": "case-revoke-01",
+              "name": "storefront-a",
+              "scope": "write",
+              "revoked_at": null
+            },
+            "matches": {
+              "key": "^[A-Za-z0-9_-]{43}$"
+            },
+            "capture": {
+              "key_id": "id"
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "DELETE",
+            "path": "/admin/api-keys/$key_id",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$registry_authority"
+            }
+          },
+          "response": "lost"
+        },
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/admin/api-keys/issuances/case-revoke-01",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$registry_authority"
+            },
+            "body": {
+              "name": "storefront-a",
+              "scope": "write"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "schema": "ApiKeyIssuanceReceipt",
+            "same_key_as_step": 0,
+            "absent": [
+              "key"
+            ],
+            "non_null": [
+              "revoked_at"
+            ],
+            "body": {
+              "registry_authority": "$registry_authority",
+              "issuance_id": "case-revoke-01"
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "DELETE",
+            "path": "/admin/api-keys/$key_id",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$registry_authority"
+            }
+          },
+          "expect": {
+            "status": 204,
+            "empty": true
+          }
+        },
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/admin/api-keys/issuances/case-revoke-01",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$registry_authority"
+            },
+            "body": {
+              "name": "storefront-a",
+              "scope": "write"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "schema": "ApiKeyIssuanceReceipt",
+            "same_key_as_step": 0,
+            "absent": [
+              "key"
+            ],
+            "non_null": [
+              "revoked_at"
+            ],
+            "same_as_step": {
+              "revoked_at": 2
+            },
+            "body": {
+              "registry_authority": "$registry_authority",
+              "issuance_id": "case-revoke-01"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "revoke_unknown_key",
+      "steps": [
+        {
+          "request": {
+            "method": "DELETE",
+            "path": "/admin/api-keys/999999999",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$registry_authority"
+            }
+          },
+          "expect": {
+            "status": 404,
+            "schema": "HttpRefusal"
+          }
+        }
+      ]
+    },
+    {
+      "name": "no_authority_header",
+      "steps": [
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/admin/api-keys/issuances/case-header-01",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$registry_authority"
+            },
+            "body": {
+              "name": "storefront-a",
+              "scope": "write"
+            }
+          },
+          "expect": {
+            "status": 201,
+            "schema": "IssuedApiKey",
+            "body": {
+              "registry_authority": "$registry_authority",
+              "issuance_id": "case-header-01",
+              "name": "storefront-a",
+              "scope": "write",
+              "revoked_at": null
+            },
+            "matches": {
+              "key": "^[A-Za-z0-9_-]{43}$"
+            },
+            "capture": {
+              "key_id": "id"
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/admin/api-keys/issuances/case-header-02",
+            "headers": {
+              "Authorization": "Bearer $admin_key"
+            },
+            "body": {
+              "name": "storefront-a",
+              "scope": "write"
+            }
+          },
+          "expect": {
+            "status": 422,
+            "schema": "HTTPValidationError"
+          }
+        },
+        {
+          "request": {
+            "method": "DELETE",
+            "path": "/admin/api-keys/issuances/case-header-03",
+            "headers": {
+              "Authorization": "Bearer $admin_key"
+            }
+          },
+          "expect": {
+            "status": 422,
+            "schema": "HTTPValidationError"
+          }
+        },
+        {
+          "request": {
+            "method": "DELETE",
+            "path": "/admin/api-keys/$key_id",
+            "headers": {
+              "Authorization": "Bearer $admin_key"
+            }
+          },
+          "expect": {
+            "status": 204,
+            "empty": true
+          }
+        },
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/admin/api-keys/issuances/case-header-01",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$registry_authority"
+            },
+            "body": {
+              "name": "storefront-a",
+              "scope": "write"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "schema": "ApiKeyIssuanceReceipt",
+            "same_key_as_step": 0,
+            "absent": [
+              "key"
+            ],
+            "non_null": [
+              "revoked_at"
+            ],
+            "body": {
+              "registry_authority": "$registry_authority",
+              "issuance_id": "case-header-01"
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/admin/api-keys/issuances/case-header-02",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$registry_authority"
+            },
+            "body": {
+              "name": "storefront-a",
+              "scope": "write"
+            }
+          },
+          "expect": {
+            "status": 201,
+            "schema": "IssuedApiKey",
+            "body": {
+              "registry_authority": "$registry_authority",
+              "issuance_id": "case-header-02",
+              "name": "storefront-a",
+              "scope": "write",
+              "revoked_at": null
+            },
+            "matches": {
+              "key": "^[A-Za-z0-9_-]{43}$"
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/admin/api-keys/issuances/case-header-03",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$registry_authority"
+            },
+            "body": {
+              "name": "storefront-a",
+              "scope": "write"
+            }
+          },
+          "expect": {
+            "status": 201,
+            "schema": "IssuedApiKey",
+            "body": {
+              "registry_authority": "$registry_authority",
+              "issuance_id": "case-header-03",
+              "name": "storefront-a",
+              "scope": "write",
+              "revoked_at": null
+            },
+            "matches": {
+              "key": "^[A-Za-z0-9_-]{43}$"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "cross_registry_collision",
+      "steps": [
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/admin/api-keys/issuances/case-collision-01",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$registry_authority"
+            },
+            "body": {
+              "name": "storefront-a",
+              "scope": "write"
+            }
+          },
+          "expect": {
+            "status": 201,
+            "schema": "IssuedApiKey",
+            "body": {
+              "registry_authority": "$registry_authority",
+              "issuance_id": "case-collision-01",
+              "name": "storefront-a",
+              "scope": "write",
+              "revoked_at": null
+            },
+            "matches": {
+              "key": "^[A-Za-z0-9_-]{43}$"
+            },
+            "capture": {
+              "key_id": "id"
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/admin/api-keys/issuances/case-collision-01",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$other_registry_authority"
+            },
+            "body": {
+              "name": "storefront-a",
+              "scope": "write"
+            }
+          },
+          "registry": "other",
+          "expect": {
+            "status": 201,
+            "schema": "IssuedApiKey",
+            "body": {
+              "registry_authority": "$other_registry_authority",
+              "issuance_id": "case-collision-01",
+              "name": "storefront-a",
+              "scope": "write",
+              "revoked_at": null
+            },
+            "matches": {
+              "key": "^[A-Za-z0-9_-]{43}$"
+            },
+            "same_key_as_step": 0
+          }
+        },
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/admin/api-keys/issuances/case-collision-02",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$other_registry_authority"
+            },
+            "body": {
+              "name": "storefront-a",
+              "scope": "write"
+            }
+          },
+          "expect": {
+            "status": 412,
+            "schema": "AuthorityMismatch",
+            "body": {
+              "code": "authority_mismatch",
+              "registry_authority": "$registry_authority"
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "DELETE",
+            "path": "/admin/api-keys/issuances/case-collision-03",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$other_registry_authority"
+            }
+          },
+          "expect": {
+            "status": 412,
+            "schema": "AuthorityMismatch",
+            "body": {
+              "code": "authority_mismatch",
+              "registry_authority": "$registry_authority"
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "DELETE",
+            "path": "/admin/api-keys/$key_id",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$other_registry_authority"
+            }
+          },
+          "expect": {
+            "status": 412,
+            "schema": "AuthorityMismatch",
+            "body": {
+              "code": "authority_mismatch",
+              "registry_authority": "$registry_authority"
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/admin/api-keys/issuances/case-collision-01",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$registry_authority"
+            },
+            "body": {
+              "name": "storefront-a",
+              "scope": "write"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "schema": "ApiKeyIssuanceReceipt",
+            "same_key_as_step": 0,
+            "absent": [
+              "key"
+            ],
+            "body": {
+              "revoked_at": null
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/admin/api-keys/issuances/case-collision-01",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$other_registry_authority"
+            },
+            "body": {
+              "name": "storefront-a",
+              "scope": "write"
+            }
+          },
+          "registry": "other",
+          "expect": {
+            "status": 200,
+            "schema": "ApiKeyIssuanceReceipt",
+            "same_key_as_step": 1,
+            "absent": [
+              "key"
+            ],
+            "body": {
+              "registry_authority": "$other_registry_authority",
+              "revoked_at": null
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/admin/api-keys/issuances/case-collision-02",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$registry_authority"
+            },
+            "body": {
+              "name": "storefront-a",
+              "scope": "write"
+            }
+          },
+          "expect": {
+            "status": 201,
+            "schema": "IssuedApiKey",
+            "body": {
+              "registry_authority": "$registry_authority",
+              "issuance_id": "case-collision-02",
+              "name": "storefront-a",
+              "scope": "write",
+              "revoked_at": null
+            },
+            "matches": {
+              "key": "^[A-Za-z0-9_-]{43}$"
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/admin/api-keys/issuances/case-collision-03",
+            "headers": {
+              "Authorization": "Bearer $admin_key",
+              "Expected-Registry-Authority": "$registry_authority"
+            },
+            "body": {
+              "name": "storefront-a",
+              "scope": "write"
+            }
+          },
+          "expect": {
+            "status": 201,
+            "schema": "IssuedApiKey",
+            "body": {
+              "registry_authority": "$registry_authority",
+              "issuance_id": "case-collision-03",
+              "name": "storefront-a",
+              "scope": "write",
+              "revoked_at": null
+            },
+            "matches": {
+              "key": "^[A-Za-z0-9_-]{43}$"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -31,6 +31,30 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 
 {{/*
+The labels a workload pod carries after its selector labels: global.podLabels
+merged with the chart's own podLabels, the chart's own winning on a key both
+set. Called with the root context as `root` and the pod's selector labels, as a
+map, as `selector`. No chart sets a default for global.podLabels and this reads
+it with an empty one, so a parent chart's reaches this chart as Helm passes any
+global. A key naming one of the pod's selector labels would change which pods
+the selector matches, so rendering refuses it, naming the key. Helm test pods
+take none: they carry only the test labels.
+*/}}
+{{- define "e2e-tests.podLabels" -}}
+{{- $global := (.root.Values.global | default dict).podLabels | default dict -}}
+{{- $labels := dict -}}
+{{- range $key, $value := merge (dict) (.root.Values.podLabels | default dict) $global -}}
+{{- if hasKey $.selector $key -}}
+{{- fail (printf "podLabels: %s is a selector label of this pod; a pod label cannot set it" $key) -}}
+{{- end -}}
+{{- $_ := set $labels $key (toString $value) -}}
+{{- end -}}
+{{- if $labels -}}
+{{- toYaml $labels -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 Labels for this chart's Helm test pod. Every workload selector in the release
 requires app.kubernetes.io/name, so a test pod carries the release's other
 labels but never that one: selecting a workload's pods by its selector, as

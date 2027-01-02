@@ -136,7 +136,7 @@ def test_the_retired_credential_variable_is_refused_as_a_retired_setting():
         refuse_retired_signing_variable({"ARKHAI_IDENTITY_CREDENTIAL": ""})
 
 
-def test_provisioning_bootstrap_uses_resolver_environment_and_file_precedence(
+def test_provisioning_bootstrap_layers_the_directorys_profiles_in_order(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -173,10 +173,7 @@ def test_provisioning_bootstrap_uses_resolver_environment_and_file_precedence(
     monkeypatch.setattr(config_module, "_BOOTSTRAP_OPTIONS", options)
 
     result = config_module._load_bootstrap(
-        {
-            "CONFIG_DIRECTORY": str(tmp_path),
-            "ACTIVE_PROFILES": " first, second, missing ",
-        }
+        config_directory=str(tmp_path), active_profiles=" first, second, missing "
     )
 
     assert result.config_directory == tmp_path
@@ -197,6 +194,29 @@ def test_provisioning_bootstrap_uses_resolver_environment_and_file_precedence(
     assert options.envvar_prefix == "PROVISIONING"
     assert options.nested_separator_keyword == "envvar_separator"
     assert options.filter_missing_includes is True
+
+
+def test_provisioning_bootstrap_without_a_directory_includes_the_packaged_base_file_alone() -> None:
+    result = config_module._load_bootstrap(config_directory=None, active_profiles="")
+
+    assert result.config_directory == _PACKAGED_CONFIG
+    assert result.active_profiles == ()
+    assert result.includes == (_PACKAGED_CONFIG / "config.yml",)
+
+
+def test_provisioning_bootstrap_without_profiles_loads_no_profile_file(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "config.yml").write_text("base_only: base\n")
+    (tmp_path / "config-first.yml").write_text("first_only: first\n")
+
+    result = config_module._load_bootstrap(
+        config_directory=str(tmp_path), active_profiles=""
+    )
+
+    assert result.includes == (tmp_path / "config.yml",)
+    assert result.settings.BASE_ONLY == "base"
+    assert not result.settings.exists("FIRST_ONLY")
 
 
 def test_provisioning_bootstrap_dotenv_uses_environment_layer_without_dotenv_local(
@@ -239,7 +259,7 @@ def test_provisioning_bootstrap_dotenv_uses_environment_layer_without_dotenv_loc
     monkeypatch.setattr(config_module, "_BOOTSTRAP_OPTIONS", options)
 
     result = config_module._load_bootstrap(
-        {"CONFIG_DIRECTORY": str(tmp_path), "ACTIVE_PROFILES": ""}
+        config_directory=str(tmp_path), active_profiles=""
     )
 
     values = result.settings.BOOTSTRAP_CHARACTERIZATION
@@ -285,7 +305,7 @@ def _layered_settings(
     )
     monkeypatch.setattr(config_module, "_BOOTSTRAP_OPTIONS", options)
     result = config_module._load_bootstrap(
-        {"CONFIG_DIRECTORY": str(tmp_path), "ACTIVE_PROFILES": "first"}
+        config_directory=str(tmp_path), active_profiles="first"
     )
     return Settings(result.settings)
 
@@ -482,7 +502,7 @@ def test_the_packaged_configuration_states_no_retired_setting(
     options = replace(config_module._BOOTSTRAP_OPTIONS, load_dotenv=False)
     monkeypatch.setattr(config_module, "_BOOTSTRAP_OPTIONS", options)
     result = config_module._load_bootstrap(
-        {"CONFIG_DIRECTORY": str(_PACKAGED_CONFIG), "ACTIVE_PROFILES": profiles}
+        config_directory=str(_PACKAGED_CONFIG), active_profiles=profiles
     )
     settings = Settings(result.settings)
 

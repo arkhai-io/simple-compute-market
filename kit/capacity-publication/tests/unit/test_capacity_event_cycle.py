@@ -1,11 +1,8 @@
 """One capacity-event cycle is callable, and a dry run of it changes nothing.
 
-The feed position used to live in the poller's closure, so a single cycle was
-not callable from anywhere else: a scenario that paused the loop could only
-wait for it, and waiting on a poller is the sleep this suite forbids. These
-tests bind the extracted cycle and the invariant that made the extraction
-delicate -- one position per site, shared by the poller and any advance,
-because a second cursor would replay events or skip past them.
+The poller and manual advance share one position per site. Independent
+cursors could replay events or skip them. Calling the cycle directly lets
+the scenario advance that position while the timer is paused.
 """
 
 from __future__ import annotations

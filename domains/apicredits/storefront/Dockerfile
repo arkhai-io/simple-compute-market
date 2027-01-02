@@ -46,7 +46,6 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # Stage 2: runtime
 FROM --platform=linux/amd64 ghcr.io/astral-sh/uv:python${PYTHON_VERSION}-bookworm-slim AS runtime
 
-ENV UV_HTTP_RETRIES=10
 RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/* && \
     useradd -m -s /bin/sh appuser && mkdir -p /app/data && chown -R appuser:appuser /app
 USER appuser
@@ -61,7 +60,6 @@ ENV XDG_CONFIG_HOME="/etc"
 
 
 ARG PORT=8000
-ENV PORT=${PORT}
 EXPOSE ${PORT}
 
 HEALTHCHECK --interval=10s --timeout=5s --retries=6 --start-period=10s \

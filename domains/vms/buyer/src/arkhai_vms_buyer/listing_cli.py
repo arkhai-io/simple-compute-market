@@ -5,11 +5,6 @@ operations that hit the operator-run listing registry:
 
     market listing list           # browse open listings
     market listing show <id>      # inspect a single listing
-
-Listing publication, closing, refunds, claims, and discovery used to
-live here too, but those endpoints live on a storefront and only made
-sense in the symmetric era when buyers also ran agents. They moved
-out with the buyer-as-pure-client refactor.
 """
 
 from __future__ import annotations

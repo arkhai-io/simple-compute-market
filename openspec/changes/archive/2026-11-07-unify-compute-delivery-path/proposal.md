@@ -15,7 +15,7 @@ again, leaving a reservation that never expires.
 
 One compute-family path removes those divergences without making the market-neutral
 kits own compute delivery. This is the delivery portion of Goal 8 in
-[`docs/development/ROADMAP.md`](../../../docs/development/ROADMAP.md#goal-8--sell-compute-by-the-period-until-either-party-stops).
+[`docs/development/ROADMAP.md`](../../../../docs/development/ROADMAP.md#goal-8--sell-compute-by-the-period-until-either-party-stops).
 
 ## What Changes
 

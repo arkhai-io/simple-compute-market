@@ -41,7 +41,7 @@ reinit: init-venv
 
 IMAGE_NAME ?= arkhai
 IMAGE_TAG  ?= e2e-tests
-GIT_SUFFIX := $(shell git rev-parse --short=9 HEAD)
+GIT_SUFFIX := $(shell git rev-parse --short=9 HEAD 2>/dev/null)
 # Appended to the image's tag; the root Makefile's IMAGE_SUFFIX. A suffixed build
 # is tagged per change alone: a commit tag would keep one image per validated commit.
 # The targets that run the image use the bare tag, as the pipeline lanes do.
@@ -55,7 +55,7 @@ build: build-images
 # The image records the wheelhouse's digest, which a missing declared wheel refuses.
 build-images: reinit
 	digest=$$(python3 ../scripts/wheelhouse_digest.py) && \
-	cd .. && docker build --build-arg WHEELHOUSE_DIGEST=$$digest -t $(IMAGE_NAME):$(IMAGE_TAG)$(IMAGE_SUFFIX) -f e2e-tests/Dockerfile .
+	cd .. && docker build --platform=linux/amd64 --provenance=false --sbom=false --build-arg WHEELHOUSE_DIGEST=$$digest -t $(IMAGE_NAME):$(IMAGE_TAG)$(IMAGE_SUFFIX) -f e2e-tests/Dockerfile .
 	$(if $(IMAGE_SUFFIX),,docker tag $(IMAGE_NAME):$(IMAGE_TAG) $(IMAGE_NAME):$(IMAGE_TAG)-$(GIT_SUFFIX))
 
 test:
@@ -243,7 +243,7 @@ E2E_REQUIRE_PROVISIONING_MODE = $(if $(filter mock real,$(PROVISIONING_MODE)),,$
 # scripts/release_images.py, reading the declaration, checks that each release
 # image the lane's Compose files run is present before anything is torn down or
 # built, and once the stack is up records the manifest digest each runs in
-# .snapshot/e2e-release-images-<lane>.json. Unset, a lane builds every image.
+# .artifacts/e2e-release-images-<lane>.json. Unset, a lane builds every image.
 RELEASE_IMAGES ?=
 E2E_REQUIRE_RELEASE_IMAGES = $(if $(filter-out 1,$(RELEASE_IMAGES)),$(error RELEASE_IMAGES must be 1 or unset, not '$(RELEASE_IMAGES)'))
 RELEASE_IMAGES_SCRIPT := python3 scripts/release_images.py

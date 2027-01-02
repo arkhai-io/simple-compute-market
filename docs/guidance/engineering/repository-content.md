@@ -48,6 +48,14 @@ The first is a durable statement about the repository's interface. The second le
 what the reader may not be entitled to see, and it also rots the moment the external
 caller is renamed.
 
+### A repository serves the one purpose it states
+
+A repository states its one purpose where every reader starts, such as its README, and
+what enters it serves that purpose; content serving another purpose goes to the
+repository or record whose purpose it is. What a build consists of, how it is
+deployed, and what runs are one such division
+([Releasing, "What runs is recorded apart from what is built and how it is deployed"](releasing.md#what-runs-is-recorded-apart-from-what-is-built-and-how-it-is-deployed)).
+
 ## In a public repository
 
 Everything in a public repository is world-readable, permanently, including after a

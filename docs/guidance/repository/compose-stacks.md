@@ -4,8 +4,8 @@ tags: [repository, configuration, deployment]
 
 # Compose stacks
 
-How this repository's Compose stacks — each end-to-end lane's and the full local
-stack — are configured, as instances of
+How this repository's Compose stacks, one for each end-to-end lane, are
+configured, as instances of
 [`configuration.md`](../engineering/configuration.md). Which stacks there are, which
 overlay binds what, and how the provisioning mode is chosen is
 [`DEPLOYMENT_AND_CONFIG.md`, "Per-domain stack composition"](../../development/DEPLOYMENT_AND_CONFIG.md#per-domain-stack-composition).
@@ -14,14 +14,21 @@ overlay binds what, and how the provisioning mode is chosen is
 
 **A stack's configuration lives in committed files**
 ([`configuration.md`](../engineering/configuration.md#a-stacks-configuration-lives-in-committed-files)):
-each end-to-end lane and the full local stack. Here the Makefiles choose the Compose
-files, a profile, and the provisioning mode, and the committed files are the overlays,
-profiles, and secret overlays `DEPLOYMENT_AND_CONFIG.md` lists.
+each end-to-end lane's stack. Here the Makefiles choose the Compose files, a
+profile, and the provisioning mode, and the committed files are the overlays,
+profiles, and secret overlays `DEPLOYMENT_AND_CONFIG.md` lists. A local run outside
+the lanes has no stack of its own: it layers the VM lane's base and development
+files, `compose.vms.yml` and `compose.vms-local.yml`, alone. An operator deploys
+through the charts, never a Compose stack.
 
 Each base file — the domain files and `compose.bare-metal.yml` — composes topology
-only: images, ports, volumes, health checks, the database paths, `REDIS_URL`, a
-callback URL naming a service, and the container paths of definition documents.
-It binds no identity, configuration file or secret and gives none a fallback, so a
+only: images, ports, volumes, health checks, and which configuration each service
+loads. The registries, beside their profiles, and the sample app take settings from
+their environment, and a base file states the ones their topology fixes, a
+registry's `DATABASE_URL` among them. A storefront's settings, a provisioning service's and the API-credit
+service's, their database paths, callback URLs and definition documents' container
+paths included, are in the files an overlay binds.
+A base file binds no identity, configuration file or secret and gives none a fallback, so a
 service brought up without an overlay refuses to start for want of its
 credential or document, rather than Compose refusing at parse time. Every
 development binding lives in a root-level overlay layered with `-f`, stated

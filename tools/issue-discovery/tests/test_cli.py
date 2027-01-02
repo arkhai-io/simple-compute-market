@@ -80,7 +80,7 @@ def test_profile_dry_run_prints_profile_env(capsys) -> None:
     assert "issue-discovery command: profile:fresh-volumes" in captured.out
     assert "profile_env:" in captured.out
     assert (
-        "ISSUE_DISCOVERY_COMPOSE_ARGS=-f docker-compose.yml -f /tmp/scm-no-redis-port.yml"
+        "ISSUE_DISCOVERY_COMPOSE_ARGS=-f compose.vms.yml -f compose.vms-local.yml -f /tmp/scm-no-redis-port.yml"
         in captured.out
     )
     assert "  - redis_no_host_port_override" in captured.out

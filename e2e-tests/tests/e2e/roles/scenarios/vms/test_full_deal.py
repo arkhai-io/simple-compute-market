@@ -518,24 +518,19 @@ class TestStage09bb_ClaimSubmittedForTheFulfilledEscrow:
         VM's own stage: VM records a seller claim as a stage event, where bare
         metal's servicing step publishes its evidence instead.
 
-        This path used to be covered by accident: the claims engine's timer fired
-        somewhere during the scenario and swept whatever was due, and no stage
-        asserted on any of it. Holding the loops idle made that coverage
-        conditional on when a scenario happened to resume, which is a worse
-        position than either having the coverage or not — so the sweep is now
-        requested and its effect asserted.
+        Advance the sweep explicitly while the loops are held so the assertion
+        depends on the step's effect instead of the timer's schedule.
 
         Asserts submission, not collection. A claim becomes collectable when its
         on-chain obligation window opens, which this scenario does not control;
         asserting collection would put a chain condition behind a test assertion
-        and reintroduce exactly the timing dependence the lifecycle controls
-        removed. Submission is entirely the storefront's own act.
+        and make it depend on timing the lifecycle controls otherwise hold fixed.
+        Submission is entirely the storefront's own act.
         """
         require_state(deal_state, "real_escrow_uid", "settlement_status")
 
-        # The claims engine became settlement servicing when settlement
-        # mechanisms were made neutral. Same periodic sweep, new name -- the
-        # loop, its advance route, and this assertion all use it.
+        # Settlement servicing is the periodic sweep that submits claims; the
+        # loop, its advance route, and this assertion all use its name.
         result = advance_storefront(storefront_admin_client, "settlement-servicing")
         assert result.get("loop") == "settlement_servicing", result
         assert "processed" in result, (

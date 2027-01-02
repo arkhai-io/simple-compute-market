@@ -6,8 +6,8 @@ end of a lease unless a dispute was raised. This CLI is that oracle's
 manual tool (and the test harness's): record a decision for a
 fulfillment, or check what has been arbitrated so far.
 
-An automated oracle *service* (arbitrate true at lease end on a timer,
-park disputes for a human) is the production follow-up. Splitter-backed
+The market runs no automated oracle *service* (one arbitrating true at
+lease end on a timer and parking disputes for a human). Splitter-backed
 refunds are a separate arbiter path; this CLI only records boolean
 TrustedOracleArbiter decisions.
 

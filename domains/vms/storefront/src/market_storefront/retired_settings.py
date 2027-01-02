@@ -33,6 +33,7 @@ RETIRED_INVENTORY_SETTINGS: tuple[str, ...] = (
 #: Settings the storefront has renamed, each to the key that replaced it.
 RENAMED_SETTINGS: Mapping[str, str] = {
     "claims_sweep_interval": "settlement_servicing_interval_seconds",
+    "negotiation.seller_model_path": "negotiation.rl.seller_model_path",
 }
 
 _NO_PROVISIONING_WAIT = (

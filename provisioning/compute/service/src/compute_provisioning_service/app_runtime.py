@@ -42,12 +42,15 @@ def refuse_retired_settings() -> None:
 def apply_ansible_config(
     config: Any = None, environ: MutableMapping[str, str] | None = None
 ) -> None:
-    """Export ``ANSIBLE_CONFIG`` for every playbook the service runs.
+    """Export ``ANSIBLE_CONFIG`` and ``ANSIBLE_ROLES_PATH`` for every playbook
+    the service runs.
 
-    The profile's ``ansible_cfg`` when it names one, verbatim, so an operator's
-    own configuration, a log file included, is never overridden; otherwise the
-    Ansible distribution's own defaults, which belong to no domain and name no
-    log file. Nothing else is exported: the service sets no log path.
+    The configuration is the profile's ``ansible_cfg`` when it names one,
+    verbatim, so an operator's own configuration, a log file included, is never
+    overridden; otherwise the Ansible distribution's own defaults, which belong
+    to no domain and name no log file. The roles path is ``ansible_roles_path``,
+    unless it is empty.
+    Nothing else is exported: the service sets no log path.
     ``config`` is the service's settings and ``environ`` the process
     environment unless given.
     """
@@ -56,6 +59,10 @@ def apply_ansible_config(
     ansible_cfg = str(getattr(config, "ansible_cfg", "") or "").strip()
     environ["ANSIBLE_CONFIG"] = ansible_cfg or str(DEFAULT_ANSIBLE_CONFIG)
     logger.info("ANSIBLE_CONFIG set to %s", environ["ANSIBLE_CONFIG"])
+    roles_path = str(getattr(config, "ansible_roles_path", "") or "").strip()
+    if roles_path:
+        environ["ANSIBLE_ROLES_PATH"] = roles_path
+        logger.info("ANSIBLE_ROLES_PATH set to %s", roles_path)
 
 
 def initialise_container_resources() -> None:

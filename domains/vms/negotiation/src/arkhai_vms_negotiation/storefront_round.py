@@ -27,6 +27,8 @@ from arkhai_vms_negotiation.policies import (
     make_escrow_kind_dispatch_middleware,
     proposal_uses_scalar_amount,
 )
+from arkhai_vms_negotiation.rl.settings import RlPolicySettings
+from arkhai_vms_negotiation.rl.torch_arkhai_strategy import register_rl_middleware
 from market_core.schemas import BillingProjection, PriceBasis
 from market_policy.listing_source import ListingSourceVerdict
 from market_policy.seller_round import SellerRoundResult
@@ -134,14 +136,6 @@ def _discover_file_policies(
             _register_file_policy(entry)
 
 
-def _maybe_register_rl_middleware() -> None:
-    """Trigger self-registration of the torch RL middleware if available."""
-    try:
-        import arkhai_vms_negotiation.rl.torch_arkhai_strategy  # noqa: F401
-    except Exception as exc:
-        logger.debug("[NEGOTIATION] torch_arkhai_strategy not available: %s", exc)
-
-
 _DEFAULT_GUARDS = [
     "round_zero_opening_guard",
     "buyer_counter_guard",
@@ -178,12 +172,14 @@ def _load_storefront_chain(
     negotiation_config: Any = None,
     chain_config_paths: Mapping[str, str | None] | None = None,
     extra_policy_paths: Iterable[str | Path] | None = None,
+    rl_settings: RlPolicySettings = RlPolicySettings(),
 ) -> list[NegotiationMiddleware]:
     """Resolve the VM storefront's configured negotiation middleware chain.
 
     ``chain_config_paths`` maps each configured chain to its Alkahest address
     book, ``None`` for the SDK's built-in addresses, as the storefront resolved
     it; the escrow-kind dispatch reads each escrow's kind through it.
+    ``rl_settings`` builds the RL policy when a configured policy names it.
     """
     _discover_file_policies(extra_policy_paths=extra_policy_paths)
 
@@ -192,7 +188,7 @@ def _load_storefront_chain(
     policies_by_kind = normalize_policies_by_escrow_kind_config(raw_policies)
     if policies_by_kind:
         if _policy_map_needs_rl(policies_by_kind):
-            _maybe_register_rl_middleware()
+            register_rl_middleware(rl_settings)
         return load_negotiation_chain(_DEFAULT_GUARDS) + [
             make_escrow_kind_dispatch_middleware(
                 policies_by_kind,
@@ -210,7 +206,7 @@ def _load_storefront_chain(
     policy_names = _prepend_default_guards(policy_names)
 
     if _policy_names_need_rl(policy_names):
-        _maybe_register_rl_middleware()
+        register_rl_middleware(rl_settings)
 
     return load_negotiation_chain(policy_names)
 
@@ -293,6 +289,7 @@ async def _run_default_seller_round_policy(
     extra_policy_paths: Iterable[str | Path] | None = None,
     default_min_price: Any = None,
     project_billing: BillingProjection | None = None,
+    rl_settings: RlPolicySettings = RlPolicySettings(),
 ) -> SellerRoundResult:
     """Run the default VM seller per-round policy hook."""
     if not strategy_label:
@@ -373,6 +370,7 @@ async def _run_default_seller_round_policy(
         negotiation_config=negotiation_config,
         chain_config_paths=chain_config_paths,
         extra_policy_paths=extra_policy_paths,
+        rl_settings=rl_settings,
     )
     context = NegotiationContext(
         direction=direction,
@@ -424,6 +422,7 @@ class _DefaultSellerRoundHook:
     extra_policy_paths: Iterable[str | Path] | None = None
     default_min_price: Any = None
     project_billing: BillingProjection | None = None
+    rl_settings: RlPolicySettings = RlPolicySettings()
 
     async def __call__(
         self,
@@ -447,6 +446,7 @@ class _DefaultSellerRoundHook:
             extra_policy_paths=self.extra_policy_paths,
             default_min_price=self.default_min_price,
             project_billing=self.project_billing,
+            rl_settings=self.rl_settings,
         )
 
 
@@ -457,13 +457,15 @@ def default_seller_round_hook(
     extra_policy_paths: Iterable[str | Path] | None = None,
     default_min_price: Any = None,
     project_billing: BillingProjection | None = None,
+    rl_settings: RlPolicySettings = RlPolicySettings(),
 ) -> SellerRoundHook:
     """Build the default VM seller round hook.
 
     Each call takes the round's ``listing_source``, the negotiation runtime's
     check of the listing against its own source, which the inventory guard reads.
     ``chain_config_paths`` is each chain's Alkahest address book as the
-    storefront resolved it.
+    storefront resolved it, and ``rl_settings`` what the storefront configured
+    the RL policy with.
     """
     return _DefaultSellerRoundHook(
         negotiation_config=negotiation_config,
@@ -471,4 +473,5 @@ def default_seller_round_hook(
         extra_policy_paths=extra_policy_paths,
         default_min_price=default_min_price,
         project_billing=project_billing,
+        rl_settings=rl_settings,
     )

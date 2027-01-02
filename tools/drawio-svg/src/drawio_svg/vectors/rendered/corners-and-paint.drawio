@@ -1,0 +1,14 @@
+<mxfile>
+  <diagram id="page" name="Square, unstroked and unfilled corners">
+    <mxGraphModel pageWidth="240.5" pageHeight="150">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <mxCell id="2" value="" style="rounded=1;absoluteArcSize=1;arcSize=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#2f3350;strokeWidth=1.4;" vertex="1" parent="1"><mxGeometry x="10" y="10" width="100" height="40" as="geometry"/></mxCell>
+        <mxCell id="3" value="" style="rounded=1;absoluteArcSize=1;arcSize=5;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=none;strokeWidth=1.4;" vertex="1" parent="1"><mxGeometry x="120.5" y="10.25" width="100" height="40" as="geometry"/></mxCell>
+        <mxCell id="4" value="" style="rounded=1;absoluteArcSize=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#2f3350;strokeWidth=2;" vertex="1" parent="1"><mxGeometry x="10" y="60" width="100" height="40" as="geometry"/></mxCell>
+        <mxCell id="5" value="plain &amp; simple" style="text;align=left;fontSize=14;fontColor=#1f2340;" vertex="1" parent="1"><mxGeometry x="10" y="110" width="100" height="30" as="geometry"/></mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

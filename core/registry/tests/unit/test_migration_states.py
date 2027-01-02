@@ -40,6 +40,7 @@ def test_the_packaged_script_holds_the_environment_and_the_baseline() -> None:
         "20261209_001_registry_rfqs",
         "20261209_002_registry_introduction_custody",
         "20261213_001_registry_rfq_search_values",
+        "20261218_001_registry_api_key_issuances",
     )
 
 

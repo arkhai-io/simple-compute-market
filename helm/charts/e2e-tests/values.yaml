@@ -70,3 +70,9 @@ buyer:
     name: arkhai-buyer-profile-credential
     key: credential
     mountPath: /run/secrets/arkhai/buyer-credential
+
+# Labels every workload pod of this chart carries after its selector labels,
+# merged over global.podLabels, which a parent chart sets and this chart leaves
+# unset. This chart renders only Helm test pods, which take none, so these
+# label no pod.
+podLabels: {}

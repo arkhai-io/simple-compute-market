@@ -24,7 +24,7 @@ homes: the Agreement window, commitment instant, accepted delivery deadline,
 decisions and the single billing intent in end service's intents; reservation,
 dispatch, fulfillment and activation in each domain's own progress row.
 
-Two placements were rejected and stay rejected:
+Neither of two other placements holds the order's facts:
 
 - **A family delivery record** holding the window and identities, with the domain rows
   as projections, would be a third copy beside `servicing_delivery` and the domain

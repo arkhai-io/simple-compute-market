@@ -2626,10 +2626,7 @@ class CapacityLedgerService:
         lease_start: datetime | None = None,
         lease_end: datetime | None = None,
     ) -> dict[str, Decimal]:
-        """Sum held quantity per dimension across overlapping reservations.
-
-        Generalizes the old single-dimension ``_held_units``.
-        """
+        """Sum held quantity per dimension across overlapping reservations."""
         bucket = self._bucket_by_backing_resource(db, resource_id)
         if bucket is None:
             return {}

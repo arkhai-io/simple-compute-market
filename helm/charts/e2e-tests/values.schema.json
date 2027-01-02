@@ -3,6 +3,8 @@
   "type": "object",
   "required": ["createSecret", "secretName"],
   "properties": {
+    "global": {"type": "object", "properties": {"podLabels": {"type": "object", "additionalProperties": {"type": "string"}}}},
+    "podLabels": {"type": "object", "additionalProperties": {"type": "string"}, "default": {}},
     "integrationTests": {
       "type": "object",
       "properties": {

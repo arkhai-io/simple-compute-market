@@ -22,7 +22,7 @@ exercise.
 
 The drift accumulated because these code paths had no working stack to run
 against: `docker compose up` was broken from mid-August until
-[`provide-e2e-development-identities`](../archive/2026-09-12-provide-e2e-development-identities/)
+[`provide-e2e-development-identities`](../../archive/2026-09-12-provide-e2e-development-identities/)
 repaired it, so library signatures changed without their e2e callers being
 updated and nothing reported it.
 
