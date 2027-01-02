@@ -24,14 +24,10 @@ Facts the design rests on, read on this branch:
   (`core_storefront.administrator_signing`). Only a seller command, `publish --abort-all`,
   signs as the storefront alone, from `[Identity] credential_file`, and so runs in the
   storefront's pod (`arkhai_bare_metal_storefront/admin_cli.py`).
-- **Where the deployments keep the storefront's files.** On the bare-metal Compose stack the
-  storefront's credential and its secret overlay are the operator's own files on the host,
-  under `/run/operator/` in the bare-metal quickstart, mounted read-only into the container.
-  The VM Compose stack, seller.yml, mounts the public configuration and the
-  credential (`SELLER_IDENTITY_CREDENTIAL_FILE`) read-only, and no secret overlay at all,
-  though the VM quickstart tells the seller to supply secrets through one. The chart renders
-  its public configuration as `storefront.json` into a ConfigMap and mounts the overlay and
-  the credential from Secrets, all read-only. A path-valued setting, such as a
+- **Where the deployments keep the storefront's files.** An operator deploys through the
+  charts, never a Compose stack (`compose-stacks.md`). The chart renders its public
+  configuration as `storefront.json` into a ConfigMap and mounts the overlay and the
+  credential from Secrets, all read-only. A path-valued setting, such as a
   `ca_bundle_path`, names a path inside the container.
 - **The storefronts' loaders read fixed files.** Both storefronts build their settings over
   `storefront.toml`, `storefront.json` and `storefront.secrets.toml` under the XDG
@@ -44,7 +40,7 @@ Facts the design rests on, read on this branch:
   account, record_key)` (`kit/deal-lifecycle/src/market_deal_lifecycle/configuration.py`).
   All three belong only in the Secret overlay `storefront.secrets.toml`
   (`settlement-configuration`, "Uniform configuration precedence and secret placement"),
-  which the documented Compose overlay mounts read-only and the chart mounts from a
+  which the chart mounts read-only from a
   Kubernetes Secret. The storefront reads its settings once, at startup.
 - **Writing configuration.** `market_config`'s atomic write with backup, with `tomlkit`,
   keeps comments and unrelated values, writes an exact private backup at 0600, refuses a
@@ -185,21 +181,6 @@ inside the running container, whose mounts are read-only. `connect`, `connect ve
 overlay (`--secrets-file`) and its credential (the configuration's `[Identity]
 credential_file`, or `--credential-file`) as explicit paths:
 
-- **Compose, VM and bare metal alike:** the host files the stack mounts read-only, through a
-  documented one-off `docker compose run --rm` of the storefront's service that mounts the
-  overlay writable. Nothing is copied: they are the files the deployment reads. The VM
-  stack, seller.yml, gains the secret overlay's read-only mount for its storefront,
-  from a copy of a committed `storefront.secrets.toml.example` in `seller-secrets/`, a
-  gitignored directory private to the seller, owned by the image's user (uid 1000) at 0700
-  and holding only the overlay and what is kept beside it. The running service mounts the
-  overlay file alone, read-only; the one-off run mounts the directory writable, so the
-  atomic replacement, the backup, the state record and the key files stay on the host, and
-  a restart loads the replaced overlay, as `configuration.md`, "A stack's configuration lives in committed files",
-  gives a stack a person runs; the `.example` names every field and holds no secret. The
-  mount names a variable that must be set, as the credential's does, and a missing file
-  fails the stack's start clearly, naming it, never mounting the empty directory Docker
-  would create at a missing source; how it fails is planning's to settle. That file is the
-  VM Compose seller's `--secrets-file`.
 - **The chart:** the local files the seller built the storefront's Secrets from, and, as
   `--config`, the release's rendered `storefront.json`, exported from its ConfigMap or
   rendered by `helm template` from the release's values. A seller who no longer holds the
@@ -208,7 +189,9 @@ credential_file`, or `--credential-file`) as explicit paths:
   Secret writer (Open Questions). The documented run is a one-off `docker run` of the
   release's storefront image with those files mounted at the chart's paths.
 
-In each documented run, every path the configuration names resolves as it does for the
+The chart is the one operator deployment, VM and bare metal alike; the repository's
+Compose stacks serve the end-to-end lanes and local development, and no seller procedure
+names one. In the documented run, every path the configuration names resolves as it does for the
 storefront. A CLI installed on the host remains possible where the configuration's paths are
 host paths.
 
@@ -306,8 +289,6 @@ Rejected:
   host reads every path-valued setting: a second, hand-written copy of the deployment's
   mounts, which drifts from the stack, and a wrong prefix fails as silently as the gap it
   closes.
-- **Leaving the VM Compose stack without an overlay and documenting a mount the seller
-  adds**: the documented VM path would not work out of the box.
 - **Trailing comments as the ownership mark**: no loader reads them, and an edit can detach
   one from its value or copy it onto another.
 - **A second replace-if-unchanged operation beside the migration's helper**, instead of
@@ -328,7 +309,10 @@ triage of review 23, each by the owner's word, relayed by the coordinator. The V
 stack's overlay mount and its `.example` (F1), and the chart's rendered configuration as
 `--config`, the documented one-off containers and the refusal of an unresolvable path
 setting before the start in place of a path map (F3), were settled in the triage of review
-36, each by the owner's word, relayed by the coordinator.
+36, each by the owner's word, relayed by the coordinator. The merge of `dev` retired the
+operator Compose stacks, and with them the Compose run and the VM stack's overlay mount
+settled there: the chart is the only operator deployment. Settled in the triage of review
+151 (F2), by the owner's word. The committed `storefront.secrets.toml.example` stays.
 
 ### D2 — Acknowledgement in two phases: installed in the window, verified once the storefront runs on the keys
 
@@ -1011,11 +995,7 @@ naming it. The refusals of what a named-file run would read beside its files (D9
 `check`'s and `connect`'s alone, both new, so no running storefront's configuration is
 refused by them.
 The atomic replacement's backup path and mode with no backup are new parameters whose
-defaults keep the settlement migration's calls as they are. The VM Compose stack's new
-secret overlay mount names a variable that must be set, so an operator of that stack who
-updates it creates the overlay from its `.example` — empty of values where they have none —
-and names it, or the stack refuses to start, naming the variable; the seller quickstart
-says so, and nothing in a running storefront changes. A storefront configured without
+defaults keep the settlement migration's calls as they are. A storefront configured without
 a connection reads its configuration as before. A registry older than D3's route leaves registry keys `installed`
 (D3). A storefront older than this change ignores `[StorefrontConnection]` and its marker,
 so it reports no connection, which keeps `connect verify` from acknowledging `verified`,
@@ -1086,9 +1066,11 @@ Provisional, for planning and review to confirm:
   acceptance answered the same recorded 503 while a new acceptance request is accepted;
   both storefronts' controllers answering that refusal 503 `payout_not_ready` with the
   negotiation left open, for an authenticated negative and every unknown cause alike, and the
-  storefront client classifying it as retryable by a new request; and the VM Compose stack's
-  storefront, with its secret overlay mounted, reporting the installed connection in its
-  status.
+  storefront client classifying it as retryable by a new request.
+- **Helm validation:** a chart release's storefront, its secret overlay mounted from its
+  Secret, reporting the installed connection in its status; and the documented one-off run
+  rewriting the exported overlay, which, loaded back into the Secret, the restarted
+  storefront reports. Settled in the triage of review 151 (F1).
 - **Application integration:** both CLIs against a double of the connection service whose
   every message comes from the vendored vectors (D4), with VM and bare-metal fixtures, through
   missing, expired and denied approval, a `started` operation resumed more than ten minutes
@@ -1129,7 +1111,7 @@ sides it proves:
 
 - the effective `[Settlement.arkhai_payments].enabled` under every configuration layer and
   deployment override: the configuration files the deployment names, the secret overlay, and
-  the `STOREFRONT_` environment variables a Compose stack or chart sets;
+  the `STOREFRONT_` environment variables a chart sets;
 - startup with another mechanism enabled, and the refusal to start with none;
 - paid terms withdrawn, both in the storefront's store and at every registry, for listings
   priced by Arkhai payments clauses from every tier that applies in the domain (configured
@@ -1144,8 +1126,8 @@ sides it proves:
 
 **The final tree of each round is validated whole**: the pipeline, local and Helm evidence;
 strict OpenSpec validation; every repository check, run with the installed workflow's own
-interpreter where its launcher fails; and the seller Compose stack's tests, a skip failing
-them, against an image built from that commit, its tag and digest recorded. Record 94
+interpreter where its launcher fails. The Helm evidence holds the chart proof above once
+section 8c adds it. Record 94
 validated an earlier tree than the branch's, so the first round after this design validates
 everything since, that round's fixes included.
 
@@ -1160,8 +1142,8 @@ Four rounds, each reviewed before the next. Round 1 is implemented.
 
 1. **Round 1, two sessions, coupled to nothing of the provider's.** First, the registry
    write-key check route (D3) and the status field (D2). Second, the install, backup and
-   resume machinery (D1, D8, D12), the VM Compose stack's secret overlay mount with its
-   `.example`, and `check` (D9), read-only when run bare.
+   resume machinery (D1, D8, D12), the VM Compose stack's secret overlay mount (since
+   retired) with its `.example`, and `check` (D9), read-only when run bare.
 2. **Round 2, one session, coupled to nothing of the provider's.** The clock margin setting is
    removed from the section's model, both charts' values schemas and their tests, and the
    probe settings take D7's meaning and refusal.
@@ -1172,7 +1154,7 @@ Four rounds, each reviewed before the next. Round 1 is implemented.
    preview, in both CLIs (D2, D7, D10, D11), the `check --report` report, and the documents,
    among them where the CLI runs in each deployment.
 4. **Round 4, two sessions, the paid half.**
-   - The first qualifies the host's clock proof on a local Compose stack and a local
+   - The first qualifies the host's clock proof on a local
      Kubernetes cluster (D17). It starts on this design's review and the plan's alone, needs
      nothing of round 3 or of the provider, and may run before round 3. It writes no code that
      depends on a proof, and its findings are reviewed.
@@ -1299,7 +1281,7 @@ the rest of what it believes the window to be.
    incompatible versions fail closed before any widening;
 3. the producer's reviewed ordering contract for a ready and a negative status (D6);
 4. the connection service's reviewed account of its own verification and clock proof; and
-5. a clock proof tool qualified on a local Compose stack and a local Kubernetes cluster.
+5. a clock proof tool qualified on a local Kubernetes cluster.
 
 The first four are published beside the wire contract and vendored with it (D4); none adds
 a wire field of SCM's asking, and a change of the bound is a new reviewed publication. A
@@ -1307,7 +1289,7 @@ contract that cannot give one of them returns this decision to design.
 
 **Qualifying the host's proof.** The qualification depends on none of the provider's evidence
 and precedes every line of code that reads a proof. It shows, for one named source version of an
-existing tool, read from the storefront's own container under Compose and Kubernetes: that
+existing tool, read from the storefront's own container under Kubernetes: that
 its bound is about the system clock the storefront's process reads there, and covers
 uncertainty and drift; that its identity and generation can be read on both sides of a
 reading of that clock; that it states its own currency; that a clock step, a
@@ -1320,7 +1302,9 @@ what it does on a host lacking what it needs. Its findings are recorded in this 
 reviewed before the paid work is planned further. The record names the exact environment,
 the tool's source version, each experiment and what was observed, so that another operator
 of the tool can rest on it without repeating them: the connection service's reviewed account
-(item 4) may cite it, and must still show for itself that its conditions are equivalent. Where no tool qualifies on both, the
+(item 4) may cite it, and must still show for itself that its conditions are equivalent. The chart is the only operator deployment, so no
+second environment is qualified (settled in the triage of review 151, F2, by the owner's
+word). Where no tool qualifies, the
 decision returns to design; none is written here in its place without that.
 
 A paid seller's storefront host must therefore supply a current clock proof, which the seller documents
@@ -1498,7 +1482,7 @@ so a rollback over one is gated. The operator, on the current release:
    accepted obligation needs them;
 2. checks the setting each release will resolve, over every configuration layer and
    deployment override (the named configuration files, the secret overlay and the
-   `STOREFRONT_` environment a Compose stack or chart sets), and that another valid
+   `STOREFRONT_` environment a chart sets), and that another valid
    mechanism is enabled;
 3. restarts, and confirms that the paid terms are gone from the storefront's listings and
    from every registry, and that a fresh acceptance and one of a negotiation in flight are
@@ -1535,7 +1519,7 @@ triage of review 129 (F1), each by the owner's word, relayed by the coordinator.
   their Secrets' overlay and credential and loading the written overlay back (D1). It stays
   an explicit open question, kept so by the triage of review 23 (F2).
 - **Which tool gives the host's clock proof**, the setting that names where it is, and what
-  the Compose stack and the charts mount for it, and what supplies its generation. Settled on the findings of round 4's
+  the charts mount for it, and what supplies its generation. Settled on the findings of round 4's
   qualification (D16, D17), before any code that reads a proof is planned.
 - **What the provider's wire settles** for the introductions half. Section 4's
   implementation left three points to the published wire: whether every poll is the redeem,

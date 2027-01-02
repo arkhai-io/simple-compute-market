@@ -19,12 +19,11 @@ a secret through a browser, ticket or prompt.
   private backup per operation, first creation, and resumable recovery that rolls back
   only an unchanged overlay (D1, D8); a
   manually owned value, in the overlay or any other layer, is never overwritten silently
-  (D12). The CLI works on the operator's own source files — the host files a Compose stack
-  mounts, the VM stack gaining its secret overlay's mount, or, for a chart seller, the files
-  their Secrets were built from and the rendered `storefront.json` — run in a one-off
+  (D12). The CLI works on the operator's own source files — the files the chart
+  seller's Secrets were built from and the rendered `storefront.json` — run in a one-off
   container of the storefront's image where every configured path resolves as deployed. It
   refuses before starting what it cannot read or write, an unresolvable path setting
-  included; a chart seller loads the written overlay into their existing Secret (D1).
+  included; the seller loads the written overlay into their existing Secret (D1).
 - The acknowledgement is two-phase: `installed` within the provider's window, and
   `verified` only once the running storefront's signed status, read through the existing
   administrator signing, reports the connection it loaded and every credential checks (D2).
@@ -49,7 +48,7 @@ a secret through a browser, ticket or prompt.
   its own, with a generation that changes across every lapse, and the provider's published bound on
   the two signed instants, never widened within a compatible contract; without either, new
   paid work is held and the operator is told which is missing. A paid seller's storefront
-  host must therefore supply a clock proof, from a tool qualified under Compose and
+  host must therefore supply a clock proof, from a tool qualified under
   Kubernetes first (D17). The running storefront reports its proof and payout judgement in
   its administrator status, and paid `connect` and `check` read them there, so a paid connect
   needs a running storefront with an administrator named (D18). `connect` takes no `paid`
@@ -152,11 +151,10 @@ proposal.
   backup, the guarded removal, and the explicit-layers resolution both storefronts'
   settings sources accept), and both storefront compositions (the `payout-status-probe`
   loop, the acceptance gate, and the refusal's answer).
-- Deployment: the VM Compose stack, seller.yml, gains a read-only secret overlay
-  mount for its storefront from a gitignored copy of a committed `.example`, which an
-  operator updating the stack creates and names (D1, D14). A paid connection also needs the
-  host's clock proof readable from the storefront's container, under Compose and the charts
-  (D17).
+- Deployment: the chart is the only operator deployment. A committed
+  `storefront.secrets.toml.example` names the secret overlay's fields (D14). A paid
+  connection also needs the host's clock proof readable from the storefront's container,
+  under the charts (D17).
 - Status: each storefront's signed system status gains, for administrators alone, the clock
   proof's state, its public inputs and provider bound, before any connection too, and the
   payout judgement (D18).

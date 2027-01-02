@@ -22,13 +22,10 @@ Each verification task below names these by their short names:
   argument and passing all eight checks on the exact tree committed. The failure is recorded
   beside the pass, never hidden, and any other failure is fixed. Strict OpenSpec validation
   is among the first command's checks (D15).
-- **The seller-stack evidence.** `make dist-release-set`, `make build-storefront
-  IMAGE_SUFFIX=-connect-compute-storefront-cli` on the exact tree committed, then `make
-  test-seller-stack SELLER_STACK_IMAGE=<that tag>`, external-process integration, every test
-  run and none skipped; the image's tag and digest and the tree are recorded. No evidence
-  kind and no CI job runs these tests (the unowned row in `openspec/changes/README.md`), so
-  a later edit to a path outside the inert paths, a triage's fix included, repeats them on
-  its own tree (D15).
+- **The chart proof.** 8c.3's proof, part of Helm validation once it exists, that a
+  chart release's storefront reads the installed connection from its mounted Secret, before
+  and after the documented rewrite (D15). It replaces the seller-stack evidence, whose stack
+  the merge of `dev` retired; completed sections' notes record that evidence as it was run.
 
 A package a section changes is bumped at most once against the branch the change lands on
 ([`versioning.md`, "One bump per unit of work"](../../../docs/guidance/engineering/versioning.md#one-bump-per-unit-of-work)),
@@ -93,9 +90,11 @@ without a write"). Touches `core/registry` only.
   fail there, the route not served, and only the ordinary open-mode write passes.
 - [x] 1.3 Verify the section: 1.1–1.2's suites pass, and `change-workflow run pre-commit
   connect-compute-storefront-cli` reports no failure.
-  End-to-end: none exercises the check; `registry` and `multi_registry` exercise the
-  registry's unchanged write admission. None is owed: the CLI's use of the check is proven
-  at application integration in section 8 (D15).
+  End-to-end: none exercises the check; `multi_registry` exercises the registry's
+  unchanged write admission. The `registry` smoke marker is in no lane. The check is tested
+  by `core/registry`'s `test_write_access_check.py`, and unchanged admission also by its
+  `test_write_admission.py`. None is owed: the CLI's use of the check is proven at
+  application integration in section 8 (D15).
   Done: `change-workflow run pre-commit connect-compute-storefront-cli --base origin/dev`
   (the change lands on `dev`): the relock, the packaging check and the workflow's default
   checks passed, and two failures were this session's environment rather than the change.
@@ -207,8 +206,10 @@ both storefronts' status.
   `arkhai-compute-provisioning-service` 0.31.1 and `arkhai-apicredits-storefront` 0.25.1.
 - [x] 2.4 Verify the section: 2.1–2.3's suites pass, and `change-workflow run pre-commit
   connect-compute-storefront-cli` reports no failure.
-  End-to-end: `storefront` reads the status of storefronts with no connection, unchanged;
-  none exercises a marker, and none is owed (D15).
+  End-to-end: none; the `storefront` smoke marker is in no lane. Both storefronts'
+  `test_storefront_connection_status.py` (application integration) read the status with a
+  marker and with no connection; none exercises a marker end to end, and none is owed
+  (D15).
   Done: `change-workflow run pre-commit connect-compute-storefront-cli --base origin/dev`:
   the relock, the packaging check and the workflow's default checks passed, and the two
   failures were the same environmental ones as 1.3's. `make test` stopped at
@@ -1108,8 +1109,8 @@ section 11's. Touches `core/storefront`, `core/registry-client`, and both seller
 > stacks in favour of the charts, so the VM Compose stack this section delivered
 > into, its static configuration test and its seller-stack tests and Make target are
 > deleted. The committed `storefront.secrets.toml.example` stays. The notes below
-> record what was built. The design and proposal still name the Compose stack, and
-> task 8c.1 its one-off run: they are to be amended before more is built on them.
+> record what was built. The triage of review 151 (F2) amended the design, the proposal
+> and the later tasks: the chart is the only operator deployment.
 
 Delivers the secret overlay's read-only mount for the VM Compose seller's storefront, from
 a gitignored copy of a committed `.example` (D1, D14). Touches seller.yml, the
@@ -1332,8 +1333,10 @@ section 9.
   record judged, the fixes made after it included (D15): 6a.1–6a.3's suites pass, the section
   checks pass as stated above, and the seller-stack evidence is recorded for this section's
   tree.
-  End-to-end: `storefront` and every deal scenario start storefronts with no connection,
-  whose settings must read as before; none runs a `paid` marker, and none is owed (D15).
+  End-to-end: every deal scenario starts storefronts with no connection, whose settings
+  must read as before; the `storefront` smoke marker is in no lane. Both storefronts'
+  `test_storefront_connection_status.py` (application integration) cover the schedule's
+  refusal; none runs a `paid` marker, and none is owed (D15).
   Suites on the section's code (`make test`, local attempt `20261224T014738`, after the
   test matrix was widened): `core/storefront` 587 passed; VM storefront
   1176 unit (1 skipped) and 814 integration (3 skipped); bare metal 864. The 37 cases of
@@ -1392,7 +1395,7 @@ section 9.
 ## 6b. The host clock proof's qualification
 
 Delivers the record of whether an existing tool gives the clock proof D17 needs, read from
-the storefront's own container on a local Compose stack and on a local Kubernetes cluster
+the storefront's own container on a local Kubernetes cluster
 (D16, D17; `settlement-configuration`'s "A payout status is trusted only inside its window
 under proven clock bounds", its clock proof and generation). It depends on nothing of the
 provider's and nothing of section 7 onward. Its product is a section of `design.md`: it
@@ -1403,7 +1406,7 @@ reader, which are D17's to settle on these findings (design, "Open Questions").
   stop its time daemon, and suspend and restart it, so they run only on a disposable machine
   or guest that nothing else uses, never on a shared host, on the VM the integrated Webapp
   validation uses, or on a cluster another change's validation runs in (D15). The machine
-  runs Docker for the Compose half and a local cluster of its own for the Kubernetes half.
+  runs a local cluster of its own.
   Where no such machine is available, stop, naming what is missing, and record nothing as
   observed. Evidence: the environment as 6b.4 records it.
 - [ ] 6b.2 List the existing tools that could meet D17's port and what each one's
@@ -1413,9 +1416,9 @@ reader, which are D17's to settle on these findings (design, "Open Questions").
   what is undocumented, or depends on the container or the host, is run. A time daemon's or
   the kernel's error estimate alone does not qualify (D17). Evidence: the list, with why each
   tool left out was left out.
-- [ ] 6b.3 Run the chosen tools in turn, each at one named source version and once in each
-  environment, until one qualifies on both or none is left, reading each from a container of
-  the storefront's image beside a reading of the clock that container's process reads. Show, for Compose and for Kubernetes separately:
+- [ ] 6b.3 Run the chosen tools in turn, each at one named source version on the local
+  Kubernetes cluster, until one qualifies or none is left, reading each from a container of
+  the storefront's image beside a reading of the clock that container's process reads. Show:
   - its bound is about that system clock, and covers uncertainty and drift until the
     instant it holds until;
   - its source's identity and its generation can be read on both sides of a reading of the
@@ -1431,9 +1434,9 @@ reader, which are D17's to settle on these findings (design, "Open Questions").
   - what the host must run and the container must mount, and with what privilege; and
   - what it does on a host lacking what it needs.
 
-  Evidence: one observation per item and environment, each made, failed or unproven naming
-  what was missing, never inferred from another. An item failed or unproven in either
-  environment leaves the tool unqualified.
+  Evidence: one observation per item, each made, failed or unproven naming what was
+  missing, never inferred from another. An item failed or unproven leaves the tool
+  unqualified.
 - [ ] 6b.4 Write the record into `design.md`, under D17, as "Qualification of the host's
   clock proof", so that another operator can rest on it without repeating it: the operating
   system, kernel, container runtime and cluster versions, the tool's source version and
@@ -1441,13 +1444,13 @@ reader, which are D17's to settle on these findings (design, "Open Questions").
   and what each observed. It holds no host name, address, cluster name, account or raw log
   ([`repository-content.md`, "In a public repository"](../../../docs/guidance/engineering/repository-content.md#in-a-public-repository)).
   It says that the connection service may cite it and must still show for itself that its own
-  conditions are equivalent. It ends with which tool, if any, qualified on both, and what the
+  conditions are equivalent. It ends with which tool, if any, qualified, and what the
   findings bear on: the tool, the setting that names the proof, the mounts and the
-  generation's supply. Each of those is left to D17: a tool qualified on both goes to design
+  generation's supply. Each of those is left to D17: a qualified tool goes to design
   to be named, and none qualifying returns the decision to design, with no substitute written
   here. Later work cites this record and runs no second study.
-- [ ] 6b.5 Verify the section: every item of 6b.3 has its observation for each environment,
-  the disposable machine's stacks are taken down, no path outside the inert paths changed,
+- [ ] 6b.5 Verify the section: every item of 6b.3 has its observation,
+  the disposable machine's cluster is taken down, no path outside the inert paths changed,
   and the section checks pass as stated above.
   End-to-end: none; nothing the pipeline deploys changes, and none is owed.
 
@@ -1615,9 +1618,8 @@ and both seller CLIs.
   `introductions` storefront's report sent with `payments`, `mediation` and `payout`
   `not_run`; a storefront with no connection; a bare `check` sending nothing; a report
   refused, and one unanswered, with every check printed.
-- [ ] 8b.2 Verify the section: 8b.1's suites pass, the section checks pass as stated above,
-  and the seller-stack evidence is recorded for this section's tree, the last here to change
-  the storefront's code.
+- [ ] 8b.2 Verify the section: 8b.1's suites pass and the section checks pass as stated
+  above.
   End-to-end: none, and none is owed (D15).
 
 ## 8c. The seller's connection procedures
@@ -1629,16 +1631,27 @@ the behaviour is proven. Takes 12.1's procedures; the paid seller's are section 
   `docs/bare-metal-seller-quickstart.md`, "Prepare service credentials", with a section
   "Connecting the storefront" in each: the `[StorefrontConnection]` section; the named
   administrator and reachable URL `connect verify` needs; where the CLI runs in each
-  deployment — the one-off `docker compose run --rm`, the VM stack's mounting
-  `seller-secrets/` writable, and for the chart the export of the Secrets' files, the
+  deployment — for the chart, the only operator deployment, the export of the Secrets' files, the
   release's rendered `storefront.json` as `--config`, the one-off `docker run` of the
   release's image, and loading the written overlay back into its Secret; `connect`, the
   restart, `connect verify`, `check --report` as the seller's reporting step, and replace and
-  `disconnect --connection <id> --apply`. They say that the CLI connects `introductions` and
+  `disconnect --connection <id> --apply`; and `check-mediation --origin` as the step that
+  verifies a rule system, which `check` does not (review 151, F4). They say that the CLI connects `introductions` and
   offer no paid connection. Verify every command they give against 8.4's, 8a.5's and 8b.1's
   cases, and `make check-doc-citations CHANGE=connect-compute-storefront-cli`.
-- [ ] 8c.2 Verify the section: the section checks pass as stated above.
-  End-to-end: none.
+- [ ] 8c.2 State in both storefronts' `check` help that its Mediation check reads each
+  credential's case list and verifies no rule system, naming `check-mediation --origin` for
+  that (review 151, F4).
+- [ ] 8c.3 Prove the mounted connection on a chart release on a local cluster, as part of
+  Helm validation (D15; review 151, F1): with the installed marker in the overlay of the
+  storefront's Secret, the storefront's administrator status, read through the typed client,
+  names the connection; the documented one-off `docker run` of the release's image rewrites
+  the exported overlay through the library's write functions; and, loaded back into the
+  Secret and restarted, the storefront names the replacement. The status assertion is shown
+  to fail where the mounted overlay lacks the marker.
+- [ ] 8c.4 Verify the section: 8c.3's proof passes in Helm validation, and the section
+  checks pass as stated above.
+  End-to-end: 8c.3's proof, in Helm validation; no pipeline lane runs it.
 
 ## 9. The payout status, trusted only under proven clocks
 
@@ -1657,13 +1670,13 @@ Arkhai payments on payout readiness"). Touches `kit/storefront-connection-client
      instants, with evidence that incompatible versions fail closed before any widening;
   3. the ordering contract for a ready and a negative status, with the instants it signs;
   4. the connection service's account of its own verification and clock proof;
-  5. section 6b's record, naming a tool qualified on Compose and on Kubernetes; and
+  5. section 6b's record, naming a tool qualified on Kubernetes; and
   6. the seller-services document's signed `payments` entry (D5).
 
   Confirm too that D17 names the qualified tool, the setting that says where the proof is,
-  what the Compose stack and the charts mount, and what supplies the generation, reviewed,
+  what the charts mount, and what supplies the generation, reviewed,
   and that this list has been amended with the tasks that build that reader, setting and
-  mounts and prove them in both stacks and by the charts' render tests. Any item missing:
+  mounts and prove them on a chart release and by the charts' render tests. Any item missing:
   stop with nothing written in these sections, naming it. None is assumed, stood in for by a
   double, or taken from a draft, and no item is waived by the others. An item its publisher
   cannot give returns D17 to design; the reader's tasks return this list to planning.
@@ -1833,7 +1846,8 @@ status, `core/storefront-client`, `core/storefront` and both seller CLIs.
   refusals.
 - [ ] 10a.5 Verify the section: 10a.1–10a.4's suites pass, and the section checks pass as
   stated above.
-  End-to-end: `storefront` reads the status of storefronts with no proof source, which must
+  End-to-end: none; the `storefront` smoke marker is in no lane. 10a's application
+  integration cases are to read the status of a storefront with no proof source, which must
   carry no report; none runs a paid connection, and none is owed (D15).
 
 ## 10b. The rollback gate's proof
@@ -1869,8 +1883,8 @@ together, in no lane.
   a merge, 10b.2 is run again on an image of it, and its digest recorded, before any document
   offers the rollback.
 - [ ] 10b.4 Verify the section: 10b.2's record is complete for both domains, `make
-  test-e2e-unit` passes and holds the modules out of every lane, the section checks pass as
-  stated above, and the seller-stack evidence is recorded for this section's tree.
+  test-e2e-unit` passes and holds the modules out of every lane, and the section checks pass
+  as stated above.
   End-to-end: the two modules this section adds, in no lane, since the pipeline has no
   published release's images; the lanes' payment scenarios stand unchanged. None is owed.
 
@@ -1908,7 +1922,7 @@ Its tasks moved with the behaviour each documents.
 
 - [x] 12.1 (Moved to section 8c.) The connection procedures are 8c.1's; the paid seller's are
   10c.1's.
-- [x] 12.2 (Moved to section 8c.) The section's verification is 8c.2's and 10c.2's.
+- [x] 12.2 (Moved to section 8c.) The section's verification is 8c.4's and 10c.2's.
 
 ## 13. Closeout
 
@@ -1927,15 +1941,14 @@ Its tasks moved with the behaviour each documents.
   change; confirm none should, or record what it closes.
 - [ ] 13.6 Campaign index currency: update this change's row in
   `openspec/changes/README.md` (no campaign) to the closeout's state, keep the unowned rows it
-  found (the VM `check`'s database reading, the loaders' list merging, the seller-stack tests'
-  CI gate), and run `make check-change-index`.
+  found (the VM `check`'s database reading, the loaders' list merging), and run `make check-change-index`.
 - [ ] 13.7 Packaging (`openspec/README.md`, "Packaging"): run `make check-packaging` and
   resolve every failure, then `make check-architecture-change
   CHANGE=connect-compute-storefront-cli`, which must find no exception row this change
   owns.
 - [ ] 13.8 End-to-end pipeline (`openspec/README.md`, "End-to-end pipeline"): record the
   pipeline run the latest passing validation gathered, its result, and the scenarios named
-  on the sections' `End-to-end:` lines. Beside it, record the seller-stack evidence and the
+  on the sections' `End-to-end:` lines. Beside it, record the chart proof and the
   rollback gate's, confirming each was made on a tree differing from the validated commit in
   inert paths alone; one that was not returns the change to implementation.
 - [ ] 13.9 Promotion: write the design-promotion record and promote each decision to its
