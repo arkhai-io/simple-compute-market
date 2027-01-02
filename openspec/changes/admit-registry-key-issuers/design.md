@@ -287,18 +287,23 @@ A rotation (D11) is delivered by a second public setting,
 absent or empty, no rotation is applied. It holds signatures only, no secret.
 Startup refuses, naming the entry, a malformed entry or unknown member, a subject
 not matching D2's pattern, a duplicate subject, an empty or malformed principal
-list, a principal under two subjects, and a missing `max_live_keys` or one that is
-not an integer of at least 1, a rotation configured while `REGISTRY_AUTHORITY_ID` is unset, and the refusals of D11's binding and rotation that are defects in the configured values. The configuration grants nothing beyond the three
+list, a principal under two subjects, a missing `max_live_keys` or one that is
+not an integer of at least 1, a rotation configured while `REGISTRY_AUTHORITY_ID` is
+unset, and an artifact D11 refuses. Each can be judged from the configuration and the
+clock, without the database. The configuration grants nothing beyond the three
 operations, and the number in it is the operator's.
 
-### D10 — The administrator surface is unchanged
+### D10 — The administrator surface is unchanged, but for one status field
 
 The manual mint, the list, the administrator issuance routes and the exact-key
 revoke answer as they do, in the reserved namespace. The administrator list shows
 the keys an issuer minted, and the administrator may revoke them, as it may any key:
 that is the operator's existing power, and the remedy for an issuer that is lost or
 removed. Nothing on the administrator surface reads or writes an issuer's namespace
-or identity record.
+or identity record, with one exception: `GET /admin/status` lists the issuers startup
+held (D14). The exception is that read alone; it adds no route and no power.
+
+The exception was decided by the owner.
 
 ### D11 — An issuer's identity holds through rotation, removal and name reuse
 
@@ -307,151 +312,192 @@ An issuer subject is a stable owned subject, so the identity specification's
 exception for operator-pinned subjects, adds no fourth operation, and the registry
 never replaces a subject's principal on the operator's word alone.
 
-At startup, in one transaction, the registry binds each configured subject and
-principal, and applies each rotation artifact, before it serves (below). The
-durable record is D3's: the subject, each principal bound to it with a state, and
-each applied rotation. The rules:
+At startup, in one transaction and before it serves, the registry applies each
+rotation artifact and binds each new subject's principal. The durable record is D3's:
+the subject, each principal bound to it with a state, and each applied rotation.
 
-- A subject's first principals are bound from `REGISTRY_KEY_ISSUERS` the first
-  time the subject is configured, as `primary`. After that the configuration alone
-  never adds a principal to a subject with bound principals: a configured
-  principal the record does not hold under that subject is never admitted and never
-  bound by the configuration, and holds the subject unreconciled (below) unless an
-  applied or pending valid rotation (below) binds it in this startup.
-- A principal bound under one subject is never admitted under another, whatever the
-  configuration says; configuring it under another subject is a startup refusal.
+**What stops the registry, and what holds one issuer.** One rule divides them:
+
+- **Startup refuses** what the configuration and the registry's clock alone show to
+  be wrong, naming the entry: D9's refusals, and an artifact that is malformed, lacks
+  either valid proof, names another authority, names a subject in another form than
+  the one below, or exceeds a bound below. Nothing is written, and no route serves.
+- **The subject is held** for whatever only the record contradicts. All its requests
+  are refused `403 issuer_identity_conflict`, nothing about it is rebound or
+  overwritten, the operator is told its cause (D14), and every other subject and
+  route serves.
+
+One issuer's recorded state therefore never stops the registry, and a hold grants
+nothing. The case that needs it has a correct configuration: a subject rotated from A
+to B, an unexpired artifact rotates B to C, and the registry is restored from a
+backup that knows A alone.
+
+**Binding and admission.**
+
+- A subject with no record is bound the first time it is configured with exactly one
+  principal and no artifact naming it, that principal becoming its `primary`. A
+  subject has one primary. With more than one principal, or with an artifact, a
+  missing record is not first provisioning, and the subject is held.
+- After that the configuration alone never adds a principal: a configured principal
+  the record does not bind under the subject is never bound by the configuration, and
+  holds the subject unless a valid rotation binds it in this startup.
+- A principal bound under one subject is never admitted under another. Configured
+  under another, or named there as a replacement, it holds that other subject. The
+  subject it was taken from is held too if it is still configured without its primary.
 - A request is admitted only for a principal that is both pinned in the current
   configuration for the subject and bound under it as `primary`, or as `overlap`
   with `retire_at` still ahead of the registry's clock at the request, never judged
-  by the stored state alone; otherwise `403
-  issuer_identity_conflict`, writing nothing. An exact retry of a recorded delete is
-  answered from the replay store without dispatch (D7). A subject name reused with only
-  principals it never bound is therefore held unreconciled and refused by request, and a fresh
+  by the stored state alone, and only while the subject is not held; any other pinned
+  principal is refused `403 issuer_identity_conflict`, writing nothing. An exact retry
+  of a recorded delete is answered from the replay store without dispatch (D7).
+- A subject name reused with a principal it never bound is therefore held, and a new
   independent issuer never inherits another subject's records by name.
-- Removing a pin, or a subject, from the configuration refuses its later requests
-  and revokes nothing; the keys it issued are revoked through the administrator
-  routes. The principal stays bound to its subject, so re-pinning it under the same
-  subject resumes the subject's records while the record holds it `primary` or
-  `overlap`, never once it is `retired`, and under any other subject is refused.
-  Removal never frees a principal for reassignment. Where a replacement exists,
-  rotation is the remedy for a compromised principal; removing the pin is the
-  operator's cut-off when none does, taking effect at the next restart, and the
-  subject then has no admitted principal until a fresh two-proof artifact. It is
-  not a disablement record, and it never lets a replacement take over without both
-  proofs.
-- A rotation is an operator-delivered artifact, `REGISTRY_KEY_ISSUER_ROTATIONS`
-  (D9): the identity kit's rotation request, one intent naming the subject, its
-  current principal, the replacement principal and this registry as the authority,
-  with a nonce, a requested overlap and an expiry, signed by both principals. The
-  registry verifies it with the kit's `verify_rotation`. The intent's authority is
-  `REGISTRY_AUTHORITY_ID`, as publisher rotation's is; the overlap is bounded by the
-  same 86 400 seconds; at most one overlap is active per subject; and the current
-  principal must be the subject's `primary`. An artifact without both valid proofs,
-  naming another authority, over a current principal that is not the subject's
-  primary, over a replacement bound under any subject, beyond the overlap bound, with an expiry more than 86 400 seconds ahead of the
-  registry's clock when it would apply, or with a second overlap open, is a defect in the configured value and a startup
-  refusal naming it. An unapplied artifact past its expiry is not a refusal: it is
-  skipped, logged (D14) and never applied. Applied, the replacement is bound as
-  `primary` and the current principal becomes `overlap` until its
-  `retire_at`, the earlier of the application time plus the overlap and the
-  artifact's expiry, then `retired`. A retired principal never serves, even if re-pinned,
-  but its pin alone does not disable a reconciled replacement: startup accepts it
-  and the request refuses it, so removing it is housekeeping. `disabled` is not a
-  state here; disabling is the wider authority below.
+
+**Removal.** Removing a pin, or a subject, from the configuration refuses its later
+requests, as not trusted (D2), and revokes nothing; the keys it issued are revoked
+through the administrator routes. The principal stays bound to its subject, so
+re-pinning it under the same subject resumes the subject's records while the record
+holds it `primary` or `overlap`, never once it is `retired`. Removal never frees a
+principal for reassignment. Where a replacement exists, rotation is the remedy for a
+compromised principal; removing the pin is the operator's cut-off when none does,
+taking effect at the next restart. It is not a disablement record, and it never lets
+a replacement take over without both proofs. A subject absent from the configuration
+is a deliberate cut-off and is not reported as held, unless an unapplied artifact
+still names it: that artifact is not applied, and the subject is reported.
+
+**Rotation.** A rotation is an operator-delivered artifact,
+`REGISTRY_KEY_ISSUER_ROTATIONS` (D9): the identity kit's rotation request, one intent
+signed by both principals and verified with the kit's `verify_rotation`.
+
+```json
+{"subject": "key-issuer:storefront-connections",
+ "authority": "<REGISTRY_AUTHORITY_ID>",
+ "current": {"scheme": "ed25519", "identifier": "<synthetic current>"},
+ "replacement": {"scheme": "ed25519", "identifier": "<synthetic replacement>"},
+ "nonce": "2027-01-b", "overlap_seconds": 3600, "expires_at": 1767400000,
+ "protocol": "arkhai.market-identity-rotation.v1"}
+```
+
+- The intent's `subject` is exactly `key-issuer:<subject>`, as publisher rotation's is
+  `publisher:<publisher id>`, so the text both keys sign says which kind of subject
+  rotates. The configuration, the record and the logs keep the bare subject.
+- Its authority is `REGISTRY_AUTHORITY_ID`, its overlap at most 86 400 seconds, and
+  its expiry at most 86 400 seconds ahead of the registry's clock. An applied
+  artifact's expiry only draws nearer, so the bound refuses none that applied within it.
+- It applies only where the record agrees: its current principal is the subject's
+  `primary`, its replacement is bound under no subject, and no overlap is open. At
+  most one overlap is active per subject, and no overlap principal authorizes a
+  rotation or promotes itself.
+- Applied, the replacement is bound as `primary` and the current principal becomes
+  `overlap` until its `retire_at`, the earlier of the application time plus the
+  overlap and the artifact's expiry, then `retired`. A retired principal never serves,
+  even if re-pinned, but its pin beside the primary does not hold the subject, so
+  removing it is housekeeping. `disabled` is not a state here.
+- An unapplied artifact past its expiry is skipped and logged, never applied. It holds
+  the subject while the record still holds its current principal `primary` or
+  `overlap`, which is what a restored older record or a stale artifact looks like.
 - Without both proofs rotation is unavailable, a lost old key included. A subject
-  whose every active principal is lost is unusable, not resumed: no name, operator
-  configuration or administrator fallback reassigns it, and the operator retires
-  its keys through the administrator routes. Disabling a compromised principal
-  without a replacement, or recovering a lost subject, is wider authority than this
-  change grants; it is a future decision for the owner, not built here.
+  whose every active principal is lost is unusable: no name, operator configuration or
+  administrator fallback reassigns it, and the operator retires its keys through the
+  administrator routes. Disabling a compromised principal without a replacement, or
+  recovering a lost subject, is wider authority than this change grants; it is a
+  future decision for the owner, not built here.
 
-Order. In the one startup transaction the registry applies the valid rotations
-first, in subject and nonce order, then checks each configured principal against
-the record, so the operator's normal rotation, the replacement pinned and its
-artifact delivered in one restart, reconciles in one step.
+**Order.** The registry applies the rotations first, in subject and nonce order, then
+checks each configured principal against the record, so the operator's normal
+rotation, the replacement pinned and its artifact delivered in one restart,
+reconciles in one step. An artifact the record contradicts is not applied, and no
+later artifact of its subject is; those applied before it stand.
 
-Reconciliation and restore. The record is the authority for what a subject has
-bound, and the configuration for what is pinned now; neither alone admits, and
-startup overwrites no durable state to make them agree. After the order above, each
-subject is either reconciled or held unreconciled. It is reconciled when its pinned
-principals are each bound and unretired under it, or a retired one is pinned
-beside a reconciled `primary`, and nothing in the configuration contradicts the
-record. Anything else is ambiguous, and the subject fails closed: all its requests
-are refused `403 issuer_identity_conflict`, each startup logs the subject and the
-cause (D14), and other subjects and every other route serve. Ambiguous are, among
-others: a configured principal the record does not bind under the subject; a
-subject with recorded principals and none pinned; no recorded `primary` among
-pinned principals; a configured artifact valid, unapplied and expired whose
-current principal the record still holds `primary` or `overlap`, which is what a
-restored older record or a stale artifact looks like; and an absent record for a
-subject that the configuration shows already rotated, such as an artifact naming a
-current principal that is not pinned. Absent restored state is never treated as
-first provisioning for such a subject: first binding applies only to a subject the
-configuration shows with its original principals and no artifact, and the
-operator's handbook says to keep applied artifacts configured until a later
-rotation supersedes them, so the configuration holds the evidence. A subject with no record is
-never resumed: two proofs show only that someone holds both keys, and the
-registry cannot verify that the current principal was ever the subject's, so
-resuming it would be the name-reuse takeover this decision refuses. Its keys are
-retired through the administrator routes, and a new party is provisioned under a
-new subject name by the operator's explicit configuration, never implicitly. A
-held subject with a record resumes only through a valid unexpired two-proof
-artifact, under the rotation's own rules: the current principal is bound under the
-subject and is its `primary`, never a stale `overlap` principal, so no overlap
-promotes itself and at most one overlap stays open. Never by startup rebinding or
-overwriting. A backup cannot prove its
-own freshness, so after a restore the operator's handbook requires, before issuer
-traffic is allowed, the check of the independent current pins and the retained
-applied-rotation records against the restored record, and the log lines of every
-subject reconciled. That a restore can drop a recorded retirement while
-configuration and retained artifacts agree with the older state is a limit no
-startup mechanism can close, since nothing independent says which state is newer;
-the handbook states it and the restore gate is the operator's. The artifact bound
-above limits what a restore can do and cannot prevent it: a restored record plus
-an unexpired artifact it never applied applies again, and nothing at startup says
-the record is older, so the operator's gate, before issuer traffic, removes from
-the pins and the configured artifacts every principal a trusted current record,
-independent of the restored database, shows retired, and delivers an artifact
-again only when that record shows it unapplied; an issuer not so reconciled stays
-held, by removing its pins, and resumes only through a fresh two-proof artifact
-with a new expiry. Startup opens no new or restarted overlap that the operator's
-gate has not cleared. The registry adds no restore marker or mechanism for this.
+**Reconciliation.** The record is the authority for what a subject has bound, and the
+configuration for what is pinned now; neither alone admits, and startup overwrites no
+durable state to make them agree. A configured subject is reconciled when its primary
+is pinned, each of its other pinned principals is bound under it, whether in overlap
+or retired, and no configured artifact contradicts the record. Any other configured
+subject is held, for the first of these causes startup finds, in this order:
 
-Repeated startup. An artifact is identified by its subject, nonce and intent hash.
+| Cause | The record and the configuration |
+|---|---|
+| `no_principal_pinned` | An unapplied artifact names a subject the configuration does not |
+| `record_missing` | No record, and more than one principal pinned or an artifact naming the subject |
+| `rotation_nonce_reused` | An artifact's nonce is recorded with another intent |
+| `rotation_expired` | An unapplied artifact is past its expiry and its current principal is still `primary` or `overlap` |
+| `rotation_current_not_primary` | An unexpired artifact's current principal is not the recorded `primary` |
+| `rotation_overlap_open` | An earlier rotation's overlap has not ended |
+| `rotation_replacement_bound` | An artifact's replacement is already bound under this subject |
+| `principal_bound_elsewhere` | A pinned or replacement principal is bound under another subject |
+| `principal_not_bound` | A pinned principal is bound under no subject |
+| `no_primary_pinned` | The recorded `primary` is not among the pinned principals |
+
+A hold is no stored state: each startup judges it afresh. It ends at a restart where
+the configuration agrees with the record again, a mistaken pin or artifact removed or
+an overlap ended, or where a valid rotation over the recorded primary applies. A
+subject whose record is missing is never resumed by an artifact: two proofs show only
+that someone holds both keys, and the registry cannot verify that the current
+principal was ever the subject's, so resuming it would be the name-reuse takeover this
+decision refuses. Its keys are retired through the administrator routes, and a new
+party is provisioned under a new subject name by the operator's explicit
+configuration. The handbook says to keep an applied artifact configured until a later
+rotation supersedes it, so the configuration holds the evidence that a record is
+missing rather than new.
+
+**Restore.** A backup cannot prove its own freshness. A restore whose record, pins and
+retained artifacts agree with an older state is a limit no startup mechanism can
+close, since nothing independent says which state is newer, and a restored record
+plus an unexpired artifact it never applied applies again; the artifact's bounds limit
+that and cannot prevent it. The gate is therefore the operator's, and the handbook
+states it. Before issuer traffic is allowed after a restore, the operator:
+
+- checks the pins and the configured artifacts against a trusted current record
+  independent of the restored database, removing every principal that record shows
+  retired and delivering an artifact again only when it shows it unapplied;
+- keeps an issuer not so reconciled cut off, by removing its pins, until a fresh
+  two-proof artifact with a new expiry;
+- reads `held_key_issuers` and the startup log (D14).
+
+The registry adds no restore marker or mechanism for this.
+
+**Repeated startup.** An artifact is identified by its subject, nonce and intent hash.
 One already recorded is a no-op at every later startup, whatever its expiry, and
 whether or not the configuration still carries it: applying is idempotent and
 never reopens authority, undoes the rotation, or rebinds a retired or removed
-principal. A different intent under a recorded nonce is a startup refusal. An
-expired artifact applies only if it was applied before its expiry; an unapplied
-one past its expiry is skipped as above.
-Removing an applied artifact from the configuration, before or after its expiry,
-changes nothing; the operator keeps it until a later rotation supersedes it, since the configuration holds the evidence reconciliation reads (above). An
-unapplied artifact removed before its expiry is simply never applied.
+principal. Removing an applied artifact changes nothing in the record, and an
+unapplied one removed before its expiry is simply never applied.
 
-Concurrent startup and restart. The whole binding and rotation step is one
-all-or-nothing transaction, in subject order: on SQLite `BEGIN IMMEDIATE`; on
-PostgreSQL each subject's `api_key_issuers` row is inserted if absent and then
-locked with `SELECT … FOR UPDATE`, in subject order. Replicas starting together
-serialize; the later one re-reads the record, finds each artifact applied and each
-binding present, and changes nothing. A replica whose configuration holds a defect in its values refuses to start and
-writes nothing, so a restart or a rolling start
-never leaves a half-applied rotation. A subject held unreconciled does not refuse
-startup, and a conflicting replica writes nothing. The configuration is read at startup only; a
-change takes effect at the next restart.
+**Concurrent startup.** The whole step is one all-or-nothing transaction, in subject
+order: on SQLite `BEGIN IMMEDIATE`; on PostgreSQL a recorded subject's
+`api_key_issuers` row is locked with `SELECT … FOR UPDATE`, and a new subject's insert
+makes a concurrent one wait and then read what it committed. Replicas starting
+together serialize; the later one finds each artifact applied and each binding
+present, and changes nothing. A replica refusing its configuration writes nothing, so
+a restart never leaves a half-applied rotation. The configuration is read at startup
+only; a change takes effect at the next restart. Since binding is at startup, no
+request ever enrols a principal.
 
-Each binding and each applied rotation is logged (D14), so the operator checks a
-rotation from the log. Since binding is at startup, no state-changing request is
-ever needed to enrol a principal, and a request refused for identity writes nothing.
+Rejected:
 
-Alternatives considered, as the design review (05 F1) laid them out: keeping
-rotation by configuration with a MODIFIED `marketplace-identity` requirement that
-exempts operator-pinned subjects, rejected by the owner because it widens a
-cross-cutting rule; a fourth, signed rotation operation on the issuer surface,
-rejected because only three operations are approved and it needs a live key; and
-dropping the durable record and trusting the configuration alone, rejected because
-a reused name or a moved principal would take over another issuer's ids and keys.
-Rejected also: revoking an issuer's keys on its removal, a new effect of
-configuration the owner has not approved.
+- refusing startup in every contradiction, which lets one restored record or mistimed
+  artifact stop every route;
+- holding only contradictions within one subject and refusing startup for a principal
+  bound under another or a reused nonce, which divides the two by a list each new case
+  must be argued into, and still lets one issuer's mistake stop the registry;
+- several primaries at first binding, under which a spare key would never retire, and
+  which the storefront refuses a new service peer too;
+- the bare subject in the intent, unambiguous only while D2's pattern admits no `:`;
+- reporting every removed subject as held for ever, which would hide real holds;
+- rotation by configuration with a MODIFIED `marketplace-identity` requirement that
+  exempts operator-pinned subjects, which widens a cross-cutting rule;
+- a fourth, signed rotation operation on the issuer surface, since only three
+  operations are approved and it needs a live key;
+- dropping the durable record and trusting the configuration alone, under which a
+  reused name or a moved principal would take over another issuer's ids and keys;
+- revoking an issuer's keys on its removal, an effect of configuration the owner has
+  not approved.
+
+What stops the registry and what holds one issuer was decided by the owner, relayed by
+the coordinator (workflow log seq 47). The intent's subject text, the cause codes, the
+single first principal and the silence on a removed subject were decided under the
+policy (rule design-consequences, workflow log seq 33).
 
 ### D12 — Each issuer's live keys are bounded by the operator's number
 
@@ -468,8 +514,8 @@ until revocations bring the count under it, and touches no existing key.
 The count and the insert serialize per issuer: on SQLite the producer's bounded
 `BEGIN IMMEDIATE` already serializes every writer; on PostgreSQL the transaction
 locks the issuer's `api_key_issuers` row (`SELECT … FOR UPDATE`) before it counts.
-That row exists for every configured issuer, bound at startup (D11), so the lock
-target is never absent. Every issuer operation takes locks in one order, the issuer
+That row exists for every issuer that is not held, bound at startup (D11), and a held
+one is refused before the lock, so the lock target is never absent. Every issuer operation takes locks in one order, the issuer
 row and then the issuance row, so an issuance, a withdrawal and a revoke of one id
 never deadlock. Two concurrent first issuances under different ids at one place below the bound mint
 one key and refuse the other. A lock wait beyond its bound is the producer's `503
@@ -506,8 +552,9 @@ outcome; a lost response; a conflict; withdrawn absence; minted then withdrawn; 
 `read` scope refused `422`; a principal not admitted refused `403`; another
 registry's audience refused `421`; one issuance id under two issuers, independent; an
 issuer revoking a manual key, an administrator issuance's key and another issuer's
-key, each `404` as an unknown id; a moved principal and a reused subject refused `403
-issuer_identity_conflict`; `issuer_key_limit`, and a repeat at the bound answering
+key, each `404` as an unknown id; a moved principal and a reused subject, each held
+(D11) and refused `403 issuer_identity_conflict`, the case stating what its registry's
+record binds before it starts; `issuer_key_limit`, and a repeat at the bound answering
 its receipt; a revoke and its repeat keeping the first `revoked_at`; and a key
 retired and replaced at the bound.
 
@@ -515,40 +562,63 @@ Rejected: a separate issuer OpenAPI document and served-version list, which the
 service API contracts specification rules out and would need changed for one
 consumer.
 
-### D14 — The issuer's log lines are the producer's, naming the subject and the signer
+### D14 — The log names the subject and the signer, and a held issuer is reported
 
 The issuer operations log the producer's `[API_KEY]` lines on its logger, each with
 `issuer=<subject>` and `principal=<scheme>:<identifier>`, the principal that signed
 the request, so that after a rotation or a compromise the operator can tell which
 pinned key acted. An identity refusal is `[API_KEY] issuer refused issuer=…
 principal=… reason=identity_conflict` and the bound's `reason=key_limit`, never a
-secret or hash. Startup logs each binding as `[API_KEY] issuer principal bound
-issuer=… principal=…`, each applied rotation as `[API_KEY] issuer rotation applied
-issuer=… current=… replacement=… nonce=…`, and each artifact already recorded as
-`… rotation already applied …`, an unapplied artifact past its expiry as `[API_KEY] issuer rotation expired not applied issuer=… nonce=…`, and a subject held unreconciled as `[API_KEY] issuer unreconciled issuer=… cause=…`, repeated at every startup until it is reconciled. Write attribution is unchanged: a key an issuer
-minted is attributed by its id and name, as any key is.
+secret or hash. Startup logs:
+
+- each binding, `[API_KEY] issuer principal bound issuer=… principal=…`;
+- each applied rotation, `[API_KEY] issuer rotation applied issuer=… current=…
+  replacement=… nonce=…`, and each already recorded, `… rotation already applied …`;
+- an unapplied artifact past its expiry, `[API_KEY] issuer rotation expired not
+  applied issuer=… nonce=…`;
+- at `WARNING`, at every startup until it ends, each held subject, `[API_KEY] issuer
+  unreconciled issuer=… cause=…`.
+
+A held subject leaves the registry healthy to every other caller, so the operator can
+also ask at any time. `GET /admin/status`, behind the administrator key as it is,
+gains one required field, each entry the subject, D11's cause code for a monitor to
+branch on, and a readable detail; an empty list says startup held none:
+
+```json
+{"held_key_issuers": [
+  {"subject": "storefront-connections",
+   "cause": "rotation_current_not_primary",
+   "detail": "rotation nonce 2027-01-b names a current principal the record does not hold as primary"}]}
+```
+
+The list is what startup concluded, so it changes only at a restart, as a hold does.
+It names no secret. The storefront treats a configured principal its record does not
+hold as active the same way, warning at startup and listing it on its status read as
+`identity.inactive_configured`. An older reader ignores the field. Neither the line
+nor the list sends the operator a message: someone or something must read them.
+
+Write attribution is unchanged: a key an issuer minted is attributed by its id and
+name, as any key is.
+
+Rejected: the log line alone, seen only at startup and lost as logs rotate; an operator
+event through `tools/eventing`, which alone would reach the operator unasked but needs
+the registry to gain an event store, its migration, routes and sinks, a subsystem of
+its own, recorded in the change index as unowned.
+
+Decided by the owner; the cause codes under the policy (rule design-consequences,
+workflow log seq 33).
 
 ### D15 — Planning waits for the producer's reviewed publication on `dev`
 
-This design goes to its design review now. Planning does not start until
-`recover-registry-key-issuance` has landed on `dev`, its contract artifacts reviewed,
-and `dev` has been merged into this change; then the index row records
-`` `recover-registry-key-issuance` (planning) `` in `Depends on`, which this branch's
-index cannot name until the producer's row reaches it. Until then the gate is stated
-in the row's Notes and here. No operation is implemented against an unreviewed
-publication, and the live registry prerequisite stays gated.
-
-After `dev` is merged, planning also amends the delta with MODIFIED forms of the
-producer's two requirements this change's namespace qualifies: "Administrator keys
-are issued, listed and revoked behind the administrator key", scoped to the
-administrator's routes, and "A key issuance is recovered by its issuance id without a
-second key", qualified by namespace. The index row's Notes say so. The producer's
-publication is reverified against this design at that merge, and a second design
-review of this design, taken after its trust and startup mechanism changed (05 F1),
-precedes planning too. The consumer, `serve-storefront-connections`, is already in
-its own design review with its own gate; it re-verifies its D4 against D1, D2, D6
-and D11 and pins D13's artifacts, a note the coordinator relays, and this change
-edits none of its files.
+Planning starts only once `recover-registry-key-issuance` is on `dev` with its contract
+artifacts reviewed, `dev` is merged into this change, and its publication is compared
+with this design there. No operation is implemented against an unreviewed
+publication, and the live registry prerequisite stays gated. Another independent
+design review precedes planning too, since the startup rule (D11) and the contract's
+form (D13) changed after the last one. The consumer, `serve-storefront-connections`,
+has its own gate; it re-verifies its D4 against D1, D2, D6, D7, D8 and D11, a busy
+delete's new request id among them, and pins D13's cases, a note the coordinator
+relays, and this change edits none of its files.
 
 The gate as met. The producer landed on `dev` at
 `813a6d17130ded3cdd7baf134863ce1709ee407c`, its contract artifacts reviewed and its
@@ -561,7 +631,10 @@ codes, locking and logger were compared with this design and found to contradict
 decision, its issuance service is unchanged and its cases differ in schema names and
 one description. The producer is archived, and the change index's `Depends on` lists
 no archived change, so the row names none and its Notes say the gate is met. The
-delta carries the two MODIFIED forms above.
+delta carries MODIFIED forms of the producer's two requirements this change's
+namespace qualifies: "Administrator keys are issued, listed and revoked behind the
+administrator key" and "A key issuance is recovered by its issuance id without a
+second key".
 
 Rejected: planning now against files only the producer's branch holds, which may
 still change in its second round; ending the design blocked without its review.
@@ -577,8 +650,10 @@ closeout.
   registry chart's `keyIssuers` value keyed by subject and `keyIssuerRotations` keyed
   by subject and then nonce, rendered into the two JSON lists as `accountIssuers`
   is, so an overlay states one entry and null removes one, its ConfigMap rendering,
-  values schema and render test; and the reconciliation and its held-subject
-  refusal.
+  values schema and render test; the reconciliation and its held subjects; and
+  their report, the warning and `held_key_issuers` on `GET /admin/status`, with its
+  entry in `openapi.json` and the generated client, so that a hold and the way to see
+  it are reviewed together.
 - **Round 2 — the authorization.** The three operations' entries in `openapi.json`,
   their class mapping and the generated client; the three signed routes on the
   producer's machinery parameterized by namespace, the ownership `404`, the bound and
@@ -600,7 +675,8 @@ Provisionally, as [`test-levels.md`](../../../docs/guidance/engineering/test-lev
 gives them: unit tests of the configuration's refusals and the trust rule; registry
 integration tests over HTTP on SQLite and PostgreSQL of every operation, refusal,
 isolation case and the migration of the producer's rows into the reserved namespace;
-race tests on both engines, as
+each cause of D11's hold, with another subject and another route still serving, and the
+status read listing it; race tests on both engines, as
 [`concurrency-tests.md`](../../../docs/guidance/engineering/concurrency-tests.md)
 says, of two first issuances at one place below the bound, an issuance against a
 concurrent revoke at the bound, and the producer's concurrent issuance and revoke
@@ -615,10 +691,15 @@ move them.
   configuration, is unusable until both proofs of a rotation exist (D11); its keys
   are retired through the administrator routes. Recovering it without a replacement
   is a wider remedy and a future decision for the owner.
-- A restore of an older record cannot prove its own freshness. Startup holds an
-  ambiguous subject unreconciled and fails closed, but a restore whose record,
-  pins and retained artifacts agree with older state is undetectable by any startup
-  mechanism; the operator's restore gate (Migration Plan) is the control.
+- A restore of an older record cannot prove its own freshness. Startup holds a subject
+  the record contradicts, but a restore whose record, pins and retained artifacts agree
+  with older state is undetectable by any startup mechanism; the operator's restore
+  gate (Migration Plan) is the control.
+- A mistake only the record reveals, such as a principal moved to another subject, does
+  not fail a deployment: the registry starts healthy, and the operator learns of it from
+  the warning, the status read or the issuer's refusals (D14). Nothing notifies them.
+- An operator who delivers a second rotation while an overlap is open has that issuer
+  refused until the artifact is removed, or the overlap ends, and the registry restarts.
 - Mixed versions. The old version stops before the new one migrates, as the
   registry chart's `Recreate` strategy enforces and the migration guidance requires
   (no two versions share a database), so no replica reads issuance rows by id alone
@@ -635,75 +716,11 @@ issuer is admitted until `REGISTRY_KEY_ISSUERS` names one. Rollback restores the
 pre-upgrade backup (D3), which drops the identity record, so issuer traffic stays
 off: after any restore, and before issuer traffic is allowed, the handbook's gate
 checks the independent current pins and the retained applied-rotation records
-against the restored record and the startup log shows every subject reconciled
-(D11); a subject held unreconciled stays refused, and nothing treats absent restored
-state as first provisioning.
+against the restored record, and the startup log and `held_key_issuers` show no subject
+held (D11, D14).
 
 ## Open Questions
 
-Planning found these in the settled text and stopped on them. Each is the design's to
-settle; no task answers any of them, and no task list is written yet.
-
-### Q1 — Does an artifact the record contradicts stop the registry, or hold its subject?
-
-D11 and the delta answer this both ways, for a valid, unexpired, unapplied artifact
-whose current principal is not the subject's recorded `primary`:
-
-- D11's rotation rule calls it "a defect in the configured value and a startup
-  refusal", beside a second open overlap and a replacement already bound under any
-  subject. No route of the registry then serves.
-- The delta's scenario "A held subject resumes only through its primary" says of the
-  same artifact that the subject "stays held", and a held subject is refused while
-  every other subject and route serves.
-
-None of those three conditions can be read from the configured value: each depends on
-what the record holds. A restore reaches the first with a correct configuration. A
-subject rotated from A to B, and B to C is delivered with an unexpired artifact; the
-registry is restored from a backup that holds A alone. The artifact's current
-principal, B, is not recorded, so D11's rule stops the whole registry, which is the
-outage the reconciliation rule exists to prevent, while the same rule's list of
-ambiguous cases holds a subject whose pinned principal the record does not bind.
-
-Options:
-
-1. Hold the subject, log the cause and apply nothing where the record contradicts an
-   otherwise valid artifact: its current principal is not the subject's `primary`, an
-   overlap is open, or its replacement is already bound under the same subject. Keep the
-   startup refusal for what is wrong whatever the subject's state: a malformed entry, a bad
-   proof, another authority, a bound exceeded, a recorded nonce with another intent,
-   and a principal, a replacement included, bound under another subject.
-2. Refuse startup in all of them, and reword the delta's scenario to a refusal. One
-   restored record or mistimed artifact then stops every route.
-
-Recommended: option 1. It keeps one issuer's state from stopping the registry, and
-grants nothing, since a held subject is refused. Its cost is that an operator who
-delivers a second rotation during an open overlap learns it from a log line, and the
-subject's requests are refused until the artifact is removed or the overlap ends and
-the registry restarts.
-
-### Q2 — What does the contract's "moved principal" case record?
-
-D13 lists a recorded HTTP case of "a moved principal" refused `403
-issuer_identity_conflict`. D11 and the delta's scenario "A principal is moved to
-another subject" make that configuration a startup refusal, so no served registry can
-answer the case.
-
-Options: drop the case from the recorded cases and prove the startup refusal in the
-registry's own tests, the reused subject staying as the recorded
-`issuer_identity_conflict`; or hold the second subject instead, which reverses D11.
-
-Recommended: drop the case.
-
-### Q3 — What exact text does a rotation intent's `subject` carry?
-
-D11 says the intent names the subject and does not give the text both keys sign. The
-registry's publisher rotation signs `publisher:<publisher id>`, a prefixed form
-(`core/registry/src/core_registry/api/publisher_routes.py`). The issuer's operator and
-the connection service sign this text, so it is part of the interface.
-
-Options: the configured subject exactly, such as `storefront-connections`; or a
-prefixed form, such as `key-issuer:storefront-connections`.
-
-Recommended: the prefixed form. Both rotations of one registry share an authority, and
-the prefix says in the signed text which kind of subject rotates, as the publisher's
-does. The bare form would also be unambiguous today, since D2's pattern admits no `:`.
+None. Operator events for the registry are unowned work in the
+[change index](../README.md), to be revisited when an operator needs to be notified
+rather than to look (D14).
