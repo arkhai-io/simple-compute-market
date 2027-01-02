@@ -10,7 +10,7 @@ A storefront connection service needs to issue and revoke dedicated publisher ke
 - Bound each issuer's live keys by a number the operator configures, with no default, without blocking recovery (D9, D12).
 - Hold a subject whose configuration and record are ambiguous, a restore included, unreconciled and refused while every other subject and route serves, never rebinding or overwriting the record, and never resuming a subject whose record is lost (D11).
 - Keep the administrator surface unchanged, with no fallback from an issuer route to it (D10).
-- Publish the issuer contract in versioned, synthetic artifacts the connection service pins, written from the producer's reviewed publication (D13).
+- Publish the issuer contract the connection service pins: the three operations in the registry's one `openapi.json`, and versioned, synthetic recorded cases whose signed steps name their signer (D13).
 
 ## Capabilities
 
@@ -30,12 +30,13 @@ Demonstrate allowed and denied operations, isolation across issuers and registri
 
 ## Dependencies
 
-`recover-registry-key-issuance`, the producer, owns the underlying routes, record and recovery contract. It is on `dev` with its contract artifacts reviewed, and `dev` is merged into this change, where its publication was compared with this design (design D15). No operation is implemented against an unreviewed publication. The delta carries MODIFIED forms of the producer's "Administrator keys are issued, listed and revoked behind the administrator key" and "A key issuance is recovered by its issuance id without a second key". `serve-storefront-connections`, the consumer, re-verifies its D4 against D1, D2, D6 and D11 and pins D13's artifacts under its own gate. Do not alter either change's files.
+`recover-registry-key-issuance`, the producer, owns the underlying routes, record and recovery contract. It is on `dev` with its contract artifacts reviewed, and `dev` is merged into this change, where its publication, the registry's `openapi.json` and its recorded cases, was compared with this design (design D15). No operation is implemented against an unreviewed publication. The delta carries MODIFIED forms of the producer's "Administrator keys are issued, listed and revoked behind the administrator key" and "A key issuance is recovered by its issuance id without a second key". `serve-storefront-connections`, the consumer, re-verifies its D4 against D1, D2, D6 and D11 and pins D13's artifacts under its own gate. Do not alter either change's files.
 
 ## Impact
 
 - `helm/charts/registry`: `keyIssuers` and rotation values, their ConfigMap rendering, values schema and a render test.
-- `core/registry`: an Alembic revision after the producer's, adding the issuance namespace and the issuer identity, principal and rotation records; the per-role trust in `core_registry.api.admission`; the settings `REGISTRY_KEY_ISSUERS` and `REGISTRY_KEY_ISSUER_ROTATIONS`, startup binding and rotation verification with the identity kit's `verify_rotation`; the three signed issuer routes on the producer's issuance machinery parameterized by namespace; the log lines; `core_registry/contract_data/` issuer artifacts; and integration, race and contract tests on SQLite and PostgreSQL.
+- `core/registry`: an Alembic revision after the producer's, adding the issuance namespace and the issuer identity, principal and rotation records; the per-role trust in `core_registry.api.admission`; the settings `REGISTRY_KEY_ISSUERS` and `REGISTRY_KEY_ISSUER_ROTATIONS`, startup binding and rotation verification with the identity kit's `verify_rotation`; the three signed issuer operations in `openapi.json`, their class mapping, and their routes on the producer's issuance machinery parameterized by namespace; the log lines; `core_registry/contract_data/api-key-issuer.v1.cases.json` and signed steps in its replay; and integration, race and contract tests on SQLite and PostgreSQL.
+- `core/registry-client`: the generated classes and client, which gain the three operations.
 - `openspec/specs/registry-discovery/` (specification, architecture and configuration reference), `openspec/specs/marketplace-identity/architecture.md`'s "The admission core", and `docs/operator-handbook.md`.
 - A registry release; no compatibility path, as `marketplace-v0.5.0` carried none of these forms (D3).
 
@@ -54,13 +55,13 @@ Demonstrate allowed and denied operations, isolation across issuers and registri
 - D4: ownership of a key by its namespace and the `404` for any other, to registry discovery's specification.
 - D5: write scope only, to registry discovery's specification.
 - D6: the signed audience as the expected authority, to registry discovery's specification and "Key issuers".
-- D7: `RERUN` resolution and no recorded secret, to registry discovery's specification and "Key issuers".
+- D7: `RERUN` issuance, `RECORDED` deletes and no recorded secret, to registry discovery's specification and "Key issuers".
 - D8: the answers and the refusal order, to registry discovery's specification and the contract artifacts.
 - D9: `REGISTRY_KEY_ISSUERS` and `REGISTRY_KEY_ISSUER_ROTATIONS`, to registry discovery's specification and `openspec/specs/registry-discovery/configuration.md`.
 - D10: the unchanged administrator surface and the operator's revocation of an issuer's keys, to registry discovery's specification and `docs/operator-handbook.md`, a new section "Admitting a registry key issuer".
 - D11: identity through rotation, removal and name reuse, the two-proof rotation artifact and its startup handling, to registry discovery's specification, "Key issuers" and the operator handbook's section.
 - D12: the operator's live-key bound and its serialization, to registry discovery's specification, its configuration reference and the operator handbook's section.
-- D13: the issuer contract artifacts, to registry discovery's specification and "Key issuers".
+- D13: the issuer operations in the specification and their recorded cases, to registry discovery's specification and "Key issuers".
 - D14: the issuer log lines, to registry discovery's architecture, "Attribution in the logs".
 - D15: no permanent destination — the gate on the producer is this change's sequencing, recorded in its index row.
 - D16: no permanent destination — the implementation cadence is this change's plan.

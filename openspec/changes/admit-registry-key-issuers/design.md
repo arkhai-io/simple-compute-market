@@ -6,16 +6,17 @@ A storefront connection service sets up a seller's storefront on registries it d
 not operate, and needs a dedicated write key on each. The only way a registry mints or
 revokes a key today is its administrator key, `REGISTRY_ADMIN_API_KEY`, checked by
 `require_admin_api_key` on every `/admin` route
-(`core/registry/src/core_registry/api/admin_routes.py`); those routes carry the
-admission core's unauthenticated mark (`core/registry/src/core_registry/main.py`) and
-answer unsigned. A service holding that key would hold every administrator power of
+(`core/registry/src/core_registry/api/admin_routes.py`); the registry's
+specification, `core/registry/src/core_registry/openapi.json`, declares them
+`access: unsigned`, and they answer unsigned. A service holding that key would hold every administrator power of
 every registry it serves.
 
 `recover-registry-key-issuance`, the producer this change builds on, adds the
 recovery operations behind the administrator key: an idempotent issuance
 `PUT /admin/api-keys/issuances/{issuance_id}`, its withdrawal `DELETE` on the same
 path, and a conditional exact-key `DELETE /admin/api-keys/{key_id}`, persisted in
-`api_key_issuances` and recorded in versioned contract artifacts. It is implemented,
+`api_key_issuances`, stated in the registry's specification and recorded in versioned
+cases. It is implemented,
 reviewed, validated and on `dev`, archived at
 `openspec/changes/archive/2026-12-22-recover-registry-key-issuance/`, and this
 change's branch holds it (D15).
@@ -37,6 +38,9 @@ Facts the design rests on:
   unassigned role, and a change of credential never changing the subject, its
   ownership history or its durable operation identities
   ([marketplace identity](../../specs/marketplace-identity/spec.md)).
+- The registry ships one OpenAPI specification, builds its routes from it and refuses
+  to start where the two disagree
+  ([service API contracts](../../specs/service-api-contracts/spec.md)).
 - A route resolves an exact retry by `RERUN`, dispatching the handler again and
   recording no body, or `RECORDED`, keeping the answer in the replay store
   (`kit/identity/src/market_identity/exact_retry.py`); an exact duplicate in flight
@@ -71,7 +75,7 @@ live credential or live issuance.
 
 An issuer calls exactly three operations, each a route admitted through the
 registry's admission core under the version 3 profile, resource-bound, its exact
-retry `RERUN` (D7):
+retry resolved as D7 says:
 
 | Route | Operation | Resource |
 |---|---|---|
@@ -192,34 +196,50 @@ before using any key or key id an answer returns. The issuer routes take no
 Rejected: also requiring the header, which is redundant with the signed audience and
 gives one request two statements of its authority that could disagree.
 
-### D7 — A retry resolves from the issuance record, never from a recorded body
+### D7 — Issuance reruns, the two deletes are recorded, and no secret is ever recorded
 
-All three operations declare `ExactRetry.RERUN`, so the replay store records no
-answer and never holds a secret. An exact retry under the same request id re-runs
-the handler, which answers from the issuance record: the `201` carrying the secret
+The issuance declares `ExactRetry.RERUN`, so the replay store records no answer of
+it and never holds a secret. An exact retry under the same request id re-runs the
+handler, which answers from the issuance record: the `201` carrying the secret
 answers only the request that minted, and every repeat answers the `200` receipt,
 whose type has no secret field. A new request id under the same issuance id resolves
-the same way, as the record holds permanently. An exact duplicate in flight is
-answered by the core's `409 request_in_progress`, an uncertain outcome its caller
-repeats. The producer's caller rules R1 to R4 hold for an issuer; R5's binding is to
-the registry's verified descriptor and principal, which become the request's
-audience (D6).
+the same way, as the record holds permanently.
 
-Rejected: `RECORDED`, which would keep the one-time secret in the replay store,
-against hash-only storage.
+The withdrawal and the revoke declare `ExactRetry.RECORDED`, since the identity
+specification forbids `RERUN` for a delete. Neither answer holds a secret: the
+withdrawal's is a receipt and the revoke has no body. An exact retry under the same
+request id is answered with the recorded outcome without running the handler, a
+recorded refusal, busy answer or `500` included. The caller therefore repeats a busy
+withdrawal or revoke under a **new** request id, which is safe because a withdrawal
+is permanent and a revoke keeps its first time. A recorded answer is a replay of what
+the same request was already told: a principal that has since retired and is still
+pinned may receive it again while the record is retained, and it changes nothing.
+
+An exact duplicate in flight is answered by the core's `409 request_in_progress`, an
+uncertain outcome its caller repeats. The producer's caller rules R1 to R4 hold for
+an issuer; R5's binding is to the registry's verified descriptor and principal, which
+become the request's audience (D6).
+
+Rejected: `RECORDED` for the issuance, which would keep the one-time secret in the
+replay store, against hash-only storage; `RERUN` for the deletes with a change to the
+identity specification to admit them, which widens a rule that covers every service.
 
 ### D8 — The answers and refusals are the producer's, signed
 
 The issuance's `201` `IssuedApiKey`, its `200` `ApiKeyIssuanceReceipt`, the
 withdrawal's `200`, and the revoke's bodyless `204` or its `404`, have exactly the
 producer's version 1 bodies, `registry_authority` included and no issuer field, and
-are signed. The refusals are, in the order a request meets them, which is the admission
-core's own order:
+are signed. Each operation declares in the registry's
+specification every answer it can give. The refusals are, in the order a request
+meets them, which is the admission core's own order:
 
-1. the core's signed refusals before the handler: `400 operation_mismatch`, `421
-   audience_mismatch`, `401` for a failed signature or freshness, `403` for a role
-   or principal not admitted, `409 request_in_progress`, `503
-   admission_unavailable`;
+1. the core's signed refusals before the handler: `400` for an unsupported request profile,
+   `operation_mismatch`, or a resource the operation's template cannot fill, naming
+   the field, so that an id no signature can carry is refused here; `421
+   audience_mismatch`; `401` for a failed signature or freshness; `403` for a role or
+   principal not admitted; `409 request_in_progress`; on the withdrawal and the
+   revoke alone, `409 exact_retry_outcome_unknown` and `410 exact_retry_expired`; and
+   `503 admission_unavailable`;
 2. `422` for a malformed issuance id, key id or body, scope included (D5), before
    any database work;
 3. `403 issuer_identity_conflict` for an identity D11 refuses, before any other
@@ -228,7 +248,22 @@ core's own order:
    issuer's namespace, after an exact repeat is recognised;
 5. `409 issuer_key_limit` for a first issuance beyond the bound (D12);
 6. the producer's `503 issuance_busy` and `503 revocation_busy` with `Retry-After`,
-   uncertain outcomes repeated as the same request.
+   uncertain outcomes.
+
+A `500` may answer any of the three, an uncertain outcome.
+
+What the caller does after an uncertain outcome (D7):
+
+- `409 request_in_progress` and `503 admission_unavailable`: send the same request
+  again.
+- On the issuance, `503 issuance_busy` or `500`: repeat under the same issuance id,
+  under the same request id or a new one.
+- On the withdrawal or the revoke, `503 issuance_busy` or `revocation_busy`, `500`,
+  `409 exact_retry_outcome_unknown` or `410 exact_retry_expired`: send a new request
+  id. The same request id would be answered with the recorded outcome or the same
+  refusal. The issuer has no read, and needs none: both deletes are safe to repeat.
+  A recorded `403 issuer_identity_conflict` is likewise repeated under a new request
+  id once the subject is reconciled.
 
 The producer's `412 authority_mismatch` has no place here (D6). A consumer branches
 on the status and `code`, never on `detail`.
@@ -289,7 +324,8 @@ each applied rotation. The rules:
   configuration for the subject and bound under it as `primary`, or as `overlap`
   with `retire_at` still ahead of the registry's clock at the request, never judged
   by the stored state alone; otherwise `403
-  issuer_identity_conflict`, writing nothing. A subject name reused with only
+  issuer_identity_conflict`, writing nothing. An exact retry of a recorded delete is
+  answered from the replay store without dispatch (D7). A subject name reused with only
   principals it never bound is therefore held unreconciled and refused by request, and a fresh
   independent issuer never inherits another subject's records by name.
 - Removing a pin, or a subject, from the configuration refuses its later requests
@@ -443,34 +479,41 @@ Rejected: no bound, which lets a compromised issuer flood a gated registry with
 write keys only the operator could retire; a default number built into the registry,
 which would be policy the owner has not set.
 
-### D13 — The issuer contract is recorded in versioned artifacts
+### D13 — The issuer contract is part of the registry's specification, with recorded cases
 
-The registry package carries, under `core_registry/contract_data/`,
-`api-key-issuer.v1.openapi.json`, the three operations' OpenAPI with `info.version`
-`"1"`, their version 3 signed security, bodies and every refusal of D8, and
-`api-key-issuer.v1.cases.json`, recorded cases a consumer replays, its signer, the
-registry's principal and the issuer's principals as named bindings, never recorded,
-the secret checked by pattern and never recorded; and it declares the version it
-serves in the producer's served-version declaration, in the form that declaration's
-reviewed publication gives it. That form is one declaration file per contract,
-`<contract>.served.json`, naming its one `contract` and each served version's
-documents and operations, as `api-key-issuance.served.json` does; the issuer's is
-therefore `api-key-issuer.served.json`, and the producer's file is unchanged. A
-registry integration test on both dialects fails
-when the served application's OpenAPI for these operations differs from the
-committed document, and replays every case over HTTP.
+The three operations are stated in the registry's `openapi.json` with their admission
+declarations, signed in the role `key-issuer`, their bodies and every answer of D8,
+and the registry builds their routes and its generated client from it. No separate
+issuer document and no list of served versions is kept.
+
+The registry package carries `core_registry/contract_data/api-key-issuer.v1.cases.json`,
+recorded cases a consumer replays. A step names its signer as a binding the replayer
+supplies, and the replayer signs it; the signer, the registry's principal and the
+issuer's principals are named bindings, never recorded, no signature is recorded, and
+the secret is checked by pattern and never recorded. The registry's replay test, on
+both dialects, learns to sign such a step, fails for a case whose operation the
+specification does not declare, and holds each answer to the specification, which is
+what catches a served contract drifting.
+
+"v1" names this cases file and the paths as first published. The specification keeps
+its own `info.version`, and adding operations is no incompatible difference. A
+breaking change to the issuer contract adds operations on a path of its own beside
+v1, with its own cases file.
 
 The cases are: first issue; exact replay under the same request id and under a new
-one; a lost response; a conflict; withdrawn absence; minted then withdrawn; a `read`
-scope refused `422`; a principal not admitted refused `403`; another registry's
-audience refused `421`; one issuance id under two issuers, independent; an issuer
-revoking a manual key, an administrator issuance's key and another issuer's key,
-each `404` as an unknown id; a moved principal and a reused subject refused `403
+one; an exact replay of a withdrawal and of a revoke, each answered with its recorded
+outcome; a lost response; a conflict; withdrawn absence; minted then withdrawn; a
+`read` scope refused `422`; a principal not admitted refused `403`; another
+registry's audience refused `421`; one issuance id under two issuers, independent; an
+issuer revoking a manual key, an administrator issuance's key and another issuer's
+key, each `404` as an unknown id; a moved principal and a reused subject refused `403
 issuer_identity_conflict`; `issuer_key_limit`, and a repeat at the bound answering
 its receipt; a revoke and its repeat keeping the first `revoked_at`; and a key
-retired and replaced at the bound. Versioning follows the producer's: a breaking
-version adds its files and its own path beside v1. The artifacts are written only
-from the producer's reviewed publication.
+retired and replaced at the bound.
+
+Rejected: a separate issuer OpenAPI document and served-version list, which the
+service API contracts specification rules out and would need changed for one
+consumer.
 
 ### D14 — The issuer's log lines are the producer's, naming the subject and the signer
 
@@ -509,13 +552,16 @@ edits none of its files.
 
 The gate as met. The producer landed on `dev` at
 `813a6d17130ded3cdd7baf134863ce1709ee407c`, its contract artifacts reviewed and its
-archived task list recording its passing validation, and `dev` at
-`5964fc4ca2b0b5c07641343217e02d8e296b6d28` is merged into this change. Nothing under
-`core_registry/contract_data/` changed between the two. The merge compared the
-producer's routes, record, bodies, refusal codes, locking, logger and served-version
-file with this design and found no decision contradicted. The producer is archived,
-and the change index's `Depends on` lists no archived change, so the row names none
-and its Notes say the gate is met. The delta carries the two MODIFIED forms above.
+archived task list recording its passing validation. `dev` at
+`c82f8c2f44e0fe6088652f8cc33a10cb6794bc61` is merged into this change, and there the
+producer's publication is its operations in the registry's `openapi.json` and
+`api-key-issuance.v1.cases.json`. Against
+`5964fc4ca2b0b5c07641343217e02d8e296b6d28`, where its routes, record, bodies, refusal
+codes, locking and logger were compared with this design and found to contradict no
+decision, its issuance service is unchanged and its cases differ in schema names and
+one description. The producer is archived, and the change index's `Depends on` lists
+no archived change, so the row names none and its Notes say the gate is met. The
+delta carries the two MODIFIED forms above.
 
 Rejected: planning now against files only the producer's branch holds, which may
 still change in its second round; ending the design blocked without its review.
@@ -533,17 +579,20 @@ closeout.
   is, so an overlay states one entry and null removes one, its ConfigMap rendering,
   values schema and render test; and the reconciliation and its held-subject
   refusal.
-- **Round 2 — the authorization.** The three signed routes on the producer's
-  machinery parameterized by namespace, the ownership `404`, the bound and its lock
-  order, the logging, and the integration and race tests on SQLite and PostgreSQL,
-  including two concurrent first issuances, concurrent startup, and the combined restart of a rotation with its replacement pinned.
-- **Round 3 — the frozen contract.** The issuer contract artifacts and their
-  served-version entry, the drift and replay test, and the documentation: registry
-  discovery's architecture and configuration reference, marketplace identity's
-  companion, and the operator handbook.
+- **Round 2 — the authorization.** The three operations' entries in `openapi.json`,
+  their class mapping and the generated client; the three signed routes on the
+  producer's machinery parameterized by namespace, the ownership `404`, the bound and
+  its lock order, the logging, and the integration and race tests on SQLite and
+  PostgreSQL, through the generated client, including two concurrent first issuances,
+  concurrent startup, and the combined restart of a rotation with its replacement
+  pinned.
+- **Round 3 — the recorded contract.** The issuer cases file, the replay's signed
+  steps, and the documentation: registry discovery's architecture and configuration
+  reference, marketplace identity's companion, and the operator handbook.
 
-The authorization semantics get an independent review before the artifacts freeze
-them for the connection service.
+The authorization semantics get an independent review after round 2, before round 3
+records cases against them. The specification's entries may still change after that
+review, since nothing reaches `dev` or a release until the change lands.
 
 ### Test levels and evidence
 
@@ -555,7 +604,7 @@ race tests on both engines, as
 [`concurrency-tests.md`](../../../docs/guidance/engineering/concurrency-tests.md)
 says, of two first issuances at one place below the bound, an issuance against a
 concurrent revoke at the bound, and the producer's concurrent issuance and revoke
-under an issuer's namespace; and the contract replay. Planning and review confirm or
+under an issuer's namespace; and the replay of the recorded cases. Planning and review confirm or
 move them.
 
 ## Risks / Trade-offs
