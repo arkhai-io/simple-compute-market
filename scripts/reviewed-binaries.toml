@@ -1,0 +1,25 @@
+# The binary files the public-content check admits (scripts/check_public_content.py),
+# which reads text and can read none of these. Each is a path and the SHA-256 of its
+# content, so another file, or other bytes at a listed path, is still refused. An
+# entry says someone reviewed what the file is and where it came from: add one only
+# with that review, and remove it with its file.
+
+[[binary]]
+path = "provisioning/compute/service/collections/ansible-posix-1.5.4.tar.gz"
+sha256 = "61b4212960947d0a5214b24ec265d512425c2ff4442ec4e0ca6ba6fd329fbdd8"
+reason = "The Ansible collection ansible.posix 1.5.4, which the provisioning image installs; its origin is in the README beside it."
+
+[[binary]]
+path = "provisioning/compute/service/collections/community-crypto-2.5.0.tar.gz"
+sha256 = "6da27303515e6c68e16a5f65ace21f745a13fc28c84c204abba505f022f4533e"
+reason = "The Ansible collection community.crypto 2.5.0, which the provisioning image installs; its origin is in the README beside it."
+
+[[binary]]
+path = "provisioning/compute/service/collections/community-docker-2.7.2.tar.gz"
+sha256 = "eef8d4658a9df016a0d9af09cc4cde86a6e2d81774bc078220b62a7e51585630"
+reason = "The Ansible collection community.docker 2.7.2, which the provisioning image installs; its origin is in the README beside it."
+
+[[binary]]
+path = "provisioning/compute/service/collections/community-general-4.8.7.tar.gz"
+sha256 = "61faec199b918c8f661b156b7f078282f429de634936354cf5aa08ad8fbd1263"
+reason = "The Ansible collection community.general 4.8.7, which the provisioning image installs; its origin is in the README beside it."

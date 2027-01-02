@@ -1034,7 +1034,15 @@ class SyncComputeProvisioningClient(SigningBase):
     def validate_fulfillment(
         self, body: FulfillmentRequestBody, *, request_id: str | None = None
     ) -> FulfillmentValidationResponse:
-        """See ``ComputeProvisioningClient.validate_fulfillment``."""
+        """Ask whether a fulfillment request would be accepted, without accepting it.
+
+        Every rejection acceptance performs still runs; nothing durable is written
+        and nothing is acquired. A rejected request is a result, not an error: it
+        returns ``valid`` false with its ``issues``. A refused call raises
+        ``ComputeProvisioningError``.
+
+        See ``ComputeProvisioningClient.validate_fulfillment``.
+        """
         return self._run(_validate(body), request_id)
 
     def begin_fulfillment(
@@ -1124,7 +1132,15 @@ class SyncComputeProvisioningClient(SigningBase):
     def poll_until_complete(
         self, job_id: str, *, timeout: float = 600.0, poll_interval: float = 2.0
     ) -> JobStatusResponse:
-        """See ``ComputeProvisioningClient.poll_until_complete``."""
+        """Re-read the job every ``poll_interval`` seconds and return it once it succeeds.
+
+        Raises ``ComputeProvisioningJobError`` once the job is ``failed`` or
+        ``cancelled``, and ``ComputeProvisioningTimeoutError`` when a read at or past
+        ``timeout`` seconds finds it still unfinished; a read that finds it succeeded
+        returns it, even past the deadline. The call blocks the thread while it waits.
+
+        See ``ComputeProvisioningClient.poll_until_complete``.
+        """
         deadline = time.monotonic() + timeout
         while True:
             job = self.get_job(job_id)
@@ -1163,24 +1179,57 @@ class SyncComputeProvisioningClient(SigningBase):
         return self._run(_set_host_enabled(host_id, False), request_id)
 
     def check_connectivity(self, host_id: str, *, request_id: str | None = None) -> ConnectivityResult:
-        """See ``ComputeProvisioningClient.check_connectivity``."""
+        """Probe the host's connection: whether it authenticated and ran a command.
+
+        An unreachable host is a result, not an error: ``reachable`` is false and
+        ``detail`` holds the probe's error. Raises ``ComputeProvisioningError`` for
+        an unknown host (404) or a connection kind with no probe (422).
+
+        See ``ComputeProvisioningClient.check_connectivity``.
+        """
         return self._run(_connectivity(host_id), request_id)
 
     def capture_host_key(
         self, host_id: str, fingerprint: str, *, replace: bool = False,
         request_id: str | None = None,
     ) -> HostKeyCaptureResponse:
-        """See the asynchronous client's host-key capture method."""
+        """Pin the key the host's registered SSH endpoint presents, if it is ``fingerprint``.
+
+        ``fingerprint`` is one the caller verified independently; the service scans
+        the endpoint and pins its key only when the two match. Returns the endpoint
+        and its pinned fingerprints. Raises ``ComputeProvisioningError``: 409 with
+        ``code`` ``host_key_pinned`` (a key is pinned and ``replace`` is false, or a
+        concurrent write pinned one first), ``no_host_key_presented`` or
+        ``host_key_mismatch``; 409 with no ``code`` when the host's connection
+        changes during the capture; 422 when its connection kind has no host-key
+        probe; and 404 for an unknown host.
+
+        See ``ComputeProvisioningClient.capture_host_key``.
+        """
         return self._run(_capture_host_key(host_id, fingerprint, replace), request_id)
 
     def export_hosts(self, *, request_id: str | None = None) -> str:
-        """See ``ComputeProvisioningClient.export_hosts``."""
+        """Return the host registry as a host definitions document's YAML text.
+
+        The document holds each host's public fields and no secret. Raises
+        ``ComputeProvisioningError`` for a refused call or an answer that is not text.
+
+        See ``ComputeProvisioningClient.export_hosts``.
+        """
         return self._run(_export_hosts(), request_id)
 
     def import_host_definitions(
         self, yaml_text: str, *, validate_only: bool = False, request_id: str | None = None
     ) -> HostDefinitionsImportResponse:
-        """See ``ComputeProvisioningClient.import_host_definitions``."""
+        """Apply a host definitions document, or with ``validate_only`` report what it would do.
+
+        A document with any problem applies nothing and is returned, not raised: the
+        caller reads ``applied`` and ``problems``. Registered hosts it does not name
+        are left as they are and listed in ``not_named``. Any other refusal, a 422
+        that is not an import response included, raises ``ComputeProvisioningError``.
+
+        See ``ComputeProvisioningClient.import_host_definitions``.
+        """
         return self._run(_import_host_definitions(yaml_text, validate_only), request_id)
 
     # Relays.
@@ -1202,7 +1251,14 @@ class SyncComputeProvisioningClient(SigningBase):
     def rotate_relay_token(
         self, relay_id: str, body: RelayTokenRotate, *, request_id: str | None = None
     ) -> RelayResponse:
-        """See ``ComputeProvisioningClient.rotate_relay_token``."""
+        """Replace a relay's admission token and return the relay.
+
+        Separate from ``update_relay`` deliberately, and with no way to clear the
+        token. Raises ``ComputeProvisioningError``: 404 for an unknown relay, 409
+        while the relay holds active port leases, 422 for an empty token.
+
+        See ``ComputeProvisioningClient.rotate_relay_token``.
+        """
         return self._run(_rotate_relay_token(relay_id, body), request_id)
 
     def set_relay_enabled(
@@ -1213,7 +1269,13 @@ class SyncComputeProvisioningClient(SigningBase):
     def list_relay_leases(
         self, relay_id: str, *, request_id: str | None = None
     ) -> RelayLeaseListResponse:
-        """See ``ComputeProvisioningClient.list_relay_leases``."""
+        """List every port the relay holds or has released, the administrator's alone.
+
+        A released row stays until its port is leased again; no row carries a
+        credential. Raises ``ComputeProvisioningError`` (404) for an unknown relay.
+
+        See ``ComputeProvisioningClient.list_relay_leases``.
+        """
         return self._run(_relay_leases(relay_id), request_id)
 
     def stage_relay_grant_key(
@@ -1223,7 +1285,15 @@ class SyncComputeProvisioningClient(SigningBase):
         *,
         request_id: str | None = None,
     ) -> RelayStagedGrantKey:
-        """See ``ComputeProvisioningClient.stage_relay_grant_key``."""
+        """Stage a relay's next grant key: the one ``body`` supplies, or one generated.
+
+        Replaces any key already staged; the key is not active until
+        ``activate_relay_grant_key``. Returns its ``kid`` and public half. Raises
+        ``ComputeProvisioningError``: 404 for an unknown relay, 422 for a malformed
+        body or a key the service refuses, whose detail never quotes the key.
+
+        See ``ComputeProvisioningClient.stage_relay_grant_key``.
+        """
         return self._run(
             _stage_relay_grant_key(relay_id, body or RelayGrantKeyStage()), request_id
         )
@@ -1235,7 +1305,14 @@ class SyncComputeProvisioningClient(SigningBase):
         *,
         request_id: str | None = None,
     ) -> RelayResponse:
-        """See ``ComputeProvisioningClient.activate_relay_grant_key``."""
+        """Make the staged grant key ``body.kid`` names the relay's active one.
+
+        The key it replaces as active is retired. Returns the relay. Raises
+        ``ComputeProvisioningError``: 404 for an unknown relay, 409 when ``body.kid``
+        is not the staged key, another key or none being staged.
+
+        See ``ComputeProvisioningClient.activate_relay_grant_key``.
+        """
         return self._run(_activate_relay_grant_key(relay_id, body), request_id)
 
     # The service's system and identity routes.
@@ -1250,7 +1327,13 @@ class SyncComputeProvisioningClient(SigningBase):
         return self._run(_system_health(), request_id)
 
     def get_system_status(self, *, request_id: str | None = None) -> SystemStatusResponse:
-        """See ``ComputeProvisioningClient.get_system_status``."""
+        """Read operational status, including what executes jobs and each component's readiness.
+
+        A degraded status, answered 503, is returned rather than raised, with
+        ``status`` ``degraded``; any other refusal raises ``ComputeProvisioningError``.
+
+        See ``ComputeProvisioningClient.get_system_status``.
+        """
         return self._run(_system_status(), request_id)
 
     def get_version(self, *, request_id: str | None = None) -> VersionResponse:
@@ -1268,13 +1351,29 @@ class SyncComputeProvisioningClient(SigningBase):
     def advance_fulfillment_convergence_cycle(
         self, *, request_id: str | None = None
     ) -> ConvergenceCycleResponse:
-        """See ``ComputeProvisioningClient.advance_fulfillment_convergence_cycle``."""
+        """Run one convergence cycle that reaches the rows the worker itself has claimed.
+
+        The worker releases its own claims first, so one call is one observable
+        advance. Returns the convergence diagnostics before and after the cycle.
+        Raises ``ComputeProvisioningError``: 409 unless the convergence timer is
+        paused, 503 while the worker is not composed.
+
+        See ``ComputeProvisioningClient.advance_fulfillment_convergence_cycle``.
+        """
         return self._run(_convergence_cycle("advance-cycle"), request_id)
 
     def pause_fulfillment_convergence(
         self, *, request_id: str | None = None
     ) -> WorkerPauseResponse:
-        """See ``ComputeProvisioningClient.pause_fulfillment_convergence``."""
+        """Hold fulfillment convergence's timer and return the worker's pause state.
+
+        Explicit cycles still run while it is held. A timer cycle already running
+        finishes first, so ``at_gate`` stays false until it has; a caller that needs
+        the worker held repeats the pause until ``at_gate`` is true. Raises
+        ``ComputeProvisioningError`` (503) while the worker is not composed.
+
+        See ``ComputeProvisioningClient.pause_fulfillment_convergence``.
+        """
         return self._run(_worker_pause(f"{_CONVERGENCE}/pause"), request_id)
 
     def resume_fulfillment_convergence(
@@ -1283,7 +1382,15 @@ class SyncComputeProvisioningClient(SigningBase):
         return self._run(_worker_pause(f"{_CONVERGENCE}/resume"), request_id)
 
     def pause_lease_watchdog(self, *, request_id: str | None = None) -> WorkerPauseResponse:
-        """See ``ComputeProvisioningClient.pause_lease_watchdog``."""
+        """Hold the lease watchdog's timer and return the worker's pause state.
+
+        ``check_leases`` still runs a cycle while it is held. A timer cycle already
+        running finishes first, so ``at_gate`` stays false until it has; a caller
+        that needs the watchdog held repeats the pause until ``at_gate`` is true.
+        Raises ``ComputeProvisioningError`` (503) while the watchdog is not composed.
+
+        See ``ComputeProvisioningClient.pause_lease_watchdog``.
+        """
         return self._run(_worker_pause(f"{_LEASE_WATCHDOG}/pause"), request_id)
 
     def resume_lease_watchdog(self, *, request_id: str | None = None) -> WorkerPauseResponse:
@@ -1333,7 +1440,14 @@ class SyncComputeProvisioningClient(SigningBase):
     def run_capacity_reservation_watchdog_cycle(
         self, *, request_id: str | None = None
     ) -> WorkerPauseResponse:
-        """See ``ComputeProvisioningClient.run_capacity_reservation_watchdog_cycle``."""
+        """Run one capacity-reservation watchdog cycle now, paused or not.
+
+        Every hold past its expiry lapses. Returns the watchdog's pause state, not
+        what the cycle did. Raises ``ComputeProvisioningError`` (503) while the
+        watchdog is not composed.
+
+        See ``ComputeProvisioningClient.run_capacity_reservation_watchdog_cycle``.
+        """
         return self._run(
             _worker_pause(f"{_CAPACITY_RESERVATION_WATCHDOG}/run-cycle"), request_id
         )
@@ -1341,7 +1455,16 @@ class SyncComputeProvisioningClient(SigningBase):
     def pause_capacity_reservation_watchdog(
         self, *, request_id: str | None = None
     ) -> WorkerPauseResponse:
-        """See ``ComputeProvisioningClient.pause_capacity_reservation_watchdog``."""
+        """Hold the capacity-reservation watchdog's timer and return its pause state.
+
+        ``run_capacity_reservation_watchdog_cycle`` still runs a cycle while it is
+        held. A timer cycle already running finishes first, so ``at_gate`` stays
+        false until it has; a caller that needs the watchdog held repeats the pause
+        until ``at_gate`` is true. Raises ``ComputeProvisioningError`` (503) while
+        the watchdog is not composed.
+
+        See ``ComputeProvisioningClient.pause_capacity_reservation_watchdog``.
+        """
         return self._run(
             _worker_pause(f"{_CAPACITY_RESERVATION_WATCHDOG}/pause"), request_id
         )
@@ -1354,7 +1477,16 @@ class SyncComputeProvisioningClient(SigningBase):
         )
 
     def set_time(self, now: int, *, request_id: str | None = None) -> TimeSettingResponse:
-        """See ``ComputeProvisioningClient.set_time``."""
+        """Set an injected service's time to ``now``, in Unix seconds, and return it.
+
+        Signed at this process's instant, which an injected service admits outside
+        the signing skew for this operation alone. Raises ``ComputeProvisioningError``:
+        422 ``invalid_time`` for a value that is not an integer instant, 409
+        ``time_moves_forward`` for one earlier than the service's own, and 404 from a
+        wall-time service, which mounts no such route.
+
+        See ``ComputeProvisioningClient.set_time``.
+        """
         return self._run(_set_time(now), request_id)
 
     def rotate_trusted_principal(

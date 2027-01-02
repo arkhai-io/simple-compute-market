@@ -4,7 +4,7 @@ This directory contains repo-owned developer and validation tools that are
 larger than a shell wrapper but are not part of the market runtime services,
 and standalone infrastructure components: software the market's deployments
 run beside them, which is not itself a market service, depends on no internal
-package, and is meant to move to a repository of its own (see
+package, and can be lifted into a repository of its own as it stands (see
 [Standalone infrastructure components](#standalone-infrastructure-components)).
 
 The main purpose of this namespace is to keep operational tooling versioned
@@ -160,8 +160,8 @@ specification.
   `make test-frp-grant-admission-frp` and `make test-frp-grant-admission-floor`
   run the other two, which the Tests workflow's `frp · real-frp gate` job runs.
 - `make build-frp-grant-admission`, part of `make build`, builds its image from
-  its own directory as `arkhai:frp-grant-admission`, which `make push-images`
-  pushes.
+  its own directory as `arkhai:frp-grant-admission`, which a load (`make load`)
+  builds under its revision name and stores.
 
 ### `injected-time/`
 
@@ -244,6 +244,46 @@ interface, and its specification is
   `make test` and the Tests workflow's matrix; `make dist-eventing`, part of `make
   dist`, builds its wheel into `.dist/`.
 
+### `build-inventory/`
+
+Layout 2 of a build's CycloneDX inventory and of a release's record (distribution
+`arkhai-build-inventory`, import `build_inventory`): the reader, under the profile
+each repository sets, refusing every problem at once by a stable code; the
+deterministic writer, the record transform and the names a build's artifacts are
+stored under; a chart package's member checks, with the `git` helper answering
+which member paths Git ignores; the packing contract, the declared packing build,
+the check of a packing image's report against it and the exact `docker run` that
+packs a chart, with the `packing` module running it; and the layout's test
+vectors, package data the built wheel ships, which hold a reader or packer in any
+language to the layout and the contract. It depends on the standard library alone,
+and its core starts no process. Its [README](build-inventory/README.md) is its
+interface, and its specification is
+[`build-inventory`](../openspec/specs/build-inventory/spec.md). No script invokes it
+as a command: this repository's scripts import its source from this checkout
+through `scripts/release_bom.py` — the release checks, to read a layout-2 record
+offline under a plain `python3`
+([`published-packages.md`, "The release record"](../docs/guidance/repository/published-packages.md#the-release-record)),
+and `scripts/pack_chart.py`, to pack the chart
+([`package-versions.md`, "The version check"](../docs/guidance/repository/package-versions.md#the-version-check)).
+
+It is built here, by its own `make build`, and is no release component: this
+repository distributes it nowhere, and no root target builds it into the
+wheelhouse or pushes it.
+
+- `make test` (in its directory) type-checks the package and runs its unit tests,
+  the vectors, the packing cases among them, the structure test holding its
+  boundary, and its `packing` module through its runner seam, with no Docker; and
+  the external-process integration tests of its `git` helper, against real Git in
+  a scratch repository, of its core in an interpreter where no process can start,
+  and of its built wheel, built and installed with uv and read with no checkout.
+- The packing's real `docker run` is external-process integration with Docker in
+  `scripts/tests/test_pack_chart.py`, against a stand-in packing image built from
+  the public Helm `.helm-version` pins
+  ([`chart-render-tests.md`, "The supported Helm"](../docs/guidance/repository/chart-render-tests.md#the-supported-helm)).
+- `make build` builds its wheel into its own `dist/`, or into `DIST_DIR`.
+- From the repository root, `make test-build-inventory` runs its `make test` and is
+  part of `make test` and the Tests workflow's matrix.
+
 ## Lane collaborators
 
 A lane collaborator is a stand-in for a service outside this repository, run by
@@ -267,6 +307,31 @@ repository root as its context so its Dockerfile can copy the wheelhouse. The
 root's `make build-tools` builds every lane double's image (the standalone
 components' images are `make build`'s); it is part of `make build-dev` and each
 lane's `build-e2e-*` target, and nothing pushes the images.
+
+### `drawio-svg/`
+
+Renders a draw.io source to the SVG that is its export (distribution
+`arkhai-drawio-svg`, import `drawio_svg`): shapes as shapes and text as text, the
+drawing alone, from the source's bytes alone, so the same source renders to the
+same bytes anywhere. It draws four kinds of cell, a rounded rectangle, a dot, a
+label and a connector, and refuses a source holding anything else, naming every
+problem at once by a stable code. Its two commands render each source's export
+beside it and check a committed export against its source; a third prints the graph
+a source's data states, its boxes and the edges joining them, for whoever holds a
+drawing to a model. Its test vectors,
+package data the built wheel ships, hold a renderer in any language to the same
+exports and refusals. It depends on the standard library alone and starts no
+process. Its [README](drawio-svg/README.md) is its interface.
+
+- `make test` (in its directory) type-checks the package, then runs its unit
+  tests, the vectors and the structure test among them, and the external-process
+  integration tests of its commands and of its built wheel.
+- `make build` builds its wheel into its own `dist/`.
+- From the repository root, `make test-drawio-svg` runs its `make test` and is part
+  of `make test` and the Tests workflow's matrix. `make diagrams` renders every
+  diagram's export from its source, and `make check-diagrams`, which the Tests
+  workflow's `check · diagrams` job runs, fails where an export is not what its
+  source renders ([`diagrams.md`](../docs/guidance/repository/diagrams.md)).
 
 ### `payments-lane-double/`
 

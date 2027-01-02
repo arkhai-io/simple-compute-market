@@ -1,9 +1,9 @@
-# Bob (seller) in the VM end-to-end lane: storefront.bob.toml, the full local
-# stack's profile, plus payments settled against the lane's payments double. The
+# Bob (seller) in the VM end-to-end lane: storefront.bob.toml, a local run's
+# profile, plus payments settled against the lane's payments double. The
 # two files differ only in that addition, which
 # e2e-tests/tests/unit/test_domain_stack_configuration.py holds them to, so a
 # change to one is made to both. compose.vms-lane.yml mounts this file in place
-# of storefront.bob.toml, which the full local stack keeps.
+# of storefront.bob.toml, which a run outside the lane keeps.
 #
 # Public marketplace identity and EVM mechanism address are configuration; the
 # signing credential is the file Identity.credential_file names, and the wallet key,

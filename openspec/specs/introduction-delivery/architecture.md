@@ -12,7 +12,7 @@ The claim records that a dispatch was scheduled, not that a sink received it. A 
 
 ## No counterparty lever
 
-Seller-side delivery is never something a counterparty can trigger. A buyer repeating starts, by mistake or deliberately, cannot make the seller's sinks send again: delivering on every start that completes the reveal was rejected for exactly that reason. Re-delivery stays the seller operator's own action, and the buyer's copy is sent by the buyer's own process from the reveal it received.
+Seller-side delivery is never something a counterparty can trigger. A buyer repeating starts, by mistake or deliberately, cannot make the seller's sinks send again: the seller does not deliver on every start that completes the reveal, since that would hand the buyer exactly that lever. Re-delivery stays the seller operator's own action, and the buyer's copy is sent by the buyer's own process from the reveal it received.
 
 ## The claim is its own table
 

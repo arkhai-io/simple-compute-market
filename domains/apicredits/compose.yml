@@ -13,8 +13,7 @@
 # chain) which this file does NOT define — the root `compose.dev.yml` supplies
 # it. Bring this domain up with that overlay via the repo-root wrapper:
 #   docker compose -f compose.apicredits.yml up
-# (compose.apicredits.yml just `include:`s compose.dev.yml + this file.) The
-# full multi-domain stack is the root `docker-compose.yml`.
+# (compose.apicredits.yml just `include:`s compose.dev.yml + this file.)
 #
 # Paths below are relative to THIS file's directory (domains/apicredits/) —
 # Compose `include:` resolves an included file's relative paths against its
@@ -66,32 +65,21 @@ services:
   # quota ledger. Admin-gated (X-Admin-Key); no chain dependency.
   credits-service:
     image: arkhai:apicredits-service
-    # The migration command runs before the application, which refuses a
-    # database it has not migrated.
-    command: ["sh", "-c", "apicredits-service-migrate && exec uvicorn apicredits_service.main:app --host 0.0.0.0 --port 8082"]
+    # The profile first: the service skips a profile file that is absent, and
+    # with no credential configured it answers unauthenticated, so without the
+    # deployment's overlay, which binds the profile, the container refuses to
+    # start, naming it. Then the migration command, before the application, which
+    # refuses a database it has not migrated.
+    command: ["sh", "-c", "test -f /app/config/config-stack.yml || { echo 'credits-service: no profile at /app/config/config-stack.yml; layer the overlay that binds it' >&2; exit 1; }; apicredits-service-migrate && exec uvicorn apicredits_service.main:app --host 0.0.0.0 --port 8082"]
     ports:
       - "8092:8082"
     environment:
-      - APICREDITS_STOREFRONT_ADMIN_KEY_FILE=/run/secrets/arkhai/api-credits-admin-key
-      # Who may call, by role. Supplied here rather than in settings.toml
-      # because dynaconf merges committed lists into overrides instead of
-      # replacing them, so a committed principal could never be narrowed
-      # away by a deployment.
-      #
-      # `seller` is the credits storefront, which signs eip191; `service`
-      # is the gated application, which signs ed25519 and may spend
-      # credits but not mint or revoke them. `admin` is left unset: an
-      # admin-role request is then refused naming the gap, which is the
-      # right answer while no human holds a credential for this service.
-      # The flip. Selecting the mounted credential turns on signed
-      # authentication for every non-health route at once -- there is no
-      # per-role or per-route coexistence with the shared-secret gate
-      # (main.py chooses one middleware or the other), which is why this
-      # lands in the same change as both clients' signing.
-      - APICREDITS_SITE_SIGNING_KEY_FILE=/run/secrets/arkhai/api-credits-service/credential
-      - APICREDITS_TRUSTED_PRINCIPALS=@json {"seller":[{"scheme":"eip191","identifier":"0x90f79bf6eb2c4f870365e785982e1f101e93b906"}],"service":[{"scheme":"ed25519","identifier":"w75DsOFODAFDR0gVcITNTSeEvG_SRQU9GyTulF2w7IM"}]}
-    # The admin credential and the authority's own signing credential, at the
-    # paths the two variables above name, are bound by the deployment's overlay.
+      # The service's settings are its profile's, which names its key files, its
+      # trusted principals and its database.
+      - CONFIG_DIRECTORY=/app/config
+      - ACTIVE_PROFILES=stack
+    # The profile, and the admin credential and the authority's own signing
+    # credential at the paths it names, are bound by the deployment's overlay.
     volumes:
       - api-credits-service-data:/app/data
     restart: unless-stopped
@@ -118,8 +106,8 @@ services:
     environment:
       - APICREDITS_MIDDLEWARE_SERVICE_URL=http://credits-service:8082
       - APICREDITS_MIDDLEWARE_ADMIN_KEY_FILE=/run/secrets/arkhai/api-credits-admin-key
-      # The gated application's `service`-role credential, mounted for the
-      # same reason and on the same terms as the authority's above.
+      # The gated application's `service`-role credential, which it signs its
+      # requests to the credits service with.
       - APICREDITS_MIDDLEWARE_IDENTITY_CREDENTIAL_FILE=/run/secrets/arkhai/api-credits-gated-app/credential
       # Whose signed responses the gate accepts: the authority's own
       # principal, the public half of

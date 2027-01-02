@@ -62,8 +62,13 @@ which also runs alone, and deploys only under its apply variable, stopping after
 check without it.
 
 What the check covers is the deployment's own: that the cluster or host it deploys
-into is reachable, that the images it deploys are built, that its configuration
-renders. It never waits on the deployed service's dependencies
+into is reachable, that each artifact it deploys is held in the environment's stores
+with the digest the build's inventory records, that its configuration renders. An
+artifact held under its name with another digest, such as one a later load wrote, is
+refused, naming the artifact, since the deployment would run bytes its inventory does
+not describe
+([Releasing, "A build is described by its inventory"](releasing.md#a-build-is-described-by-its-inventory)).
+It never waits on the deployed service's dependencies
 ([A deployment does not wait on a service's dependencies](#a-deployment-does-not-wait-on-a-services-dependencies)).
 The check is the harmless bare run an operational command owes
 ([Operational commands](operational-commands.md#an-operational-command-changes-nothing-when-run-bare)),

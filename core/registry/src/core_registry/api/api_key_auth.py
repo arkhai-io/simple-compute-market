@@ -15,14 +15,11 @@ single shared secret distinct from the api_keys table).
 Storage model: only ``sha256(raw_key)`` is persisted; the raw key is
 returned to the operator exactly once at mint time. A DB leak
 exposes hashes, not live credentials. Revocation sets ``revoked_at``
-rather than deleting the row, preserving audit history.
+once, rather than deleting the row, preserving audit history.
 """
 from __future__ import annotations
 
-import hashlib
-import logging
 import secrets
-from typing import Literal
 
 import injected_time
 from fastapi import Depends, HTTPException, Request
@@ -31,14 +28,12 @@ from sqlalchemy.orm import Session
 from core_registry.config import settings
 from core_registry.db.database import get_db
 from core_registry.db.models import ApiKey
-
-logger = logging.getLogger(__name__)
-
-Scope = Literal["read", "write"]
-
-
-def _hash_key(raw: str) -> str:
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+from core_registry.key_records import (
+    Scope,
+    key_secret,
+    logger,
+)
+from core_registry.key_records import hash_key as _hash_key
 
 
 def mint_api_key(db: Session, *, name: str, scope: Scope = "read") -> tuple[str, ApiKey]:
@@ -49,10 +44,10 @@ def mint_api_key(db: Session, *, name: str, scope: Scope = "read") -> tuple[str,
     ``scope`` defaults to ``read`` (least privilege); pass ``write`` for
     seller credentials that publish/update/delete listings.
     """
-    raw = secrets.token_urlsafe(32)  # ~256 bits of entropy
+    raw, digest = key_secret()
     row = ApiKey(
         name=name,
-        key_hash=_hash_key(raw),
+        key_hash=digest,
         scope=scope,
         created_at=injected_time.now_datetime(),
     )
@@ -61,19 +56,6 @@ def mint_api_key(db: Session, *, name: str, scope: Scope = "read") -> tuple[str,
     db.refresh(row)
     logger.info("[API_KEY] minted key id=%s name=%s scope=%s", row.id, name, scope)
     return raw, row
-
-
-def revoke_api_key(db: Session, *, key_id: int) -> bool:
-    """Mark a key revoked. Idempotent — already-revoked keys are
-    left unchanged. Returns True iff the key existed."""
-    row = db.query(ApiKey).filter(ApiKey.id == key_id).one_or_none()
-    if row is None:
-        return False
-    if row.revoked_at is None:
-        row.revoked_at = injected_time.now_datetime()
-        db.commit()
-        logger.info("[API_KEY] revoked key id=%s name=%s", row.id, row.name)
-    return True
 
 
 def seed_bootstrap_key(db: Session, raw: str) -> None:
@@ -121,6 +103,10 @@ def verify_api_key(db: Session, raw: str) -> ApiKey | None:
 # ---------------------------------------------------------------------------
 # FastAPI dependencies
 # ---------------------------------------------------------------------------
+
+#: The name the served OpenAPI gives the bearer scheme of the administrator key.
+ADMIN_BEARER_SCHEME = "AdminBearer"
+
 
 def require_admin_api_key(request: Request) -> None:
     """Dependency for /admin/* routes. 401s when ``REGISTRY_ADMIN_API_KEY``

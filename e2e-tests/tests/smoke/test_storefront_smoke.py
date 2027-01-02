@@ -1,14 +1,11 @@
 """Smoke tests for a deployed seller storefront.
 
-Replaces the legacy test_agents.py, which tested the symmetric two-
-storefront flow (one "buyer" storefront posting buy-shaped orders, one
-"seller" posting sell-shaped). Buyers no longer host a storefront —
-they're a pure HTTP client surfaced via the `market` CLI / arkhai_vms_buyer
-library — so what the helm smoke pod actually wants to confirm is "the
-seller storefront is reachable and on-chain registered".
+Buyers host no storefront — they are a pure HTTP client surfaced via the
+`market` CLI / arkhai_vms_buyer library — so what the helm smoke pod
+confirms is "the seller storefront is reachable and on-chain registered".
 
 Tagged ``@pytest.mark.storefront`` so the helm test pod's
-``pytest -m storefront`` selector still picks them up.
+``pytest -m storefront`` selector picks them up.
 """
 
 from __future__ import annotations

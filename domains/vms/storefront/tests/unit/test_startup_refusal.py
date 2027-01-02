@@ -93,7 +93,7 @@ def test_the_removed_registry_switch_is_refused_and_registries_are_still_checked
 ) -> None:
     """Stating the switch refuses startup whatever its value, rather than be
     ignored: an operator who turned publication off is not silently switched on.
-    The registry checks no longer depend on it."""
+    The registry checks do not depend on it."""
     source = _source(
         enable_registry_discovery=stated, registry={"urls": [], "authorities": {}}
     )
@@ -292,6 +292,20 @@ def test_the_renamed_servicing_interval_is_refused_naming_its_replacement(
     assert str(refused.value).startswith("the storefront states retired settings: ")
     assert "cannot publish" not in str(refused.value)
     assert retired_setting_problems(_source()) == []
+
+
+def test_the_renamed_seller_checkpoint_is_refused_naming_its_replacement() -> None:
+    """The buyer's own path stays unrefused: a storefront never runs the
+    buyer's direction, so stating it chooses nothing."""
+    source = _source(
+        negotiation={"seller_model_path": "/models/seller.pt", "buyer_model_path": "/b.pt"}
+    )
+    assert retired_setting_problems(source) == [
+        "negotiation.seller_model_path was renamed negotiation.rl.seller_model_path; "
+        "state negotiation.rl.seller_model_path instead"
+    ]
+    replaced = _source(negotiation={"rl": {"seller_model_path": "/models/seller.pt"}})
+    assert retired_setting_problems(replaced) == []
 
 
 def test_every_problem_is_named_in_one_refusal() -> None:

@@ -31,9 +31,13 @@ negotiation.rl.torch_arkhai_strategy   ← puffer bilateral model
 negotiation.action.safe_default_reject
 ```
 
-Model paths (configurable via env vars):
-- `ARKHAI_NEGOTIATOR_SELLER_MODEL_PATH` → `domains/vms/negotiation/src/arkhai_vms_negotiation/rl/models/arkhai_negotiator_seller.pt`
-- `ARKHAI_NEGOTIATOR_BUYER_MODEL_PATH` → `domains/vms/negotiation/src/arkhai_vms_negotiation/rl/models/arkhai_negotiator_buyer.pt`
+The caller registering the policy gives it an `RlPolicySettings`
+(`domains/vms/negotiation/src/arkhai_vms_negotiation/rl/settings.py`): the node-type
+count and each direction's checkpoint. The default checkpoints are
+`arkhai_negotiator_seller.pt` and `arkhai_negotiator_buyer.pt`, under
+`domains/vms/negotiation/src/arkhai_vms_negotiation/rl/models/`.
+- The VM storefront reads `[negotiation.rl]` `node_types` and `seller_model_path`.
+- The VM buyer reads `ARKHAI_NODE_TYPES` and `ARKHAI_NEGOTIATOR_BUYER_MODEL_PATH`.
 
 Train new models: `market policy train --total-timesteps 10000000 --wandb`
 Eval models: `market policy eval --episodes 20`

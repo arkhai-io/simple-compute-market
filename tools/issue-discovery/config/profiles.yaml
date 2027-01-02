@@ -4,7 +4,7 @@ profiles:
     description: Reproduce fresh named-volume behavior without pre-chown.
     phase_file: phases/targeted_repros.yaml
     env:
-      ISSUE_DISCOVERY_COMPOSE_ARGS: -f docker-compose.yml -f /tmp/scm-no-redis-port.yml
+      ISSUE_DISCOVERY_COMPOSE_ARGS: -f compose.vms.yml -f compose.vms-local.yml -f /tmp/scm-no-redis-port.yml
     phases:
       - source_identity
       - host_identity

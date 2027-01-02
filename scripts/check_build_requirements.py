@@ -10,6 +10,14 @@ a marketplace release change every wheel without a version bump. The root
 exactly, and every Makefile that runs `uv build` exports it as
 `UV_BUILD_CONSTRAINT`, which uv applies to the build environment.
 
+The backend also stamps every member's time into a wheel. Hatchling fixes it to
+2020-02-02 when `SOURCE_DATE_EPOCH` is unset and takes the variable's value when
+it is set, so an ambient value would change every wheel's bytes. The root
+`.source-date-epoch` declares the time, `1580601600`, Hatchling's own default,
+and every such Makefile exports it as `SOURCE_DATE_EPOCH`, read from that file as
+`UV_PYTHON` is read from `.python-version`; a make variable holds over the
+environment's.
+
 This check refuses:
 
 - a line of the declaration that is not `<name>==<version>`, or a name pinned
@@ -17,7 +25,14 @@ This check refuses:
 - a project whose `[build-system]` requires something the declaration does not
   pin;
 - a Makefile that runs `uv build` without exporting `UV_BUILD_CONSTRAINT` from
-  the declaration by a path that resolves to it.
+  the declaration by a path that resolves to it, or without exporting
+  `SOURCE_DATE_EPOCH` from `.source-date-epoch` by a path that resolves to it, or
+  that sets the variable on any other line: a literal export, an unexport, a plain
+  assignment, or a recipe's own `SOURCE_DATE_EPOCH=…`;
+- any other Makefile setting `SOURCE_DATE_EPOCH` on such a line, a sub-make's
+  command-line value among them, which holds over the sub-make's own export;
+- a `.source-date-epoch` that is missing or holds anything but a non-negative
+  integer.
 
 It pins direct build requirements only, not the backend's own dependencies.
 Moving a pin changes every wheel, so it bumps every declared distribution's
@@ -44,6 +59,20 @@ _EXPORT = re.compile(
     r"\$\(error \S+ not found\)\)\s*$",
     re.MULTILINE,
 )
+# The root file declaring the wheels' member time, Hatchling's own default,
+# 2020-02-02T00:00:00Z (docs/guidance/repository/python-version.md, "Build requirements").
+TIMESTAMP_DECLARATION = ".source-date-epoch"
+_EPOCH = re.compile(r"[0-9]+\n?")
+# Every line that could change the time a build sees: an export or unexport, a make
+# assignment of any flavour, a recipe's `SOURCE_DATE_EPOCH=… uv build`, or a
+# sub-make's command-line `SOURCE_DATE_EPOCH=…`, which holds over its makefile's own.
+_TIMESTAMP_SET = re.compile(
+    r"^(?:(?:un)?export SOURCE_DATE_EPOCH\b.*"
+    r"|.*\bSOURCE_DATE_EPOCH\s*(?::{1,3}|[!?+])?=.*)$",
+    re.MULTILINE)
+_TIMESTAMP_FROM_DECLARATION = re.compile(
+    r"export SOURCE_DATE_EPOCH := \$\(or \$\(shell cat (\S+) 2>/dev/null\),"
+    r"\$\(error \S+ not found\)\)\s*")
 
 
 def _normalised(name: str) -> str:
@@ -103,24 +132,54 @@ def project_problems(root: Path, pinned: dict[str, str]) -> list[str]:
 
 
 def makefile_problems(root: Path) -> list[str]:
-    """Each Makefile that runs `uv build` without applying the declaration."""
+    """Each Makefile that runs `uv build` without applying the declarations, and each
+    that sets `SOURCE_DATE_EPOCH` otherwise than from `.source-date-epoch`."""
     problems: list[str] = []
+    declared = (root / TIMESTAMP_DECLARATION).resolve()
     for makefile in _files(root, "Makefile"):
         text = makefile.read_text(encoding="utf-8")
+        where = makefile.relative_to(root)
+        exports = _TIMESTAMP_SET.findall(_uncommented(text))
+        reads = [_TIMESTAMP_FROM_DECLARATION.fullmatch(line) for line in exports]
+        declares = [bool(read) and (makefile.parent / read.group(1)).resolve() == declared
+                    for read in reads]
         if not _RUNS_UV_BUILD.search(_uncommented(text)):
+            if not all(declares):
+                problems.append(f"{where}: sets SOURCE_DATE_EPOCH otherwise than from "
+                                f"{TIMESTAMP_DECLARATION}"
+                                + "".join(f"; it sets {line.strip()!r}"
+                                          for line, read in zip(exports, reads) if not read))
             continue
         match = _EXPORT.search(text)
         if not match or (makefile.parent / match.group(1)).resolve() != (root / DECLARATION).resolve():
-            problems.append(f"{makefile.relative_to(root)}: runs uv build without exporting "
+            problems.append(f"{where}: runs uv build without exporting "
                             f"UV_BUILD_CONSTRAINT from {DECLARATION}")
+        if not exports or not all(declares):
+            problems.append(f"{where}: runs uv build without exporting SOURCE_DATE_EPOCH "
+                            f"from {TIMESTAMP_DECLARATION} alone"
+                            + "".join(f"; it sets {line.strip()!r}"
+                                      for line, read in zip(exports, reads) if not read))
     return problems
+
+
+def timestamp_problems(root: Path) -> list[str]:
+    """The declared timestamp's, unless it is a non-negative integer."""
+    path = root / TIMESTAMP_DECLARATION
+    if not path.is_file():
+        return [f"{TIMESTAMP_DECLARATION} is missing"]
+    text = path.read_text(encoding="utf-8")
+    if not _EPOCH.fullmatch(text):
+        return [f"{TIMESTAMP_DECLARATION} holds {text!r}, not a non-negative integer of "
+                "seconds since the epoch"]
+    return []
 
 
 def problems(root: Path = ROOT) -> list[str]:
     pinned, found = pins(root)
     if not (root / DECLARATION).is_file():
         return found
-    return found + project_problems(root, pinned) + makefile_problems(root)
+    return (found + timestamp_problems(root) + project_problems(root, pinned)
+            + makefile_problems(root))
 
 
 def main(root: Path = ROOT) -> int:
@@ -131,7 +190,9 @@ def main(root: Path = ROOT) -> int:
         print(f"\n{len(found)} build requirement problem(s). "
               "See docs/guidance/repository/python-version.md, \"Build requirements\".")
         return 1
-    print(f"OK: every build requirement is pinned in {DECLARATION}, and every uv build applies it.")
+    epoch = (root / TIMESTAMP_DECLARATION).read_text(encoding="utf-8").strip()
+    print(f"OK: every build requirement is pinned in {DECLARATION}, and every uv build applies "
+          f"it and SOURCE_DATE_EPOCH={epoch} from {TIMESTAMP_DECLARATION}.")
     return 0
 
 

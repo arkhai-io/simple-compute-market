@@ -18,7 +18,7 @@ import injected_time
 import pytest
 from injected_time import InjectedTime
 
-from core_registry.api.api_key_auth import mint_api_key, revoke_api_key
+from core_registry.api.api_key_auth import mint_api_key
 from core_registry.api.utils import effective_identity_status
 from core_registry.db.models import (
     ApiKey,
@@ -27,6 +27,7 @@ from core_registry.db.models import (
     PublisherIdentity,
     PublisherIdentityRotation,
 )
+from core_registry.key_records import set_revocation_time
 from market_authenticated_requests import REPLAY_TABLE
 from registry_client import ListingRequest
 from sqlalchemy import text
@@ -141,7 +142,8 @@ def test_an_api_key_is_minted_and_revoked_at_the_injected_instant(
     minted_at = source.now()
     _, key = mint_api_key(db_session, name="injected", scope="read")
     source.set(minted_at + 60)
-    revoke_api_key(db_session, key_id=key.id)
+    set_revocation_time(db_session, key_id=key.id)
+    db_session.commit()
 
     db_session.expire_all()
     stored = db_session.get(ApiKey, key.id)

@@ -1,6 +1,7 @@
 """The release record check, against real git in a scratch repository where
 releases are cut as the release procedure cuts them: a branch at a `main` commit,
-one commit adding the bill of materials, and a tag on it."""
+one commit adding the bill of materials, and a tag on it. Each record is layout 1
+unless a case says otherwise; the layout-2 cases are grouped at the end."""
 
 from __future__ import annotations
 
@@ -15,10 +16,13 @@ from release_bom import PATH
 from release_bom_fixtures import (
     DECLARATION,
     Repository,
+    as_document,
     declared_components,
     digest,
     document,
     image,
+    inventory,
+    layout_2_record,
     npm,
     serialize,
     wheel,
@@ -65,6 +69,7 @@ def test_a_name_that_is_not_a_marketplace_tag_is_refused(repo: Repository) -> No
     assert check("market-cli-v1.0.0", repo.root) == [
         "market-cli-v1.0.0 is not a marketplace-v<semver> tag"]
     assert check(TAG, repo.root) == [f"no tag {TAG} exists"]
+    assert check(f"{TAG}\n", repo.root) == [f"{TAG}\n is not a marketplace-v<semver> tag"]
 
 
 # 1. The commit is the tip of its release branch, cut from the default branch.
@@ -294,3 +299,112 @@ def test_a_record_reusing_an_earlier_version_with_other_bytes_is_refused(
     assert problems[0].startswith(
         f"wheel/arkhai-core 0.1.0: its SHA-256 is {digest('9')}, but marketplace-v0.9.0 "
         f"recorded that version as {digest('1')}")
+
+
+# A layout-2 record.
+
+
+def test_a_well_formed_layout_2_record_passes(repo: Repository) -> None:
+    repo.cut("0.9.0")
+    repo.write({"README": "a later change\n"})
+    point = repo.commit("a later change")
+    # The chart's version moves with the layout: a version both layouts record
+    # cannot be compared offline.
+    repo.cut("1.0.0", layout="2", components=declared_components(
+        point, chart_identity=("0.2.0", digest("3")), layout="2"))
+
+    assert check(TAG, repo.root) == []
+
+
+def test_an_inventory_offered_as_a_record_is_refused(repo: Repository) -> None:
+    point = repo.head("main")
+    repo.cut("1.0.0", bom=inventory(point, declared_components(point, layout="2")))
+
+    assert check(TAG, repo.root) == [
+        "it is an inventory, not a record: its subject has no version; a release's record is "
+        "derived from the inventory that ran by the record transform"]
+
+
+def test_the_record_comes_from_an_uncommitted_build(repo: Repository) -> None:
+    point = repo.head("main")
+    repo.cut("1.0.0", bom=layout_2_record("1.0.0", point, declared_components(point, layout="2"),
+                                          uncommitted=True))
+
+    assert check(TAG, repo.root) == [
+        "it records an uncommitted build (arkhai:uncommitted = true), and an uncommitted "
+        "build is never released"]
+
+
+def _committed_record_naming_dirty_artifacts(point: str) -> bytes:
+    """A committed build's record whose image tag and chart version are an
+    uncommitted build's names."""
+    record = as_document(layout_2_record("1.0.0", point, declared_components(point, layout="2")))
+    for component in record["components"]:
+        if component["bom-ref"] == "image/registry":
+            component["purl"] += "-dirty"
+        if component["bom-ref"] == "chart/chart":
+            component["version"] += f"-dirty.g{point[:9]}"
+    return serialize(record)
+
+
+def test_a_committed_record_names_dirty_artifacts(repo: Repository, capsys) -> None:
+    point = repo.head("main")
+    repo.cut("1.0.0", bom=_committed_record_naming_dirty_artifacts(point))
+
+    assert main([TAG], root=repo.root) == 1
+
+    out, err = capsys.readouterr()
+    lines = err.splitlines()
+    assert out == ""
+    assert lines[:2] == [f"check-release-record: {TAG}:", f"  {TAG}:{PATH}:"]
+    assert [line.split(":", 1)[0] for line in lines[2:]] == [
+        "    chart/chart", "    image/registry"]
+    assert all(line.endswith("(dirty-name)") for line in lines[2:])
+
+
+def test_a_layout_2_record_naming_a_development_image_is_refused(repo: Repository) -> None:
+    point = repo.head("main")
+    # The record transform drops every development image, so this record was
+    # derived by another.
+    record = as_document(layout_2_record("1.0.0", point, declared_components(point, layout="2")))
+    record["components"].append(image("dev-env", digest("7"), point, kind="dev-image"))
+    repo.cut("1.0.0", bom=serialize(record))
+
+    assert check(TAG, repo.root) == [
+        "it names dev-image/dev-env, a development image, which is not a release component"]
+
+
+@pytest.mark.parametrize("value", [None, "sha256:" + "F" * 64])
+def test_a_layout_2_record_with_a_missing_or_malformed_inventory_digest_is_refused(
+        repo: Repository, value) -> None:
+    point = repo.head("main")
+    record = as_document(layout_2_record("1.0.0", point, declared_components(point, layout="2")))
+    properties = record["metadata"]["component"]["properties"]
+    if value is None:
+        properties.pop()
+    else:
+        properties[-1]["value"] = value
+    repo.cut("1.0.0", bom=serialize(record))
+
+    (problem,) = check(TAG, repo.root)
+
+    (line,) = problem.splitlines()[1:]
+    assert line.startswith("  arkhai:inventory: ")
+    assert line.endswith("(missing-field)" if value is None else "(value)")
+
+
+def test_a_layout_2_record_reusing_a_layout_1_version_is_refused(repo: Repository) -> None:
+    repo.cut("0.9.0")
+    repo.write({"README": "a later change\n"})
+    point = repo.commit("a later change")
+    repo.cut("1.0.0", layout="2", components=declared_components(
+        point, core=("0.1.0", digest("9")), layout="2"))
+
+    problems = check(TAG, repo.root)
+
+    assert problems == [
+        "chart/chart 0.1.0: marketplace-v0.9.0 records that version in layout 1, by its "
+        "content digest, which cannot be computed offline from a record in the other "
+        "layout; bump the chart's version",
+        f"wheel/arkhai-core 0.1.0: its SHA-256 is {digest('9')}, but marketplace-v0.9.0 "
+        f"recorded that version as {digest('1')}; bump its version"]

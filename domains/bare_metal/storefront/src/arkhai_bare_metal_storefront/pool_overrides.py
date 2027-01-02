@@ -62,7 +62,8 @@ def positive_lease_bound(seconds: int | None) -> int | None:
     """A maximum lease duration that bounds a listing, or None for one that cannot.
 
     ``[pricing].default_max_duration_seconds`` may be absent, zero, or negative;
-    none of those bounds a lease, so a pool relying on it publishes nothing.
+    none of those bounds a lease, so a pool relying on it publishes with no
+    relative maximum.
     """
     return positive_duration_bound(seconds)
 

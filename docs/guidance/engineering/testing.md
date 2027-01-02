@@ -52,6 +52,15 @@ repository does not pin, and is verified live for that reason too.
 A dependency used directly whose property is undocumented, or whose documentation
 the design does not rely on, is tested, and the design says why.
 
+## A program written to try the work out is promoted or removed
+
+A program written to exercise new work for the first time, against a local stack or a
+provider's sandbox, is evidence of that work and is kept with its record. Where what
+it proves must stay true, its assertions become tests at their levels before the work
+closes. The program is then removed, or kept only as a demonstration a guide cites,
+asserting nothing a test does not hold. A program that asserts and that no gate runs
+goes stale without failing.
+
 ## Work is not complete because its own tests pass
 
 A unit of work is not complete because the tests written with it pass. The tier that

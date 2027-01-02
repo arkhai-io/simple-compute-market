@@ -1,4 +1,4 @@
-"""Integration tests: verify TokenRegistry migration from core to market_alkahest.token."""
+"""Token metadata resolves from ``market_alkahest.token``; the storefront keeps no token registry."""
 import pytest
 
 
@@ -10,6 +10,6 @@ def test_erc20_token_metadata_resolves_from_service():
 
 
 def test_core_token_registry_module_removed():
-    """The old core token_registry module must not exist."""
+    """The storefront has no ``token_registry`` module."""
     with pytest.raises(ModuleNotFoundError):
         import market_storefront.utils.token_registry  # noqa: F401

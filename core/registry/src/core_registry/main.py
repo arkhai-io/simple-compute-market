@@ -12,13 +12,14 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from core_registry.api import admission
 from core_registry.api.admin_routes import make_time_router
-from core_registry.api.api_key_auth import seed_bootstrap_key
+from core_registry.api.api_key_auth import ADMIN_BEARER_SCHEME, seed_bootstrap_key
+from core_registry.api.key_issuance_routes import router as key_issuance_router
 from core_registry.api.rfq_routes import rfq_refusal_response
 from core_registry.api.routes import router
 from core_registry.api.write_attribution import WriteAttribution
 from core_registry.config import settings
 from core_registry.custody import open_registry_custody
-from core_registry.db.database import SessionLocal
+from core_registry.db.database import SessionLocal, close_issuance_database, open_issuance_database
 from core_registry.db.migrations import require_compatible_database
 from core_registry.api.filter_spec import get_loaded_spec
 from core_registry.registry_descriptor import build_registry_descriptor
@@ -143,6 +144,10 @@ async def lifespan(app: FastAPI):
     )
     app.state.registry_custody = registry_custody
     logger.info("[STARTUP] Introduction custody loops: %s", ", ".join(registry_custody.loop_names))
+    # The engine of the key issuance routes and the exact-key revoke on the
+    # registry's database: each of their transactions holds the database's lock
+    # and commits alone, so none may share the application's SQLite connection.
+    open_issuance_database(settings.database_url)
 
     try:
         if settings.rfqs_enabled:
@@ -167,9 +172,10 @@ async def lifespan(app: FastAPI):
             yield
     finally:
         # Whether startup failed or the registry stopped, nothing controls the
-        # loops now, and their engine is closed.
+        # loops now, and their engine and the issuance engine are closed.
         del app.state.registry_custody
         registry_custody.engine.dispose()
+        close_issuance_database()
 
     logger.info("Shutting down...")
     logger.info("Shutdown complete")
@@ -200,6 +206,8 @@ api.add_middleware(WriteAttribution)
 
 # Register routes
 api.include_router(router)
+# Issuing and withdrawing a key by its issuance id, behind the administrator key.
+api.include_router(key_issuance_router)
 
 # A gated write presenting no grant its route accepts is refused 403
 # ``admission_required``, naming what the route grants on; the admission core
@@ -226,6 +234,11 @@ def _custom_openapi():
         version=api.version,
         routes=api.routes,
     )
+    # The administrator key's dependency reads its header itself, so the routes
+    # declaring its bearer requirement name a scheme defined here.
+    schema.setdefault("components", {}).setdefault("securitySchemes", {})[
+        ADMIN_BEARER_SCHEME
+    ] = {"type": "http", "scheme": "bearer"}
     # Inject gateway path prefix as the OpenAPI server URL so Swagger UI
     # generates correct curl examples. The FastAPI app root_path above drives
     # the docs page's OpenAPI URL; this servers block drives "try it out".
@@ -249,6 +262,7 @@ app = install(
         "/health",
         "/admin/api-keys",
         "/admin/api-keys/{key_id}",
+        "/admin/api-keys/issuances/{issuance_id}",
         "/admin/status",
         "/admin/time",
         "/admin/lifecycle/{loop}/pause",

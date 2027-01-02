@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240.5" height="150" viewBox="0 0 240.5 150" role="img" aria-label="Square, unstroked and unfilled corners">
+<rect width="240.5" height="150" fill="#ffffff"/>
+<rect x="10.0" y="10.0" width="100.0" height="40.0" rx="0" fill="#ffffff" stroke="#2f3350" stroke-width="1.4"/>
+<rect x="120.5" y="10.2" width="100.0" height="40.0" rx="2.5" fill="#ffffff" stroke="none" stroke-width="1.4"/>
+<rect x="10.0" y="60.0" width="100.0" height="40.0" rx="3" fill="none" stroke="#2f3350" stroke-width="2"/>
+<text x="10.0" y="129.0" font-size="14" text-anchor="start" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">plain &amp; simple</text>
+</svg>

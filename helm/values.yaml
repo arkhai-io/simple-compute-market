@@ -464,3 +464,16 @@ mediation-lane-double:
     tag: mediation-lane-double
     digest: ""
     pullPolicy: IfNotPresent
+
+# ---------------------------------------------------------------------------
+# Pod labels
+# global.podLabels, which this file leaves unset, labels every workload pod of
+# every subchart after its selector labels, such as the source revision a
+# release deploys (arkhai.io/source-revision). A chart's own podLabels, under
+# its key here or in its own values, wins over it on a key both set, and a key
+# naming a selector label fails the render. Helm test pods take none. The
+# umbrella's own podLabels label its own templates' workload pods, of which it
+# renders none: its own templates are the Helm tests' shared ConfigMap and
+# Secrets.
+# ---------------------------------------------------------------------------
+podLabels: {}
