@@ -54,15 +54,14 @@ cases; `test_double_dispatch.py` in the provisioning service's, the API-credits
 service's and the bare-metal storefront's integration suites;
 `test_exact_retries.py` in the API-credit storefront's; and `kit/deal-servicing`'s
 `test_route_double_dispatch.py` for the lifecycle route services. The VM
-storefront reads its `RERUN` mutations from its application's route table and
-maps each to the integration test running its case
+storefront reads its `RERUN` mutations from its API specification and maps each to the integration test running its case
 (`domains/vms/storefront/tests/unit/test_double_dispatch_completeness.py`), the
 kits' route services' cases held by their kits' suites.
 
 The crash boundary of a `RECORDED` route is proven through the real core and
 application on the API-credits service's `credits_key_adjust`
 (`domains/apicredits/service/tests/integration/test_adjust_retries.py`), and
-in both forms on the admission core's toy authority
+on the admission core's toy authority
 (`kit/authenticated-requests/tests/integration/test_answers.py`):
 
 - a crash after the domain write commits and before the outcome is recorded:
@@ -98,9 +97,9 @@ and a recorded retry older than the retention (a signed 410).
 - The replay component's tests (`tools/request-replay/tests`) run every
   admission rule — exact retry, changed reuse, leasing, expiry, the sweep — on
   both stores over real SQLite files; the admission core's
-  (`kit/authenticated-requests/tests`) cover each refusal row, the
-  unmatched-request fallback, the public operation, the route inventory, and
-  the lifespan sweep, in both forms.
+  (`kit/authenticated-requests/tests`) cover each refusal row, a request no
+  operation matches, the public operation, the routes a service refuses to build
+  from its specification, and the lifespan sweep.
 - Authority integration tests use canonical typed clients against real
   applications and databases. They prove replay reservation precedes handler
   dispatch, exact principals and roles authorize, configured service-peer and

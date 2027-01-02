@@ -7,8 +7,8 @@ reconstructs `ResumeState` from a run-log and skips the round-0
 synthesized as the in-loop ``reply`` and the round loop runs against
 the existing thread.
 
-These tests cover the orchestration in isolation: HTTP is mocked,
-the strategy is pinned, and we assert on:
+These tests cover the orchestration in isolation: a stand-in answers as the
+seller beneath the storefront client, the strategy is pinned, and we assert on:
 - which URL the buyer POSTs to (must be /negotiate/{id}, never /new)
 - the signed canonical message (must be negotiate_continue:..., never
   negotiate_new:...)
@@ -23,8 +23,6 @@ from __future__ import annotations
 
 import base64
 import json
-from dataclasses import dataclass
-from unittest.mock import patch
 
 import pytest
 
@@ -43,10 +41,10 @@ from arkhai_vms_buyer.buyer_client import (
     ResumeState,
     negotiate_with_seller,
 )
+from arkhai_vms_buyer.storefront_calls import vm_storefront_calls
 from identity_helpers import (
     BUYER_SIGNER,
     seller_principals,
-    signed_response_headers,
 )
 
 
@@ -59,27 +57,11 @@ _BUYER_ADDR = "0x" + "cc" * 20
 # ---------------------------------------------------------------------------
 
 
-@dataclass
-class _MockResponse:
-    status: int
-    text: str
-    headers: dict[str, str] | None = None
-
-    def read(self):
-        return self.text.encode("utf-8")
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_):
-        pass
-
-
 def _with_accepted_agreement(req, body):
     if body.get("action") != "accept":
         return body
-    request_body = json.loads(req.data.decode("utf-8")) if req.data else {}
-    negotiation_id = body.get("negotiation_id") or req.full_url.rstrip("/").rsplit("/", 1)[-1]
+    request_body = json.loads(req.content) if req.content else {}
+    negotiation_id = body.get("negotiation_id") or req.url.path.rsplit("/", 1)[-1]
     buyer = BUYER_SIGNER.identity
     seller = seller_principals().identities[0]
     body.setdefault("buyer_principal", buyer.model_dump(mode="json"))
@@ -113,31 +95,11 @@ def _with_accepted_agreement(req, body):
     }
 
 
-def _urlopen_capture(responses):
-    """Return a urlopen replacement that yields the given responses in
-    order and records every Request seen.
+def _in_turn(responses):
+    """Answers each request with the next of ``responses``."""
 
-    The recorded list lets a test assert which URL the buyer POSTed
-    to, which headers it set, and which body it sent — the resume
-    contract is largely about routing, so observability matters.
-    """
-    seen: list[dict] = []
-    it = iter(responses)
-
-    def _fn(req, timeout=None):
-        seen.append({
-            "url": req.full_url,
-            "headers": dict(req.header_items()),
-            "body": json.loads(req.data.decode("utf-8")) if req.data else None,
-        })
-        body = _with_accepted_agreement(req, next(it))
-        return _MockResponse(
-            status=200,
-            text=json.dumps(body),
-            headers=signed_response_headers(req, body),
-        )
-
-    return _fn, seen
+    remaining = iter(responses)
+    return lambda req: _with_accepted_agreement(req, next(remaining))
 
 
 def _fixed_chain(decisions: list[NegotiationDecision]):
@@ -165,17 +127,15 @@ def _fixed_chain(decisions: list[NegotiationDecision]):
 # ---------------------------------------------------------------------------
 
 
-@patch("core_buyer.negotiation_client.urllib.request.urlopen")
-def test_resume_buyer_accepts_recovered_seller_price(mock_urlopen):
+def test_resume_buyer_accepts_recovered_seller_price(seller):
     """Resume from a run-log where seller last countered at 90, buyer
     decides to accept. The seller echoes accept → outcome.agreed at 90."""
-    fake, seen = _urlopen_capture([
+    seller.answer = _in_turn([
         # Single response: seller's accept echo to our continue-with-accept.
         {"action": "accept", "proposal": {"fields": {"amount": 90}}},
     ])
-    mock_urlopen.side_effect = fake
 
-    outcome = negotiate_with_seller(seller_url="http://seller:8001", principal=BUYER_SIGNER.identity, signer=BUYER_SIGNER, resolve_seller_principals=seller_principals, listing_id="L-1",
+    outcome = negotiate_with_seller(seller_url="http://seller:8001", principal=BUYER_SIGNER.identity, storefront_calls=vm_storefront_calls(BUYER_SIGNER), resolve_seller_principals=seller_principals, listing_id="L-1",
     initial_price=0,           # ignored in resume mode
     max_price=100,
     chain=_fixed_chain([
@@ -195,21 +155,17 @@ def test_resume_buyer_accepts_recovered_seller_price(mock_urlopen):
     assert outcome.agreed_amount == 90
     assert outcome.negotiation_id == "neg-resumed"
     # We made exactly one HTTP call — to /negotiate/{id}, never to /new.
-    assert len(seen) == 1
-    assert seen[0]["url"].endswith("/negotiate/neg-resumed")
-    assert "/negotiate/new" not in seen[0]["url"]
+    assert [request.url.path for request in seller.received] == ["/api/v1/negotiate/neg-resumed"]
 
 
-@patch("core_buyer.negotiation_client.urllib.request.urlopen")
-def test_resume_signed_message_uses_continue_not_new(mock_urlopen):
+def test_resume_signed_message_uses_continue_not_new(seller):
     """Resume signs the version 3 request profile on the existing thread."""
 
-    fake, seen = _urlopen_capture([
+    seller.answer = _in_turn([
         {"action": "accept", "proposal": {"fields": {"amount": 80}}},
     ])
-    mock_urlopen.side_effect = fake
 
-    negotiate_with_seller(seller_url="http://seller:8001", principal=BUYER_SIGNER.identity, signer=BUYER_SIGNER, resolve_seller_principals=seller_principals, listing_id="L-1",
+    negotiate_with_seller(seller_url="http://seller:8001", principal=BUYER_SIGNER.identity, storefront_calls=vm_storefront_calls(BUYER_SIGNER), resolve_seller_principals=seller_principals, listing_id="L-1",
     initial_price=0,
     max_price=100,
     chain=_fixed_chain([
@@ -222,23 +178,22 @@ def test_resume_signed_message_uses_continue_not_new(mock_urlopen):
         rounds_completed=1,
     ),)
 
-    hdrs = {k.lower(): v for k, v in seen[0]["headers"].items()}
+    [request] = seller.received
+    hdrs = request.headers
     assert hdrs["market-operation"] == "negotiate_continue"
     assert hdrs["market-resource"] == "neg-xyz"
     assert 'tag="arkhai.market-request-signature.v3"' in hdrs["signature-input"]
     assert f'keyid="{principal_text(BUYER_SIGNER.identity)}"' in hdrs["signature-input"]
-    assert seen[0]["url"].endswith("/api/v1/negotiate/neg-xyz")
+    assert request.url.path == "/api/v1/negotiate/neg-xyz"
 
 
-@patch("core_buyer.negotiation_client.urllib.request.urlopen")
-def test_resume_buyer_counters_then_seller_accepts(mock_urlopen):
+def test_resume_buyer_counters_then_seller_accepts(seller):
     """Two-round resume: buyer counters at 70, seller accepts."""
-    fake, seen = _urlopen_capture([
+    seller.answer = _in_turn([
         {"action": "accept", "proposal": {"fields": {"amount": 70}}},
     ])
-    mock_urlopen.side_effect = fake
 
-    outcome = negotiate_with_seller(seller_url="http://seller:8001", principal=BUYER_SIGNER.identity, signer=BUYER_SIGNER, resolve_seller_principals=seller_principals, listing_id="L-1",
+    outcome = negotiate_with_seller(seller_url="http://seller:8001", principal=BUYER_SIGNER.identity, storefront_calls=vm_storefront_calls(BUYER_SIGNER), resolve_seller_principals=seller_principals, listing_id="L-1",
     initial_price=0,
     max_price=100,
     chain=_fixed_chain([
@@ -254,23 +209,22 @@ def test_resume_buyer_counters_then_seller_accepts(mock_urlopen):
     assert outcome.status == "agreed"
     assert outcome.agreed_amount == 70
     assert outcome.negotiation_id == "neg-2"
-    assert seen[0]["body"]["action"] == "counter"
+    [countered] = seller.bodies()
+    assert countered["action"] == "counter"
     # The body the buyer signed: amounts are decimal-digit strings, so a
     # uint256 counter can be canonicalized at all.
-    assert seen[0]["body"]["proposal"]["fields"]["amount"] == "70"
+    assert countered["proposal"]["fields"]["amount"] == "70"
 
 
-@patch("core_buyer.negotiation_client.urllib.request.urlopen")
-def test_resume_buyer_exits(mock_urlopen):
+def test_resume_buyer_exits(seller):
     """Buyer's strategy chooses exit → outcome.exited, reason carried."""
-    fake, _seen = _urlopen_capture([
+    seller.answer = _in_turn([
         # Seller's terminal echo to our exit. Body unused beyond the
         # round-loop's terminal-state detection.
         {"action": "exit", "reason": "buyer_exit"},
     ])
-    mock_urlopen.side_effect = fake
 
-    outcome = negotiate_with_seller(seller_url="http://seller:8001", principal=BUYER_SIGNER.identity, signer=BUYER_SIGNER, resolve_seller_principals=seller_principals, listing_id="L-1",
+    outcome = negotiate_with_seller(seller_url="http://seller:8001", principal=BUYER_SIGNER.identity, storefront_calls=vm_storefront_calls(BUYER_SIGNER), resolve_seller_principals=seller_principals, listing_id="L-1",
     initial_price=0,
     max_price=100,
     chain=_fixed_chain([
@@ -292,14 +246,11 @@ def test_resume_buyer_exits(mock_urlopen):
 # ---------------------------------------------------------------------------
 
 
-@patch("core_buyer.negotiation_client.urllib.request.urlopen")
-def test_resume_without_last_seller_price_raises(mock_urlopen):
+def test_resume_without_last_seller_price_raises(seller):
     """Cannot resume the round loop without knowing the seller's last
     counter — the strategy needs `their_proposed_price`."""
-    mock_urlopen.side_effect = AssertionError("must not be called")
-
     with pytest.raises(RuntimeError, match="no seller counter proposal"):
-        negotiate_with_seller(seller_url="http://seller:8001", principal=BUYER_SIGNER.identity, signer=BUYER_SIGNER, resolve_seller_principals=seller_principals, listing_id="L-1",
+        negotiate_with_seller(seller_url="http://seller:8001", principal=BUYER_SIGNER.identity, storefront_calls=vm_storefront_calls(BUYER_SIGNER), resolve_seller_principals=seller_principals, listing_id="L-1",
         initial_price=0,
         max_price=100,
         chain=_fixed_chain([]),
@@ -311,16 +262,14 @@ def test_resume_without_last_seller_price_raises(mock_urlopen):
         ),)
 
 
-@patch("core_buyer.negotiation_client.urllib.request.urlopen")
-def test_resume_carries_rounds_completed_into_outcome(mock_urlopen):
+def test_resume_carries_rounds_completed_into_outcome(seller):
     """When resume points at rounds_completed=3, an immediate accept
     in the next round should report rounds=3 (not 1)."""
-    fake, _ = _urlopen_capture([
+    seller.answer = _in_turn([
         {"action": "accept", "proposal": {"fields": {"amount": 60}}},
     ])
-    mock_urlopen.side_effect = fake
 
-    outcome = negotiate_with_seller(seller_url="http://seller:8001", principal=BUYER_SIGNER.identity, signer=BUYER_SIGNER, resolve_seller_principals=seller_principals, listing_id="L-1",
+    outcome = negotiate_with_seller(seller_url="http://seller:8001", principal=BUYER_SIGNER.identity, storefront_calls=vm_storefront_calls(BUYER_SIGNER), resolve_seller_principals=seller_principals, listing_id="L-1",
     initial_price=0,
     max_price=100,
     chain=_fixed_chain([
@@ -336,17 +285,15 @@ def test_resume_carries_rounds_completed_into_outcome(mock_urlopen):
     assert outcome.rounds == 3
 
 
-@patch("core_buyer.negotiation_client.urllib.request.urlopen")
-def test_resume_skips_negotiate_new_endpoint_entirely(mock_urlopen):
+def test_resume_skips_negotiate_new_endpoint_entirely(seller):
     """Cross-cutting check: every HTTP call's URL contains the neg_id
     (i.e. /negotiate/{id}); none hit /negotiate/new."""
-    fake, seen = _urlopen_capture([
+    seller.answer = _in_turn([
         {"action": "counter", "proposal": {"fields": {"amount": 75}}},
         {"action": "accept", "proposal": {"fields": {"amount": 70}}},
     ])
-    mock_urlopen.side_effect = fake
 
-    negotiate_with_seller(seller_url="http://seller:8001", principal=BUYER_SIGNER.identity, signer=BUYER_SIGNER, resolve_seller_principals=seller_principals, listing_id="L-1",
+    negotiate_with_seller(seller_url="http://seller:8001", principal=BUYER_SIGNER.identity, storefront_calls=vm_storefront_calls(BUYER_SIGNER), resolve_seller_principals=seller_principals, listing_id="L-1",
     initial_price=0,
     max_price=100,
     chain=_fixed_chain([
@@ -360,7 +307,4 @@ def test_resume_skips_negotiate_new_endpoint_entirely(mock_urlopen):
         rounds_completed=1,
     ),)
 
-    assert len(seen) == 2
-    for call in seen:
-        assert "/negotiate/neg-multi" in call["url"]
-        assert call["url"].endswith("/negotiate/neg-multi")
+    assert [request.url.path for request in seller.received] == ["/api/v1/negotiate/neg-multi"] * 2

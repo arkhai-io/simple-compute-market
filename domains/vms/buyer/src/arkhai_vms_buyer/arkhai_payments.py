@@ -12,12 +12,13 @@ from market_arkhai_payments import ArkhaiPaymentsConfig, PaymentApproval
 from market_arkhai_payments.models import AccountId
 from market_config.config_loader import load_user_config
 from market_core.schemas import AgreedPrice, Agreement
-from market_deal_lifecycle_buyer import WaitClock
+from market_deal_lifecycle_buyer import LifecycleCallError, WaitClock
 from market_deal_lifecycle_contracts.models import Accepted, CommitMessage, Pending
 from market_settlement_runtime.buyer_terms import BuyerTermsPolicy
 
 from .evidence import evidence_store
 from .lifecycle import buyer_lifecycle, run_sync
+from .storefront_calls import VmStorefrontCalls
 
 
 @dataclass
@@ -47,11 +48,13 @@ def payer_selection(selected):
     )
 
 
-def payment_buyer(policy) -> PaymentApproval:
+def payment_buyer(policy, *, registry_url: str | None = None) -> PaymentApproval:
     """The run's approval, honouring the terms its settlement policy waived.
 
     The policy's option preference is the run's terms policy; a policy without
-    one approves only what a default buyer accepts.
+    one approves only what a default buyer accepts. ``registry_url``, the registry
+    the deal's listing came from, has approval hold the Agreement to the dispute
+    authorities the policy accepts there.
     """
     section = load_user_config().get("vms", {})
     preference = getattr(policy, "option_preference", None)
@@ -61,6 +64,7 @@ def payment_buyer(policy) -> PaymentApproval:
         ),
         AccountId.model_validate(section.get("payer_account")).root,
         terms_policy=preference if isinstance(preference, BuyerTermsPolicy) else None,
+        registry_url=registry_url,
     )
 
 
@@ -110,7 +114,7 @@ def settle_payment(
     deadline = clock.monotonic() + timeout
 
     async def commit():
-        # ``timeout`` bounds the whole wait; each request keeps the lifecycle
+        # ``timeout`` bounds the whole wait; each request keeps the storefront
         # client's own timeout, so a wait nearly spent still sends its commit.
         async with buyer_lifecycle(
             agreement_bytes=raw, settlement_data=settlement_data, seller_url=seller_url,
@@ -121,7 +125,10 @@ def settle_payment(
                 operation_key="commit:" + transaction,
             )
             while True:
-                outcome = await lifecycle.commit(message)
+                try:
+                    outcome = await lifecycle.commit(message)
+                except LifecycleCallError as error:
+                    raise RuntimeError(f"seller commit: {error}") from error
                 if isinstance(outcome, Accepted):
                     return
                 if not isinstance(outcome, Pending):
@@ -135,11 +142,8 @@ def settle_payment(
     submitted = {"status": "committed", "negotiation_id": negotiation_id, "settlement_ref": transaction}
     on_event("settlement_submitted", {"escrow_uid": negotiation_id, "body": submitted})
     return wait_for_settlement(
-        seller_url=seller_url,
+        calls=VmStorefrontCalls(seller_url, signer=signer, trusted=resolve_seller_principals),
         escrow_uid=negotiation_id,
-        principal=principal,
-        signer=signer,
-        resolve_seller_principals=resolve_seller_principals,
         total_timeout=max(0, deadline - clock.monotonic()),
         poll_interval=interval,
         on_poll=lambda attempt, body: on_event(
@@ -187,7 +191,9 @@ def make_payment_settle_hook(
                 return BuyResult(status="exited", reason="user_declined")
         try:
             final = settle_payment(
-                buyer=payment_buyer(policy),
+                buyer=payment_buyer(
+                    policy, registry_url=str(match.get("source_registry_url") or ""),
+                ),
                 agreement_bytes=outcome.agreement_bytes,
                 settlement_data=outcome.settlement_data or {},
                 seller_url=seller_url,

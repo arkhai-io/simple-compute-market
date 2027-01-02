@@ -1,0 +1,31 @@
+# The API-credit service's profile in every stack that runs it, the API-credit
+# lane's and the local one: compose.apicredits-local.yml mounts this directory at
+# CONFIG_DIRECTORY=/app/config, and domains/apicredits/compose.yml loads
+# ACTIVE_PROFILES=stack. The lane loads
+# config-lane-time.yml after it, whose trusted_principals adds a role to the ones
+# below, since Dynaconf merges the two tables rather than replacing this one.
+#
+# Public development identities, never for a public network; see
+# dev-env/identities/README.md. Quoted, so each hex identifier stays a string.
+
+# On the named volume the stack mounts at /app/data.
+database_url: "sqlite:////app/data/apicredits.db"
+
+# The files the stack's overlay mounts: the shared admin credential, and the
+# service's own signing credential, which with the principals below turns signed
+# authentication on in place of the admin-key gate.
+storefront_admin_key_file: "/run/secrets/arkhai/api-credits-admin-key"
+site_signing_key_file: "/run/secrets/arkhai/api-credits-service/credential"
+
+# Who may call, by role. No `admin` is named, so an administrator's request is
+# refused naming the gap, except where a profile layered after this one adds one.
+trusted_principals:
+  # The credits storefront: Anvil 3.
+  seller:
+    - scheme: "eip191"
+      identifier: "0x90f79bf6eb2c4f870365e785982e1f101e93b906"
+  # The gated application, which may spend credits but not mint or revoke them:
+  # the public half of dev-env/identities/api-credits-gated-app.ed25519.
+  service:
+    - scheme: "ed25519"
+      identifier: "w75DsOFODAFDR0gVcITNTSeEvG_SRQU9GyTulF2w7IM"

@@ -1,0 +1,700 @@
+{
+ "description": "Signed resources derived from an operation's resource template. Each case gives a template, one request's decoded path parameters, raw query string and body text, and either the resource every implementation signs or the runtime expressions of the values it refuses.",
+ "cases": [
+  {
+   "name": "two path values",
+   "template": {
+    "value": "{$request.path.listing_id}/{$request.path.neg_id}",
+    "percent_encode": false
+   },
+   "request": {
+    "path": {
+     "listing_id": "l-3",
+     "neg_id": "n-7"
+    },
+    "query": "",
+    "body": ""
+   },
+   "resource": "l-3/n-7"
+  },
+  {
+   "name": "a query value",
+   "template": {
+    "value": "{$request.query.pool_id}",
+    "percent_encode": false
+   },
+   "request": {
+    "path": {},
+    "query": "?limit=5&pool_id=pool-1",
+    "body": ""
+   },
+   "resource": "pool-1"
+  },
+  {
+   "name": "a query value is decoded",
+   "template": {
+    "value": "{$request.query.pool_id}",
+    "percent_encode": false
+   },
+   "request": {
+    "path": {},
+    "query": "?pool_id=gpu%20%28east%29",
+    "body": ""
+   },
+   "resource": "gpu (east)"
+  },
+  {
+   "name": "a plus sign in a query is a space",
+   "template": {
+    "value": "{$request.query.pool_id}",
+    "percent_encode": false
+   },
+   "request": {
+    "path": {},
+    "query": "?pool_id=gpu+east",
+    "body": ""
+   },
+   "resource": "gpu east"
+  },
+  {
+   "name": "a query name given in percent-encoding",
+   "template": {
+    "value": "{$request.query.pool_id}",
+    "percent_encode": false
+   },
+   "request": {
+    "path": {},
+    "query": "?pool%5Fid=pool-1",
+    "body": ""
+   },
+   "resource": "pool-1"
+  },
+  {
+   "name": "a body member",
+   "template": {
+    "value": "{$request.body#/listing_id}",
+    "percent_encode": false
+   },
+   "request": {
+    "path": {},
+    "query": "",
+    "body": "{\"listing_id\": \"l-3\"}"
+   },
+   "resource": "l-3"
+  },
+  {
+   "name": "a nested body member",
+   "template": {
+    "value": "{$request.body#/deal_ref/id}",
+    "percent_encode": false
+   },
+   "request": {
+    "path": {},
+    "query": "",
+    "body": "{\"deal_ref\": {\"id\": \"d-1\"}}"
+   },
+   "resource": "d-1"
+  },
+  {
+   "name": "a body member whose name holds a slash and a tilde",
+   "template": {
+    "value": "{$request.body#/a~1b~0c}",
+    "percent_encode": false
+   },
+   "request": {
+    "path": {},
+    "query": "",
+    "body": "{\"a/b~c\": \"d-1\"}"
+   },
+   "resource": "d-1"
+  },
+  {
+   "name": "a body member of a list's item",
+   "template": {
+    "value": "{$request.body#/items/1/id}",
+    "percent_encode": false
+   },
+   "request": {
+    "path": {},
+    "query": "",
+    "body": "{\"items\": [{\"id\": \"i-0\"}, {\"id\": \"i-1\"}]}"
+   },
+   "resource": "i-1"
+  },
+  {
+   "name": "literal text alone",
+   "template": {
+    "value": "capacity-policy",
+    "percent_encode": false
+   },
+   "request": {
+    "path": {},
+    "query": "",
+    "body": ""
+   },
+   "resource": "capacity-policy"
+  },
+  {
+   "name": "literal text beside a value",
+   "template": {
+    "value": "site:{$request.path.site_id}",
+    "percent_encode": false
+   },
+   "request": {
+    "path": {
+     "site_id": "s"
+    },
+    "query": "",
+    "body": ""
+   },
+   "resource": "site:s"
+  },
+  {
+   "name": "a missing body member",
+   "template": {
+    "value": "{$request.body#/listing_id}",
+    "percent_encode": false
+   },
+   "request": {
+    "path": {},
+    "query": "",
+    "body": "{}"
+   },
+   "refused": [
+    "$request.body#/listing_id"
+   ]
+  },
+  {
+   "name": "a null body member",
+   "template": {
+    "value": "{$request.body#/listing_id}",
+    "percent_encode": false
+   },
+   "request": {
+    "path": {},
+    "query": "",
+    "body": "{\"listing_id\": null}"
+   },
+   "refused": [
+    "$request.body#/listing_id"
+   ]
+  },
+  {
+   "name": "an empty body member",
+   "template": {
+    "value": "{$request.body#/listing_id}",
+    "percent_encode": false
+   },
+   "request": {
+    "path": {},
+    "query": "",
+    "body": "{\"listing_id\": \"\"}"
+   },
+   "refused": [
+    "$request.body#/listing_id"
+   ]
+  },
+  {
+   "name": "a number in the body",
+   "template": {
+    "value": "{$request.body#/listing_id}",
+    "percent_encode": false
+   },
+   "request": {
+    "path": {},
+    "query": "",
+    "body": "{\"listing_id\": 5}"
+   },
+   "refused": [
+    "$request.body#/listing_id"
+   ]
+  },
+  {
+   "name": "a boolean in the body",
+   "template": {
+    "value": "{$request.body#/listing_id}",
+    "percent_encode": false
+   },
+   "request": {
+    "path": {},
+    "query": "",
+    "body": "{\"listing_id\": true}"
+   },
+   "refused": [
+    "$request.body#/listing_id"
+   ]
+  },
+  {
+   "name": "a list in the body",
+   "template": {
+    "value": "{$request.body#/listing_id}",
+    "percent_encode": false
+   },
+   "request": {
+    "path": {},
+    "query": "",
+    "body": "{\"listing_id\": [\"l-3\"]}"
+   },
+   "refused": [
+    "$request.body#/listing_id"
+   ]
+  },
+  {
+   "name": "an object in the body",
+   "template": {
+    "value": "{$request.body#/listing_id}",
+    "percent_encode": false
+   },
+   "request": {
+    "path": {},
+    "query": "",
+    "body": "{\"listing_id\": {\"id\": \"l-3\"}}"
+   },
+   "refused": [
+    "$request.body#/listing_id"
+   ]
+  },
+  {
+   "name": "no body",
+   "template": {
+    "value": "{$request.body#/listing_id}",
+    "percent_encode": false
+   },
+   "request": {
+    "path": {},
+    "query": "",
+    "body": ""
+   },
+   "refused": [
+    "$request.body#/listing_id"
+   ]
+  },
+  {
+   "name": "a body that is not JSON",
+   "template": {
+    "value": "{$request.body#/listing_id}",
+    "percent_encode": false
+   },
+   "request": {
+    "path": {},
+    "query": "",
+    "body": "listing_id=l-3"
+   },
+   "refused": [
+    "$request.body#/listing_id"
+   ]
+  },
+  {
+   "name": "a body that is a list",
+   "template": {
+    "value": "{$request.body#/listing_id}",
+    "percent_encode": false
+   },
+   "request": {
+    "path": {},
+    "query": "",
+    "body": "[\"l-3\"]"
+   },
+   "refused": [
+    "$request.body#/listing_id"
+   ]
+  },
+  {
+   "name": "a list with no such item",
+   "template": {
+    "value": "{$request.body#/items/1}",
+    "percent_encode": false
+   },
+   "request": {
+    "path": {},
+    "query": "",
+    "body": "{\"items\": [\"i-0\"]}"
+   },
+   "refused": [
+    "$request.body#/items/1"
+   ]
+  },
+  {
+   "name": "an empty path value",
+   "template": {
+    "value": "{$request.path.pool_id}",
+    "percent_encode": false
+   },
+   "request": {
+    "path": {
+     "pool_id": ""
+    },
+    "query": "",
+    "body": ""
+   },
+   "refused": [
+    "$request.path.pool_id"
+   ]
+  },
+  {
+   "name": "an empty query value",
+   "template": {
+    "value": "{$request.query.pool_id}",
+    "percent_encode": false
+   },
+   "request": {
+    "path": {},
+    "query": "?pool_id=",
+    "body": ""
+   },
+   "refused": [
+    "$request.query.pool_id"
+   ]
+  },
+  {
+   "name": "no such query name",
+   "template": {
+    "value": "{$request.query.pool_id}",
+    "percent_encode": false
+   },
+   "request": {
+    "path": {},
+    "query": "?pool=pool-1",
+    "body": ""
+   },
+   "refused": [
+    "$request.query.pool_id"
+   ]
+  },
+  {
+   "name": "no query",
+   "template": {
+    "value": "{$request.query.pool_id}",
+    "percent_encode": false
+   },
+   "request": {
+    "path": {},
+    "query": "",
+    "body": ""
+   },
+   "refused": [
+    "$request.query.pool_id"
+   ]
+  },
+  {
+   "name": "a query name given twice",
+   "template": {
+    "value": "{$request.query.pool_id}",
+    "percent_encode": false
+   },
+   "request": {
+    "path": {},
+    "query": "?pool_id=a&pool_id=b",
+    "body": ""
+   },
+   "refused": [
+    "$request.query.pool_id"
+   ]
+  },
+  {
+   "name": "a query name given twice with one value",
+   "template": {
+    "value": "{$request.query.pool_id}",
+    "percent_encode": false
+   },
+   "request": {
+    "path": {},
+    "query": "?pool_id=a&pool_id=a",
+    "body": ""
+   },
+   "refused": [
+    "$request.query.pool_id"
+   ]
+  },
+  {
+   "name": "a query name given twice, once empty",
+   "template": {
+    "value": "{$request.query.pool_id}",
+    "percent_encode": false
+   },
+   "request": {
+    "path": {},
+    "query": "?pool_id=&pool_id=a",
+    "body": ""
+   },
+   "refused": [
+    "$request.query.pool_id"
+   ]
+  },
+  {
+   "name": "percent-encoding a slash",
+   "template": {
+    "value": "{$request.path.site_id}/{$request.path.pool_id}",
+    "percent_encode": true
+   },
+   "request": {
+    "path": {
+     "site_id": "s",
+     "pool_id": "a/b"
+    },
+    "query": "",
+    "body": ""
+   },
+   "resource": "s/a%2Fb"
+  },
+  {
+   "name": "percent-encoding a space and parentheses",
+   "template": {
+    "value": "{$request.path.site_id}/{$request.path.pool_id}",
+    "percent_encode": true
+   },
+   "request": {
+    "path": {
+     "site_id": "s",
+     "pool_id": "gpu (east)"
+    },
+    "query": "",
+    "body": ""
+   },
+   "resource": "s/gpu%20%28east%29"
+  },
+  {
+   "name": "percent-encoding the marks JavaScript leaves",
+   "template": {
+    "value": "{$request.path.site_id}/{$request.path.pool_id}",
+    "percent_encode": true
+   },
+   "request": {
+    "path": {
+     "site_id": "s",
+     "pool_id": "!*'()"
+    },
+    "query": "",
+    "body": ""
+   },
+   "resource": "s/%21%2A%27%28%29"
+  },
+  {
+   "name": "percent-encoding leaves the unreserved characters",
+   "template": {
+    "value": "{$request.path.site_id}/{$request.path.pool_id}",
+    "percent_encode": true
+   },
+   "request": {
+    "path": {
+     "site_id": "s",
+     "pool_id": "Az09-._~"
+    },
+    "query": "",
+    "body": ""
+   },
+   "resource": "s/Az09-._~"
+  },
+  {
+   "name": "percent-encoding a percent sign",
+   "template": {
+    "value": "{$request.path.site_id}/{$request.path.pool_id}",
+    "percent_encode": true
+   },
+   "request": {
+    "path": {
+     "site_id": "s",
+     "pool_id": "a%2Fb"
+    },
+    "query": "",
+    "body": ""
+   },
+   "resource": "s/a%252Fb"
+  },
+  {
+   "name": "percent-encoding text outside ASCII",
+   "template": {
+    "value": "{$request.path.site_id}/{$request.path.pool_id}",
+    "percent_encode": true
+   },
+   "request": {
+    "path": {
+     "site_id": "s",
+     "pool_id": "pool-\u00e9\u6771\ud83d\ude00"
+    },
+    "query": "",
+    "body": ""
+   },
+   "resource": "s/pool-%C3%A9%E6%9D%B1%F0%9F%98%80"
+  },
+  {
+   "name": "percent-encoding surrounding spaces",
+   "template": {
+    "value": "{$request.path.site_id}/{$request.path.pool_id}",
+    "percent_encode": true
+   },
+   "request": {
+    "path": {
+     "site_id": "s",
+     "pool_id": " a "
+    },
+    "query": "",
+    "body": ""
+   },
+   "resource": "s/%20a%20"
+  },
+  {
+   "name": "a slash left as it is without percent-encoding",
+   "template": {
+    "value": "{$request.path.site_id}/{$request.path.pool_id}",
+    "percent_encode": false
+   },
+   "request": {
+    "path": {
+     "site_id": "s",
+     "pool_id": "a/b"
+    },
+    "query": "",
+    "body": ""
+   },
+   "resource": "s/a/b"
+  },
+  {
+   "name": "percent-encoding half of a surrogate pair",
+   "template": {
+    "value": "{$request.body#/listing_id}",
+    "percent_encode": true
+   },
+   "request": {
+    "path": {},
+    "query": "",
+    "body": "{\"listing_id\": \"\\ud800\"}"
+   },
+   "refused": [
+    "$request.body#/listing_id"
+   ]
+  },
+  {
+   "name": "a resource with a space at its start",
+   "template": {
+    "value": "{$request.path.pool_id}",
+    "percent_encode": false
+   },
+   "request": {
+    "path": {
+     "pool_id": " a"
+    },
+    "query": "",
+    "body": ""
+   },
+   "refused": [
+    "$request.path.pool_id"
+   ]
+  },
+  {
+   "name": "a resource with a space at its end",
+   "template": {
+    "value": "{$request.path.site_id}/{$request.path.pool_id}",
+    "percent_encode": false
+   },
+   "request": {
+    "path": {
+     "site_id": "s",
+     "pool_id": "a "
+    },
+    "query": "",
+    "body": ""
+   },
+   "refused": [
+    "$request.path.site_id",
+    "$request.path.pool_id"
+   ]
+  },
+  {
+   "name": "a resource with a space inside",
+   "template": {
+    "value": "{$request.path.pool_id}",
+    "percent_encode": false
+   },
+   "request": {
+    "path": {
+     "pool_id": "a b"
+    },
+    "query": "",
+    "body": ""
+   },
+   "resource": "a b"
+  },
+  {
+   "name": "a resource outside ASCII",
+   "template": {
+    "value": "{$request.path.pool_id}",
+    "percent_encode": false
+   },
+   "request": {
+    "path": {
+     "pool_id": "pool-\u00e9"
+    },
+    "query": "",
+    "body": ""
+   },
+   "refused": [
+    "$request.path.pool_id"
+   ]
+  },
+  {
+   "name": "a resource holding a control character",
+   "template": {
+    "value": "{$request.body#/listing_id}",
+    "percent_encode": false
+   },
+   "request": {
+    "path": {},
+    "query": "",
+    "body": "{\"listing_id\": \"a\\nb\"}"
+   },
+   "refused": [
+    "$request.body#/listing_id"
+   ]
+  },
+  {
+   "name": "a resource of 1,024 characters",
+   "template": {
+    "value": "{$request.path.pool_id}",
+    "percent_encode": false
+   },
+   "request": {
+    "path": {
+     "pool_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "query": "",
+    "body": ""
+   },
+   "resource": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+   "name": "a resource of 1,025 characters",
+   "template": {
+    "value": "{$request.path.pool_id}",
+    "percent_encode": false
+   },
+   "request": {
+    "path": {
+     "pool_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "query": "",
+    "body": ""
+   },
+   "refused": [
+    "$request.path.pool_id"
+   ]
+  },
+  {
+   "name": "percent-encoding past 1,024 characters",
+   "template": {
+    "value": "{$request.path.pool_id}",
+    "percent_encode": true
+   },
+   "request": {
+    "path": {
+     "pool_id": "//////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////"
+    },
+    "query": "",
+    "body": ""
+   },
+   "refused": [
+    "$request.path.pool_id"
+   ]
+  }
+ ]
+}

@@ -1,13 +1,12 @@
 [project]
 name = "arkhai-kit-capacity-publication"
-version = "0.15.0"
+version = "0.16.0"
 license = "MIT"
 description = "Schema-opaque capacity projection and storefront publication lifecycle."
 requires-python = ">=3.12,<3.14"
 dependencies = [
-    "arkhai-core-storefront==0.23.0",
+    "arkhai-core-storefront==0.25.0",
     "arkhai-kit-resource-pools-contracts>=0.6.0",
-    "arkhai-kit-site-client>=0.14.0",
 ]
 
 [build-system]
@@ -25,7 +24,7 @@ asyncio_mode = "auto"
 [dependency-groups]
 dev = [
     "arkhai-injected-time>=0.1.0",
-    "arkhai-kit-identity==0.9.0",
+    "arkhai-kit-identity==0.10.0",
     "arkhai-kit-schema-migrations>=0.1.0",
     "pytest>=8.3.4,<9.0.0",
     "pytest-asyncio>=0.25,<2.0",

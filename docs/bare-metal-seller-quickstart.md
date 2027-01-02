@@ -1,50 +1,60 @@
 # Bare-metal seller quickstart
 
-This stack composes the services required to publish exclusive whole-host
-capacity, schedule fulfillment through one explicitly trusted site authority,
-grant SSH access after settlement, and revoke that access at teardown. It uses
-the dedicated wheel-only `arkhai:bare-metal-storefront` image and the ordinary
-compute provisioning service; it does not use a direct executor or mock
-provisioning.
+How to deploy the services that publish exclusive whole-host capacity, schedule
+fulfillment through one explicitly trusted site authority, grant SSH access after
+settlement, and revoke that access at teardown: the bare-metal storefront's Helm
+chart and the ordinary compute provisioning service's, on a Kubernetes cluster.
+`compose.bare-metal.yml` is the end-to-end lane's stack, not a deployment.
 
 For VM slices, see [`seller-quickstart.md`](./seller-quickstart.md). A single
 Physical Resource may back VM and bare-metal offers only when both listings
 use the same stable physical-host identity and their Resource Pools explicitly
 declare the relevant `deliverable_modes`.
 
-Whole-host listings may publish Alkahest settlement options. See the
+Whole-host listings may publish options settling through Alkahest or through Arkhai
+payments, whose options may also sell a host by the period
+(["Offering on-demand and spot"](#offering-on-demand-and-spot)). See the
 [`buyer quickstart`](./buyer-quickstart.md#supported-settlement-methods) for
-buyer-side escrow requirements.
+the buyer's side of each.
 
 ## Prerequisites
 
-- Docker/Podman with Compose v2.24 or later on a Linux host.
-- The staged internal wheels and the images built from this checkout.
-- Canonical marketplace principals and matching service-scoped signer files for
-  the registry, storefront, and selected-site provisioning authority.
+- A Kubernetes cluster with a default StorageClass, whose pods can reach your
+  machines over SSH, with `kubectl` and `helm` selecting it.
+- The images built from this checkout, where the cluster can pull them.
+- A listing registry's URL, its authority and the principal it signs with, and any
+  write-scoped token it requires. To run your own, follow the
+  [registry quickstart](./indexer-quickstart.md).
+- A marketplace principal and signing credential for the storefront, one for the
+  selected site's provisioning authority, and one for you, their administrator.
 - A host definitions document declaring a real whole-host SSH target, and a
   dedicated provisioning SSH private-key file.
 - A Resource Pool document that explicitly declares `bare_metal`; absence is
   not a permissive default.
-- One strict shared settlement configuration, the `[Settlement]` section of the storefront's configuration. A storefront settling through Alkahest requires chain configuration and the wallet key in its Secret overlay, whose account, funded, is the public seller address. A payments-only storefront uses public service, account, and receipt-trust settings without wallet or RPC inputs. Never put a wallet private key, payment credential, or provider object in Compose, the public configuration file, or this document.
+- One strict shared settlement configuration, the `[Settlement]` section of the storefront's configuration. A storefront settling through Alkahest requires chain configuration and the wallet key in its Secret overlay, whose account, funded, is the public seller address. A payments-only storefront uses public service, account, and receipt-trust settings without wallet or RPC inputs. Never put a wallet private key, payment credential, or provider object in a values file or a definition document.
 
-The installed `arkhai-bare-metal-buyer` contribution supplies `market bare-metal` discovery, negotiation, contact introduction, and physical lifecycle commands. A running seller stack is not end-to-end evidence until the public path also observes authenticated access, teardown, and access revocation against a disposable host.
+The installed `arkhai-bare-metal-buyer` contribution supplies `market bare-metal` discovery, negotiation, contact introduction, and physical lifecycle commands. A running seller deployment is not end-to-end evidence until the public path also observes authenticated access, teardown, and access revocation against a disposable host.
+
+Every `make` command below runs from the root of a checkout of this repository.
 
 ## Build the images
 
 ```bash
-make dist build-registry build-provisioning build-bare-metal-storefront
+make build-seller
 ```
 
-`domains/bare_metal/storefront/Dockerfile` installs the
-`arkhai-bare-metal-storefront` wheel from `.dist`. The runtime image does not
-copy repository source or resolve an editable sibling package, and it sets no
+`build-seller` builds `arkhai:bare-metal-storefront` and
+`arkhai:compute-provisioning`, beside the VM storefront's image. The
+[VM seller quickstart](./seller-quickstart.md#1-build-the-images) says how a
+cluster gets them. The storefront's image installs the
+`arkhai-bare-metal-storefront` wheel, copies no repository source, and sets no
 application setting: the storefront reads every setting from its mounted
 configuration files.
 
 ## Define the selected site
 
-Create an operator-owned host definitions document outside the repository:
+Write a host definitions document, the provisioning chart's `definitions.hosts`
+value:
 
 ```yaml
 hosts:
@@ -64,7 +74,7 @@ hosts:
 ```
 
 The addresses are documentation values; use your own. `key_path` is the
-provisioning SSH key's path inside the container, where your overlay mounts the
+provisioning SSH key's path inside the container, where the chart mounts the
 site's key (below); the document never carries a key. `host_keys` is the
 machine's pin: its OpenSSH public keys, each its type and base64 without a
 comment, read from the machine's console or your provider rather than over the
@@ -83,13 +93,13 @@ entry with none unplaces it; an omitted `enabled` enables it. A host the
 document does not name is left as it is and logged as not named. A document the
 service cannot apply — one naming a pool that does not exist, say — stops it
 from starting, naming the problem. Registering a host declares none of its
-capacity: a machine is sold only once you register it as a Physical Resource,
-as "Start and inspect" below describes. The operator handbook's
+capacity: a machine is sold only once you declare it as a Physical Resource,
+as "Declare the machine" below describes. The operator handbook's
 ["Host definitions"](operator-handbook.md#host-definitions) describes the
 document's rules in full.
 
-Create a Resource Pool document outside the repository. The pool id must match
-the host entry's `pool_id`; executor connectivity remains service-owned:
+Write a Resource Pool document, the chart's `definitions.pools` value. The pool id
+must match the host entry's `pool_id`; executor connectivity remains service-owned:
 
 ```yaml
 pools:
@@ -113,7 +123,7 @@ nothing until capacity is declared into them; set `pool_seed_path` to another
 pool document to seed different pools while administering them through the API,
 or to an empty value to start with none. The operator handbook's
 ["Pool definitions"](operator-handbook.md#pool-definitions) covers the pool
-document and the seed, under Helm too.
+document and the seed.
 
 Every pool must declare `advertisable_modes` — the offering modes its listings
 may name — and `capacity_backing`. A `backed` pool may advertise only modes it
@@ -127,7 +137,7 @@ host record it names determine execution. The playbook is fixed into each grant
 and reclaim when it is prepared, so changing the setting affects only jobs
 prepared afterwards.
 
-Edit the document and restart the provisioning service to add or change a host;
+Edit the document and upgrade the release to add or change a host;
 a restart with the document unchanged applies nothing, so changes made through
 the API survive it. Check a changed document first with `POST
 /api/v1/hosts/definitions/import` and `"validate_only": true`. Work runs only
@@ -149,6 +159,137 @@ every registered host. The operator handbook's
 ["Upgrading from an INI inventory"](operator-handbook.md#upgrading-from-an-ini-inventory)
 gives the steps, from a first start with `hosts: []` to a document made from
 the registry's export.
+
+### Declare the machine
+
+Declare the same host as one exclusive Physical Resource, in a capacity document,
+the chart's `definitions.capacity` value:
+
+```yaml
+resources:
+  - resource_id: machine-ca-01
+    resource_type: compute.bare-metal
+    pool_id: whole-host-california
+    host_id: host-ca-h200-01
+    capacity: {units: 1, gpu_count: 8, vcpu_count: 192, ram_gb: 2048, disk_gb: 7680}
+    attributes:
+      gpu_model: H200
+      physical_host_id: <provider-stable-host-id>
+      allocation_mode: exclusive
+      bare_metal_publication:
+        enabled: true
+        access_methods: [ssh]
+```
+
+On a running service, an administrator declares one resource through
+`PUT /api/v1/capacity/resources/<resource_id>`, whose body holds the entry's other
+fields, as the provisioning client's `register_resource` sends it. The operator
+handbook's ["Capacity definitions"](operator-handbook.md#capacity-definitions)
+describes the document's rules in full.
+
+The declaration is where the listing's hardware comes from. `capacity` holds
+exactly one `units`, which is the machine a buyer reserves, and the hardware that
+machine contains, under the compute family's names: `gpu_count`, `vcpu_count`,
+`ram_gb`, and `disk_gb`. `attributes.gpu_model` names its GPU. The listing
+publishes those values where the compute registry's filters read them, so a
+buyer asking for `gpu_model=H200 gpu_count>=8` finds it. `gpu_count` and
+`gpu_model` are stated together or not at all: a machine without GPUs omits
+both, publishes no GPU key, and is found by a buyer bounding `vcpu_count` or
+`ram_gb` but by no query bounding a GPU field. Every quantity is optional, but a
+declaration must state at least one besides `units`. A capacity key outside
+those names, a `units` other than one, a quantity that is not a positive integer
+(`gpu_count: 0` included), a GPU count without a model or a model without a
+count, or a declaration stating nothing besides `units` holds the machine's
+listing and is reported by name.
+
+The `resource_id`, the `host_id`, and `physical_host_id` are
+separate fields with the exact values shown by their roles. `host_id` is the
+host's registered id, its entry's `host_id` in the host definitions document;
+`physical_host_id` identifies the physical machine for cross-mode accounting.
+Do not substitute the provider id or public IP for the host id.
+`physical_host_id` and `allocation_mode` belong at the top level of
+`attributes`, where the site authority's exclusive/shareable accounting reads
+them; `bare_metal_publication` carries only whether the machine is offered and
+how it is reached. Hardware stated anywhere else, such as a `capabilities` map
+inside `bare_metal_publication`, is not published, and the round reports it as
+ignored.
+Everything in `attributes` is published to storefronts.
+
+A declaration the site cannot build a bare-metal view from — a backed one with no
+`host_id`, no `access_methods`, or no `physical_host_id`, a missing or invalid
+`allocation_mode`, or a private-looking capacity or capability key — is still
+projected, without the view and with the reason, and the storefront reports it as
+`publication_view_unbuildable`. Its open listing is held until you correct the
+declaration; disabling the declaration still closes it.
+
+**Listing machines the marketplace does not deliver.** A machine you arrange
+directly with the buyer, outside this site's provisioning, is listed from an
+unbacked pool. Declare one that delivers nothing and advertises bare metal:
+
+```yaml
+pools:
+  - id: whole-host-direct
+    label: Whole Host, arranged directly
+    provider: bare_metal.ansible
+    enabled: true
+    policy_tags:
+      deliverable_modes: []
+      advertisable_modes: [bare_metal]
+      capacity_backing: unbacked
+      region: California, US
+    provider_config: {}
+```
+
+and declare each machine in it as a Physical Resource whose `bare_metal_publication`
+opts it in, with no host:
+
+```yaml
+resources:
+  - resource_id: machine-direct-01
+    resource_type: compute.bare-metal
+    pool_id: whole-host-direct
+    capacity: {units: 1, gpu_count: 8, vcpu_count: 192, ram_gb: 2048, disk_gb: 7680}
+    attributes:
+      gpu_model: H200
+      allocation_mode: exclusive
+      bare_metal_publication: {enabled: true}
+```
+
+The shape, region, and asking-rate rules are a backed machine's. Its listing
+publishes `capacity_backing: unbacked` and carries no `host_id`,
+`physical_host_id`, or `access_methods`, even where the declaration names a host,
+since nothing the marketplace delivers stands behind them; a buyer finds it with
+`capacity_backing=unbacked`. It is never judged against availability, so it never
+closes as leased, and it is never reserved, scheduled, or fulfilled. It publishes
+only settlement options bare metal does not fulfil through capacity, which today
+means contact exchange: enable `[Settlement.contact]` with a contact for the site
+and a profile, here `[Settlement.contact.profiles.default]` (see
+`openspec/specs/contact-exchange-settlement/configuration.md`'s "Contact-exchange contacts"), and offer it to
+the pool through a `contact-exchange.v1` clause, in `[pricing].settlements` or, to
+keep it to this pool, a pool override:
+
+```bash
+bare-metal-storefront pool-override set --file override.json
+```
+
+```json
+{
+  "site_id": "california-1",
+  "pool_id": "whole-host-direct",
+  "offering_mode": "bare_metal",
+  "settlements": [
+    {"mechanism": "contact-exchange.v1", "asset": "introduction", "mechanism_input": {"profile": "default"}}
+  ]
+}
+```
+
+A deal on it settles by introduction: once the buyer reveals it, each party
+receives the other's contact through its `[Delivery]` sinks, and the deal has no
+settlement or fulfillment, so a settle request is answered 409 and its fulfillment
+routes 404. A pool whose clauses leave such a listing no option refuses it, as the
+cycle below describes.
+
+### Relay-backed pools
 
 For a relay-backed pool, set `provider_config.relay_id` to the registered
 buyer relay id. Keep the host's management connection independent of its
@@ -201,173 +342,257 @@ that mode.
 
 ## Prepare service credentials
 
-Use separate owner-readable files:
-
-- the registry's signing credential, only the credential its configured public
-  principal expects;
-- the storefront's signing credential file, holding only the credential its
-  `[Identity.principal]` expects, which the overlay mounts read-only where its
-  `[Identity] credential_file` names it;
-- the storefront's Secret overlay, `storefront.secrets.toml`: for Alkahest, the
-  seller wallet's `[Wallet] private_key`, and any other secret setting, such as a
-  delivery sink's credentials;
-- the provisioning authority's signing credential file, holding only the
-  credential its site profile's `identity` expects, mounted where its
-  `identity.credential_file` names it;
-- the Ansible key for the selected host. It is not a marketplace credential.
-
-The files must be regular owner-readable files. A credential file holds the
-credential as its scheme encodes it — unpadded base64url for `ed25519`,
-hexadecimal for `eip191` — and nothing else, a trailing newline aside. Each
-service reads its file once at startup and refuses to start when it is missing or
-signs as another principal; the storefront and the provisioning service also refuse
-to start while `ARKHAI_IDENTITY_CREDENTIAL` is set in their environment. Do not
-reuse one principal or credential across services, and do not commit credential
-values.
-
-## Configure public bindings
-
-`compose.bare-metal.yml` holds the stack's topology only, and its services
-refuse to start without a deployment's bindings. Write your own overlay beside it
-binding your files, with a registry profile and a site profile holding the
-public principals. Values shown in angle brackets are required deployment
-inputs, not defaults; paths in the overlay resolve against the directory of the
-first `-f` file, the repository root.
-
-`/run/operator/registry/config-registry.env`, the registry's profile:
+Keep your values files, secret files and keys in a directory outside the checkout,
+`~/bare-metal-seller` here, and deploy into a namespace of its own:
 
 ```bash
-REGISTRY_AUTHORITY_ID=bare-metal-registry
-REGISTRY_AUTHORITY_SCHEME=<scheme>
-REGISTRY_AUTHORITY_IDENTIFIER=<canonical-identifier>
-REGISTRY_AUTHORITY_CREDENTIAL_FILE=/run/secrets/arkhai/registry-identity/credential
-REGISTRY_DESCRIPTOR_BASE_URL=<externally reachable registry URL>
-REGISTRY_DESCRIPTOR_DISPLAY_NAME="<display name>"
-REGISTRY_DESCRIPTOR_OPERATOR_IDENTITY="<public operator identity>"
+mkdir -m 700 ~/bare-metal-seller
+kubectl create namespace bare-metal-seller
+kubectl config set-context --current --namespace bare-metal-seller
 ```
 
-`/run/operator/config-site.yml`, the site's profile. The provisioning service
-trusts the storefront's principal and binds it to the site:
+Generate the storefront's, the provisioning authority's and your administrator's
+keys, and the SSH key the provisioning service reaches the machine with, and install
+its public key on the machine:
 
-```yaml
-identity:
-  scheme: "<scheme>"
-  identifier: "<canonical-site-authority-identifier>"
-  credential_file: "/var/run/secrets/arkhai/provisioning-identity/credential"
-storefront_identity:
-  scheme: "<scheme>"
-  identifier: "<canonical-identifier>"
-storefront_site_id: "california-1"
-admin_identity:
-  scheme: "<scheme>"
-  identifier: "<canonical-admin-identifier>"
+```bash
+make seller-keys DIR=~/bare-metal-seller
+ssh-copy-id -i ~/bare-metal-seller/keys/id_ed25519 <ssh_user>@<ssh_host>
 ```
 
-`compose.bare-metal-site.yml`, the overlay:
-
-```yaml
-services:
-  bare-metal-registry:
-    environment:
-      - CONFIG_DIRECTORY=/etc/arkhai/registry
-      - ACTIVE_PROFILES=registry
-    volumes:
-      - /run/operator/registry:/etc/arkhai/registry:ro
-      - /run/operator/registry-credential:/run/secrets/arkhai/registry-identity/credential:ro
-  bare-metal-provisioning:
-    environment:
-      - CONFIG_DIRECTORY=/app/config
-      - ACTIVE_PROFILES=docker,site
-    volumes:
-      - ./provisioning/compute/service/src/compute_provisioning_service/config/config.yml:/app/config/config.yml:ro
-      - ./provisioning/compute/service/src/compute_provisioning_service/config/config-docker.yml:/app/config/config-docker.yml:ro
-      - /run/operator/config-site.yml:/app/config/config-site.yml:ro
-      - /run/operator/host-definitions.yaml:/run/config/host-definitions.yaml:ro
-      - /run/operator/resource-pools.yaml:/run/config/resource-pools.yaml:ro
-      - /run/operator/site-ssh-key:/home/appuser/.ssh/id_ed25519:ro
-      - /run/operator/provisioning-credential:/var/run/secrets/arkhai/provisioning-identity/credential:ro
-  bare-metal-storefront:
-    volumes:
-      - /run/operator/storefront.toml:/etc/arkhai/storefront.toml:ro
-      - /run/operator/storefront.secrets.toml:/etc/arkhai/storefront.secrets.toml:ro
-      - /run/operator/storefront-credential:/var/run/secrets/arkhai/storefront-identity/credential:ro
-```
-
-The site starts without its SSH key, which Ansible reads only when a job runs, so
-a missing key fails the first delivery rather than startup.
-
-The storefront itself reads its settings only from files under
-`$XDG_CONFIG_HOME/arkhai/`: the operator's `storefront.toml`, the Compose stack
-mounting it and the Secret overlay at `/etc/arkhai/`. The keys are the VM
-storefront's for the same concepts; the packaged `settings.toml` documents every
-key and its default. A minimal Alkahest seller's `storefront.toml`:
-
-```toml
-base_url = "https://seller.example"
-
-[Identity]
-credential_file = "/var/run/secrets/arkhai/storefront-identity/credential"   # where the overlay mounts it
-
-[Identity.principal]
-scheme     = "<scheme>"
-identifier = "<canonical-identifier>"   # the storefront principal the site profile names
-
-[Identity.administrators.operator]
-principals = [{ scheme = "<scheme>", identifier = "<canonical-admin-identifier>" }]
-
-# The site's service peer: the provisioning authority's principal.
-[Identity.service_peers.california_1_site]
-role       = "service"
-site_id    = "california-1"
-principals = [{ scheme = "<scheme>", identifier = "<canonical-site-authority-identifier>" }]
-
-[capacity]
-placement = "fill_first"
-
-[capacity.sites]
-california-1 = "http://bare-metal-provisioning:8081"
-
-[registry]
-urls = ["http://bare-metal-registry:8080"]
-
-[registry.authorities."http://bare-metal-registry:8080"]
-authority  = "bare-metal-registry"
-principals = [{ scheme = "<scheme>", identifier = "<canonical-registry-identifier>" }]
-
-[Settlement]
-schema_version = 1
-priority = ["alkahest.v1"]
-
-[Settlement.alkahest]
-enabled = true
-
-[Settlement.alkahest.address_books]
-# <chain> = "<address book>", unless the chain's addresses are built in
-
-[Wallet]
-# Optional: derived from the key; an address naming another account leaves
-# Alkahest unready.
-# address = "<public-settlement-address>"
-
-[Chains.<chain>]
-rpc_url = "<rpc-url>"
-
-[pricing]
-# Each publication clause is complete; a pool's storefront override may replace them.
-settlements = [
-  { mechanism = "alkahest.v1", asset = "<token-address>", rate = "<rate>", per = "hour", mechanism_input = { chain = "<chain>", escrow_kind = "erc20_escrow_obligation_default" } },
-]
-default_max_duration_seconds = 7200
-```
-
-and its `storefront.secrets.toml`, mounted read-only from the overlay file:
+The [VM seller quickstart](./seller-quickstart.md#identities) says what the first
+writes and prints, and which CLI it needs installed; `bare-metal-storefront` serves as
+well as `market-storefront`. The
+storefront's Secret overlay, `storefront.secrets.toml`, holds, for Alkahest, the
+seller wallet's key, and any other secret setting, such as a registry's write token
+or a delivery sink's credentials:
 
 ```toml
 [Wallet]
 private_key = "<seller wallet key>"
+
+[registry.auth]
+"https://registry.example.com" = "<write token>"
 ```
 
-Each `[capacity.sites]` entry is an exact trust binding: the site's URL, an
+With that file in your directory, create the Secrets, the five the
+[VM seller quickstart](./seller-quickstart.md#secrets) lists:
+
+```bash
+make seller-secrets DIR=~/bare-metal-seller NAMESPACE=bare-metal-seller
+```
+
+A credential file holds the credential as its scheme encodes it — unpadded
+base64url for `ed25519`, hexadecimal for `eip191` — and nothing else, a trailing
+newline aside. Each service reads its file once at startup and refuses to start when
+it is missing or signs as another principal; the storefront and the provisioning
+service also refuse to start while `ARKHAI_IDENTITY_CREDENTIAL` is set in their
+environment. Do not reuse one principal or credential across services, and do not
+commit credential values. The SSH key is not a marketplace credential.
+
+## Configure public bindings
+
+Values in angle brackets are required deployment inputs, not defaults.
+
+`site-values.yaml`, for the chart
+[`helm/charts/provisioning`](../helm/charts/provisioning/values.yaml), is the
+selected site. Its provisioning service trusts the storefront's principal and binds
+it to the site:
+
+```yaml
+global:
+  provisioningIdentity: &provisioning
+    scheme: ed25519
+    identifier: <provisioning principal>
+identity:
+  principal: *provisioning
+  credentialSecret:
+    name: provisioning-identity
+    key: credential
+storefrontIdentity:
+  principals:
+    - scheme: ed25519
+      identifier: <storefront principal>
+adminIdentity:
+  principals:
+    - scheme: ed25519
+      identifier: <administrator principal>
+sshKey:
+  secretName: provisioning-ssh
+sshDecryptionKey:
+  secretName: provisioning-runtime
+
+# The site's three documents, as "Define the selected site" describes them.
+definitions:
+  pools:
+    pools:
+      - id: whole-host-california
+        label: Whole Host California
+        provider: bare_metal.ansible
+        enabled: true
+        policy_tags:
+          deliverable_modes: [bare_metal]
+          advertisable_modes: [bare_metal]
+          capacity_backing: backed
+          region: California, US
+        provider_config: {}
+  hosts:
+    hosts:
+      - host_id: host-ca-h200-01
+        pool_id: whole-host-california
+        connection:
+          kind: ssh
+          version: 3
+          public:
+            ssh_host: 10.0.0.25
+            ssh_user: ubuntu
+            public_host: 203.0.113.25
+            public_port: 22
+            key_path: /home/appuser/.ssh/id_ed25519
+            host_keys:
+              - ssh-ed25519 <base64 of the machine's public host key>
+  capacity:
+    resources:
+      - resource_id: machine-ca-01
+        resource_type: compute.bare-metal
+        pool_id: whole-host-california
+        host_id: host-ca-h200-01
+        capacity: {units: 1, gpu_count: 8, vcpu_count: 192, ram_gb: 2048, disk_gb: 7680}
+        attributes:
+          gpu_model: H200
+          physical_host_id: <provider-stable-host-id>
+          allocation_mode: exclusive
+          bare_metal_publication:
+            enabled: true
+            access_methods: [ssh]
+
+config:
+  storefront_site_id: california-1
+  storefront_url: http://seller-bare-metal-storefront:8000
+```
+
+`storefront-values.yaml`, for the chart
+[`helm/charts/bare-metal-storefront`](../helm/charts/bare-metal-storefront/values.yaml),
+is the storefront. Its `config` is the storefront's own configuration, which the
+chart passes through; the keys are the VM storefront's for the same concepts, and
+the packaged
+[`settings.toml`](../domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/settings.toml)
+documents every key and its default. A minimal Alkahest seller's:
+
+```yaml
+identity:
+  credentialSecret:
+    name: storefront-identity
+    key: credential
+secret:
+  secretName: storefront-runtime
+  configKey: storefront.secrets.toml
+
+config:
+  base_url: https://seller.example         # the origin buyers reach it at
+  Identity:
+    principal:
+      scheme: ed25519
+      identifier: <storefront principal>
+    administrators:
+      operator:
+        principals:
+          - scheme: ed25519
+            identifier: <administrator principal>
+    # The site's service peer: the provisioning authority's principal.
+    service_peers:
+      california_1_site:
+        role: service
+        site_id: california-1
+        principals:
+          - scheme: ed25519
+            identifier: <provisioning principal>
+  capacity:
+    placement: fill_first
+    sites:
+      california-1: http://site-provisioning:8081
+  registry:
+    urls:
+      - https://registry.example.com
+    authorities:
+      https://registry.example.com:
+        authority: <registry authority>
+        principals:
+          - scheme: ed25519
+            identifier: <registry principal>
+  Settlement:
+    schema_version: 1
+    priority: [alkahest.v1]
+    alkahest:
+      enabled: true
+  Chains:
+    base_sepolia:
+      chain_id: 84532
+      rpc_url: https://sepolia.base.org
+  pricing:
+    # Each publication clause is complete; a pool's storefront override may
+    # replace them.
+    settlements:
+      - mechanism: alkahest.v1
+        asset: "<token-address>"
+        rate: "<rate>"
+        per: hour
+        mechanism_input:
+          chain: base_sepolia
+          escrow_kind: erc20_escrow_obligation_default
+    default_max_duration_seconds: 7200
+```
+
+A chain on Alkahest contracts of your own names its address book in
+`Settlement.alkahest.address_books`: `/etc/arkhai/alkahest/alkahest_addresses.json`,
+mounted from that key of the ConfigMap `alkahestAddressBook.configMapName` names.
+The chart's production example,
+[`helm/charts/bare-metal-storefront/examples/production-values.yaml`](../helm/charts/bare-metal-storefront/examples/production-values.yaml),
+is an Alkahest seller's too, its image pinned by digest;
+[`payments-values.yaml`](../helm/charts/bare-metal-storefront/examples/payments-values.yaml)
+beside it is a seller's settling through Arkhai payments.
+
+A seller settling through Arkhai payments names a dispute authority in every option.
+The storefront offers the authorities its registry recommends, with the rule system
+and the dispute window each recommendation states. To state your own, write the
+authority's entry in `config`, which replaces the registry's recommendation of it
+whole:
+
+```yaml
+config:
+  Dispute:
+    - interface: arkhai.mediation.v1
+      origin: https://<DISPUTE_AUTHORITY>
+      account: "<AUTHORITY_ACCOUNT>"
+      record_key: "<AUTHORITY_RECORD_KEY>"
+      params: {}
+      rule_system: <RULE_SYSTEM>            # omit to take the authority's default
+      dispute_window_seconds: 1296000       # for clauses that state no window
+      advertisement:
+        mechanisms: [arkhai.payments.v1]
+        minimum_dispute_window_seconds: <ITS_MINIMUM>
+```
+
+A rule system is a named chain of adjudicators the authority rules a deal's cases by.
+The authority refuses no name: under one it does not hold, a deal's cases take its
+default, and an accepted deal cannot be corrected. So copy the name from
+`rule_systems` in the authority's public description, which its origin serves at `/`,
+and run the storefront's check as soon as the storefront has restarted with a name,
+yours or a recommended one:
+
+```bash
+kubectl exec deploy/seller-bare-metal-storefront -- bare-metal-storefront check-mediation \
+  --origin https://<DISPUTE_AUTHORITY>
+```
+
+A storefront you start by hand is checked before it starts, since the command needs no
+running server. The check uses the `[[DisputeCredential]]` your Secret overlay holds
+for the authority; the operator handbook's
+["Payments access"](operator-handbook.md#payments-access) says what it reports. Name a
+rule system only once your buyers run a release later than marketplace 0.5.0, whose
+buyers refuse an option naming one.
+
+Each `capacity.sites` entry is an exact trust binding: the site's URL, an
 HTTP(S) origin with no path, credentials, query, or fragment, and exactly one
 service peer bound to it. The storefront seeds the peer into its durable identity
 state when it starts; from then on the site's responses and callbacks are verified
@@ -380,147 +605,131 @@ The storefront does not infer a site from inventory, payload fields, reachabilit
 or list order. With `most_available`, it compares authoritative capacity
 projections only among the listed trusted sites.
 
-## Start and inspect
+## Offering on-demand and spot
 
-```bash
-docker compose -f compose.bare-metal.yml -f compose.bare-metal-site.yml up -d
-docker compose -f compose.bare-metal.yml -f compose.bare-metal-site.yml ps
-curl -fsS http://localhost:8000/health
-curl -fsS http://localhost:8081/health
-curl -fsS http://localhost:8080/health
-```
-
-Register the same host as one exclusive Physical Resource through
-`SiteCapacityAdminClient.register_resource` using the configured provisioning
-administrator signer and exact provisioning-authority trust. The authenticated
-`PUT /api/v1/capacity/resources/<physical-resource-id>` body is:
-
-```json
-{
-  "resource_type": "compute.bare-metal",
-  "pool_id": "whole-host-california",
-  "host_id": "host-ca-h200-01",
-  "capacity": {"units": 1, "gpu_count": 8, "vcpu_count": 192, "ram_gb": 2048, "disk_gb": 7680},
-  "attributes": {
-    "gpu_model": "H200",
-    "physical_host_id": "<provider-stable-host-id>",
-    "allocation_mode": "exclusive",
-    "bare_metal_publication": {
-      "enabled": true,
-      "access_methods": ["ssh"]
-    }
-  },
-  "enabled": true
-}
-```
-
-The declaration is where the listing's hardware comes from. `capacity` holds
-exactly one `units`, which is the machine a buyer reserves, and the hardware that
-machine contains, under the compute family's names: `gpu_count`, `vcpu_count`,
-`ram_gb`, and `disk_gb`. `attributes.gpu_model` names its GPU. The listing
-publishes those values where the compute registry's filters read them, so a
-buyer asking for `gpu_model=H200 gpu_count>=8` finds it. `gpu_count` and
-`gpu_model` are stated together or not at all: a machine without GPUs omits
-both, publishes no GPU key, and is found by a buyer bounding `vcpu_count` or
-`ram_gb` but by no query bounding a GPU field. Every quantity is optional, but a
-declaration must state at least one besides `units`. A capacity key outside
-those names, a `units` other than one, a quantity that is not a positive integer
-(`gpu_count: 0` included), a GPU count without a model or a model without a
-count, or a declaration stating nothing besides `units` holds the machine's
-listing and is reported by name.
-
-The URL path's Physical Resource id, the `host_id`, and `physical_host_id` are
-separate fields with the exact values shown by their roles. `host_id` is the
-host's registered id, its entry's `host_id` in the host definitions document;
-`physical_host_id` identifies the physical machine for cross-mode accounting.
-Do not substitute the provider id or public IP for the host id.
-`physical_host_id` and `allocation_mode` belong at the top level of
-`attributes`, where the site authority's exclusive/shareable accounting reads
-them; `bare_metal_publication` carries only whether the machine is offered and
-how it is reached. Hardware stated anywhere else, such as a `capabilities` map
-inside `bare_metal_publication`, is not published, and the round reports it as
-ignored.
-Everything in `attributes` is published to storefronts. Registration is
-independently idempotent and must complete before publication.
-
-A declaration the site cannot build a bare-metal view from — a backed one with no
-`host_id`, no `access_methods`, or no `physical_host_id`, a missing or invalid
-`allocation_mode`, or a private-looking capacity or capability key — is still
-projected, without the view and with the reason, and the storefront reports it as
-`publication_view_unbuildable`. Its open listing is held until you correct the
-declaration; disabling the declaration still closes it.
-
-**Listing machines the marketplace does not deliver.** A machine you arrange
-directly with the buyer, outside this site's provisioning, is listed from an
-unbacked pool. Declare one that delivers nothing and advertises bare metal:
+A storefront settling in Arkhai payments can also sell hosts by the period: an
+on-demand option, which runs until the buyer stops it or its balance runs out, and
+a spot option, which the seller may also stop after a notice. Both are paid period by
+period from the buyer's prepaid payments balance, up to the agreed term. The chart's
+payments example,
+[`payments-values.yaml`](../helm/charts/bare-metal-storefront/examples/payments-values.yaml),
+offers both, each with a setup charge. In place of the Alkahest seller's
+`Settlement`, `Chains` and `pricing`, its `config` states:
 
 ```yaml
-pools:
-  - id: whole-host-direct
-    label: Whole Host, arranged directly
-    provider: bare_metal.ansible
-    enabled: true
-    policy_tags:
-      deliverable_modes: []
-      advertisable_modes: [bare_metal]
-      capacity_backing: unbacked
-      region: California, US
-    provider_config: {}
+config:
+  Settlement:
+    schema_version: 1
+    priority: [arkhai.payments.v1]
+    arkhai_payments:
+      enabled: true
+      service_url: https://<PAYMENTS_SERVICE>
+      service_identity:
+        scheme: ed25519
+        identifier: <SERVICE_RECEIPT_IDENTITY>
+      fee_bps: 250
+      livemode: true                          # false against the public test-mode service
+    rate_servicing:
+      arkhai_payments:
+        treatments: [charged, returned]
+        setup: true
+  pricing:
+    default_max_duration_seconds: 86400       # the longest deal: a day
+    settlements:
+      # On-demand: USD 4.00 an hour, paid by the hour, and USD 50.00 once for setup.
+      - mechanism: arkhai.payments.v1
+        asset: USD/6
+        rate: "4.00"
+        per: hour
+        recurring:
+          period: PT1H
+          reserve_ahead_seconds: 3600
+          setup_amount: "50000000"
+        mechanism_input:
+          payee_account: "<YOUR_PAYEE_ACCOUNT>"
+          asset: USD/6
+          approval_window: PT10M
+          delivery_deadline_seconds: 3600
+          dispute_window_seconds: 1296000
+      # Spot: the same, and the seller may stop two minutes after its notice.
+      - mechanism: arkhai.payments.v1
+        asset: USD/6
+        rate: "4.00"
+        per: hour
+        recurring:
+          period: PT1H
+          reserve_ahead_seconds: 3600
+          setup_amount: "50000000"
+          payee_notice_seconds: 120
+        mechanism_input:
+          payee_account: "<YOUR_PAYEE_ACCOUNT>"
+          asset: USD/6
+          approval_window: PT10M
+          delivery_deadline_seconds: 3600
+          dispute_window_seconds: 1296000
 ```
 
-and register each machine in it as a Physical Resource whose `bare_metal_publication`
-opts it in, with no host:
+The payments key goes in the Secret overlay as `[Settlement.arkhai_payments]`
+`api_key`, beside the `[[DisputeCredential]]` for the dispute authority your options
+name. The declaration, the term, the clauses, the delivery deadline, the dispute
+window and payout work as they do for VMs
+([VM seller quickstart, "Offering on-demand and spot"](seller-quickstart.md#offering-on-demand-and-spot)).
+What differs for a whole host:
 
-```json
-{
-  "resource_type": "compute.bare-metal",
-  "pool_id": "whole-host-direct",
-  "capacity": {"units": 1, "gpu_count": 8, "vcpu_count": 192, "ram_gb": 2048, "disk_gb": 7680},
-  "attributes": {
-    "gpu_model": "H200",
-    "allocation_mode": "exclusive",
-    "bare_metal_publication": {"enabled": true}
-  },
-  "enabled": true
-}
-```
+- **The setup charge.** Price one. Provisioning and reclaiming a machine costs you
+  the same however soon the buyer stops, and an on-demand buyer may stop within its
+  first period. `recurring.setup_amount` states it in the asset's minor units, and
+  `setup: true` in the `rate_servicing` table declares that the storefront services
+  it. The buyer pays it once, at approval, beside the first reservation. You keep it
+  once the host is delivered, whoever stops the deal, except what a premature-stop
+  penalty takes of it: the penalty is collected from what the payments service still
+  holds for you, the setup charge included. It is returned to the buyer when the
+  dispute authority rules the deal never delivered.
+- **A spot seller's stop** is `bare-metal-storefront deals preempt <negotiation-id>
+  --operation-key <key>`.
+- **Withdrawal.** Remove the `Settlement.rate_servicing.arkhai_payments` table and
+  run `make seller-install` again. The restarted storefront publishes no recurring
+  option and keeps servicing the deals under way; `bare-metal-storefront publish
+  --dry-run` shows what its next cycle would do to your open listings.
 
-The shape, region, and asking-rate rules are a backed machine's. Its listing
-publishes `capacity_backing: unbacked` and carries no `host_id`,
-`physical_host_id`, or `access_methods`, even where the declaration names a host,
-since nothing the marketplace delivers stands behind them; a buyer finds it with
-`capacity_backing=unbacked`. It is never judged against availability, so it never
-closes as leased, and it is never reserved, scheduled, or fulfilled. It publishes
-only settlement options bare metal does not fulfil through capacity, which today
-means contact exchange: enable `[Settlement.contact]` with a contact for the site
-and a profile, here `[Settlement.contact.profiles.default]` (see
-`openspec/specs/contact-exchange-settlement/configuration.md`'s "Contact-exchange contacts"), and offer it to
-the pool through a `contact-exchange.v1` clause, in `[pricing].settlements` or, to
-keep it to this pool, a pool override:
+## Start and inspect
+
+Install the two charts from the checkout, with both values files in your directory:
 
 ```bash
-bare-metal-storefront pool-override set --file override.json
+make seller-install SELLER=bare-metal DIR=~/bare-metal-seller NAMESPACE=bare-metal-seller
 ```
 
-```json
-{
-  "site_id": "california-1",
-  "pool_id": "whole-host-direct",
-  "offering_mode": "bare_metal",
-  "settlements": [
-    {"mechanism": "contact-exchange.v1", "asset": "introduction", "mechanism_input": {"profile": "default"}}
-  ]
-}
+It installs the provisioning chart as the release `site-provisioning`, waits for it to
+start, and then does the same with the bare-metal storefront chart as `seller`. The
+names matter: `capacity.sites` names the provisioning release's Service, and
+`storefront_url` the storefront's, `<release>-bare-metal-storefront`.
+
+Smoke-test that the provisioning pod reaches the machine with the mounted key,
+naming its `ssh_host`, `ssh_user` and pin, one of its `host_keys`:
+
+```bash
+make seller-check-host SELLER=bare-metal NAMESPACE=bare-metal-seller \
+  HOST=<ssh_host> HOST_USER=<ssh_user> HOST_KEY="<host key>"
 ```
 
-A deal on it settles by introduction: once the buyer reveals it, each party
-receives the other's contact through its `[Delivery]` sinks, and the deal has no
-settlement or fulfillment, so a settle request is answered 409 and its fulfillment
-routes 404. A pool whose clauses leave such a listing no option refuses it, as the
-cycle below describes.
+For an entry that states `ssh_port`, add `HOST_PORT=<ssh_port>`; the check uses port 22
+without it.
 
-The stack persists registry, Redis, provisioning, and storefront state in
-separate named volumes. Do not treat an HTTP 200 alone as deal readiness:
+The storefront's Service is reachable only inside the cluster. Route your public
+endpoint to `seller-bare-metal-storefront:8000`, at `base_url`; the provisioning
+service needs no public route. After editing a values file, run `make seller-install`
+again, which upgrades the releases; after replacing a Secret, restart what reads it
+with `kubectl rollout restart`.
+
+Administer the storefront from your own machine, with a `storefront.toml` naming its
+URL, its principal and your administrator key, as the operator handbook's
+["Administering a storefront from an operator's machine"](operator-handbook.md#administering-a-storefront-from-an-operators-machine)
+describes. `bare-metal-storefront status` then prints its system status, and
+`bare-metal-storefront publish --dry-run` what its next publication cycle would do.
+
+Each release keeps its database on a volume of its own that outlives `helm
+uninstall`. Do not treat an HTTP 200 alone as deal readiness:
 inspect the storefront health projection and stop if database, fulfillment, or
 the configured settlement mechanism is unavailable. Each configured site is
 reported separately under `site_projections`, from the projections the storefront
@@ -565,7 +774,8 @@ storefront's administrator and calls the running storefront's
 routes the canonical storefront client calls as
 `admin_run_lifecycle_cycle("publication")`; it opens no database and prints the
 cycle's report as JSON. `publish --abort-all` closes every open listing as its
-seller. The storefront runs one cycle at a time, timer and command alike, and
+seller, so run it in the pod: `kubectl exec deploy/seller-bare-metal-storefront --
+bare-metal-storefront publish --abort-all`. The storefront runs one cycle at a time, timer and command alike, and
 the lifecycle pause holds the loop without stopping trading. Each cycle:
 
 - Reads the resource-pool projection the storefront holds for every configured

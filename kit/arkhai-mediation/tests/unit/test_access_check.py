@@ -1,9 +1,12 @@
-"""The mediation access check reports access, or the first step that failed.
+"""The mediation access check reports access and the rule system a case takes, or
+the first step that failed.
 
 Unit: the real check, client and credential over an injected HTTP transport. The
 authority is the kit's ``MediationContractFake``, answering the contract's
-respondent listing, except where a case needs an answer the fake never gives (a
-refused connection, a body outside the contract). No case reaches a network.
+respondent listing and its public description, except where a case needs an answer
+the fake never gives (a refused connection, a body outside the contract). What the
+storefront offers is the resolver the check is given; ``check`` gives one offering
+nothing where a case is about access alone. No case reaches a network.
 """
 
 from __future__ import annotations
@@ -16,10 +19,16 @@ import httpx
 import pytest
 from pydantic import SecretStr
 
-from market_deal_lifecycle.configuration import DisputeCredential
+from market_deal_lifecycle.configuration import (
+    DisputeCredential,
+    DisputeEntry,
+    RegistriesUnread,
+)
 from market_deal_lifecycle.terms import DisputeAuthority
 
 from market_arkhai_mediation.access_check import (
+    MediationAccessOutcome,
+    OfferedEntry,
     authority_origin,
     check_configured_mediation_access,
     check_mediation_access,
@@ -60,20 +69,175 @@ def origin(fake: MediationContractFake) -> str:
     return fake.authority["origin"]
 
 
+def entry(fake: MediationContractFake, **facts) -> DisputeEntry:
+    """The storefront's entry for the fake authority, stating ``facts``."""
+    return DisputeEntry.model_validate({
+        **fake.authority, **facts,
+        "advertisement": {
+            "mechanisms": fake.description["payment_mechanisms"],
+            "minimum_dispute_window_seconds": fake.description["minimum_dispute_window_seconds"],
+        },
+    })
+
+
+def offering(answer: DisputeEntry | Exception | None) -> OfferedEntry:
+    async def resolve(_authority: DisputeAuthority) -> DisputeEntry | None:
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    return resolve
+
+
+def check(credentials, value: str, *, offered: DisputeEntry | Exception | None = None,
+          **options) -> MediationAccessOutcome:
+    return check_mediation_access(credentials, offering(offered), value, **options)
+
+
 def test_an_empty_respondent_listing_is_access():
     fake = MediationContractFake()
     authority = Recording(fake)
 
-    outcome = check_mediation_access([credential(fake)], origin(fake),
-                                     transport=authority.transport())
+    outcome = check([credential(fake)], origin(fake), transport=authority.transport())
+
+    assert outcome.ok
+    assert [(r.method, r.url.path, r.headers["Authorization"]) for r in authority.requests] == [
+        ("GET", "/respondent", f"Bearer {PAYEE_TOKEN}")
+    ]
+
+
+def person_ruled_by_default() -> MediationContractFake:
+    """The published authority, holding ``mechanical-only`` and ``default``, whose
+    chain is empty, with the latter as its default."""
+    fake = MediationContractFake()
+    fake.description["default_rule_system"] = "default"
+    return fake
+
+
+@pytest.mark.parametrize("named, taken, mechanical", [
+    ("mechanical-only", "mechanical-only", True),
+    ("default", "default", False),
+    (None, "default", False),
+], ids=["named", "named-without-mechanical-rules", "none-named"])
+def test_the_rule_system_a_case_takes_is_reported(named, taken, mechanical):
+    fake = person_ruled_by_default()
+    authority = Recording(fake)
+    facts = {} if named is None else {"rule_system": named}
+
+    outcome = check([credential(fake)], origin(fake), offered=entry(fake, **facts),
+                    transport=authority.transport())
 
     assert outcome.ok
     assert json.loads(outcome.json_line()) == {
         "check": "mediation", "outcome": "ok", "origin": origin(fake),
+        "rule_system": taken, "mechanical_rules": mechanical,
     }
-    assert [(r.method, r.url.path, r.headers["Authorization"]) for r in authority.requests] == [
-        ("GET", "/respondent", f"Bearer {PAYEE_TOKEN}")
+    assert [(r.method, r.url.path) for r in authority.requests] == [
+        ("GET", "/respondent"), ("GET", "/"),
     ]
+
+
+def test_a_rule_system_the_authority_does_not_hold_fails_naming_it_and_the_default():
+    fake = person_ruled_by_default()
+
+    outcome = check([credential(fake)], origin(fake),
+                    offered=entry(fake, rule_system="mechanical-ony"),
+                    transport=Recording(fake).transport())
+
+    assert not outcome.ok
+    assert json.loads(outcome.json_line()) == {
+        "check": "mediation", "outcome": "failed", "origin": origin(fake), "step": "rule_system",
+        "detail": "the authority does not hold rule system mechanical-ony; "
+                  "its cases would take default",
+    }
+
+
+def test_an_authority_not_offered_passes_stating_no_rule_system():
+    fake = MediationContractFake()
+    authority = Recording(fake)
+
+    outcome = check([credential(fake)], origin(fake), offered=None,
+                    transport=authority.transport())
+
+    assert outcome.ok
+    assert json.loads(outcome.json_line()) == {
+        "check": "mediation", "outcome": "ok", "origin": origin(fake),
+        "detail": "the storefront's options do not name the authority",
+    }
+    assert [r.url.path for r in authority.requests] == ["/respondent"]
+
+
+def test_a_registry_that_could_not_be_read_fails_the_registry_step():
+    fake = MediationContractFake()
+
+    outcome = check([credential(fake)], origin(fake),
+                    offered=RegistriesUnread(["https://registry.example"]),
+                    transport=Recording(fake).transport())
+
+    assert (outcome.outcome, outcome.step) == ("failed", "registry")
+    assert "https://registry.example" in (outcome.detail or "")
+
+
+def test_a_configuration_that_cannot_resolve_the_entry_fails_the_configuration_step():
+    fake = MediationContractFake()
+
+    outcome = check([credential(fake)], origin(fake),
+                    offered=ValueError(f"registry pin near {PAYEE_TOKEN}"),
+                    transport=Recording(fake).transport())
+
+    assert outcome.step == "configuration"
+    assert PAYEE_TOKEN not in outcome.json_line()
+
+
+def test_the_entry_is_resolved_only_after_the_authenticated_read():
+    """A refused token fails before anything the entry needs is read."""
+    fake = MediationContractFake()
+    refused = credential(fake, api_key=SecretStr("token-the-authority-does-not-know"))
+
+    outcome = check([refused], origin(fake), offered=RegistriesUnread(["https://registry.example"]),
+                    transport=Recording(fake).transport())
+
+    assert outcome.step == "refused"
+
+
+@pytest.mark.parametrize("described", [
+    {"params": {"procedure": "another"}}, {"record_key": "ed25519:" + "A" * 43},
+], ids=["other-params", "another-record-key"])
+def test_an_entry_that_is_not_the_authority_described_fails_the_configuration_step(described):
+    fake = MediationContractFake()
+    held, offered = credential(fake), entry(fake)
+    fake.authority = fake.authority | described
+
+    outcome = check([held], origin(fake), offered=offered, transport=Recording(fake).transport())
+
+    assert outcome.step == "configuration"
+    assert "the authority describes itself" in (outcome.detail or "")
+
+
+def test_a_description_outside_the_contract_fails_the_transport_step():
+    fake = MediationContractFake()
+    fake.description["rule_systems"] = []
+
+    outcome = check([credential(fake)], origin(fake), offered=entry(fake),
+                    transport=Recording(fake).transport())
+
+    assert outcome.step == "transport"
+    assert "public description" in (outcome.detail or "")
+
+
+def test_a_refused_description_names_that_read():
+    fake = MediationContractFake()
+
+    def refusing_description(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/":
+            return httpx.Response(503, json={"code": "unavailable"})
+        return fake.handle(request)
+
+    outcome = check([credential(fake)], origin(fake), offered=entry(fake),
+                    transport=Recording(fake, refusing_description).transport())
+
+    assert (outcome.step, outcome.code) == ("refused", "unavailable")
+    assert "public description" in (outcome.detail or "")
 
 
 def test_a_full_respondent_listing_is_access_too():
@@ -81,8 +245,8 @@ def test_a_full_respondent_listing_is_access_too():
     asyncio.run(_file_as_payer(fake))
     authority = Recording(fake)
 
-    outcome = check_mediation_access([credential(fake)], origin(fake),
-                                     transport=authority.transport())
+    outcome = check([credential(fake)], origin(fake),
+                    transport=authority.transport())
 
     assert outcome.ok
     listed = authority.requests[0]
@@ -93,7 +257,7 @@ def test_the_token_is_read_from_the_variable_the_credential_names():
     fake = MediationContractFake()
     authority = Recording(fake)
 
-    outcome = check_mediation_access(
+    outcome = check(
         [credential(fake, api_key_env=TOKEN_ENV)], origin(fake),
         environment={TOKEN_ENV: PAYEE_TOKEN}, transport=authority.transport(),
     )
@@ -106,8 +270,8 @@ def test_no_credential_for_the_origin_is_a_configuration_failure():
     fake = MediationContractFake()
     authority = Recording(fake)
 
-    outcome = check_mediation_access([credential(fake)], "https://other-authority.example",
-                                     transport=authority.transport())
+    outcome = check([credential(fake)], "https://other-authority.example",
+                    transport=authority.transport())
 
     assert (outcome.outcome, outcome.step) == ("failed", "configuration")
     assert outcome.origin == "https://other-authority.example"
@@ -119,8 +283,8 @@ def test_two_credentials_for_the_origin_are_a_configuration_failure():
     authority = Recording(fake)
     other_account = credential(fake, account="33333333-3333-4333-8333-333333333333")
 
-    outcome = check_mediation_access([credential(fake), other_account], origin(fake),
-                                     transport=authority.transport())
+    outcome = check([credential(fake), other_account], origin(fake),
+                    transport=authority.transport())
 
     assert outcome.step == "configuration"
     assert authority.requests == []
@@ -131,10 +295,10 @@ def test_a_credential_for_another_interface_is_not_the_origins_mediation_credent
     authority = Recording(fake)
     other_interface = credential(fake, interface="example.dispute.v1")
 
-    alone = check_mediation_access([other_interface], origin(fake),
-                                   transport=authority.transport())
-    beside = check_mediation_access([other_interface, credential(fake)], origin(fake),
-                                    transport=authority.transport())
+    alone = check([other_interface], origin(fake),
+                  transport=authority.transport())
+    beside = check([other_interface, credential(fake)], origin(fake),
+                   transport=authority.transport())
 
     assert alone.step == "configuration"
     assert alone.detail == "no arkhai.mediation.v1 dispute credential names the origin"
@@ -146,8 +310,8 @@ def test_an_identity_the_contract_refuses_is_a_configuration_failure():
     fake = MediationContractFake()
     authority = Recording(fake)
 
-    outcome = check_mediation_access([credential(fake, account="not-an-account")],
-                                     origin(fake), transport=authority.transport())
+    outcome = check([credential(fake, account="not-an-account")],
+                    origin(fake), transport=authority.transport())
 
     assert outcome.step == "configuration"
     assert authority.requests == []
@@ -157,8 +321,8 @@ def test_plain_http_outside_loopback_is_a_configuration_failure():
     fake = MediationContractFake()
     authority = Recording(fake)
 
-    outcome = check_mediation_access([credential(fake, origin="http://mediation.example")],
-                                     "http://mediation.example", transport=authority.transport())
+    outcome = check([credential(fake, origin="http://mediation.example")],
+                    "http://mediation.example", transport=authority.transport())
 
     assert outcome.step == "configuration"
     assert authority.requests == []
@@ -177,8 +341,8 @@ def test_a_ca_bundle_that_cannot_be_loaded_fails_configuration_before_any_reques
         # A directory cannot be read as a file whoever runs the test.
         path.mkdir()
 
-    outcome = check_mediation_access([credential(fake, ca_bundle_path=str(path))], origin(fake),
-                                     transport=authority.transport())
+    outcome = check([credential(fake, ca_bundle_path=str(path))], origin(fake),
+                    transport=authority.transport())
 
     assert outcome.step == "configuration"
     assert outcome.detail == "the CA bundle ca_bundle_path names could not be loaded"
@@ -191,8 +355,8 @@ def test_an_unresolvable_token_is_a_credential_failure_before_any_request(enviro
     fake = MediationContractFake()
     authority = Recording(fake)
 
-    outcome = check_mediation_access([credential(fake, api_key_env=TOKEN_ENV)], origin(fake),
-                                     environment=environment, transport=authority.transport())
+    outcome = check([credential(fake, api_key_env=TOKEN_ENV)], origin(fake),
+                    environment=environment, transport=authority.transport())
 
     assert outcome.step == "credential"
     assert TOKEN_ENV in (outcome.detail or "")
@@ -208,8 +372,8 @@ def test_an_unreachable_or_untrusted_authority_is_a_transport_failure():
         raise httpx.ConnectError(f"[SSL: CERTIFICATE_VERIFY_FAILED] {PAYEE_TOKEN}",
                                  request=request)
 
-    outcome = check_mediation_access([credential(fake)], origin(fake),
-                                     transport=Recording(fake, untrusted).transport())
+    outcome = check([credential(fake)], origin(fake),
+                    transport=Recording(fake, untrusted).transport())
 
     assert outcome.step == "transport"
     assert PAYEE_TOKEN not in outcome.json_line()
@@ -221,19 +385,21 @@ def test_an_answer_outside_the_contract_is_a_transport_failure():
     def off_contract(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={"cases": "not a list"})
 
-    outcome = check_mediation_access([credential(fake)], origin(fake),
-                                     transport=Recording(fake, off_contract).transport())
+    outcome = check([credential(fake)], origin(fake),
+                    transport=Recording(fake, off_contract).transport())
 
     assert outcome.step == "transport"
-    assert outcome.detail == "mediation authority answered outside its published contract"
+    assert outcome.detail == (
+        "mediation authority answered the respondent read outside its published contract"
+    )
 
 
 def test_a_refused_token_is_reported_with_the_authoritys_code():
     fake = MediationContractFake()
     refused = credential(fake, api_key=SecretStr("token-the-authority-does-not-know"))
 
-    outcome = check_mediation_access([refused], origin(fake),
-                                     transport=Recording(fake).transport())
+    outcome = check([refused], origin(fake),
+                    transport=Recording(fake).transport())
 
     assert (outcome.step, outcome.code) == ("refused", "authentication_required")
     body = json.loads(outcome.json_line())
@@ -242,29 +408,45 @@ def test_a_refused_token_is_reported_with_the_authoritys_code():
 
 
 def test_no_outcome_carries_a_token(tmp_path: Path):
-    fake = MediationContractFake()
+    fake = person_ruled_by_default()
     padded = "  padded-token-canary  "
     unknown = "unknown-token-canary"
 
     def lost(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError(f"refused {PAYEE_TOKEN}", request=request)
 
+    def refusing_description(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/":
+            return httpx.Response(503, json={"code": "unavailable", "message": PAYEE_TOKEN})
+        return fake.handle(request)
+
     outcomes = [
-        check_mediation_access([credential(fake)], origin(fake),
-                               transport=Recording(fake).transport()),
-        check_mediation_access([credential(fake, ca_bundle_path=str(tmp_path / "none.pem"))],
-                               origin(fake), transport=Recording(fake).transport()),
-        check_mediation_access([credential(fake, api_key_env=TOKEN_ENV)], origin(fake),
-                               environment={TOKEN_ENV: padded},
-                               transport=Recording(fake).transport()),
-        check_mediation_access([credential(fake)], origin(fake),
-                               transport=Recording(fake, lost).transport()),
-        check_mediation_access([credential(fake, api_key=SecretStr(unknown))], origin(fake),
-                               transport=Recording(fake).transport()),
+        check([credential(fake)], origin(fake),
+              transport=Recording(fake).transport()),
+        check([credential(fake, ca_bundle_path=str(tmp_path / "none.pem"))],
+              origin(fake), transport=Recording(fake).transport()),
+        check([credential(fake, api_key_env=TOKEN_ENV)], origin(fake),
+              environment={TOKEN_ENV: padded}, transport=Recording(fake).transport()),
+        check([credential(fake)], origin(fake),
+              transport=Recording(fake, lost).transport()),
+        check([credential(fake, api_key=SecretStr(unknown))], origin(fake),
+              transport=Recording(fake).transport()),
+        check([credential(fake)], origin(fake), offered=entry(fake),
+              transport=Recording(fake).transport()),
+        check([credential(fake)], origin(fake), offered=entry(fake, rule_system="unheld"),
+              transport=Recording(fake).transport()),
+        check([credential(fake)], origin(fake),
+              offered=RegistriesUnread(["https://registry.example"]),
+              transport=Recording(fake).transport()),
+        check([credential(fake)], origin(fake), offered=entry(fake),
+              transport=Recording(fake, refusing_description).transport()),
+        check([credential(fake)], origin(fake), offered=entry(fake, params={"procedure": "another"}),
+              transport=Recording(fake).transport()),
     ]
 
     assert [outcome.step for outcome in outcomes] == [
         None, "configuration", "credential", "transport", "refused",
+        None, "rule_system", "registry", "refused", "configuration",
     ]
     for line in (outcome.json_line() for outcome in outcomes):
         assert PAYEE_TOKEN not in line
@@ -278,7 +460,7 @@ def test_a_malformed_origin_is_the_callers_error(value):
     fake = MediationContractFake()
 
     with pytest.raises(ValueError):
-        check_mediation_access([credential(fake)], value)
+        check([credential(fake)], value)
     with pytest.raises(ValueError):
         authority_origin(value)
 
@@ -289,7 +471,7 @@ def test_an_unreadable_configuration_is_a_configuration_failure():
     def unreadable() -> list[DisputeCredential]:
         raise ValueError(f"DisputeCredential is invalid near {PAYEE_TOKEN}")
 
-    outcome = check_configured_mediation_access(unreadable, origin(fake))
+    outcome = check_configured_mediation_access(unreadable, offering(None), origin(fake))
 
     assert outcome.step == "configuration"
     assert PAYEE_TOKEN not in outcome.json_line()
@@ -303,7 +485,7 @@ def test_the_origin_is_validated_before_the_configuration_is_read():
         return []
 
     with pytest.raises(ValueError):
-        check_configured_mediation_access(credentials, "not an origin")
+        check_configured_mediation_access(credentials, offering(None), "not an origin")
     assert read == []
 
 

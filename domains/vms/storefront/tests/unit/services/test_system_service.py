@@ -154,14 +154,84 @@ class TestGetHealthSiteProjections:
 
 
 class TestGetHealthProvisioningContractPin:
-    """The pin has to survive the response model, not just the service dict.
+    """The status names the provisioning contract this storefront speaks; the integration
+    suite holds that it reaches a caller."""
 
-    The status route returns `HealthResponse(**body)`, so a key the service
-    puts in its dict and the model does not declare never reaches a caller.
-    That is how this pin first shipped invisible -- on this service and,
-    separately, on the provisioning service, both times passing a check that
-    only looked at the service method.
-    """
+    async def test_reports_the_major_this_storefront_speaks(self, db):
+        svc = _make_service(db)
+        result = await svc.get_health(include_registry=True)
+
+        assert (
+            result["provisioning_contract_version"]
+            == COMPUTE_PROVISIONING_CONTRACT_VERSION
+        )
+
+    async def test_omitted_from_fast_health_probe(self, db):
+        """The liveness probe (include_registry=False) does not compute this."""
+        svc = _make_service(db, projection_status_provider=lambda: {"site-a": {}})
+        result = await svc.get_health(include_registry=False)
+        assert "site_projections" not in result
+
+    async def test_default_provider_reports_the_injected_projection_state(self, db):
+        """With no provider injected, get_health reports the projection state
+        it was given, each family by its own state and never its rows."""
+        site = FakeProjectionSite(resource_pools=[{"pool_id": "pool-1"}])
+        state = site_projection_state({"site-a": site})
+        await state.poll_once()
+        svc = _make_service(db, site_projections=state)
+        result = await svc.get_health(include_registry=True)
+
+        families = result["site_projections"]["site-a"]
+        assert families["resource_pool"]["state"] == "loaded"
+        assert families["resource_pool"]["revision"] == 1
+        assert families["resource_pool"]["digest"]
+        assert "pool-1" not in str(families)
+        # The site serves no bucket projection, so that family never loaded.
+        assert families["capacity_bucket"]["state"] == "unavailable"
+        assert families["capacity_bucket"]["last_error"]
+
+    async def test_one_site_unavailable_is_reported_outside_the_health_gate(self, db):
+        """An unavailable/invalid site must be reported, not gated on.
+
+        Asserted directly against `checks` (the dict `all_ok` actually
+        gates on) rather than the top-level `status`, so this test does
+        not depend on unrelated checks (registry/alkahest/negotiation
+        strategy) also being healthy in whatever environment runs it.
+        """
+        summary = {
+            "site-a": {
+                "resource_pool": {
+                    "state": "unavailable", "revision": None, "digest": None,
+                    "last_error": "connection refused", "fetched_at": None,
+                },
+                "capacity_bucket": {
+                    "state": "not_loaded", "revision": None, "digest": None,
+                    "last_error": None, "fetched_at": None,
+                },
+            },
+        }
+        svc = _make_service(db, projection_status_provider=lambda: summary)
+        result = await svc.get_health(include_registry=True)
+
+        assert result["site_projections"]["site-a"]["resource_pool"]["state"] == "unavailable"
+        assert "site_projections" not in result["checks"]
+
+    async def test_reporting_failure_does_not_add_a_checks_entry(self, db):
+        """A raise while computing the summary yields None, not a crashed
+        health check or a new gated `checks` entry."""
+        def _boom():
+            raise RuntimeError("no event loop for pollers in this process")
+
+        svc = _make_service(db, projection_status_provider=_boom)
+        result = await svc.get_health(include_registry=True)
+
+        assert result["site_projections"] is None
+        assert "site_projections" not in result["checks"]
+
+
+class TestGetHealthProvisioningContractPin:
+    """The status names the provisioning contract this storefront speaks; the integration
+    suite holds that it reaches a caller."""
 
     async def test_reports_the_major_this_storefront_speaks(self, db):
         svc = _make_service(db)

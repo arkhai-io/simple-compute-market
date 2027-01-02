@@ -35,11 +35,6 @@ def stranger() -> Signer:
     return Ed25519Signer(STRANGER_SEED)
 
 
-@pytest.fixture(params=["middleware", "dependency"])
-def form(request: pytest.FixtureRequest) -> str:
-    return str(request.param)
-
-
 @pytest.fixture
-def world(tmp_path: Path, form: str, caller_signer: Signer) -> World:
-    return make_world(tmp_path, form, caller_signer)
+def world(tmp_path: Path, caller_signer: Signer) -> World:
+    return make_world(tmp_path, caller_signer)

@@ -1,32 +1,32 @@
 from __future__ import annotations
 
-import asyncio
-import json
 import urllib.parse
+from typing import Any
 
 import httpx
-import injected_time
 import pytest
 from market_core import QueryValidationError
-from market_identity import RequestBinding, TrustedIdentitySet
-from market_identity.fixtures.messages import build_signed_response, development_authority, development_signer
+from tests.support import Registry
+
 from registry_client import (
-    FilterSpecResponse,
     FilterVocabularyError,
-    RegistryClient,
-    RegistryClientError,
+    RefusalError,
     ResourceQueryCompilationError,
-    SyncRegistryClient,
     compile_resource_query,
     resource_query_descriptors,
+    schema_identity,
 )
+from registry_client.generated.models import FilterSpecification, RfqDeclaration
 
 
-_AUTHORITY = development_authority()
+def _specification(stated: dict[str, Any]) -> FilterSpecification:
+    read = FilterSpecification.from_dict(stated)
+    assert read is not None
+    return read
 
 
-def _spec(*, etag: str = "spec-7") -> FilterSpecResponse:
-    return FilterSpecResponse.from_dict(
+def _spec(*, etag: str = "spec-7") -> FilterSpecification:
+    return _specification(
         {
             "version": 4,
             "etag": etag,
@@ -62,12 +62,14 @@ def _spec(*, etag: str = "spec-7") -> FilterSpecResponse:
                     "path": "$.active",
                     "op": "exists",
                     "value_type": "boolean",
+                    "on_missing": "fail",
                 },
                 {
                     "name": "excluded",
                     "path": "$.class",
                     "op": "not_in",
                     "value_type": "string",
+                    "on_missing": "fail",
                 },
             ],
         }
@@ -100,8 +102,8 @@ def test_compiles_heterogeneous_spec_to_canonical_registry_parameters() -> None:
     assert compiled.as_params()["ram_gb_min"] == "64"
 
 
-def _demand_spec() -> FilterSpecResponse:
-    return FilterSpecResponse.from_dict(
+def _demand_spec() -> FilterSpecification:
+    return _specification(
         {
             "version": 1,
             "etag": "rfq-1",
@@ -255,8 +257,12 @@ def test_scalar_equality_without_set_form_shape_preserves_literal_value() -> Non
     ],
 )
 def test_malformed_registry_vocabulary_fails_closed(filters: list[dict]) -> None:
-    spec = _spec()
-    spec.filters = filters
+    spec = _specification(
+        {
+            **_spec().to_dict(),
+            "filters": [{"path": "$.listing_resource.x", "on_missing": "fail", **declared} for declared in filters],
+        }
+    )
 
     with pytest.raises((FilterVocabularyError, ValueError)):
         resource_query_descriptors(spec)
@@ -271,43 +277,14 @@ def test_missing_etag_fails_before_query_compilation() -> None:
         )
 
 
-def _signed_registry(seen: list[httpx.Request], answers: list[tuple[int, dict]]) -> httpx.MockTransport:
-    """A registry answering each request in turn, signed over the request
-    identity it states, as the registry signs every answer."""
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(request)
-        status, body = answers.pop(0)
-        binding = RequestBinding(
-            method=request.method,
-            operation=request.headers["Market-Operation"],
-            resource=request.headers.get("Market-Resource"),
-            request_id=request.headers["Market-Request-ID"],
-        )
-        signed = build_signed_response(
-            signer=_AUTHORITY, request=binding, status=status,
-            body=json.dumps(body).encode(), created=injected_time.now(),
-        )
-        return httpx.Response(signed.status, headers=signed.headers, content=signed.body)
-
-    return httpx.MockTransport(handler)
-
-
-def _answers() -> list[tuple[int, dict]]:
-    return [
-        (200, {"version": 4, "etag": "rotated-from-this", "filters": _spec().filters}),
-        (412, {"detail": {"error": "filter-spec etag mismatch", "current_etag": "rotated-to-this"}}),
-    ]
-
-
-def _client_arguments(transport) -> dict:
-    return {
-        "signer": development_signer(),
-        "caller_role": "buyer",
-        "expected_registries": TrustedIdentitySet(identities=(_AUTHORITY.identity,)),
-        "registry_authority": "test-registry",
-        "transport": transport,
-    }
+def _rotating_registry() -> Registry:
+    """A registry whose filter specification changes once it has been read."""
+    return Registry(
+        [
+            (200, {**_spec().to_dict(), "etag": "rotated-from-this"}),
+            (412, {"detail": {"error": "filter-spec etag mismatch", "current_etag": "rotated-to-this"}}),
+        ]
+    )
 
 
 def _assert_etag_query(request: httpx.Request) -> None:
@@ -317,36 +294,35 @@ def _assert_etag_query(request: httpx.Request) -> None:
     assert "If-Match" not in request.headers
 
 
-def test_async_client_binds_compiled_params_to_etag_and_surfaces_412() -> None:
-    seen: list[httpx.Request] = []
-
-    async def run() -> None:
-        async with RegistryClient("https://registry.example", **_client_arguments(_signed_registry(seen, _answers()))) as client:
-            spec = await client.get_filter_spec()
-            compiled = compile_resource_query("ram_gb>=64", filter_spec=spec, registry_url="https://registry.example")
-            with pytest.raises(RegistryClientError) as caught:
-                await client.list_listings(etag=compiled.etag, **compiled.as_params())
-        assert caught.value.status_code == 412
-
-    asyncio.run(run())
-    _assert_etag_query(seen[1])
-
-
-def test_sync_client_binds_compiled_params_to_etag_and_surfaces_412() -> None:
-    seen: list[httpx.Request] = []
-    with SyncRegistryClient("https://registry.example", **_client_arguments(_signed_registry(seen, _answers()))) as client:
-        spec = client.get_filter_spec()
+def test_a_compiled_query_is_sent_under_its_etag_and_a_stale_one_refused() -> None:
+    registry = _rotating_registry()
+    with registry.client() as client:
+        spec = client.get_filter_spec_sync()
         compiled = compile_resource_query("ram_gb>=64", filter_spec=spec, registry_url="https://registry.example")
-        with pytest.raises(RegistryClientError) as caught:
-            client.list_listings(etag=compiled.etag, **compiled.as_params())
+        with pytest.raises(RefusalError) as caught:
+            client.list_listings_sync(filter_spec_etag=compiled.etag, filters=compiled.as_params())
 
-    assert caught.value.status_code == 412
-    _assert_etag_query(seen[1])
+    assert caught.value.status == 412
+    _assert_etag_query(registry.sent[1])
 
 
-def _rate_spec() -> FilterSpecResponse:
+def test_a_vocabulary_names_the_listing_schema_it_is_written_for() -> None:
+    declaration = RfqDeclaration.from_dict(
+        {
+            "version": 1, "etag": "rfqs-1", "rfq_shape": {}, "filters": [],
+            "derived_from": {"id": "compute.market", "version": 3, "etag": "spec-7"},
+        }
+    )
+    assert declaration is not None
+
+    assert schema_identity(_spec()) == ("compute.market", 3)
+    assert schema_identity(declaration) == ("compute.market", 3)
+    assert schema_identity(_rate_spec()) == (None, None)
+
+
+def _rate_spec() -> FilterSpecification:
     co = ["asking_rate_asset", "asking_rate_period"]
-    return FilterSpecResponse.from_dict(
+    return _specification(
         {
             "version": 1,
             "etag": "rates-1",
@@ -425,7 +401,7 @@ def test_bound_without_its_co_requirements_is_refused_before_any_request() -> No
 
 
 def test_requires_naming_an_undeclared_filter_is_an_unusable_vocabulary() -> None:
-    spec = FilterSpecResponse.from_dict(
+    spec = _specification(
         {
             "version": 1,
             "etag": "bad-1",
@@ -437,6 +413,7 @@ def test_requires_naming_an_undeclared_filter_is_an_unusable_vocabulary() -> Non
                     "op": "range",
                     "value_type": "decimal_text",
                     "alias_kind": "upper_bound",
+                    "on_missing": "fail",
                     "requires": ["asking_rate_asset"],
                 }
             ],

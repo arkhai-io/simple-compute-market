@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from compute_delivery import (
+    SITE_ERRORS,
     AcceptedDeal,
     AcceptedHold,
     AgreementWindow,
@@ -28,8 +29,8 @@ from compute_delivery import (
     HoldPlacement,
     OutcomeKind,
     ReserveClaim,
+    site_reason,
 )
-from compute_provisioning_client import ComputeProvisioningError
 from core_storefront.stage_log import stage_event
 from compute_provisioning_contracts import (
     FulfillmentAcceptanceResponse,
@@ -137,10 +138,10 @@ class VmSiteFulfillment:
                 ),
                 site_id=site_id,
             )
-        except ComputeProvisioningError as exc:
+        except SITE_ERRORS as exc:
             logger.info(
                 "[DELIVERY] scheduling %s answered %s; beginning its fulfillment",
-                body.capacity_reservation_id, exc,
+                body.capacity_reservation_id, site_reason(exc),
             )
         return await self._client.begin_fulfillment(body, site_id=site_id)
 

@@ -115,6 +115,13 @@ from market_identity.registry import (
     register_identity_scheme,
     register_signer_factory,
 )
+from market_identity.resource_templates import (
+    ResourceRefused,
+    ResourceTemplate,
+    ResourceTemplateError,
+    ResourceValue,
+    derive_resource,
+)
 from market_identity.schemes import (
     Ed25519Signer,
     Ed25519SignerFactory,
@@ -157,6 +164,7 @@ __all__ = [
     "CredentialReference",
     "default_credential_registry",
     "delete_profile",
+    "derive_resource",
     "Ed25519Signer",
     "Ed25519SignerFactory",
     "Ed25519Verifier",
@@ -204,6 +212,10 @@ __all__ = [
     "REQUEST_PROTOCOL",
     "RequestVerification",
     "RESPONSE_PROTOCOL",
+    "ResourceRefused",
+    "ResourceTemplate",
+    "ResourceTemplateError",
+    "ResourceValue",
     "ResponseEvidence",
     "ResponseEvidenceVerification",
     "ResponseRecord",

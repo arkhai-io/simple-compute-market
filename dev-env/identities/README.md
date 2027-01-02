@@ -37,8 +37,9 @@ is configuration, such as the TOML overlays, it carries the statement inline.
 overlay in order. Every stack's configuration is in its committed files: the
 overlays bind this directory's files by paths relative to the repository root,
 the registries load their profiles from `dev-env/registry/` by
-`ACTIVE_PROFILES`, and the provisioning services load their site profiles from
-`dev-env/provisioning/`. The one value a run supplies is `PROVISIONING_MODE`,
+`ACTIVE_PROFILES`, the provisioning services load their site profiles from
+`dev-env/provisioning/`, and the API-credits service loads its own from
+`dev-env/apicredits/`. The one value a run supplies is `PROVISIONING_MODE`,
 `mock` unless it says `real`, which the provisioning services take as their
 last profile.
 
@@ -47,7 +48,7 @@ last profile.
 | VM lane | `compose.vms.yml` (with `compose.dev.yml` and `domains/vms/compose.yml`), `compose.vms-local.yml`, `compose.payments-double.yml`, `compose.vms-lane.yml` | `registry-a`, `registry-b`, each with `payments-lane` | `vms-bob-site`, `vms-alice-site` | `bob.storefront.secrets.toml`, `alice.storefront.secrets.toml` |
 | API-credit lane | `compose.apicredits.yml` (with `compose.dev.yml` and `domains/apicredits/compose.yml`), `compose.apicredits-local.yml`, `compose.payments-double.yml`, `compose.apicredits-lane.yml` | `api-credits-registry`, `compute-registry`, each with `payments-lane` | — | `api-credits.storefront.secrets.toml` |
 | Bare-metal lane | `compose.bare-metal.yml`, `compose.dev.yml`, `compose.payments-double.yml`, `compose.bare-metal-local.yml` | `bare-metal-registry` with `payments-lane` | `bare-metal-site` | `bare-metal.storefront.secrets.toml` |
-| Full local stack | `docker-compose.yml`, `compose.vms-local.yml`, `compose.apicredits-local.yml` | `registry-a`, `registry-b`, `api-credits-registry` | `vms-bob-site`, `vms-alice-site` | `bob.storefront.secrets.toml`, `alice.storefront.secrets.toml`, `api-credits.storefront.secrets.toml` |
+| A local run outside the lanes | `compose.vms.yml`, `compose.vms-local.yml` | `registry-a`, `registry-b` | `vms-bob-site`, `vms-alice-site` | `bob.storefront.secrets.toml`, `alice.storefront.secrets.toml` |
 
 Not every value is a file. `registry-b` runs with read and write gates both on,
 and its admin and bootstrap bearer tokens are in its profile,
@@ -149,9 +150,9 @@ holding a real contact never runs with one.
 
 | Overlay | Primary key id | Read by |
 |---|---|---|
-| `bob.storefront.secrets.toml` | `1524756969` | Bob's storefront in the VM lane and the full local stack, and, copied by `make -C helm topology-secrets` into `arkhai-bob-runtime`, release 1's storefront in the local cluster |
+| `bob.storefront.secrets.toml` | `1524756969` | Bob's storefront in the VM lane and a local run, and, copied by `make -C helm topology-secrets` into `arkhai-bob-runtime`, release 1's storefront in the local cluster |
 | `bare-metal.storefront.secrets.toml` | `351657348` | the bare-metal storefront in the bare-metal lane, and, copied by the same target into `arkhai-bare-metal-storefront-runtime`, release 2's storefront in the local cluster |
-| `alice.storefront.secrets.toml` | `1368773507` | Alice's storefront in the VM lane and the full local stack, once her configuration composes contact exchange; it does not today |
+| `alice.storefront.secrets.toml` | `1368773507` | Alice's storefront in the VM lane and a local run, once her configuration composes contact exchange; it does not today |
 
 The registries hold the contacts of their RFQ introductions in custody too, under one
 shared keyset of the same kind (primary key id `951380458`), generated the same way and
@@ -212,8 +213,9 @@ than one shared secret — `api-credits-admin-key` could not express it, and
 every caller holding it could do everything.
 
 Note the storefront's own principal is **eip191**, not ed25519: it signs with
-the key in `api-credits.eip191`, and the authority's trust set names it with an
-explicit scheme for that reason.
+the key in `api-credits.eip191`, and the authority's trust set, in
+`dev-env/apicredits/config-stack.yml`, names it with an explicit scheme for that
+reason.
 
 ## The bare-metal lane
 
@@ -257,13 +259,11 @@ API-credit registry. It reuses a committed credential rather than adding one:
 |---|---|---|
 | `registry-a.eip191` | 3 (`0x90f79bf6…`) | `compute-registry`, authority `compute-registry` |
 
-Anvil 3 is also the credits storefront's principal, as it is in the full local
-stack, where VM's `registry` signs with the same key: a registry and a storefront
+Anvil 3 is also the credits storefront's principal: a registry and a storefront
 authenticate different roles, so sharing a development key does not let either
 stand in for the other. `compose.apicredits-lane.yml` binds the credential, its
 profile `dev-env/registry/config-compute-registry.env` pins the identifier, and
-the lane's settings in `e2e-tests/config/config-docker.yml` pin the same one. The full local stack has VM's compute registry and never layers
-`compose.apicredits-lane.yml`.
+the lane's settings in `e2e-tests/config/config-docker.yml` pin the same one.
 
 ## The payments lane double
 
@@ -286,7 +286,7 @@ each restatement to its fixture:
 | Restated value | Where | Role |
 |---|---|---|
 | the seller's bearer token | `[Settlement.arkhai_payments].api_key` in `bob.storefront.secrets.toml`, `bare-metal.storefront.secrets.toml` and `api-credits.storefront.secrets.toml` | each lane storefront's payments key at the payments double |
-| the dispute authority | `dev-env/registry/config-payments-lane.env` | the lanes' registries' recommended dispute authorities, one JSON line, the mediation double's identity |
+| the dispute authority | `dev-env/registry/config-payments-lane.env` | the lanes' registries' recommended dispute authorities, one JSON line, the mediation double's identity and the one of its rule systems the lanes' deals name |
 | the account double's issuer and signing key | `dev-env/registry/config-account-lane.env` | the account issuer the VM lane's registries pin, one JSON line, from `tools/account-lane-double/fixtures/service.toml` |
 | the dispute authority's payments token | `[accounts.dispute_authority].token` in `tools/payments-lane-double/fixtures/accounts.toml` | the token the mediation double extends, stops, reverses and lifts with at the payments double |
 | the seller's mediation token | `[[DisputeCredential]]` in `bob.storefront.secrets.toml`, which `helm/scripts/topology-secrets.sh` copies into the local Helm release's `arkhai-bob-runtime`, rewriting its `ca_bundle_path` to the storefront chart's CA file, and in `bare-metal.storefront.secrets.toml` | each compute lane storefront's credential toward the mediation double, bound to its identity, with the lane CA's path as its `ca_bundle_path` |
@@ -312,15 +312,15 @@ The lane values that are not the double's:
 | 32 bytes of `0xb1`, as unpadded base64url | `buyer_marketplace_credential` in `e2e-tests/config/config-payments-lane.yml` | the payment scenarios' wallet-free Ed25519 buyer marketplace seed |
 | `bob.eip191`, `api-credits.eip191` | this directory, restated in each `config-<lane>-lane.yml` | the seller credential a payment scenario refunds with: each lane storefront's own key, in its own scheme |
 
-The full local stack mounts the same secret overlays. There the storefront
-configurations leave payments off, and its registries recommend no dispute
-authority, so the payments key and Bob's dispute credential are never used.
+A local run outside the lanes mounts the VM lane's secret overlays. There the
+storefront configurations leave payments off, and its registries recommend no
+dispute authority, so Bob's payments key and dispute credential are never used.
 
-The VM and API-credit lanes run their own copies of the storefront profiles the
-full local stack runs, `domains/vms/storefront/storefront.bob.lane.toml` and
+The VM and API-credit lanes run their own copies of the storefront profiles their
+development overlays mount, `domains/vms/storefront/storefront.bob.lane.toml` and
 `domains/apicredits/storefront/storefront.credits.lane.toml`, which add payments
-and nothing else, so the full stack keeps running without them; each lane
-overlay mounts its copy in place of the profile. The bare-metal lane's
+and the lane's injected time and nothing else; each lane overlay mounts its copy in
+place of the profile. The bare-metal lane's
 `domains/bare_metal/storefront/storefront.dev.toml` is the only deployment that
 file configures, so it carries payments itself.
 

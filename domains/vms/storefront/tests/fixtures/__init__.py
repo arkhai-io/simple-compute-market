@@ -4,5 +4,6 @@
 # ``domains/vms/storefront/`` because pytest adds the package root to
 # sys.path.
 #
-# For cross-package boundaries (e.g. storefront-client HTTP responses),
-# see ``core/storefront-client/fixtures/`` instead.
+# A message another package produces comes from that package's own ``fixtures``
+# module, as the provisioning service's answers come from
+# ``compute_provisioning_client.fixtures.service``.

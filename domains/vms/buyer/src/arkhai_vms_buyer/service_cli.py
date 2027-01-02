@@ -17,15 +17,17 @@ time, which the seller holds to strict per-deal monotonicity.
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Optional
+from typing import Optional
 
 import injected_time
 import typer
+from core_buyer.storefront_calls import failure_text
 from rich.console import Console
+from vm_storefront_client.generated.models import HeartbeatRecorded
+
+from . import storefront_calls
 
 console = Console()
-
-HEARTBEAT_OPERATION = "deal_heartbeat"
 
 
 def send_heartbeat(
@@ -37,25 +39,19 @@ def send_heartbeat(
     seller_principal,
     resolve_seller_principals,
     status: str = "healthy",
-) -> dict[str, Any]:
+) -> HeartbeatRecorded:
     """Send one body-bound, principal-bound signed heartbeat."""
-    from core_buyer.orchestration import _signed_json
-
-    return _signed_json(
-        f"{seller_url.rstrip('/')}/api/v1/deals/{deal_ref}/heartbeat",
-        {
-            "buyer_principal": principal.model_dump(mode="json"),
-            "seller_principal": seller_principal.model_dump(mode="json"),
-            "payload": {"schema": "vms.heartbeat.v1", "status": status},
-        },
-        signer=signer,
-        principal=principal,
-        method="POST",
-        operation=HEARTBEAT_OPERATION,
-        resource=deal_ref,
-        timeout=60.0,
-        resolve_response_principals=resolve_seller_principals,
-    )
+    with storefront_calls.storefront_client(
+        seller_url, signer=signer, trusted=resolve_seller_principals, timeout=60.0
+    ) as client:
+        return client.record_heartbeat_sync(
+            deal_ref,
+            {
+                "buyer_principal": principal.model_dump(mode="json"),
+                "seller_principal": seller_principal.model_dump(mode="json"),
+                "payload": {"schema": "vms.heartbeat.v1", "status": status},
+            },
+        )
 
 
 def _plan_heartbeat_interval(deal) -> Optional[float]:
@@ -149,16 +145,17 @@ async def _service_loop(
             log.event(
                 "heartbeat_sent",
                 escrow_uid=escrow_uid,
-                count=ack.get("heartbeat_count"),
+                count=ack.heartbeat_count,
             )
             console.print(
-                f"heartbeat {ack.get('heartbeat_count')} acked "
-                f"(next expected by {ack.get('next_expected_by_unix')})"
+                f"heartbeat {ack.heartbeat_count} acked "
+                f"(next expected by {ack.next_expected_by_unix})"
             )
         except Exception as exc:
             failures += 1
-            log.event("heartbeat_failed", escrow_uid=escrow_uid, error=str(exc))
-            console.print(f"[red]heartbeat failed[/red]: {exc}")
+            error = failure_text(exc)
+            log.event("heartbeat_failed", escrow_uid=escrow_uid, error=error)
+            console.print(f"[red]heartbeat failed[/red]: {error}")
             if once:
                 return 1
         if once:

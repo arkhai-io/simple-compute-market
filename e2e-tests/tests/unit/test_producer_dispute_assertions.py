@@ -2,38 +2,38 @@
 
 Each output is two producers'. The payments snapshot is the payments kit's
 ``PaymentsAuthority`` engine's (``payments_engine``), the engine the lanes'
-payments double serves, driven through the payment events this test writes as the
-mediation double sends them for the row's ruling, its payloads included — its
-extend on filing, the stop, the reversal of earnings since a passed stop time, an
-operator's reverse, a penalty's reversal of what the part still holds, the lift.
-The dispute authority's record of the case is entries this test writes in the
-shape the mediation double writes them, each validated by the mediation kit's
-contract model; the doubles' own outputs are asserted by the lane's rows. The
-seller's filing is ruled with a penalty above and below what the part holds,
-applied a period after the end as the lane applies it and at once as a hosted
-authority does; the buyer's contested case with an operator's stop and reverse;
-a spot seller's filing under no penalty, ruled with no penalty effect; the
-seller's filing on the setup-priced option, its penalty above every holding
-taking the setup charge and the rate part's earnings, or, filed before any
-period is earned, the setup charge alone; the buyer's surrender, its own stop
-landing a period later, ruled as the authority rules a payee-signed claim;
-the storefront's filing for a deal never delivered, with and without a setup
-charge and a started rate part, ruled as the authority rules such a filing;
-the buyer's filing over a rate part already paid out, dismissed with
-nothing held; the buyer's filing over its own stop, unanswered or
-contested, ruled by an operator's delivery end and reverse; and the seller's
-revision of an earlier case, after a payee's ruling with and without a penalty
-and after a payee-signed ruling of the buyer's surrender, netted against the
-earlier ruling as the authority's revision traces net it. A contested case's
-evidence — the buyer's watchdog's observation its filing carries, and the
+payments double serves, driven through the payment events this test writes as
+the mediation double sends them for the row's ruling, its payloads included —
+its extend on filing, the stop, the reversal of earnings since a passed stop
+time, an operator's reverse, a penalty's reversal of what the part still holds,
+the lift. The dispute authority's record of the case is entries this test
+writes in the shape the mediation double writes them, each validated by the
+mediation kit's contract model; the doubles' own outputs are asserted by the
+lane's rows. The seller's filing is ruled with a penalty above and below what
+the part holds, applied a period after the end as the lane applies it and at
+once as a hosted authority does; the buyer's contested case with an
+adjudicator's stop and reverse; a spot seller's filing under no penalty, ruled
+with no penalty effect; the seller's filing on the setup-priced option, its
+penalty above every holding taking the setup charge and the rate part's
+earnings, or, filed before any period is earned, the setup charge alone; the
+buyer's surrender, its own stop landing a period later, ruled as the authority
+rules a payee-signed claim; the storefront's filing for a deal never delivered,
+with and without a setup charge and a started rate part, ruled as the authority
+rules such a filing; the buyer's filing over a rate part already paid out,
+dismissed with nothing held; the buyer's filing over its own stop, unanswered
+or contested, ruled by a delivery end and reverse of an operator's or an
+adjudicator's; and the seller's revision of an earlier case, after a payee's
+ruling with and without a penalty and after a payee-signed ruling of the
+buyer's surrender, netted against the earlier ruling as the authority's
+revision traces net it. A contested case's evidence — the buyer's watchdog's
+observation and its stop's signed snapshot, which its filing carries, and the
 storefront's contest its answer appends — is held to each party's evidence
-class.
-Each assertion passes on its row's output, fails naming the field and both values
-when an exact or a related field is altered — the filed claim and the ruled end
-included, even where the ruling's own times move together — and ignores record
-references, payment payloads but for their effect ids, and the case references
-of a revision's, signatures and ``observedAt``. Every account and key is a development fixture, never used on any
-network.
+class. Each assertion passes on its row's output, fails naming the field and
+both values when an exact or a related field is altered — the filed claim and
+the ruled end included, even where the ruling's own times move together — and
+ignores record references, payment payloads but for their effect ids, and the
+case references of a revision's, signatures and ``observedAt``. Every account
+and key is a development fixture, never used on any network.
 """
 
 from __future__ import annotations
@@ -43,11 +43,17 @@ import copy
 from typing import Any
 
 import pytest
+from market_arkhai_mediation.contract import vectors
 from market_arkhai_mediation.models import RecordEntry
+from market_arkhai_payments.models import SignedTransactionSnapshot
 from market_deal_lifecycle_contracts.models import EvidenceItem
 from market_identity import canonical_json
 
-from tests.e2e.roles.helpers.mediation import market_evidence
+from tests.e2e.roles.helpers.mediation import (
+    kept_evidence,
+    signed_snapshot_json,
+    snapshot_evidence,
+)
 from tests.e2e.roles.helpers.producer_assertions import (
     assert_contested_case_ruled,
     assert_contested_evidence,
@@ -57,6 +63,8 @@ from tests.e2e.roles.helpers.producer_assertions import (
     assert_payee_revision_ruled,
     assert_payer_stopped_case_ruled,
     assert_payer_surrender_ruled,
+    contest_count,
+    contested_available_at,
 )
 from tests.unit.payments_engine import (
     AUTHORITY,
@@ -64,6 +72,7 @@ from tests.unit.payments_engine import (
     PAYER,
     PERIOD_SECONDS,
     PRICE,
+    SIGNER,
     T0,
     TERM_END,
     Engine,
@@ -78,6 +87,11 @@ ISSUER = {"scheme": "ed25519", "identifier": "A" * 42 + "A"}
 DELIVERY_END = T0 + PERIOD_SECONDS + 60
 #: The seller's ruling applies a period later, past the second period's end.
 RULED_AT = DELIVERY_END + PERIOD_SECONDS
+#: The adjudicator of the contested rulings; its key is a development fixture.
+ADJUDICATOR = {"id": "contested-payer-end", "key": "ed25519:" + "A" * 43}
+#: Who rules, as a ruled entry states it: that adjudicator, or a person.
+ADJUDICATED: dict[str, Any] = {"basis": "adjudicator", "adjudicator": ADJUDICATOR}
+OPERATED: dict[str, Any] = {"basis": "operator"}
 #: The Agreement's premature-stop penalty: above what the part holds, then below.
 PENALTIES = (24 * PRICE, PRICE // 2)
 
@@ -182,8 +196,8 @@ def seller_filing_output(penalty: int, ruled_at: int = RULED_AT, *, split: bool 
     return record, engine.snapshot(transaction)
 
 
-def contested_case_output() -> Output:
-    """The buyer's filing, the seller's contest, and an operator's stop at the
+def contested_case_output(ruler: dict[str, Any] = ADJUDICATED) -> Output:
+    """The buyer's filing, the seller's contest, and ``ruler``'s stop at the
     claimed end and reverse of the held first period, applied at once."""
     engine = Engine(funds=10 * PRICE)
     transaction = engine.approve_and_start(payee_notice_seconds=None)
@@ -199,10 +213,10 @@ def contested_case_output() -> Output:
     record = [
         _filed(transaction, PAYER, "payer", extension),
         _entry(transaction, "appended", 2, PAYEE, DELIVERY_END, extension, items=[]),
-        _entry(transaction, "ruled", 3, AUTHORITY, DELIVERY_END, extension, basis="operator",
+        _entry(transaction, "ruled", 3, AUTHORITY, DELIVERY_END, extension, **ruler,
                outcome=_outcome(effects, ["applied", "prepared", "prepared"])),
         _entry(transaction, "closed", 4, AUTHORITY, DELIVERY_END, extension, reason="ruled",
-               basis="operator", outcome=_outcome(effects, ["applied"] * 3)),
+               basis=ruler["basis"], outcome=_outcome(effects, ["applied"] * 3)),
     ]
     return record, engine.snapshot(transaction)
 
@@ -215,11 +229,13 @@ def _seller(output: Output, penalty: int = PENALTIES[0]) -> None:
 
 
 def _contested(output: Output, reverse_amount: int | None = PRICE,
-               ruled_end: int | None = DELIVERY_END) -> None:
+               ruled_end: int | None = DELIVERY_END, *, basis: str = "adjudicator",
+               adjudicator: str | None = ADJUDICATOR["id"]) -> None:
     record, snapshot = output
     assert_contested_case_ruled(record, snapshot, case_ref=CASE, payer=PAYER, payee=PAYEE,
                                 claimed_end=DELIVERY_END, authority=AUTHORITY,
                                 period_price=PRICE, period_seconds=PERIOD_SECONDS,
+                                basis=basis, adjudicator=adjudicator,
                                 ruled_end=ruled_end, reverse_amount=reverse_amount)
 
 
@@ -275,7 +291,7 @@ def test_the_contested_case_assertion_holds_on_its_output():
     _contested(contested_case_output())
 
 
-def test_a_reverse_amount_a_policy_chose_is_not_compared():
+def test_a_reverse_amount_an_adjudicator_chose_is_not_compared():
     """Where the caller does not fix the reverse amount, any amount payments
     reversed exactly holds; where it does, another fails naming both."""
     output = contested_case_output()
@@ -331,7 +347,7 @@ def test_a_ruling_moved_off_the_claimed_end_fails_naming_only_the_ruled_end(outp
                            f"{DELIVERY_END!r}, got {DELIVERY_END - 30!r}"], message
 
 
-def test_a_ruled_end_a_policy_chose_is_not_compared():
+def test_a_ruled_end_an_adjudicator_chose_is_not_compared():
     """Where the caller does not fix the contested case's ruled end, a ruling
     on another end holds, its stop still related to it."""
     record, snapshot = contested_case_output()
@@ -494,10 +510,14 @@ def payer_surrender_output(stop_landed_at: int = STOP_LANDED_AT) -> Output:
     stop at the surrender, attributed to the stop; the lift."""
     engine = Engine(funds=10 * PRICE)
     transaction = engine.approve_and_start(payee_notice_seconds=None)
+    if stop_landed_at < SURRENDERED_AT:
+        engine.now = stop_landed_at
+        engine.stop(transaction, PAYER)
     engine.now = SURRENDERED_AT
     extension = _extend(engine, transaction)
-    engine.now = stop_landed_at
-    engine.stop(transaction, PAYER)
+    if stop_landed_at >= SURRENDERED_AT:
+        engine.now = stop_landed_at
+        engine.stop(transaction, PAYER)
     _send(engine, transaction, 1, {"kind": "stop", "part": 0, "partialPeriod": "charged"})
     earned = int(engine.snapshot(transaction)["parts"][0]["rate"]["grossEarned"])
     if earned > PRICE:
@@ -545,6 +565,13 @@ def test_the_surrender_assertion_holds_on_a_stop_landing_in_the_surrenders_perio
     """The payer's stop landing within the period the surrender fell in charges
     nothing beyond it: the ruling's stop reverses nothing."""
     output = payer_surrender_output(stop_landed_at=SURRENDERED_AT + 60)
+    _surrender(output)
+    assert not [item for item in output[1]["events"] if item["event"]["kind"] == "reverse"]
+
+
+@pytest.mark.parametrize("landed", [SURRENDERED_AT - 1, SURRENDERED_AT])
+def test_the_surrender_assertion_holds_on_a_stop_landing_no_later_than_the_surrender(landed: int):
+    output = payer_surrender_output(stop_landed_at=landed)
     _surrender(output)
     assert not [item for item in output[1]["events"] if item["event"]["kind"] == "reverse"]
 
@@ -1010,41 +1037,47 @@ def test_the_paid_out_assertion_ignores_references_payloads_signatures_and_obser
 
 
 # ===========================================================================
-# A buyer's case over its own stop, ruled by an operator
+# A buyer's case over its own stop, ruled by an operator or an adjudicator
 # ===========================================================================
 
-def payer_stopped_output(*, contested: bool) -> Output:
+def payer_stopped_output(*, contested: bool, reverse_amount: int = PRICE,
+                         ruled_end: int = DELIVERY_END,
+                         ruler: dict[str, Any] = OPERATED) -> Output:
     """The payer's own stop at the delivery end, a minute into the second
     period, charging the period it falls in; the buyer's filing claiming that
-    end; with ``contested``, the payee's answer; then an operator's delivery
-    end and reverse of one period, applied at once; the lift."""
+    end; with ``contested``, the payee's answer; then ``ruler``'s delivery
+    end at ``ruled_end`` and reverse of ``reverse_amount``, one period unless
+    given, applied at once; the lift."""
     engine = Engine(funds=10 * PRICE)
     transaction = engine.approve_and_start(payee_notice_seconds=None)
     engine.now = DELIVERY_END
     engine.stop(transaction, PAYER)
     extension = _extend(engine, transaction)
-    _send(engine, transaction, 1, {"kind": "reverse", "part": 0, "amount": str(PRICE)})
+    _send(engine, transaction, 1, {"kind": "reverse", "part": 0, "amount": str(reverse_amount)})
     _lift(engine, transaction, extension)
-    effects = [{"kind": "end_delivery", "at": DELIVERY_END},
-               {"kind": "reverse", "part": 0, "amount": str(PRICE)}]
+    effects = [{"kind": "end_delivery", "at": ruled_end},
+               {"kind": "reverse", "part": 0, "amount": str(reverse_amount)}]
     answer = ([_entry(transaction, "appended", 2, PAYEE, DELIVERY_END, extension, items=[])]
               if contested else [])
     ruled = 2 + len(answer)
     record = [
         _filed(transaction, PAYER, "payer", extension), *answer,
-        _entry(transaction, "ruled", ruled, AUTHORITY, DELIVERY_END, extension, basis="operator",
+        _entry(transaction, "ruled", ruled, AUTHORITY, DELIVERY_END, extension, **ruler,
                outcome=_outcome(effects, ["applied", "prepared"])),
         _entry(transaction, "closed", ruled + 1, AUTHORITY, DELIVERY_END, extension,
-               reason="ruled", basis="operator", outcome=_outcome(effects, ["applied"] * 2)),
+               reason="ruled", basis=ruler["basis"], outcome=_outcome(effects, ["applied"] * 2)),
     ]
     return record, engine.snapshot(transaction)
 
 
-def _payer_stopped(output: Output, *, answers: list[str]) -> None:
+def _payer_stopped(output: Output, *, answers: list[str], reverse_amount: int | None = PRICE,
+                   ruled_end: int | None = DELIVERY_END, basis: str = "operator",
+                   adjudicator: str | None = None) -> None:
     record, snapshot = output
     assert_payer_stopped_case_ruled(record, snapshot, case_ref=CASE, payer=PAYER,
                                     claimed_end=DELIVERY_END, authority=AUTHORITY,
-                                    reverse_amount=PRICE, answers=answers)
+                                    answers=answers, basis=basis, adjudicator=adjudicator,
+                                    ruled_end=ruled_end, reverse_amount=reverse_amount)
 
 
 @pytest.mark.parametrize("contested", [False, True])
@@ -1054,6 +1087,85 @@ def test_the_payer_stopped_case_assertion_holds_on_its_output(contested):
     part = output[1]["parts"][0]
     # The payer's stop charged two periods; the operator reversed one of them.
     assert (int(part["held"]), int(part["reversed"])) == (PRICE, PRICE), part
+
+
+def test_the_payer_stopped_case_assertion_holds_on_an_adjudicators_ruling():
+    _payer_stopped(payer_stopped_output(contested=True, ruler=ADJUDICATED), answers=[PAYEE],
+                   basis="adjudicator", adjudicator=ADJUDICATOR["id"])
+
+
+#: Each contested case's assertion with the output of a ruling by a given ruler.
+_RULED_BY = {
+    "contested": lambda ruler, **expected: _contested(contested_case_output(ruler), **expected),
+    "payer-stopped": lambda ruler, **expected: _payer_stopped(
+        payer_stopped_output(contested=True, ruler=ruler), answers=[PAYEE], **expected),
+}
+_ANOTHER = {"basis": "adjudicator", "adjudicator": {**ADJUDICATOR, "id": "another-adjudicator"}}
+
+
+@pytest.mark.parametrize("ruled", _RULED_BY.values(), ids=_RULED_BY.keys())
+@pytest.mark.parametrize(("ruler", "basis", "adjudicator", "difference"), [
+    (OPERATED, "adjudicator", ADJUDICATOR["id"],
+     "the ruled entry's basis: expected 'adjudicator', got 'operator'"),
+    (ADJUDICATED, "operator", None,
+     "the ruled entry's basis: expected 'operator', got 'adjudicator'"),
+    (_ANOTHER, "adjudicator", ADJUDICATOR["id"],
+     "the ruled entry's adjudicator: expected 'contested-payer-end', got 'another-adjudicator'"),
+    (ADJUDICATED, "adjudicator", None,
+     "the ruled entry's adjudicator: expected <absent>, got 'contested-payer-end'"),
+], ids=["an operator's", "an adjudicator's", "another adjudicator's",
+        "one the caller names none for"])
+def test_a_ruling_by_another_than_the_caller_expects_fails_naming_both(
+        ruled, ruler, basis, adjudicator, difference):
+    with pytest.raises(AssertionError) as failure:
+        ruled(ruler, basis=basis, adjudicator=adjudicator)
+    assert f"case {CASE}: {difference}" in str(failure.value)
+
+
+def test_a_ruled_end_and_reverse_amount_an_adjudicator_chose_are_not_compared():
+    """An adjudicator's ruling of the payer-stopped part, its delivery end
+    before the claimed one and its reverse of half a period, holds where the
+    caller fixes neither; where it fixes them, each differing one fails naming
+    both values."""
+    output = payer_stopped_output(contested=True, reverse_amount=PRICE // 2,
+                                  ruled_end=DELIVERY_END - 30)
+    _payer_stopped(output, answers=[PAYEE], reverse_amount=None, ruled_end=None)
+    message = _message(lambda value: _payer_stopped(value, answers=[PAYEE]), output)
+    assert (f"case {CASE}: the reverse effect: expected "
+            f"{ {'kind': 'reverse', 'part': 0, 'amount': str(PRICE)}!r}, got "
+            f"{ {'kind': 'reverse', 'part': 0, 'amount': str(PRICE // 2)}!r}") in message, message
+    assert f"expected {DELIVERY_END!r}, got {DELIVERY_END - 30!r}" in message, message
+
+
+@pytest.mark.parametrize("reverse_amount", [PRICE, None])
+def test_a_reverse_effect_with_another_field_fails_whether_or_not_its_amount_is_given(
+        reverse_amount):
+    """The reverse effect is exact: a field beyond its kind, part and amount
+    fails, with the amount compared or the adjudicator's."""
+    record, snapshot = payer_stopped_output(contested=False)
+    for entry in record:
+        for effect in entry.get("outcome") or []:
+            if effect["effect"]["kind"] == "reverse":
+                effect["effect"]["note"] = "extra"
+    message = _message(lambda output: _payer_stopped(output, answers=[],
+                                                     reverse_amount=reverse_amount),
+                       (record, snapshot))
+    label = ("the reverse effect" if reverse_amount is not None
+             else "the reverse effect, its amount the adjudicator's")
+    assert f"case {CASE}: {label}: expected " in message, message
+    assert "'note': 'extra'" in message, message
+
+
+def test_an_adjudicators_reverse_payments_did_not_take_whole_fails_naming_the_effects_amount():
+    """With the amount the adjudicator's, the reversals are still held to the
+    reverse effect's own amount."""
+    record, snapshot = payer_stopped_output(contested=False)
+    halved = _reversal_altered(snapshot, _effect_id(1), amount=str(PRICE // 2))
+    message = _message(
+        lambda output: _payer_stopped(output, answers=[], reverse_amount=None, ruled_end=None),
+        (record, halved))
+    assert (f"the authority's reversals of part 0 for case {CASE}'s reverse effect: expected "
+            f"{PRICE} (the reverse effect's amount), got {PRICE // 2}") in message, message
 
 
 def test_an_answer_from_a_seller_that_never_files_fails_naming_the_answers():
@@ -1117,6 +1229,20 @@ OBSERVATION = _kept("watchdog-stop:fixture", "watchdog_probe_failures", "buyer_o
 })
 
 
+def _stop_snapshot() -> Any:
+    """The payments engine's signed snapshot of the buyer's stop, a minute after
+    its first failed probe."""
+    engine = Engine(funds=10 * PRICE)
+    transaction = engine.approve_and_start(payee_notice_seconds=None)
+    engine.now = FIRST_FAILED_PROBE + 60
+    engine.stop(transaction, PAYER)
+    return engine.authority.snapshot(transaction)
+
+
+#: The signed snapshot the buyer files beside its observation.
+STOP_SNAPSHOT = _stop_snapshot()
+
+
 def _contest(available_at: int | None = AVAILABLE_AT, *, case_ref: str = CASE,
              classification: str = "seller_assertion") -> EvidenceItem:
     return _kept(f"respondent-contest:{case_ref}", "respondent_contest", classification, {
@@ -1125,21 +1251,41 @@ def _contest(available_at: int | None = AVAILABLE_AT, *, case_ref: str = CASE,
     })
 
 
+def _filed_items(observation: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """What the buyer files: ``observation``'s envelope, its watchdog's unless
+    given, and its stop's signed snapshot's."""
+    return [observation or kept_evidence(OBSERVATION, BUYER),
+            snapshot_evidence(STOP_SNAPSHOT)]
+
+
+def _mapping(producer: str = AUTHORITY) -> dict[str, Any]:
+    """The envelope the authority adds to a filing, from its first published
+    trace, as ``producer``'s."""
+    entry = vectors()["ruling_traces"][0]["records"][0]["entry"]
+    (envelope,) = entry["filing"]["items"]
+    return {**envelope, "producer": producer}
+
+
 def contested_evidence_record(*, contest: EvidenceItem | None = None,
                               filed_items: list[dict[str, Any]] | None = None,
+                              mappings: list[dict[str, Any]] | None = None,
                               contest_producer: dict[str, str] = SELLER,
                               ) -> list[dict[str, Any]]:
-    """The buyer's filing carrying its watchdog's observation, then the
-    storefront's answer appending its contest beside the response it kept of an
-    earlier exchange, as the mediation double records them."""
+    """The buyer's filing carrying its watchdog's observation and its stop's
+    signed snapshot, or ``filed_items``, and the authority's mapping of it, or
+    ``mappings``, then the storefront's answer appending
+    its contest beside the response it kept of an earlier exchange, as the
+    mediation double records them."""
     transaction = "ab" * 32
     filed = _filed(transaction, PAYER, "payer", 3)
     filed["filing"]["request"]["ended_at"] = FIRST_FAILED_PROBE
-    filed["filing"]["items"] = (filed_items if filed_items is not None
-                                else [market_evidence(OBSERVATION, BUYER)])
+    filed["filing"]["items"] = [
+        *(filed_items if filed_items is not None else _filed_items()),
+        *(mappings if mappings is not None else [_mapping()])]
     kept = _kept("lifecycle-response:fixture", "lifecycle_response", "seller_assertion", {})
     answer = _entry(transaction, "appended", 2, PAYEE, FIRST_FAILED_PROBE, 3, items=[
-        market_evidence(kept, SELLER), market_evidence(contest or _contest(), contest_producer),
+        kept_evidence(kept, SELLER),
+        kept_evidence(contest or _contest(), contest_producer),
     ])
     RecordEntry.model_validate(filed)
     return [filed, answer]
@@ -1148,44 +1294,100 @@ def contested_evidence_record(*, contest: EvidenceItem | None = None,
 def _evidence(record: list[dict[str, Any]]) -> None:
     assert_contested_evidence(record, case_ref=CASE, payee=PAYEE, buyer=BUYER, seller=SELLER,
                               observation=OBSERVATION.model_dump(mode="json"),
-                              claimed_end=FIRST_FAILED_PROBE, delivered_at=AVAILABLE_AT)
+                              stop_snapshot=signed_snapshot_json(STOP_SNAPSHOT),
+                              delivered_at=AVAILABLE_AT, authority=AUTHORITY)
 
 
 def test_the_evidence_assertion_holds_on_its_record():
     _evidence(contested_evidence_record())
 
 
+def test_the_authoritys_mapping_is_told_from_the_filers_items_wherever_it_stands():
+    _evidence(contested_evidence_record(filed_items=[_mapping(), *_filed_items()], mappings=[]))
+
+
+@pytest.mark.parametrize(("mappings", "producers"), [
+    ([], []), ([_mapping(), _mapping()], [AUTHORITY, AUTHORITY]), ([_mapping(PAYER)], [PAYER]),
+], ids=["none", "two", "the filer's"])
+def test_a_filing_without_the_authoritys_one_mapping_fails_naming_the_producers(
+        mappings, producers):
+    message = _message(_evidence, contested_evidence_record(mappings=mappings))
+    assert (f"case {CASE}: the producers of the authority's mapping of the filing: expected "
+            f"{[AUTHORITY]!r}, got {producers!r}") in message, message
+
+
+def test_mapping_bytes_failing_their_hash_fail_naming_it():
+    message = _message(_evidence, contested_evidence_record(
+        mappings=[{**_mapping(), "sha256": "0" * 64}]))
+    assert (f"case {CASE}: the mapping's bytes hash to its sha256: expected True, got False"
+            in message), message
+
+
 def test_a_filing_without_the_observation_fails_naming_its_items():
     message = _message(_evidence, contested_evidence_record(filed_items=[]))
-    assert f"case {CASE}: the filing's evidence items: expected 1, got 0" in message, message
+    assert f"case {CASE}: the filing's evidence items: expected 2, got 0" in message, message
 
 
 def test_another_item_filed_fails_naming_the_observation_it_differs_from():
     other = OBSERVATION.model_copy(update={"evidence_id": "watchdog-stop:another"})
     message = _message(_evidence, contested_evidence_record(
-        filed_items=[market_evidence(other, BUYER)]))
+        filed_items=_filed_items(kept_evidence(other, BUYER))))
     assert f"case {CASE}: the filed item: expected" in message, message
     assert "(the observation the buyer's watchdog kept)" in message, message
 
 
 def test_bytes_failing_their_hash_fail_naming_it():
-    envelope = {**market_evidence(OBSERVATION, BUYER), "sha256": "0" * 64}
-    message = _message(_evidence, contested_evidence_record(filed_items=[envelope]))
+    envelope = {**kept_evidence(OBSERVATION, BUYER), "sha256": "0" * 64}
+    message = _message(_evidence, contested_evidence_record(filed_items=_filed_items(envelope)))
     assert (f"case {CASE}: the filed item's bytes hash to its sha256: expected True, got False"
             in message), message
 
 
 def test_an_observation_the_seller_produced_fails_naming_the_producer():
     message = _message(_evidence, contested_evidence_record(
-        filed_items=[market_evidence(OBSERVATION, SELLER)]))
+        filed_items=_filed_items(kept_evidence(OBSERVATION, SELLER))))
     assert (f"case {CASE}: the filed item's producer: expected 'ed25519:{BUYER['identifier']}'"
             in message), message
 
 
-def test_a_contest_with_no_available_record_fails_naming_the_relation():
+def test_a_filing_without_the_stops_snapshot_fails_naming_its_items():
+    message = _message(_evidence, contested_evidence_record(filed_items=_filed_items()[:1]))
+    assert f"case {CASE}: the filing's evidence items: expected 2, got 1" in message, message
+
+
+def _altered_snapshot(field: str, value: Any) -> dict[str, Any]:
+    """The filed snapshot's envelope over a signed object altered at ``field``,
+    its bytes and their hash agreeing."""
+    altered = SignedTransactionSnapshot.model_validate(
+        _altered(signed_snapshot_json(STOP_SNAPSHOT), field, value))
+    return snapshot_evidence(altered)
+
+
+@pytest.mark.parametrize(("field", "value", "difference"), [
+    ("snapshot.parts.0.held", "1", "the filed snapshot: expected"),
+    ("snapshot.observedAt", T0,
+     f"the filed snapshot's instant: expected {FIRST_FAILED_PROBE + 60}"),
+    ("snapshot.issuer.identifier", SELLER["identifier"],
+     f"the filed snapshot's producer: expected 'ed25519:{SIGNER.identity.identifier}'"),
+])
+def test_an_altered_snapshot_fails_naming_what_differs(field, value, difference):
+    message = _message(_evidence, contested_evidence_record(
+        filed_items=[_filed_items()[0], _altered_snapshot(field, value)]))
+    assert f"case {CASE}: {difference}" in message, message
+
+
+def test_snapshot_bytes_failing_their_hash_fail_naming_it():
+    observation, snapshot = _filed_items()
+    message = _message(_evidence, contested_evidence_record(
+        filed_items=[observation, {**snapshot, "sha256": "0" * 64}]))
+    assert (f"case {CASE}: the filed snapshot's bytes hash to its sha256: expected True, got "
+            "False") in message, message
+
+
+def test_a_contest_with_no_available_record_fails_naming_it():
     message = _message(_evidence, contested_evidence_record(contest=_contest(None)))
-    assert (f"case {CASE}: the contest's available_at no later than the claimed end: expected "
-            "True") in message, message
+    assert (f"case {CASE}: the contest's available_at: expected {AVAILABLE_AT!r} (the instant "
+            "the deal became available), got None") in message, message
 
 
 def test_a_record_with_no_contest_fails_naming_the_payees_contests():
@@ -1201,7 +1403,7 @@ def test_a_record_with_no_contest_fails_naming_the_payees_contests():
 def test_a_filed_item_of_another_kind_or_class_fails_naming_it(field, value):
     altered = OBSERVATION.model_copy(update={field: value})
     message = _message(_evidence, contested_evidence_record(
-        filed_items=[market_evidence(altered, BUYER)]))
+        filed_items=_filed_items(kept_evidence(altered, BUYER))))
     assert (f"case {CASE}: the filed item's {field}: expected "
             f"{getattr(OBSERVATION, field)!r}, got {value!r}") in message, message
 
@@ -1225,21 +1427,55 @@ def test_a_contest_naming_another_case_fails_naming_it():
             in message), message
 
 
-def test_a_contest_available_after_the_claimed_end_fails_naming_both_instants():
-    later = FIRST_FAILED_PROBE + 1
+def test_a_contest_stating_another_availability_fails_naming_both_instants():
+    later = AVAILABLE_AT + 1
     message = _message(_evidence, contested_evidence_record(contest=_contest(later)))
     assert (f"case {CASE}: the contest's available_at: expected {AVAILABLE_AT!r} (the instant "
             f"the deal became available), got {later!r}") in message, message
-    assert (f"case {CASE}: the contest's available_at no later than the claimed end: expected "
-            f"True (the storefront's available record {later!r}, the claimed end "
-            f"{FIRST_FAILED_PROBE}), got False") in message, message
 
 
 def test_an_envelope_of_another_kind_fails_naming_it():
-    envelope = {**market_evidence(OBSERVATION, BUYER), "kind": "another.evidence.v1"}
-    message = _message(_evidence, contested_evidence_record(filed_items=[envelope]))
-    assert (f"case {CASE}: the filed envelopes' kinds: expected ['arkhai.market-evidence.v1'], "
-            "got ['another.evidence.v1']") in message, message
+    envelope = {**kept_evidence(OBSERVATION, BUYER), "kind": "another.evidence.v1"}
+    message = _message(_evidence, contested_evidence_record(filed_items=_filed_items(envelope)))
+    assert (f"case {CASE}: the filed envelopes' kinds: expected ['arkhai.market-evidence.v1', "
+            "'arkhai.payments.signed-snapshot.v1'], got ['another.evidence.v1', "
+            "'arkhai.payments.signed-snapshot.v1']") in message, message
+
+
+def test_the_contests_available_instant_is_read_from_the_record():
+    """A wall-time run reads the storefront's available instant from its one
+    contest, as the assertion compares it."""
+    later = AVAILABLE_AT + 7
+    record = contested_evidence_record(contest=_contest(later))
+    assert contested_available_at(record, case_ref=CASE, payee=PAYEE) == later
+
+
+def test_no_available_instant_is_read_without_one_contest_stating_it():
+    """No contest, a contest stating none, the answers of another account
+    than the payee's, or a case the record holds no entry of gives none."""
+    none_stated = contested_evidence_record(contest=_contest(None))
+    uncontested = contested_evidence_record()
+    uncontested[1]["items"] = uncontested[1]["items"][:1]
+    other_case = contested_evidence_record(contest=_contest(case_ref="other"))
+    for record in (none_stated, uncontested):
+        assert contested_available_at(record, case_ref=CASE, payee=PAYEE) is None
+    assert contested_available_at(contested_evidence_record(), case_ref=CASE,
+                                  payee=PAYER) is None
+    assert contested_available_at(other_case, case_ref="other", payee=PAYEE) is None
+
+
+def test_a_contest_stating_no_available_instant_is_counted():
+    """A wall-time run polls until the record holds the payee's contest,
+    whatever it states, so a contest stating no available instant is counted
+    and fails on the field rather than the poll's bound; no contest, or
+    another account's answers, counts none."""
+    uncontested = contested_evidence_record()
+    uncontested[1]["items"] = uncontested[1]["items"][:1]
+    assert contest_count(contested_evidence_record(contest=_contest(None)), case_ref=CASE,
+                         payee=PAYEE) == 1
+    assert contest_count(contested_evidence_record(), case_ref=CASE, payee=PAYEE) == 1
+    assert contest_count(uncontested, case_ref=CASE, payee=PAYEE) == 0
+    assert contest_count(contested_evidence_record(), case_ref=CASE, payee=PAYER) == 0
 
 
 # ===========================================================================

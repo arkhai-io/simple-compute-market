@@ -413,7 +413,11 @@ def test_the_check_previews_the_drop_and_changes_nothing(tmp_path, monkeypatch, 
     database = _0_4_0_database(tmp_path / "provisioning.db", replay_rows=10)
     before = database.read_bytes()
     monkeypatch.setenv("PROVISIONING_DATABASE_URL", f"sqlite:///{database}")
-    monkeypatch.setattr(settings, "_source", config_module._load_bootstrap(os.environ).settings)
+    bootstrap = config_module._load_bootstrap(
+        config_directory=os.environ.get("CONFIG_DIRECTORY"),
+        active_profiles=os.environ.get("ACTIVE_PROFILES", ""),
+    )
+    monkeypatch.setattr(settings, "_source", bootstrap.settings)
 
     with pytest.raises(SystemExit) as exited:
         migrate_command.main(["--check"])

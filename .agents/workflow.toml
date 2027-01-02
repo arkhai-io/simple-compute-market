@@ -45,7 +45,8 @@ post-clone = "make init"
 # as HEAD holds it, run in a detached worktree of an earlier commit, to show a test
 # fails without the change. The checkout's scripts/test_before.py runs it in the
 # environment of the project that owns it, rebuilding only the wheels
-# TEST_BEFORE_DIST names; the scripts' suites run with no built environment.
+# TEST_BEFORE_DIST names; the scripts' tests run with
+# scripts/tests/requirements.txt, and need `make dist-identity` first.
 test-before = "python3 \"$(git rev-parse --path-format=absolute --git-common-dir)/../scripts/test_before.py\" {test}"
 
 [defaults]
@@ -112,7 +113,7 @@ preflight = ["make check-uv-version"]
 required = "always"
 start    = "make run-e2e"
 collect  = "make fetch-e2e-logs E2E_AFTER_RUN={after} COMMIT={commit}"
-evidence = ".snapshot/evidence/{commit}/pipeline/*/summary.json"
+evidence = ".artifacts/evidence/{commit}/pipeline/*/summary.json"
 guide    = ".agents/evidence/pipeline.md"
 
 [validation.evidence.ci]
@@ -121,14 +122,14 @@ guide    = ".agents/evidence/pipeline.md"
 required = "owed"
 start    = "make run-ci WORKFLOW={owed}"
 collect  = "make validate-ci WORKFLOW={owed} CI_AFTER_RUN={after} COMMIT={commit}"
-evidence = ".snapshot/evidence/{commit}/ci-{owed}/*/summary.json"
+evidence = ".artifacts/evidence/{commit}/ci-{owed}/*/summary.json"
 guide    = ".agents/evidence/ci.md"
 
 [validation.evidence.local]
 # The packaging and every suite, on this machine.
 required = "always"
 run      = "make validate-local TREE={tree}"
-evidence = ".snapshot/evidence/{tree}/local/*/summary.json"
+evidence = ".artifacts/evidence/{tree}/local/*/summary.json"
 guide    = ".agents/evidence/local.md"
 
 [validation.evidence.helm]
@@ -136,7 +137,7 @@ guide    = ".agents/evidence/local.md"
 required = "always"
 after    = "local"
 run      = "make validate-helm CHANGE={change} TREE={tree}"
-evidence = ".snapshot/evidence/{tree}/helm/*/summary.json"
+evidence = ".artifacts/evidence/{tree}/helm/*/summary.json"
 guide    = ".agents/evidence/helm.md"
 # Engine, `run cleanup <change>`, for change-archive-cleanup: record what the
 # release used, then remove the change's namespace and images.

@@ -4,8 +4,8 @@ tags: [repository, packaging, python, uv, docker]
 
 # One Python version
 
-Where this repository declares its Python version, and how every environment, image,
-and CI job reads it. Here a project's manifest is its `pyproject.toml`
+Where this repository declares its Python version, how every environment, image, and CI
+job reads it, and what a build may assume of the machine. Here a project's manifest is its `pyproject.toml`
 ([`packaging.md`, "Nothing is maintained by hand"](../engineering/packaging.md#nothing-is-maintained-by-hand)),
 and the runtime version's one declaration is the root `.python-version`, the one copy
 that cannot read it being a Dockerfile's `ARG PYTHON_VERSION` default
@@ -74,3 +74,11 @@ the packing image its own, `SOURCE_DATE_EPOCH=0`
 `make check-build-requirements` holds both, refusing any other line of any Makefile
 that sets `SOURCE_DATE_EPOCH`, a recipe's own and a sub-make's command-line value
 included, and a `.source-date-epoch` holding anything but a non-negative integer ([`packaging-checks.md`](packaging-checks.md#checks)).
+
+## A build may assume Python
+
+A machine that builds or checks this repository has Python, so a tool the build runs may be
+written in it and started with plain `python3`. A tool that runs before anything is built
+imports only the standard library or source in this checkout, as `scripts/uv_project.py`
+and `tools/openapi-build`'s generation do. The assumption is the build's alone: a service's
+image states its own runtime.

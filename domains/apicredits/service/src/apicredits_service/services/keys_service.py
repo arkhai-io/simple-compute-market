@@ -21,8 +21,8 @@ from sqlalchemy.orm import Session, sessionmaker
 from market_site.ledger import CapacityConflictError, CapacityLedgerService
 from apicredits_service.db.models import ApiKey, ConsumptionEvent, CreditGrant
 from apicredits_service.models.keys_model import (
-    IssuanceRequest,
     KeyDisposition,
+    require_issuance_identity,
 )
 
 KEY_NOT_FOUND = "key_not_found"
@@ -118,13 +118,15 @@ class KeysService:
         key_id: str | None = None,
         capacity_reservation_id: str | None = None,
     ) -> dict[str, Any]:
-        """Atomically commit one immutable grant under ``fulfillment_id``."""
+        """Atomically commit one immutable grant under ``fulfillment_id``.
+
+        A command whose ID or digest is not its own raises ``ValueError``."""
 
         owner = _principal(owner_scheme, owner_id, field="owner")
         if owner is None:
             raise ValueError("owner is required")
         key_target = KeyDisposition(mode=key_mode, key_id=key_id)
-        IssuanceRequest(
+        require_issuance_identity(
             negotiation_id=negotiation_id,
             fulfillment_id=fulfillment_id,
             owner=owner,
@@ -133,7 +135,6 @@ class KeysService:
             quantity=quantity,
             key=key_target,
             request_digest=request_digest,
-            capacity_reservation_id=capacity_reservation_id,
         )
 
         with self._lock, self._session_factory() as db:

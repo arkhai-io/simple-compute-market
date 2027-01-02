@@ -42,7 +42,6 @@ would share, and no scenario declares it.
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Callable
 from typing import Any
 
@@ -54,11 +53,11 @@ from market_resource_pools_contracts.hints import (
     UNCONFIRMED_FUNDING_SECONDS_POLICY_TAG,
 )
 from market_resource_pools_contracts import PoolCreate, PoolUpdate
-from compute_provisioning_client import ComputeProvisioningError
-from market_resource_pools_client import SyncResourcePoolClient
+from compute_provisioning_client import RefusalError
 from compute_provisioning_contracts import ConnectionSubmission
 
 from tests.e2e.roles.helpers.hosts import register_e2e_host
+from tests.helpers.provisioning import stated
 
 #: One executor per scenario, so no scenario's declaration changes what another can
 #: reserve, as one declaration per executor requires.
@@ -121,6 +120,13 @@ E2E_LIVE_TERM_END_HOST = "kvm-live-term-end"
 E2E_LIVE_SELLER_FILING_HOST = "kvm-live-seller-filing"
 E2E_LIVE_CONTESTED_CASE_HOST = "kvm-live-contested-case"
 E2E_LIVE_EARLIER_EVIDENCE_HOST = "kvm-live-earlier-evidence"
+E2E_LIVE_NOTICE_BUYER_STOP_HOST = "kvm-live-notice-buyer-stop"
+E2E_LIVE_LATE_START_HOST = "kvm-live-late-start"
+E2E_LIVE_UNDELIVERED_HOST = "kvm-live-undelivered"
+E2E_LIVE_SETUP_ALONE_HELD_HOST = "kvm-live-setup-alone-held"
+E2E_LIVE_SITE_END_UNHEARD_HOST = "kvm-live-site-end-unheard"
+E2E_LIVE_CONTESTED_EVIDENCE_HOST = "kvm-live-contested-evidence"
+E2E_LIVE_PAID_OUT_HOST = "kvm-live-paid-out"
 
 #: One pool per scenario, for the same reason as one executor per scenario: a
 #: pool's `listing_mode` is resolved per pool, and its structural default flips to
@@ -177,6 +183,13 @@ E2E_LIVE_TERM_END_POOL_ID = "compute-e2e-live-term-end-pool"
 E2E_LIVE_SELLER_FILING_POOL_ID = "compute-e2e-live-seller-filing-pool"
 E2E_LIVE_CONTESTED_CASE_POOL_ID = "compute-e2e-live-contested-case-pool"
 E2E_LIVE_EARLIER_EVIDENCE_POOL_ID = "compute-e2e-live-earlier-evidence-pool"
+E2E_LIVE_NOTICE_BUYER_STOP_POOL_ID = "compute-e2e-live-notice-buyer-stop-pool"
+E2E_LIVE_LATE_START_POOL_ID = "compute-e2e-live-late-start-pool"
+E2E_LIVE_UNDELIVERED_POOL_ID = "compute-e2e-live-undelivered-pool"
+E2E_LIVE_SETUP_ALONE_HELD_POOL_ID = "compute-e2e-live-setup-alone-held-pool"
+E2E_LIVE_SITE_END_UNHEARD_POOL_ID = "compute-e2e-live-site-end-unheard-pool"
+E2E_LIVE_CONTESTED_EVIDENCE_POOL_ID = "compute-e2e-live-contested-evidence-pool"
+E2E_LIVE_PAID_OUT_POOL_ID = "compute-e2e-live-paid-out-pool"
 
 #: The resource each VM dispute scenario lists. A listing's binding to its
 #: resource outlives the listing, so no two scenarios on one stack list the same.
@@ -187,7 +200,7 @@ E2E_DISPUTE_MEDIATION_UNAVAILABLE_RESOURCE_ID = "compute-e2e-dispute-mediation-u
 E2E_DISPUTE_PAYMENTS_HOLD_RESOURCE_ID = "compute-e2e-dispute-payments-hold-001"
 E2E_DISPUTE_HOLD_PASSED_RESOURCE_ID = "compute-e2e-dispute-hold-passed-001"
 #: The resource each VM rate servicing row, the watchdog cases and each rate-deal
-#: dispute row list, and the GPU model only it declares, which the module's
+#: dispute row list, and the GPU model no other lane module declares, which the module's
 #: ``market buy`` discovers it by. Each model is one the registry's filter spec admits
 #: (``core_registry/filter-spec.yaml``): its publication route refuses a listing
 #: naming a model outside that list, so the storefront holds the listing open
@@ -260,6 +273,27 @@ E2E_LIVE_CONTESTED_CASE_RESOURCE_ID = "compute-e2e-live-contested-case-001"
 E2E_LIVE_CONTESTED_CASE_GPU_MODEL = "RTX 3070"
 E2E_LIVE_EARLIER_EVIDENCE_RESOURCE_ID = "compute-e2e-live-earlier-evidence-001"
 E2E_LIVE_EARLIER_EVIDENCE_GPU_MODEL = "RTX 5000 Ada"
+#: The filter spec admits too few models for every lane row and live module to
+#: declare its own, so the live modules below declare their lane twins'. A lane
+#: and a live topology are separate stacks: on a lane's, a live module
+#: registers none of its supply, its first prerequisite refusing the lane's own
+#: payments double before any stage, and a live topology runs only the live modules
+#: (``e2e-tests/README.md``, "Live verification"). The live modules' models
+#: differ among themselves.
+E2E_LIVE_NOTICE_BUYER_STOP_RESOURCE_ID = "compute-e2e-live-notice-buyer-stop-001"
+E2E_LIVE_NOTICE_BUYER_STOP_GPU_MODEL = E2E_RATE_NOTICE_BUYER_STOP_GPU_MODEL
+E2E_LIVE_LATE_START_RESOURCE_ID = "compute-e2e-live-late-start-001"
+E2E_LIVE_LATE_START_GPU_MODEL = E2E_RATE_LATE_START_GPU_MODEL
+E2E_LIVE_UNDELIVERED_RESOURCE_ID = "compute-e2e-live-undelivered-001"
+E2E_LIVE_UNDELIVERED_GPU_MODEL = E2E_RATE_UNDELIVERED_GPU_MODEL
+E2E_LIVE_SETUP_ALONE_HELD_RESOURCE_ID = "compute-e2e-live-setup-alone-held-001"
+E2E_LIVE_SETUP_ALONE_HELD_GPU_MODEL = E2E_RATE_SETUP_ALONE_HELD_GPU_MODEL
+E2E_LIVE_SITE_END_UNHEARD_RESOURCE_ID = "compute-e2e-live-site-end-unheard-001"
+E2E_LIVE_SITE_END_UNHEARD_GPU_MODEL = E2E_RATE_SITE_END_UNHEARD_GPU_MODEL
+E2E_LIVE_CONTESTED_EVIDENCE_RESOURCE_ID = "compute-e2e-live-contested-evidence-001"
+E2E_LIVE_CONTESTED_EVIDENCE_GPU_MODEL = E2E_RATE_CONTESTED_EVIDENCE_GPU_MODEL
+E2E_LIVE_PAID_OUT_RESOURCE_ID = "compute-e2e-live-paid-out-001"
+E2E_LIVE_PAID_OUT_GPU_MODEL = E2E_RATE_PAID_OUT_GPU_MODEL
 
 
 def resource_gpus(resource: dict[str, Any]) -> tuple[int, str] | None:
@@ -284,11 +318,6 @@ def claim_attributes(resource: dict[str, Any], *, resource_id: str) -> dict[str,
     """
     gpus = resource_gpus(resource)
     return {"resource_id": resource_id, **({"gpu_count": gpus[0]} if gpus else {})}
-
-
-def _pools(provisioning_client: Any) -> SyncResourcePoolClient:
-    """Pool administration over the family client's signing transport."""
-    return SyncResourcePoolClient(provisioning_client)
 
 
 def register_e2e_pool(
@@ -334,8 +363,8 @@ def register_e2e_pool(
     # lookup. A transport or auth failure means the service is unreachable, and
     # creating on top of that would report success over an error.
     try:
-        existing = _pools(provisioning_client).get_pool(pool_id)
-    except ComputeProvisioningError:
+        existing = provisioning_client.get_pool_sync(pool_id)
+    except RefusalError:
         existing = None
 
     if existing is not None:
@@ -355,14 +384,14 @@ def register_e2e_pool(
         }
         config_changed = provider_config is not None and existing.provider_config != provider_config
         if config_changed or any(tags.get(k) != v for k, v in wanted.items()):
-            _pools(provisioning_client).patch_pool(pool_id, PoolUpdate(
+            provisioning_client.patch_pool_sync(pool_id, stated(PoolUpdate(
                 policy_tags={**tags, **wanted},
                 **({"provider_config": provider_config} if provider_config is not None else {}),
-            ))
-            return _pools(provisioning_client).get_pool(pool_id)
+            )))
+            return provisioning_client.get_pool_sync(pool_id)
         return existing
 
-    _pools(provisioning_client).create_pool(PoolCreate(
+    provisioning_client.create_pool_sync(stated(PoolCreate(
         id=pool_id,
         label=label or pool_id,
         provider="vm.ansible",
@@ -381,8 +410,8 @@ def register_e2e_pool(
                if unconfirmed_funding is not None else {}),
         },
         provider_config=provider_config or {},
-    ))
-    return _pools(provisioning_client).get_pool(pool_id)
+    )))
+    return provisioning_client.get_pool_sync(pool_id)
 
 
 def _backed_declarations(deliverable_modes: tuple[str, ...]) -> dict[str, Any]:
@@ -430,19 +459,17 @@ def declare_e2e_capacity(
     default here would silently disagree with one of them. A declaration missing
     either reproduces the `no_matching_inventory` refusal this helper prevents.
     """
-    # The capacity-admin client is async-only, so the call is driven here
-    # rather than making every caller async: these helpers run from synchronous
-    # test stages, and one `asyncio.run` at the boundary keeps that so.
-    return asyncio.run(
-        site_admin_client.register_resource(
-            resource_id,
-            total_units=sellable_units,
-            resource_type="compute.gpu",
-            pool_id=pool_id,
-            capacity=_declared_capacity(sellable_units, capacity),
-            host_id=host_id, attributes={**attributes},
-        )
-    )
+    return site_admin_client.register_resource_sync(
+        resource_id,
+        {
+            **({"total_units": sellable_units} if sellable_units is not None else {}),
+            "resource_type": "compute.gpu",
+            "pool_id": pool_id,
+            "capacity": _declared_capacity(sellable_units, capacity),
+            "host_id": host_id,
+            "attributes": {**attributes},
+        },
+    ).to_dict()
 
 
 def _declared_capacity(
@@ -541,7 +568,7 @@ def refresh_storefront_projections(storefront_client: Any) -> dict[str, Any]:
     treating it as one is how an inventory failure becomes a negotiation failure
     three layers away.
     """
-    result = storefront_client.admin_refresh_site_projections()
+    result = storefront_client.refresh_site_projections_sync().to_dict()
     sites = result.get("sites") or {}
     assert sites, "storefront reported no capacity sites after a projection refresh"
 

@@ -7,6 +7,7 @@ import base64
 import typer
 from market_core.schemas import Agreement
 from core_buyer.buyer_config import ResolvedBuyerIdentity
+from core_buyer.storefront_calls import STOREFRONT_FAILURES, failure_text
 from market_deal_lifecycle_buyer import WaitClock
 from rich.console import Console
 
@@ -58,14 +59,25 @@ def run_settle_from_log(
             base64.b64decode(deal.agreement_bytes, validate=True),
         ), waivers=waivers)
     log.event("settle_resumed", resumed_from=run_id)
-    return stage.resume(BuyerResumeContext(
+    context = BuyerResumeContext(
         run_id=run_id, deal=deal, log=log, signer=signer,
         resolve_seller_principals=make_deal_publisher_trust_resolver(run_id, deal, signer),
-        resolve_policy=resolve_buyer_settlement_policy,
+        # The run's own waivers, with the dispute authorities this buyer accepts now.
+        resolve_policy=lambda: resolve_buyer_settlement_policy(identity=identity, waivers=waivers),
         resolve_address_book=chain_address_book,
         poll_interval=poll_interval, timeout=settlement_timeout,
         console=console or Console(), clock=clock,
-    ))
+    )
+    try:
+        return stage.resume(context)
+    except typer.Exit:
+        # A stage that ended the run itself; a ``typer.Exit`` is a ``RuntimeError``.
+        raise
+    except STOREFRONT_FAILURES as exc:
+        error = failure_text(exc)
+        log.end("error", error=error)
+        typer.secho(f"Settlement failed: {error}", err=True, fg=typer.colors.RED)
+        raise typer.Exit(1) from exc
 
 
 def register(app: typer.Typer) -> None:

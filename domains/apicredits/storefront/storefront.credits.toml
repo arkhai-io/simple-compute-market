@@ -1,4 +1,4 @@
-# API-credits seller — local docker-compose stack.
+# API-credits seller — the development overlay's profile, compose.apicredits-local.yml.
 # Anvil default account #3; deterministic local chain. DO NOT use these
 # keys on any public network.
 #
@@ -89,7 +89,6 @@ identities = [
 # The credits service this storefront sells for. It hosts the quota ledger
 # selected explicitly below and the separate issuance/keys mechanism API.
 service_url         = "http://credits-service:8082"
-admin_key_file      = "/run/secrets/arkhai/api-credits-admin-key"
 
 [capacity]
 # Poll fast — the suite waits on delta-driven listing reconciliation.
@@ -128,8 +127,8 @@ identities = [
 #
 # Public half of dev-env/identities/api-credits-service.ed25519. Setting
 # this is half of the signed-authentication flip; the other half is
-# APICREDITS_SITE_SIGNING_KEY_FILE on the service in
-# domains/apicredits/compose.yml.
+# site_signing_key_file in the service's profile,
+# dev-env/apicredits/config-stack.yml.
 identities = [
   { scheme = "ed25519", identifier = "MheGyI4OZPRUijPSgdBucxha4zXw5mJ5hSELYon6x_c" },
 ]

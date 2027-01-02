@@ -97,12 +97,12 @@ gives for a stack run unattended from a clean checkout. The end-to-end lanes run
 and a storefront composing contact exchange refuses to start without a keyset. Each
 keyset sits in its storefront's secret overlay under `dev-env/identities/`
 (`bob.storefront.secrets.toml`, `bare-metal.storefront.secrets.toml`,
-`alice.storefront.secrets.toml`), one file that the lanes and the full local stack
-both mount, through `compose.vms-local.yml` and `compose.bare-metal-local.yml`, and
-that `make -C helm topology-secrets` (`helm/scripts/topology-secrets.sh`) copies into
-the local cluster's runtime Secrets, `arkhai-bob-runtime` and
-`arkhai-bare-metal-storefront-runtime`, so each storefront has one development
-keyset. No storefront stack reads a gitignored copy of its overlay, so no `.example`
+`alice.storefront.secrets.toml`), one file that the lanes mount, through
+`compose.vms-local.yml`, which a local run outside them layers too, and
+`compose.bare-metal-local.yml`, and that `make -C helm topology-secrets`
+(`helm/scripts/topology-secrets.sh`) copies into the local cluster's runtime Secrets,
+`arkhai-bob-runtime` and `arkhai-bare-metal-storefront-runtime`, so each storefront
+has one development keyset. No storefront stack reads a gitignored copy of its overlay, so no `.example`
 and no generating target exist. Each keyset was generated once with Tink's Python API
 and committed
 ([`dev-env/identities/README.md`, "The introduction custody keysets"](../../../dev-env/identities/README.md#the-introduction-custody-keysets)

@@ -1,6 +1,7 @@
 """Unit tests for the buyer-as-client negotiation library.
 
-Mocks the HTTP transport and verifies that the negotiation loop:
+Stands in for the seller beneath the buyer's storefront client and verifies that the
+negotiation loop:
 - handles the seller's immediate-accept short-circuit on round 0
 - propagates seller-initiated exits
 - terminates after max_rounds
@@ -15,13 +16,18 @@ from __future__ import annotations
 
 import base64
 import json
-from dataclasses import dataclass
-from unittest.mock import patch
+from pathlib import Path
 
 import pytest
 
 
-from market_policy.negotiation_middleware import load_negotiation_chain
+from market_policy import negotiation_middleware
+from market_policy.negotiation_middleware import (
+    NegotiationContext,
+    NegotiationRound,
+    load_negotiation_chain,
+    run_negotiation_chain,
+)
 from market_policy.scalar_policies import parse_wire_amount
 
 from market_core.schemas import (
@@ -32,13 +38,23 @@ from market_core.schemas import (
     derive_settlement_option_id,
 )
 from market_identity import principal_text
-from arkhai_vms_buyer.buyer_client import NegotiationOutcome, negotiate_with_seller
+from arkhai_vms_buyer.buyer_client import (
+    NegotiationOutcome,
+    _rl_policy_settings,
+    load_buyer_chain,
+    negotiate_with_seller,
+)
+from arkhai_vms_buyer.storefront_calls import vm_storefront_calls
+from arkhai_vms_negotiation.rl.settings import (
+    DEFAULT_BUYER_MODEL_PATH,
+    RL_DIRECTORY,
+    RlPolicySettings,
+)
 from arkhai_vms import VmProvisionTerms, make_vm_provision_terms
 from identity_helpers import (
     BUYER_SIGNER,
     alkahest_option,
     seller_principals,
-    signed_response_headers,
 )
 from market_core.schemas import (
     Agreement,
@@ -150,7 +166,7 @@ def _example_accept_reply(
                     "claimant": "seller",
                     "payer_principal": buyer.model_dump(mode="json"),
                     "claimant_principal": seller.model_dump(mode="json"),
-                    "amount": amount,
+                    "amount": str(amount),
                     "asset": option.price_asset,
                     "expiration_unix": selection.expiration_unix,
                     "conditions": [dict(option.settlement_params["condition"])],
@@ -172,25 +188,9 @@ def _example_accept_reply(
 # ---------------------------------------------------------------------------
 
 
-@dataclass
-class _MockResponse:
-    status: int
-    text: str
-    headers: dict[str, str] | None = None
-
-    def read(self):
-        return self.text.encode("utf-8")
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_):
-        pass
-
-
 def _with_round_zero_provision(req, body):
     if (
-        req.full_url.endswith("/api/v1/negotiate/new")
+        req.url.path.endswith("/api/v1/negotiate/new")
         and body.get("action") in {"counter", "accept"}
         and "accepted_provision_terms" not in body
     ):
@@ -204,8 +204,8 @@ def _with_round_zero_provision(req, body):
 def _with_accepted_agreement(req, body):
     if body.get("action") != "accept" or body.get("agreement") is not None:
         return body
-    request_body = json.loads(req.data.decode("utf-8")) if req.data else {}
-    negotiation_id = body.get("negotiation_id") or req.full_url.rstrip("/").rsplit("/", 1)[-1]
+    request_body = json.loads(req.content) if req.content else {}
+    negotiation_id = body.get("negotiation_id") or req.url.path.rsplit("/", 1)[-1]
     listing_id = request_body.get("listing_id") or "seller-1"
     proposal = body.get("proposal")
     fields = proposal.get("fields") if isinstance(proposal, dict) else None
@@ -265,40 +265,23 @@ def _with_accepted_agreement(req, body):
     }
 
 
-def _signed_mock_response(req, body):
-    body = _with_round_zero_provision(req, body)
-    body = _with_accepted_agreement(req, body)
-    return _MockResponse(
-        status=200,
-        text=json.dumps(body),
-        headers=signed_response_headers(req, body),
-    )
+def _whole(req, body):
+    return _with_accepted_agreement(req, _with_round_zero_provision(req, body))
 
 
-def _urlopen_fake(responses):
-    """Return a urlopen replacement that yields the given responses in order."""
-    it = iter(responses)
+def _in_turn(responses):
+    """Answers each request with the next of ``responses``."""
 
-    def _fn(req, timeout=None):
-        body = next(it)
-        body = _with_round_zero_provision(req, body)
-        body = _with_accepted_agreement(req, body)
-        return _MockResponse(
-            status=200,
-            text=json.dumps(body),
-            headers=signed_response_headers(req, body),
-        )
-
-    return _fn
+    remaining = iter(responses)
+    return lambda req: _whole(req, next(remaining))
 
 
 _BUYER_PK = "0x" + "11" * 32
 _BUYER_ADDR = "0x" + "cc" * 20
 
 
-@patch("core_buyer.negotiation_client.urllib.request.urlopen")
-def test_round_0_seller_accepts_immediately(mock_urlopen):
-    mock_urlopen.side_effect = _urlopen_fake(
+def test_round_0_seller_accepts_immediately(seller):
+    seller.answer = _in_turn(
         [
             {
                 "negotiation_id": "neg-1",
@@ -310,7 +293,7 @@ def test_round_0_seller_accepts_immediately(mock_urlopen):
     outcome = negotiate_with_seller(
         seller_url="http://seller:8001",
         principal=BUYER_SIGNER.identity,
-        signer=BUYER_SIGNER,
+        storefront_calls=vm_storefront_calls(BUYER_SIGNER),
         resolve_seller_principals=seller_principals,
         listing_id="seller-1",
         initial_price=50,
@@ -326,15 +309,14 @@ def test_round_0_seller_accepts_immediately(mock_urlopen):
 
 @pytest.mark.parametrize("listing", [None, {"listing_id": "seller-1", "max_duration_seconds": 7200}],
                          ids=["without-a-listing", "with-a-listing"])
-@patch("core_buyer.negotiation_client.urllib.request.urlopen")
-def test_the_accepted_disclosure_names_the_run_s_waivers(mock_urlopen, listing, capsys):
-    mock_urlopen.side_effect = _urlopen_fake(
+def test_the_accepted_disclosure_names_the_run_s_waivers(seller, listing, capsys):
+    seller.answer = _in_turn(
         [{"negotiation_id": "neg-1", "action": "accept", "proposal": _seller_proposal(50)}]
     )
     outcome = negotiate_with_seller(
         seller_url="http://seller:8001",
         principal=BUYER_SIGNER.identity,
-        signer=BUYER_SIGNER,
+        storefront_calls=vm_storefront_calls(BUYER_SIGNER),
         resolve_seller_principals=seller_principals,
         listing_id="seller-1",
         initial_price=50,
@@ -351,8 +333,7 @@ def test_the_accepted_disclosure_names_the_run_s_waivers(mock_urlopen, listing, 
     assert "Waivers in force: --allow-no-penalty" in shown
 
 
-@patch("core_buyer.negotiation_client.urllib.request.urlopen")
-def test_round_0_example_selection_is_pinned_and_returned(mock_urlopen):
+def test_round_0_example_selection_is_pinned_and_returned(seller):
     seen_body = {}
     option = _example_option()
     selection = SettlementSelection(
@@ -361,9 +342,9 @@ def test_round_0_example_selection_is_pinned_and_returned(mock_urlopen):
         expiration_unix=1_800_000_000,
     )
 
-    def _capture(req, timeout=None):
-        seen_body.update(json.loads(req.data.decode("utf-8")))
-        return _signed_mock_response(
+    def _capture(req):
+        seen_body.update(json.loads(req.content))
+        return _whole(
             req,
             _example_accept_reply(
                 negotiation_id="neg-hosted",
@@ -373,11 +354,11 @@ def test_round_0_example_selection_is_pinned_and_returned(mock_urlopen):
             ),
         )
 
-    mock_urlopen.side_effect = _capture
+    seller.answer = _capture
     outcome = negotiate_with_seller(
         seller_url="http://seller:8001",
         principal=BUYER_SIGNER.identity,
-        signer=BUYER_SIGNER,
+        storefront_calls=vm_storefront_calls(BUYER_SIGNER),
         resolve_seller_principals=seller_principals,
         listing_id="seller-1",
         initial_price=50,
@@ -388,15 +369,14 @@ def test_round_0_example_selection_is_pinned_and_returned(mock_urlopen):
         validate_acceptance=None,  # This synthetic option exercises core's selection pin, not an escrow codec.
     )
 
-    assert seen_body["proposal"]["settlement_selection"] == selection.model_dump()
+    assert seen_body["settlement_selection"] == selection.model_dump()
     assert outcome.settlement_selection == selection
     assert outcome.settlement_plan is not None
     assert outcome.settlement_plan.obligations[0].mechanism == "alkahest.v1"
 
 
-@patch("core_buyer.negotiation_client.urllib.request.urlopen")
 def test_round_0_delegates_domain_plan_semantics_after_universal_checks(
-    mock_urlopen,
+    seller,
 ):
     base = _example_option()
     params = {**base.settlement_params, "domain_binding": {"resource": "resource-1"}}
@@ -423,13 +403,13 @@ def test_round_0_delegates_domain_plan_semantics_after_universal_checks(
     reply["settlement_plan"]["service_terms"] = {
         "domain.v1": {"resource": "resource-1"}
     }
-    mock_urlopen.side_effect = _urlopen_fake([reply])
+    seller.answer = _in_turn([reply])
     validated = []
 
     outcome = negotiate_with_seller(
         seller_url="http://seller:8001",
         principal=BUYER_SIGNER.identity,
-        signer=BUYER_SIGNER,
+        storefront_calls=vm_storefront_calls(BUYER_SIGNER),
         resolve_seller_principals=seller_principals,
         listing_id="seller-1",
         initial_price=50,
@@ -445,16 +425,15 @@ def test_round_0_delegates_domain_plan_semantics_after_universal_checks(
     assert validated == [outcome.settlement_plan]
 
 
-@patch("core_buyer.negotiation_client.urllib.request.urlopen")
-def test_a_purchase_holds_the_signed_horizon_to_the_listing_it_negotiated(mock_urlopen):
-    mock_urlopen.side_effect = _urlopen_fake(
+def test_a_purchase_holds_the_signed_horizon_to_the_listing_it_negotiated(seller):
+    seller.answer = _in_turn(
         [{"negotiation_id": "neg-1", "action": "accept", "proposal": _seller_proposal(50)}]
     )
     with pytest.raises(RuntimeError, match="accepted horizon refused: .*bound of 1800"):
         negotiate_with_seller(
             seller_url="http://seller:8001",
             principal=BUYER_SIGNER.identity,
-            signer=BUYER_SIGNER,
+            storefront_calls=vm_storefront_calls(BUYER_SIGNER),
             resolve_seller_principals=seller_principals,
             listing_id="seller-1",
             initial_price=50,
@@ -465,10 +444,9 @@ def test_a_purchase_holds_the_signed_horizon_to_the_listing_it_negotiated(mock_u
         )
 
 
-@patch("core_buyer.negotiation_client.urllib.request.urlopen")
-def test_a_resumed_purchase_holds_the_horizon_to_the_terms_it_opened_with(mock_urlopen):
+def test_a_resumed_purchase_holds_the_horizon_to_the_terms_it_opened_with(seller):
     # The seller signs the default 3600-second terms; the run opened with 7200.
-    mock_urlopen.side_effect = _urlopen_fake(
+    seller.answer = _in_turn(
         [{"negotiation_id": "neg-1", "action": "accept", "proposal": _seller_proposal(50)}]
     )
 
@@ -479,7 +457,7 @@ def test_a_resumed_purchase_holds_the_horizon_to_the_terms_it_opened_with(mock_u
         negotiate_with_seller(
             seller_url="http://seller:8001",
             principal=BUYER_SIGNER.identity,
-            signer=BUYER_SIGNER,
+            storefront_calls=vm_storefront_calls(BUYER_SIGNER),
             resolve_seller_principals=seller_principals,
             listing_id="seller-1",
             initial_price=0,
@@ -493,8 +471,7 @@ def test_a_resumed_purchase_holds_the_horizon_to_the_terms_it_opened_with(mock_u
         )
 
 
-@patch("core_buyer.negotiation_client.urllib.request.urlopen")
-def test_round_0_rejects_signed_seller_selection_substitution(mock_urlopen):
+def test_round_0_rejects_signed_seller_selection_substitution(seller):
     option = _example_option()
     selection = SettlementSelection(
         option_id=option.option_id,
@@ -508,13 +485,13 @@ def test_round_0_rejects_signed_seller_selection_substitution(mock_urlopen):
         option=option,
         amount=50,
     )
-    mock_urlopen.side_effect = _urlopen_fake([reply])
+    seller.answer = _in_turn([reply])
 
     with pytest.raises(RuntimeError, match="settlement_selection differs"):
         negotiate_with_seller(
             seller_url="http://seller:8001",
             principal=BUYER_SIGNER.identity,
-            signer=BUYER_SIGNER,
+            storefront_calls=vm_storefront_calls(BUYER_SIGNER),
             resolve_seller_principals=seller_principals,
             listing_id="seller-1",
             initial_price=50,
@@ -527,8 +504,7 @@ def test_round_0_rejects_signed_seller_selection_substitution(mock_urlopen):
         )
 
 
-@patch("core_buyer.negotiation_client.urllib.request.urlopen")
-def test_later_accept_rejects_plan_amount_substitution_before_observer(mock_urlopen):
+def test_later_accept_rejects_plan_amount_substitution_before_observer(seller):
     option = _example_option()
     selection = SettlementSelection(
         option_id=option.option_id,
@@ -541,8 +517,8 @@ def test_later_accept_rejects_plan_amount_substitution_before_observer(mock_urlo
         option=option,
         amount=90,
     )
-    final_reply["settlement_plan"]["obligations"][0]["amount"] = 91
-    mock_urlopen.side_effect = _urlopen_fake(
+    final_reply["settlement_plan"]["obligations"][0]["amount"] = "91"
+    seller.answer = _in_turn(
         [
             {
                 **_example_accept_reply(
@@ -562,7 +538,7 @@ def test_later_accept_rejects_plan_amount_substitution_before_observer(mock_urlo
         negotiate_with_seller(
             seller_url="http://seller:8001",
             principal=BUYER_SIGNER.identity,
-            signer=BUYER_SIGNER,
+            storefront_calls=vm_storefront_calls(BUYER_SIGNER),
             resolve_seller_principals=seller_principals,
             listing_id="seller-1",
             initial_price=50,
@@ -578,13 +554,12 @@ def test_later_accept_rejects_plan_amount_substitution_before_observer(mock_urlo
     assert len(observed) == 1
 
 
-@patch("core_buyer.negotiation_client.urllib.request.urlopen")
-def test_round_0_request_preserves_literal_fields(mock_urlopen):
+def test_round_0_request_preserves_literal_fields(seller):
     seen_body = {}
 
-    def _capture(req, timeout=None):
-        seen_body.update(json.loads(req.data.decode("utf-8")))
-        return _signed_mock_response(
+    def _capture(req):
+        seen_body.update(json.loads(req.content))
+        return _whole(
             req,
             {
                 "negotiation_id": "neg-1",
@@ -593,12 +568,12 @@ def test_round_0_request_preserves_literal_fields(mock_urlopen):
             },
         )
 
-    mock_urlopen.side_effect = _capture
+    seller.answer = _capture
     token = "0x" + "ef" * 20
     negotiate_with_seller(
         seller_url="http://seller:8001",
         principal=BUYER_SIGNER.identity,
-        signer=BUYER_SIGNER,
+        storefront_calls=vm_storefront_calls(BUYER_SIGNER),
         resolve_seller_principals=seller_principals,
         listing_id="seller-1",
         initial_price=50,
@@ -635,13 +610,12 @@ def test_round_0_request_preserves_literal_fields(mock_urlopen):
     }
 
 
-@patch("core_buyer.negotiation_client.urllib.request.urlopen")
-def test_round_0_request_omits_amount_for_amountless_escrow(mock_urlopen):
+def test_round_0_request_omits_amount_for_amountless_escrow(seller):
     seen_body = {}
 
-    def _capture(req, timeout=None):
-        seen_body.update(json.loads(req.data.decode("utf-8")))
-        return _signed_mock_response(
+    def _capture(req):
+        seen_body.update(json.loads(req.content))
+        return _whole(
             req,
             {
                 "negotiation_id": "neg-1",
@@ -657,11 +631,11 @@ def test_round_0_request_omits_amount_for_amountless_escrow(mock_urlopen):
             },
         )
 
-    mock_urlopen.side_effect = _capture
+    seller.answer = _capture
     negotiate_with_seller(
         seller_url="http://seller:8001",
         principal=BUYER_SIGNER.identity,
-        signer=BUYER_SIGNER,
+        storefront_calls=vm_storefront_calls(BUYER_SIGNER),
         resolve_seller_principals=seller_principals,
         listing_id="seller-1",
         initial_price=0,
@@ -683,13 +657,12 @@ def test_round_0_request_omits_amount_for_amountless_escrow(mock_urlopen):
     assert proposal["literal_fields"] == {"attestationUid": "0x" + "aa" * 32}
 
 
-@patch("core_buyer.negotiation_client.urllib.request.urlopen")
-def test_round_0_request_preserves_rates(mock_urlopen):
+def test_round_0_request_preserves_rates(seller):
     seen_body = {}
 
-    def _capture(req, timeout=None):
-        seen_body.update(json.loads(req.data.decode("utf-8")))
-        return _signed_mock_response(
+    def _capture(req):
+        seen_body.update(json.loads(req.content))
+        return _whole(
             req,
             {
                 "negotiation_id": "neg-1",
@@ -698,12 +671,12 @@ def test_round_0_request_preserves_rates(mock_urlopen):
             },
         )
 
-    mock_urlopen.side_effect = _capture
+    seller.answer = _capture
     rates = [{"field": "amount", "per": "hour", "value": "50"}]
     negotiate_with_seller(
         seller_url="http://seller:8001",
         principal=BUYER_SIGNER.identity,
-        signer=BUYER_SIGNER,
+        storefront_calls=vm_storefront_calls(BUYER_SIGNER),
         resolve_seller_principals=seller_principals,
         listing_id="seller-1",
         initial_price=50,
@@ -722,9 +695,8 @@ def test_round_0_request_preserves_rates(mock_urlopen):
     assert seen_body["proposal"]["rates"] == rates
 
 
-@patch("core_buyer.negotiation_client.urllib.request.urlopen")
-def test_round_0_seller_exits(mock_urlopen):
-    mock_urlopen.side_effect = _urlopen_fake(
+def test_round_0_seller_exits(seller):
+    seller.answer = _in_turn(
         [
             {
                 "negotiation_id": "neg-1",
@@ -736,7 +708,7 @@ def test_round_0_seller_exits(mock_urlopen):
     outcome = negotiate_with_seller(
         seller_url="http://seller:8001",
         principal=BUYER_SIGNER.identity,
-        signer=BUYER_SIGNER,
+        storefront_calls=vm_storefront_calls(BUYER_SIGNER),
         resolve_seller_principals=seller_principals,
         listing_id="seller-1",
         initial_price=10,
@@ -748,10 +720,9 @@ def test_round_0_seller_exits(mock_urlopen):
     assert outcome.reason == "price_unreasonable"
 
 
-@patch("core_buyer.negotiation_client.urllib.request.urlopen")
-def test_counter_loop_converges_to_accept(mock_urlopen):
+def test_counter_loop_converges_to_accept(seller):
     """Seller keeps countering, buyer accepts when under ceiling."""
-    mock_urlopen.side_effect = _urlopen_fake(
+    seller.answer = _in_turn(
         [
             # Round 0: seller counters at 90
             {
@@ -766,7 +737,7 @@ def test_counter_loop_converges_to_accept(mock_urlopen):
     outcome = negotiate_with_seller(
         seller_url="http://seller:8001",
         principal=BUYER_SIGNER.identity,
-        signer=BUYER_SIGNER,
+        storefront_calls=vm_storefront_calls(BUYER_SIGNER),
         resolve_seller_principals=seller_principals,
         listing_id="seller-1",
         initial_price=50,
@@ -779,11 +750,10 @@ def test_counter_loop_converges_to_accept(mock_urlopen):
     assert outcome.rounds == 1
 
 
-@patch("core_buyer.negotiation_client.urllib.request.urlopen")
-def test_default_listed_price_buyer_exits_above_bound(mock_urlopen):
+def test_default_listed_price_buyer_exits_above_bound(seller):
     """The listed_price default never haggles: a seller counter above the
     buyer's bound ends the negotiation with the buyer's exit."""
-    mock_urlopen.side_effect = _urlopen_fake(
+    seller.answer = _in_turn(
         [
             # Round 0: seller counters at 150 (buyer bound 100 → buyer exits)
             {
@@ -798,7 +768,7 @@ def test_default_listed_price_buyer_exits_above_bound(mock_urlopen):
     outcome = negotiate_with_seller(
         seller_url="http://seller:8001",
         principal=BUYER_SIGNER.identity,
-        signer=BUYER_SIGNER,
+        storefront_calls=vm_storefront_calls(BUYER_SIGNER),
         resolve_seller_principals=seller_principals,
         listing_id="seller-1",
         initial_price=50,
@@ -810,10 +780,9 @@ def test_default_listed_price_buyer_exits_above_bound(mock_urlopen):
     assert outcome.reason == "price_above_bound"
 
 
-@patch("core_buyer.negotiation_client.urllib.request.urlopen")
-def test_default_listed_price_accepts_counter_within_bound(mock_urlopen):
+def test_default_listed_price_accepts_counter_within_bound(seller):
     """A seller counter at/under the bound is accepted immediately."""
-    mock_urlopen.side_effect = _urlopen_fake(
+    seller.answer = _in_turn(
         [
             {
                 "negotiation_id": "neg-1",
@@ -826,7 +795,7 @@ def test_default_listed_price_accepts_counter_within_bound(mock_urlopen):
     outcome = negotiate_with_seller(
         seller_url="http://seller:8001",
         principal=BUYER_SIGNER.identity,
-        signer=BUYER_SIGNER,
+        storefront_calls=vm_storefront_calls(BUYER_SIGNER),
         resolve_seller_principals=seller_principals,
         listing_id="seller-1",
         initial_price=50,
@@ -838,10 +807,9 @@ def test_default_listed_price_accepts_counter_within_bound(mock_urlopen):
     assert outcome.agreed_amount == 90
 
 
-@patch("core_buyer.negotiation_client.urllib.request.urlopen")
-def test_counter_loop_seller_walks_away(mock_urlopen):
+def test_counter_loop_seller_walks_away(seller):
     """Opt-in bisection haggles: buyer counters, seller exits."""
-    mock_urlopen.side_effect = _urlopen_fake(
+    seller.answer = _in_turn(
         [
             # Round 0: seller counters at 150 (buyer ceiling 100 → buyer counters at 100 clamp)
             {
@@ -856,7 +824,7 @@ def test_counter_loop_seller_walks_away(mock_urlopen):
     outcome = negotiate_with_seller(
         seller_url="http://seller:8001",
         principal=BUYER_SIGNER.identity,
-        signer=BUYER_SIGNER,
+        storefront_calls=vm_storefront_calls(BUYER_SIGNER),
         resolve_seller_principals=seller_principals,
         listing_id="seller-1",
         initial_price=50,
@@ -870,10 +838,9 @@ def test_counter_loop_seller_walks_away(mock_urlopen):
     assert outcome.rounds == 1
 
 
-@patch("core_buyer.negotiation_client.urllib.request.urlopen")
-def test_buyer_exits_when_seller_unreasonable(mock_urlopen):
+def test_buyer_exits_when_seller_unreasonable(seller):
     """Seller counters far above ceiling → buyer exits."""
-    mock_urlopen.side_effect = _urlopen_fake(
+    seller.answer = _in_turn(
         [
             {
                 "negotiation_id": "neg-1",
@@ -887,7 +854,7 @@ def test_buyer_exits_when_seller_unreasonable(mock_urlopen):
     outcome = negotiate_with_seller(
         seller_url="http://seller:8001",
         principal=BUYER_SIGNER.identity,
-        signer=BUYER_SIGNER,
+        storefront_calls=vm_storefront_calls(BUYER_SIGNER),
         resolve_seller_principals=seller_principals,
         listing_id="seller-1",
         initial_price=50,
@@ -900,26 +867,14 @@ def test_buyer_exits_when_seller_unreasonable(mock_urlopen):
     assert outcome.reason == "price_above_bound"
 
 
-@patch("core_buyer.negotiation_client.urllib.request.urlopen")
-def test_signed_requests_carry_the_version_3_signature(mock_urlopen):
-    seen_headers = []
-
-    def _capture(req, timeout=None):
-        seen_headers.append(dict(req.header_items()))
-        return _signed_mock_response(
-            req,
-            {
-                "negotiation_id": "neg-1",
-                "action": "accept",
-                "proposal": _seller_proposal(50),
-            },
-        )
-
-    mock_urlopen.side_effect = _capture
+def test_signed_requests_carry_the_version_3_signature(seller):
+    seller.answer = _in_turn(
+        [{"negotiation_id": "neg-1", "action": "accept", "proposal": _seller_proposal(50)}]
+    )
     negotiate_with_seller(
         seller_url="http://seller:8001",
         principal=BUYER_SIGNER.identity,
-        signer=BUYER_SIGNER,
+        storefront_calls=vm_storefront_calls(BUYER_SIGNER),
         resolve_seller_principals=seller_principals,
         listing_id="seller-1",
         initial_price=50,
@@ -928,23 +883,20 @@ def test_signed_requests_carry_the_version_3_signature(mock_urlopen):
         escrow_proposal=_escrow_proposal(),
     )
     # One round, one request.
-    assert len(seen_headers) == 1
-    hdrs = seen_headers[0]
-    # urllib capitalizes — normalize.
-    hdrs_lower = {k.lower(): v for k, v in hdrs.items()}
-    assert hdrs_lower["market-role"] == "buyer"
-    assert hdrs_lower["market-operation"] == "negotiate_new"
-    assert hdrs_lower["market-resource"] == "seller-1"
-    signature_input = hdrs_lower["signature-input"]
+    [request] = seller.received
+    headers = request.headers
+    assert headers["market-role"] == "buyer"
+    assert headers["market-operation"] == "negotiate_new"
+    assert headers["market-resource"] == "seller-1"
+    signature_input = headers["signature-input"]
     assert 'tag="arkhai.market-request-signature.v3"' in signature_input
     assert f'keyid="{principal_text(BUYER_SIGNER.identity)}"' in signature_input
     assert "created=" in signature_input
-    assert hdrs_lower["signature"]
+    assert headers["signature"]
 
 
-@patch("core_buyer.negotiation_client.urllib.request.urlopen")
-def test_on_round_hook_receives_each_round(mock_urlopen):
-    mock_urlopen.side_effect = _urlopen_fake(
+def test_on_round_hook_receives_each_round(seller):
+    seller.answer = _in_turn(
         [
             {
                 "negotiation_id": "neg-1",
@@ -958,7 +910,7 @@ def test_on_round_hook_receives_each_round(mock_urlopen):
     negotiate_with_seller(
         seller_url="http://seller:8001",
         principal=BUYER_SIGNER.identity,
-        signer=BUYER_SIGNER,
+        storefront_calls=vm_storefront_calls(BUYER_SIGNER),
         resolve_seller_principals=seller_principals,
         listing_id="seller-1",
         initial_price=50,
@@ -993,3 +945,59 @@ def test_outcome_to_dict_shape():
         "reason": "max_rounds",
         "rounds": 10,
     }
+
+
+# ---------------------------------------------------------------------------
+# The RL policy's settings, read from the buyer's environment
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("stated", "count"),
+    [(None, 5), ("3", 3), ("0", 1), ("-2", 1), ("three", 5), ("", 5)],
+)
+def test_the_buyers_rl_node_type_count_falls_back_rather_than_refusing(
+    monkeypatch, stated, count
+):
+    monkeypatch.delenv("ARKHAI_NEGOTIATOR_BUYER_MODEL_PATH", raising=False)
+    monkeypatch.delenv("ARKHAI_NODE_TYPES", raising=False)
+    if stated is not None:
+        monkeypatch.setenv("ARKHAI_NODE_TYPES", stated)
+    assert _rl_policy_settings() == RlPolicySettings(node_types=count)
+
+
+@pytest.mark.parametrize(
+    ("stated", "path"),
+    [
+        (None, DEFAULT_BUYER_MODEL_PATH),
+        (" ", DEFAULT_BUYER_MODEL_PATH),
+        ("/models/buyer.pt", Path("/models/buyer.pt")),
+        ("models/other.pt", RL_DIRECTORY / "models" / "other.pt"),
+    ],
+)
+def test_the_buyers_rl_checkpoint_resolves_against_the_package(monkeypatch, stated, path):
+    monkeypatch.delenv("ARKHAI_NODE_TYPES", raising=False)
+    monkeypatch.delenv("ARKHAI_NEGOTIATOR_BUYER_MODEL_PATH", raising=False)
+    if stated is not None:
+        monkeypatch.setenv("ARKHAI_NEGOTIATOR_BUYER_MODEL_PATH", stated)
+    assert _rl_policy_settings() == RlPolicySettings(buyer_model_path=path)
+
+
+def test_an_rl_policy_in_the_buyers_chain_runs_with_the_buyers_settings(monkeypatch, tmp_path):
+    """The core loader calls the registrar this package installs, and the
+    registered policy looks for the checkpoint the variable names."""
+    pytest.importorskip("torch")
+    monkeypatch.setattr(
+        negotiation_middleware, "_REGISTRY", dict(negotiation_middleware._REGISTRY)
+    )
+    monkeypatch.setenv("ARKHAI_NEGOTIATOR_BUYER_MODEL_PATH", str(tmp_path / "missing.pt"))
+    chain = load_buyer_chain(policies=["rl"], chain_config_paths={})
+    proposal = _seller_proposal(9_500)
+    decision = run_negotiation_chain(
+        chain,
+        [NegotiationRound(round_number=0, sender="them", action="initial", proposal=proposal)],
+        NegotiationContext(
+            direction="minimize", our_reference_amount=10_000, our_escrow_proposal=proposal
+        ),
+    )
+    assert decision.reason == "rl_model_unavailable"

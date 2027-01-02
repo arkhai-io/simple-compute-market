@@ -16,13 +16,13 @@ compute service composition
 
 The offering-mode-neutral composition root lets generic services dispatch by recorded executor or provider identity without importing a concrete domain implementation.
 
-`provisioning/compute` (`compute_provisioning`) is the compute family's kit for cross-domain physical provisioning: executor registration, provisioning jobs, the operational host registry, lease lifecycle, shared release, job-backed fulfillment support, the mock mechanism, and the shared buyer-relay mechanism. Three further distributions sit beside it. `provisioning/compute/ansible` (`compute_provisioning_ansible`) is its optional Ansible implementation: the SSH connection codec, the Ansible process and inventory mechanics, the Ansible job executor and its mock runner, and connectivity probes. It depends on the base kit's job, executor, and host contracts, never the reverse, so a consumer of jobs or hosts installs no Ansible. `provisioning/compute/contracts` (`compute_provisioning_contracts`) holds the family's wire models and route contracts, and `provisioning/compute/client` (`compute_provisioning_client`) the typed sync and async clients built on them. Both are thin, so a caller does not install the kit to call the service, and they are split so that the server never depends on its own client. The VM and bare-metal adapters contribute their execution preparation, codecs, playbooks, result interpretation, credentials, and provider semantics, and neither imports the other or the deployed service.
+`provisioning/compute` (`compute_provisioning`) is the compute family's kit for cross-domain physical provisioning: executor registration, provisioning jobs, the operational host registry, lease lifecycle, shared release, job-backed fulfillment support, the mock mechanism, and the shared buyer-relay mechanism. Three further distributions sit beside it. `provisioning/compute/ansible` (`compute_provisioning_ansible`) is its optional Ansible implementation: the SSH connection codec, the Ansible process and inventory mechanics, the Ansible job executor and its mock runner, and connectivity probes. It depends on the base kit's job, executor, and host contracts, never the reverse, so a consumer of jobs or hosts installs no Ansible. `provisioning/compute/contracts` (`compute_provisioning_contracts`) holds the family's hand-written wire models, and `provisioning/compute/client` (`compute_provisioning_client`) the service's client, generated from the service's API specification. Both are thin, so a caller does not install the kit to call the service, and they are split so that the server never depends on its own client. The VM and bare-metal adapters contribute their execution preparation, codecs, playbooks, result interpretation, credentials, and provider semantics, and neither imports the other or the deployed service.
 
-The family's Ansible project, `provisioning/compute/iac/ansible`, owns the shared roles `frp-binary`, `relay-client`, `relay-proxy`, and `relay-server`. The client baseline and the host-local proxy operations are family behaviour, while each domain supplies its playbook call and its delivery interpretation. Domain playbooks name these roles bare: each domain's `ansible.cfg` adds the family roles directory to its search path for repository runs, and the provisioning image sets `ANSIBLE_ROLES_PATH` to the packaged family roles directory. The shared service Ansible configuration contains no domain path.
+The family's Ansible project, `provisioning/compute/iac/ansible`, owns the shared roles `frp-binary`, `relay-client`, `relay-proxy`, and `relay-server`. The client baseline and the host-local proxy operations are family behaviour, while each domain supplies its playbook call and its delivery interpretation. Domain playbooks name these roles bare: each domain's `ansible.cfg` adds the family roles directory to its search path for repository runs, and the provisioning service writes `ANSIBLE_ROLES_PATH` into its environment at startup from its `ansible_roles_path` setting, whose default is the family roles directory in its image. The shared service Ansible configuration contains no domain path.
 
 Executor selection is one table, in which `(offering_mode, action)` resolves to one complete job executor. Composition fills it from each adapter bundle's contributions and freezes it before the service accepts traffic. Under the service's mock profile each adapter composes its own mock executor on the compute-family mock mechanism, `compute_provisioning.jobs.executor_mock`, which provides rules matched against a job's opaque parameters, pause gates that report deterministically when a job is held, an evaluate-job dry run, and a framework-free rule route service that each adapter binds under its own `/test` prefix. A rule installed for one domain therefore never matches another domain's jobs, and mock output passes through the same codec a real run's output does. The mechanism serves the compute family only and is not a foundation kit.
 
-The mock mechanism is a worked instance of the five-piece route pattern ([`docs/guidance/engineering/implementation.md`, "Route contracts and their HTTP binding"](../../../docs/guidance/engineering/implementation.md#route-contracts-and-their-http-binding)) in which the family owns every piece but the binding's location. `compute_provisioning_contracts.mock_rules` holds the route-contract template, `MockRouteMount`, a path prefix and an operation-name prefix whose `route_declarations()` yields the rule add, list, delete, and resume routes and the evaluate-job route, and the wire models those routes answer with (`MockRuleAdded`, `MockRuleView`, `MockRuleDeleted`, `MockRuleResumed`, `MockJobEvaluation`, and the request `MockRuleCreate`). The family kit's `MockRuleRouteService` (`compute_provisioning.jobs.executor_mock`) answers with them, and `compute_provisioning_client`'s `MockRuleClient` and `SyncMockRuleClient` sign each call from a mount's declarations and return the same models. A domain states only its mount: VM's is `VM_MOCK_ROUTE_MOUNT`, `("/test", "provisioning_test")`, in `vm_provisioning_operator.routes`; bare metal's two values, `"/test/bare-metal"` and `"provisioning_test_bare_metal"`, live in `arkhai_bare_metal.provisioning_routes`, so `arkhai-bare-metal` keeps no compute dependency and its adapter builds the mount. Each adapter binds the route service under its mount's prefix and contributes the mount's declarations to the service's table. The evaluate-job request stays each domain's, since its fields are the domain's job parameters. A further compute domain mounts the mechanism by stating its two values.
+The mock mechanism's handlers are the family's, and its routes each domain's. `compute_provisioning_contracts.mock_rules` holds the wire models the routes answer with (`MockRuleAdded`, `MockRuleView`, `MockRuleDeleted`, `MockRuleResumed`, `MockJobEvaluation`, and the request `MockRuleCreate`), and the family kit's `MockRuleRouteService` (`compute_provisioning.jobs.executor_mock`) answers with them. Each domain's adapter binds that service to operations of its own, VM's `list_vm_mock_rules` and bare metal's `list_bare_metal_mock_rules` among them, and contributes the handlers; the service's specification declares each operation's path and signed name, and its one generated client calls them. The evaluate-job request stays each domain's, since its fields are the domain's job parameters. A further compute domain mounts the mechanism by declaring its operations and contributing the family's handlers for them.
 
 The service's database holds VM's tables, so its metadata (`db/database.py`) maps them and its one chain (`db/migrations.py`) composes the VM adapter's baseline, `vm_provisioning_adapter.migrations.BASELINE`, beside the baselines `kit/resource-pools`, `kit/site`, `kit/fulfillment`, the family kit's hosts, jobs and relays, and the service's own tables export, in foreign-key order, followed by the migrations after the v0.3.0 baseline. `deployment-state`'s "Service-owned migration history" still gives the migration command only its database; nothing injects VM's schema. A single chain is adequate while one compute domain owns provisioning-side tables. When a second domain needs its own, its adapter exports its baseline and migrations and the service's chain composes them in an order the contributions declare.
 
@@ -197,7 +197,7 @@ transaction, so the end, its event and its signed report commit or roll back
 together. The compute wire codec frames canonical payload bytes under
 `arkhai.site.lease-ended.v1`, and the table keeps the original signed wrapper,
 so every delivery and `LeaseView.end_reports`, the authenticated lease read,
-return the same bytes after a signer changes. The table has a retention of its
+carry the same signed payload, signer and proof after a signer changes. The table has a retention of its
 own, `retention_days.lease_end_reports`, unlimited by default
 ([configuration](configuration.md#operator-events)), and a report is kept
 while its event is, whatever that retention, so a delivery never finds its
@@ -284,7 +284,7 @@ sends the report. Its timer holds at a gate while paused, and its controls,
 `POST /api/v1/system/capacity-reservation-watchdog/{pause,resume,run-cycle}`,
 pause it, resume it and run one cycle, its production cycle, paused or not, each
 answering `paused` and `at_gate` (`WorkerPauseResponse`), as the lease watchdog's
-do. The routes have route contracts, and the provisioning client binds them
+do. The service's specification declares them, and its client has a method for each
 (`pause_capacity_reservation_watchdog`, `resume_capacity_reservation_watchdog`,
 `run_capacity_reservation_watchdog_cycle`). The service's status reports it as
 its `capacity_reservation_watchdog` check: `running`, `paused`, or `disabled`
@@ -331,12 +331,13 @@ for a reservation none of their deals holds with `{"status": "no_deal"}` and rec
 nothing, after checking that the report names the reservation its path does and that
 the reporting site is a configured peer, as they check before recording against a deal
 (the VM storefront's `market_storefront/controllers/lease_reports.py`; the bare-metal
-storefront's `lease_ended` in `arkhai_bare_metal_storefront/api.py`). One
+storefront's `report_lease_ended` in `arkhai_bare_metal_storefront/api.py`). One
 administrative release therefore never parks the destination and holds back every
 later report until an administrator resumes it. The sender posts each report through
-the canonical storefront client's typed `report_lease_ended` operation
-(`core/storefront-client`), which owns the route, its `lease_ended` operation and the
-reservation resource, and sends the signed report's JSON object exactly as stored.
+the VM storefront's client (`domains/vms/storefront-client`), to a bare-metal storefront
+too, since both specifications declare the route, its `lease_ended` operation and the
+reservation resource alike, and sends the signed report's payload, signer and proof as
+stored.
 
 VM/bare-metal ingress verifies the configured selected-site binding, retains the
 exact wrapper idempotently, and records source/actor/cause in end service. Buyer
@@ -393,14 +394,16 @@ private credential can choose the identity against which it is checked.
 ### Canonical requests, durable replay, and signed responses
 
 The service admits every signed request through the market's admission core
-(`kit/authenticated-requests`) in its middleware form, over the one route table
-it assembles from every owner's contracts. The shared
+(`kit/authenticated-requests`), by what its API specification declares of the
+operation the request reached
+([service API contracts](../service-api-contracts/architecture.md#from-specification-to-routes)).
+The shared
 `arkhai.market-request-signature.v3` profile binds the caller role and complete
 principal, HTTP method, query, semantic operation and resource where the
 operation has one, audience, request identity, origin, signing time, and the
-body bytes' digest. Route metadata supplies the operation and resource
-independently of proxy path spelling, and the core checks them against those
-the request states. This makes body mutation, cross-role replay, principal
+body bytes' digest. The specification supplies the operation and the template of
+the resource, whatever prefix a proxy adds to the path, and the core checks them
+against those the request states. This makes body mutation, cross-role replay, principal
 substitution, a request meant for another authority, and retry with changed
 content fail before a handler or infrastructure effect runs.
 
@@ -432,49 +435,43 @@ authentication rather than as the authority's failure. On a `RECORDED` route
 the core records that answer as the request's outcome, so an exact retry
 receives the same signed 500 rather than meeting the reservation in progress; on
 a `RERUN` route it records nothing and an exact retry runs the route again. The
-API-credits service, composing `kit/site`'s routes, admits through the same
-core and answers alike. The core holds a handler's whole response until it is
+API-credits service, which serves the site authority's operations too, admits
+through the same core and answers alike. The core holds a handler's whole response until it is
 recorded and signed, so nothing reaches the caller before the answer is signed.
 
-Every answer that names a request is signed, refusals included. A request that
-resolves to no route contract is refused signed over the request identity it
-states, verified first where it carries a signature: 404 for a path no contract
-names and 405 with `Allow` for a path named only under other methods, each with
-body code `operation_not_served`, and 400 for a route whose body resource
-cannot be bound. Route resolution reports the case through a typed error
-(`ProvisioningRouteNotFound`, `ProvisioningRouteMethodNotAllowed`,
-`ProvisioningRouteResourceUnbound` in `compute_provisioning_contracts.routes`),
-which the service's table hands the core as its own. Every version 3 request
-states its operation, so such a refusal binds the operation the caller meant.
-A request stating its identity under a signature protocol the service does not
-accept is refused signed as `unsupported_protocol`, over the fields it states.
-Only a request stating no request identity, a version 2 request among them, is
-answered unsigned, since none may be invented to sign it. The family client and the site client refuse an unsigned answer as
-they refuse any unverifiable one, but report it distinctly
-(`ComputeProvisioningUnauthenticatedResponseError`,
-`SiteCapacityUnauthenticatedResponseError`), by its status alone: an unsigned
-answer is also what anything between client and authority may give, so nothing
-it says is repeated. The family client resolves its own table before sending,
-so it meets a not-served refusal only when its table and the service's differ.
+Every answer that names a request is signed, refusals included. A request no
+operation serves is refused signed over the request identity it states, verified
+first where it carries a signature: 404 for a path the service does not serve and
+405 with `Allow` for a path it serves only under other methods, each with body code
+`operation_not_served`, and 400 where the resource the operation names cannot be
+taken from the request. Every version 3 request states its operation, so such a
+refusal binds the operation the caller meant. A request stating its identity under a
+signature protocol the service does not accept is refused signed as
+`unsupported_protocol`, over the fields it states. Only a request stating no request
+identity, a version 2 request among them, is answered unsigned, since none may be
+invented to sign it. The client refuses an unsigned answer as it refuses any
+unverifiable one, and reports it distinctly, as a `RefusalError` whose `unverified`
+says the answer carried no authentication, with its status alone: an unsigned answer
+is also what anything between client and authority may give, so nothing it says is
+repeated. The client's methods are the operations of the specification it was made
+from, so it meets a not-served refusal only from a service of another version, or for an
+operation whose condition does not hold.
 
-The route table can answer by cause, and can refuse ambiguity, because a route
-contract's pattern is restricted: literal segments, `[^/]+` named captures,
-finite alternations of literal segments, and an optional terminal `/?`. Building
-a contract refuses any other pattern, and so does a pattern compiled with a
-flag, since the comparison reads only the pattern's text. Over that grammar,
-overlap is decidable segment by segment, so `ProvisioningRouteTable` refuses,
-when it is composed and before the service accepts traffic, two contracts of
-different contributions that one method and path could both match: neither
-owner can say which signature such a request means. Within one contribution the
-first matching contract decides, in the order its owner gave. Detecting
-ambiguity per request instead would let a mis-composed service start and fail on
-exactly the overlapping requests. The grammar is hand-written only while it
-stays this small: a route needing more, such as a tail capture or a typed
-segment, is a reason to adopt an established path-template grammar and its
-matcher, and rebuild the overlap comparison on it, not to widen this one.
-`kit/site`'s route table has no ambiguous case: it resolves first-match over the
-one ordered table its composition root gives it, which the API-credits service
-extends with its own routes, and it takes no contributions.
+**The specification is the service's, and the handlers come from their owners.** The
+service hosts operations of several packages: its own hosts, jobs, leases, pools and
+relays, the site authority's capacity operations, each compute domain's, and the Ansible
+implementation's host import. `openapi.json` in the service's package declares all of
+them, and each owner contributes the handlers of its operations by their names
+(`compute_provisioning_service.routes`). An owner's handlers take accessors for their
+collaborators, since the service builds its routes before startup composes what they
+call. A handler that two owners contribute, or that no operation names, refuses startup
+naming the operation, and so do two paths one request could match with neither the more
+literal: neither owner could say which signature such a request means, and deciding it
+for each request would let a mis-composed service start and fail on exactly those requests.
+The service adds one rule of its own over the shared ones: every signed operation admits
+the administrator (`require_administrator`), since the operator's own client signs in that
+role whatever it calls. The test controls under `/test` are served under the `mock-profile`
+condition, which the service's mock profile sets.
 
 One such failure is refused at startup instead: the service does not start
 while a stored pool names a provider no registered handler serves. Handlers are fixed by
@@ -507,11 +504,20 @@ contracts, the version 3 request and response profiles, proof-scheme dispatch,
 the exact-retry declaration vocabulary, and rotation proof validation. The
 admission core, `kit/authenticated-requests`, over the standalone
 `request-replay` component, owns admission, durable replay and every signed
-answer. Compute provisioning packages own only their route semantics and
-exact-retry declarations, principal-authority adapters, and service/client
-composition. Keeping that dependency direction prevents a
-second signature protocol and keeps raw private keys and signature encodings
-out of generic provisioning orchestration.
+answer, and the signing kit, `kit/signed-http`, signs every client's requests and
+verifies the answers. The provisioning service's specification owns its operations and
+their exact-retry declarations, and the family's packages own what the operations do,
+the principal-authority adapters, and service composition. Keeping that dependency
+direction prevents a second signature protocol and keeps raw private keys and signature
+encodings out of generic provisioning orchestration.
+
+The service is also a client, of the one storefront it is configured with: it reports a
+lease's end and capacity released, and reads the storefront's health and system status.
+It makes these calls through the VM storefront's client for either compute storefront,
+since both serve the four operations alike and a deployment would otherwise have to state
+which kind its storefront is. Each storefront has a specification of its own, so a test
+holds the four requests, and the answers read from them, to both
+(`provisioning/compute/service/tests/unit/services/test_storefront_calls.py`).
 
 ### Rotation and disablement
 

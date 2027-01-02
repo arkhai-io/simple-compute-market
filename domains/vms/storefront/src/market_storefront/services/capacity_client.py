@@ -3,8 +3,8 @@
 The authoritative capacity ledger lives in site authorities (hosted by
 the provisioning service —
 docs/development/ARCHITECTURE.md, "Site authority");
-the storefront is strictly a client. ``SiteCapacityClient`` speaks
-one authority's ``/api/v1/capacity`` HTTP surface;
+the storefront is strictly a client. ``ProvisioningSite`` calls one
+site's provisioning service;
 ``build_capacity_client`` assembles the configured authorities behind
 one ``AggregateCapacityClient``. Capacity deltas arrive by tailing each
 authority's versioned event feed (``capacity_events_poller_loop``) —
@@ -24,10 +24,8 @@ import logging
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
-from compute_provisioning_client import (
-    ComputeProvisioningClient,
-    ComputeProvisioningError,
-)
+from compute_delivery import SITE_ERRORS, site_reason
+from compute_provisioning_client import ProvisioningSite
 from compute_provisioning_contracts import (
     FulfillmentAcceptanceResponse,
     FulfillmentRequestBody,
@@ -51,13 +49,13 @@ from market_capacity_publication import (
     CapacityRuntime,
     CapacitySite,
     PublicationBinding,
+    SiteCapacityCalls,
     SiteProjectionState,
     publication_binding,
 )
 from market_core import VersionedEnvelope
 from market_identity import TrustedIdentitySet
 from market_site import dict_resource_satisfies_claim
-from market_site_client import SiteCapacityClient
 
 from market_storefront import container
 
@@ -237,13 +235,17 @@ _capacity_runtime_state: dict[str, Any] = {
 }
 
 
+def _site_client(site: CapacitySite, signer: Any) -> ProvisioningSite:
+    return ProvisioningSite(site.url, signer=signer, trusted=site.expected_authorities)
+
+
 def build_capacity_runtime_for(
     sqlite_client_factory: SQLiteClientFactory,
     *,
     signer: Any,
     site_projections: SiteProjectionsProvider | None = None,
     service_peer_trust: ServicePeerTrust | None = None,
-    site_client_factory: Callable[[CapacitySite, Any], Any] | None = None,
+    site_client_factory: Callable[[CapacitySite, Any], SiteCapacityCalls] = _site_client,
 ) -> CapacityRuntime:
     """Compose the kit runtime from explicit repository and signer collaborators.
 
@@ -251,9 +253,8 @@ def build_capacity_runtime_for(
     state its capacity reconciliation reads, and ``service_peer_trust`` the
     trust each site's responses are verified against, that site's own service
     peer's active principals; a caller that is not the root passes neither and
-    leaves the root's bindings in place. ``site_client_factory`` replaces how a
-    configured site's client is built, as the kit runtime's constructor allows,
-    and is part of what the cached runtime is keyed by.
+    leaves the root's bindings in place. ``site_client_factory`` builds each
+    configured site's client, and is part of what the cached runtime is keyed by.
     """
 
     if signer is None:
@@ -301,11 +302,7 @@ def build_capacity_runtime_for(
             signer=signer,
             placement=placement,
             reconcile=_capacity_reconciler(sqlite_client_factory, site_projections=late),
-            **(
-                {}
-                if site_client_factory is None
-                else {"site_client_factory": site_client_factory}
-            ),
+            site_client_factory=site_client_factory,
         )
     if site_projections is not None:
         _capacity_runtime_state["site_projections"].provider = site_projections
@@ -371,15 +368,15 @@ async def capacity_binding_for_listing(
 # ---------------------------------------------------------------------------
 # Fulfillment (schedule/begin/status/result) aggregation.
 #
-# Sibling to ``AggregateCapacityClient`` above, not an extension of it:
-# ``CapacityClient``/``SiteCapacityClient`` are deliberately scoped to the
-# site authority's ``/api/v1/capacity`` surface (see their own docstrings),
-# while schedule/begin/status/result live on the compute-provisioning
-# service's ``/fulfillment`` surface, reached through
-# ``ComputeProvisioningClient`` — a different wire contract
-# (``compute_provisioning_contracts``), already used for that service's
-# other domain-neutral surfaces (jobs, leases).
+# Sibling to ``AggregateCapacityClient`` above, not an extension of it: that
+# aggregate is market-neutral and knows a site authority's capacity calls
+# alone, while schedule/begin/status/result are the compute family's, stated
+# in ``compute_provisioning_contracts``.
 # ---------------------------------------------------------------------------
+
+
+#: How long a fulfillment or lease call waits on its site, in seconds.
+_FULFILLMENT_TIMEOUT_SECONDS = 60.0
 
 
 class AggregateFulfillmentClient:
@@ -393,7 +390,7 @@ class AggregateFulfillmentClient:
 
     def __init__(
         self,
-        sites: Mapping[str, ComputeProvisioningClient],
+        sites: Mapping[str, ProvisioningSite],
         *,
         reservation_sites: dict[str, str],
     ) -> None:
@@ -434,12 +431,12 @@ class AggregateFulfillmentClient:
         for name in self._route_order(request.capacity_reservation_id):
             try:
                 result = await self._sites[name].schedule_resource(request)
-            except ComputeProvisioningError as exc:
+            except SITE_ERRORS as exc:
                 logger.warning(
                     "[FULFILLMENT_AGGREGATOR] schedule at site %r failed, "
                     "trying next: %s",
                     name,
-                    exc,
+                    site_reason(exc),
                 )
                 last_error = exc
                 continue
@@ -462,11 +459,11 @@ class AggregateFulfillmentClient:
         for name in self._route_order(body.capacity_reservation_id):
             try:
                 result = await self._sites[name].begin_fulfillment(body)
-            except ComputeProvisioningError as exc:
+            except SITE_ERRORS as exc:
                 logger.warning(
                     "[FULFILLMENT_AGGREGATOR] begin at site %r failed, trying next: %s",
                     name,
-                    exc,
+                    site_reason(exc),
                 )
                 last_error = exc
                 continue
@@ -492,12 +489,12 @@ class AggregateFulfillmentClient:
         for name in self._route_order(capacity_reservation_id):
             try:
                 return await self._sites[name].get_fulfillment_status(fulfillment_id)
-            except ComputeProvisioningError as exc:
+            except SITE_ERRORS as exc:
                 logger.warning(
                     "[FULFILLMENT_AGGREGATOR] status at site %r failed, "
                     "trying next: %s",
                     name,
-                    exc,
+                    site_reason(exc),
                 )
                 last_error = exc
                 continue
@@ -518,12 +515,12 @@ class AggregateFulfillmentClient:
         for name in self._route_order(capacity_reservation_id):
             try:
                 return await self._sites[name].get_fulfillment_result(fulfillment_id)
-            except ComputeProvisioningError as exc:
+            except SITE_ERRORS as exc:
                 logger.warning(
                     "[FULFILLMENT_AGGREGATOR] result at site %r failed, "
                     "trying next: %s",
                     name,
-                    exc,
+                    site_reason(exc),
                 )
                 last_error = exc
                 continue
@@ -561,6 +558,10 @@ class AggregateFulfillmentClient:
             capacity_reservation_id, LeaseTermination(reason=reason)
         )
 
+    async def close(self) -> None:
+        for site in self._sites.values():
+            await site.close()
+
 
 _fulfillment_aggregate_state: dict[str, Any] = {"key": None, "client": None}
 
@@ -577,12 +578,9 @@ def _provisioning_site_client(
     url: str,
     signer: Any,
     authorities: Callable[[], TrustedIdentitySet],
-) -> ComputeProvisioningClient:
-    return ComputeProvisioningClient(
-        url,
-        signer=signer,
-        caller_role="seller",
-        expected_authorities=authorities,
+) -> ProvisioningSite:
+    return ProvisioningSite(
+        url, signer=signer, trusted=authorities, timeout=_FULFILLMENT_TIMEOUT_SECONDS
     )
 
 
@@ -634,6 +632,20 @@ def build_fulfillment_client(
     _fulfillment_aggregate_state["key"] = key
     _fulfillment_aggregate_state["client"] = aggregate
     return aggregate
+
+
+async def close_site_clients() -> None:
+    """Close the site clients of the process's capacity runtime and fulfillment
+    client, if it has them; a later call composes others."""
+    runtime = _capacity_runtime_state["runtime"]
+    fulfillment = _fulfillment_aggregate_state["client"]
+    _capacity_runtime_state.update(key=None, runtime=None)
+    _fulfillment_aggregate_state.update(key=None, client=None)
+    if runtime is not None:
+        for site_id in runtime.site_ids:
+            await runtime.site_client(site_id).close()
+    if fulfillment is not None:
+        await fulfillment.close()
 
 
 def site_pool_projection(state: SiteProjectionState) -> dict[str, list[dict[str, Any]]]:

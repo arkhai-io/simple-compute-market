@@ -12,7 +12,8 @@ import time
 from collections import defaultdict
 from collections.abc import MutableMapping
 
-from fastapi import HTTPException, Request, status
+from fastapi import Request, status
+from fastapi.responses import JSONResponse
 from market_authenticated_requests import Admitted
 from market_authenticated_requests.application import ADMITTED_KEY
 from market_identity import principal_text
@@ -66,9 +67,11 @@ class AgentRateLimitMiddleware(BaseHTTPMiddleware):
         if not self.limiter.is_allowed(agent_id):
             remaining = self.limiter.remaining(agent_id)
             logger.warning("Rate limit exceeded for agent %s", agent_id)
-            raise HTTPException(
+            # Answered here: the framework turns an exception into a response beneath
+            # the middlewares, so one raised by a middleware is a server error.
+            return JSONResponse(
+                {"detail": "Rate limit exceeded. Try again later."},
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Rate limit exceeded. Try again later.",
                 headers={
                     "X-RateLimit-Remaining": str(remaining),
                     "Retry-After": "60",

@@ -21,7 +21,7 @@ import typer
 from rich import box
 from rich.console import Console
 from rich.table import Table
-from storefront_client import SyncStorefrontClient
+from vm_storefront_client import VmStorefrontClient
 
 from .cli_common import (
     STOREFRONT_FAILURES,
@@ -37,7 +37,7 @@ PUBLICATION_LOOP = "publication"
 ABORT_ALL_COMMAND = "market-storefront publish --abort-all"
 
 
-def _seller_client(base_url: str) -> SyncStorefrontClient:
+def _seller_client(base_url: str) -> VmStorefrontClient:
     return seller_client(base_url, command=ABORT_ALL_COMMAND)
 
 
@@ -45,8 +45,8 @@ def run_cycle(base_url: str, *, dry_run: bool) -> dict[str, Any]:
     """Run or preview one cycle of the storefront's publication loop."""
     with _admin_client(base_url) as client:
         if dry_run:
-            return client.admin_dry_run_lifecycle_cycle(PUBLICATION_LOOP)
-        return client.admin_run_lifecycle_cycle(PUBLICATION_LOOP)
+            return client.admin_dry_run_lifecycle_cycle_sync(PUBLICATION_LOOP).to_dict()
+        return client.admin_run_lifecycle_cycle_sync(PUBLICATION_LOOP).to_dict()
 
 
 def close_all_open_listings(base_url: str) -> list[str]:
@@ -54,11 +54,11 @@ def close_all_open_listings(base_url: str) -> list[str]:
     closed: list[str] = []
     with _seller_client(base_url) as client:
         while True:
-            page = client.list_listings(status="open", limit=200)
+            page = client.list_listings_sync(status="open", limit=200)
             if not page.listings:
                 return closed
             for listing in page.listings:
-                client.close_listing(listing.listing_id)
+                client.close_listing_sync(listing.listing_id)
                 closed.append(listing.listing_id)
 
 

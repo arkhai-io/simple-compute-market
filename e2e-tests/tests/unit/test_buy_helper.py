@@ -19,7 +19,9 @@ from types import SimpleNamespace
 import pytest
 
 from tests.e2e.roles.buyer_cli import MarketRun
+from tests.e2e.roles.helpers import buy
 from tests.e2e.roles.helpers.buy import buy_to_ready
+from tests.unit.provisioning_fakes import fulfillment_answer
 
 ESCROW = "escrow-1"
 NEGOTIATION = "negotiation-agreed"
@@ -85,26 +87,25 @@ class FakeBuyerCli:
 
 
 class FakeStorefrontAdmin:
-    """The storefront's stage-event wait, which times out, as the typed
-    client's does, when ``logged`` is false."""
+    """The storefront's event log, which holds the deal's ``job_submitted``
+    unless ``logged`` is false."""
 
     def __init__(self, calls: list, *, logged: bool = True) -> None:
         self.calls = calls
         self.logged = logged
 
-    def wait_for_stage_event(self, stage, event, *, listing_id=None, negotiation_id=None,
-                             since_id=0, timeout=30.0):
-        self.calls.append(("stage_event", stage, event, negotiation_id))
-        if not self.logged:
-            raise TimeoutError(f"{stage}/{event} not seen within {timeout}s")
-        return SimpleNamespace(stage=stage, event=event, negotiation_id=negotiation_id)
+    def get_events_sync(self, *, stage, negotiation_id, since_id, listing_id, limit,
+                        wait_seconds):
+        self.calls.append(("events", stage, negotiation_id))
+        logged = SimpleNamespace(id=1, stage=stage, event="job_submitted")
+        return SimpleNamespace(events=[logged] if self.logged else [])
 
 
 class FakeBuyerStorefront:
     def __init__(self, calls: list) -> None:
         self.calls = calls
 
-    def get_settle_status(self, escrow_uid):
+    def get_settle_status_sync(self, escrow_uid):
         self.calls.append(("settle_status", escrow_uid))
         return SimpleNamespace(status="provisioning", fulfillment_id=FULFILLMENT)
 
@@ -113,9 +114,8 @@ class FakeProvisioningTest:
     def __init__(self, calls: list) -> None:
         self.calls = calls
 
-    def drain(self, *, timeout: float) -> dict:
+    def drain(self, *, timeout: float) -> None:
         self.calls.append(("drain",))
-        return {}
 
 
 class FakeProvisioning:
@@ -127,13 +127,10 @@ class FakeProvisioning:
         self.converges = converges
         self.state = "dispatching"
 
-    def get_fulfillment_status(self, fulfillment_id):
-        state = self.state
-        return SimpleNamespace(
-            model_dump=lambda mode: {"fulfillment_id": fulfillment_id, "state": state}
-        )
+    def get_fulfillment_status_sync(self, fulfillment_id):
+        return fulfillment_answer(state=self.state, reservation="reservation")
 
-    def advance_fulfillment_convergence_cycle(self) -> None:
+    def advance_fulfillment_convergence_cycle_sync(self) -> None:
         self.calls.append(("advance",))
         if self.converges:
             self.state = "active"
@@ -168,7 +165,7 @@ def test_a_buy_is_stepped_in_order_and_returns_its_terminal_event():
         ("start", ("buy", *BUY_ARGS), True),
         ("wait_for_event", "escrow_created"),
         ("wait_for_event", "settlement_submitted"),
-        ("stage_event", "provision", "job_submitted", NEGOTIATION),
+        ("events", "provision", NEGOTIATION),
         ("settle_status", ESCROW),
         ("drain",),
         ("advance",),
@@ -186,11 +183,12 @@ def test_a_missing_settlement_submitted_event_names_its_step_and_terminates_once
         _buy(run)
 
     assert "negotiation_id='negotiation-agreed'" in str(raised.value)
-    assert ("stage_event", "provision", "job_submitted", NEGOTIATION) not in calls
+    assert ("events", "provision", NEGOTIATION) not in calls
     assert run.terminations == 1
 
 
-def test_a_dispatch_the_storefront_never_logs_names_its_step_and_terminates_once():
+def test_a_dispatch_the_storefront_never_logs_names_its_step_and_terminates_once(monkeypatch):
+    monkeypatch.setattr(buy, "STAGE_EVENT_TIMEOUT_SECONDS", 0.0)
     calls: list = []
     run = FakeRun(calls, terminal=_ready())
 
@@ -270,7 +268,8 @@ class RealBuyerCli:
         return MarketRun(run_dir=self.run_dir, popen=popen)
 
 
-def test_a_failed_buy_kills_and_reaps_a_process_that_ignores_sigterm(tmp_path: Path):
+def test_a_failed_buy_kills_and_reaps_a_process_that_ignores_sigterm(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(buy, "STAGE_EVENT_TIMEOUT_SECONDS", 0.0)
     calls: list = []
     cli = RealBuyerCli(tmp_path)
     try:

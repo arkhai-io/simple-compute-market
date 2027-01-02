@@ -33,7 +33,7 @@ its published API port, behind its token and outside its metering gate.
 | `POST /test/signer/rotate` | payments | sign with the second fixture receipt key |
 | `POST /test/transactions/{transaction}/reserve` | payments | reserve a transaction's running rate parts further |
 | `GET /test/cases?transaction=…` | mediation | list a transaction's cases |
-| `POST /test/cases/{case_ref}/decide` | mediation | an operator's ruling on an open case |
+| `POST /test/cases/{case_ref}/decide` | mediation | rule an open case outside any rule, on the basis the ruling states |
 | `POST /test/cases/{case_ref}/close` | mediation | close an open case without ruling |
 | `POST /test/accounts` | account | program the account that signs in, with its key or one derived from its subject |
 | `POST /test/device-authorizations/{user_code}/approve` | account | approve a pending device code for the programmed account |
@@ -90,8 +90,10 @@ A rule (`Rule`) names a `rule_id`, a `match`, and exactly one action:
 - `ruling` `{basis, delivery_end, effects, close}`, with an optional
   `delivery_end_at` stating the delivery end's instant, the ruling's time where it
   states none, rules a matching mediation
-  case, optionally held at `pause_before_effects` until resumed. The gate holds
-  the delivery end with the other effects, recorded `prepared`; since the
+  case, optionally held at `pause_before_effects` until resumed. With basis
+  `adjudicator`, and with no other, it states the `adjudicator` `{id, key}` whose
+  ruling it is. The gate holds the delivery end with the other effects, recorded
+  `prepared`; since the
   marketplace's watch records an end from a delivery-end effect whatever its
   applied state, a scenario steps no storefront servicing while a ruling waits
   at its gate.

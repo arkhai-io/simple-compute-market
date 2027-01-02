@@ -412,7 +412,7 @@ async def _release_capacity(
     if reservation is not None:
         result.capacity_reservation_id = reservation.get("capacity_reservation_id")
         result.state = "released"
-        result.resource_id = reservation.get("resource_id")
+        result.resource_id = reservation.get("settlement_resource_id")
         result.gpu_count = reservation.get("allocated_gpu_count")
         reopened: list[str] = []
         if site_projections is None:

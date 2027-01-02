@@ -19,18 +19,18 @@ from market_arkhai_mediation.client import MediationClient, MediationCredential
 from market_arkhai_mediation.fixtures.authority import MediationContractFake
 from market_arkhai_payments.fixtures import FakePaymentsClient
 from market_deal_lifecycle.terms import DisputeAuthority, decode_terms
-from market_deal_lifecycle_client import LifecycleClient, SellerLifecycleClient
 from market_deal_lifecycle_contracts.models import LifecycleCommand
 from market_deal_servicing import EndSession, PhysicalResult, PoolBound, SellerSession, UnresolvedFundingBound
 from market_deal_servicing.evidence import transaction
 from market_identity import Ed25519Signer, TrustedIdentitySet, canonical_json
+from vm_storefront_client import RefusalError
+
 from market_storefront import container
 from market_storefront.deal_lifecycle import VmDealLifecycle
 from pydantic import SecretStr
 
-from storefront_client import StorefrontClientError
 
-from tests.integration.test_payment_settlement import BUYER, LISTING, NEGOTIATION, SELLER, make
+from tests.integration.test_payment_settlement import BUYER, LISTING, NEGOTIATION, SELLER, _client, make
 
 # Public deterministic development identity; never use on a public network.
 SITE = Ed25519Signer(b"\x51" * 32)
@@ -173,7 +173,7 @@ async def test_a_recorded_end_is_torn_down_before_any_authority_read(make):
     await h.lifecycle.cycle()
 
     assert site.witnessed[0] == (reads, 0)
-    read = await SellerLifecycleClient(h.administrator).read(NEGOTIATION)
+    read = await h.administrator.lifecycle_seller_read(NEGOTIATION)
     assert read.delivery.progress == "tearing_down"
     # The authorities were read after it, and answered nothing.
     assert sum(name == "get_transaction" for name, _ in payments.calls) > reads
@@ -202,13 +202,9 @@ async def test_a_deal_ended_before_its_agreement_s_start_is_ending_with_its_fili
     await h.lifecycle.cycle()
 
     assert peer.entries == []
-    seller = SellerLifecycleClient(h.administrator)
-    [summary] = (await seller.list()).deals
+    [summary] = (await h.administrator.lifecycle_list()).deals
     assert (summary.state, summary.ending) == ("ending", ["filing_unanswered"])
     assert [filing.outcome.status for filing in summary.filings] == ["pending"]
-    assert summary.ending_reasons == [
-        ("filing_unanswered", "A filing of the deal's own has no answer from the dispute authority."),
-    ]
 
 
 @pytest.mark.asyncio
@@ -230,12 +226,10 @@ async def test_a_released_deal_whose_authority_holds_no_record_is_listed_ended(m
     h.serve()
     await h.settle()
     await h.delivered()
-    async with LifecycleClient("http://test", BUYER, TrustedIdentitySet(identities=(SELLER.identity,)),
-                               transport=h.transport) as buyer:
-        ack = await buyer.end_delivery(NEGOTIATION, operation_key="end")
+    async with _client(BUYER, "buyer", h.transport) as buyer:
+        ack = await buyer.lifecycle_end_delivery(NEGOTIATION, operation_key="end")
     assert ack.delivery.progress == "released"
-    seller = SellerLifecycleClient(h.administrator)
-    [before] = (await seller.list()).deals
+    [before] = (await h.administrator.lifecycle_list()).deals
     assert (before.state, before.ending) == ("ending", ["case_unobserved"])
 
     # What the deal-servicing loop steps.
@@ -250,10 +244,10 @@ async def test_a_released_deal_whose_authority_holds_no_record_is_listed_ended(m
         (request.url.path, request.url.params.get("agreement")) for request in peer.requests
     ]
     assert peer.entries == []
-    [summary] = (await seller.list()).deals
+    [summary] = (await h.administrator.lifecycle_list()).deals
     assert (summary.negotiation_id, summary.state, summary.ending) == (NEGOTIATION, "ended", [])
     assert summary.open_cases == []
-    read = await seller.read(NEGOTIATION)
+    read = await h.administrator.lifecycle_seller_read(NEGOTIATION)
     assert read.authority.outcome.status == "accepted"
     assert read.authority.cases == [] and read.authority.disputes == []
 
@@ -446,12 +440,12 @@ async def test_a_deal_whose_listing_has_no_trusted_binding_is_refused_with_its_d
     h = await make(pool_bound=reader, unbound=True)
     h.serve()
 
-    with pytest.raises(StorefrontClientError) as refused:
+    with pytest.raises(RefusalError) as refused:
         await h.settle()
     await h.delivered()
 
-    assert refused.value.status_code == 409
-    assert f"listing '{LISTING}' has no trusted binding" in str(refused.value)
+    assert refused.value.status == 409
+    assert f"listing '{LISTING}' has no trusted binding" in str(refused.value.body)
     assert h.delivery.starts == []
     assert reader.calls == []
     with transaction(h.db.db_path) as conn, pytest.raises(KeyError):
@@ -467,7 +461,7 @@ async def test_a_deal_refused_for_its_listing_s_binding_is_still_refunded(make, 
     h = await make(pool_bound=_PoolReader(900), unbound=True)
     h.serve()
     if settled_first:
-        with pytest.raises(StorefrontClientError):
+        with pytest.raises(RefusalError):
             await h.settle()
 
     refunded = await h.refund()

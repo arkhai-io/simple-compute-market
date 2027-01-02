@@ -17,17 +17,16 @@ from types import SimpleNamespace
 
 from compute_provisioning_contracts.lease_ends import LeaseEndedEvent, sign_lease_end
 from site_trust import seeded_sites
-from storefront_client import StorefrontClient, StorefrontClientError
 
-import httpx
+from bare_metal_storefront_client import RefusalError, signed_client
 from integration.test_payment_settlement_client import ADMIN, BUYER, SELLER, harness
 from market_arkhai_mediation.claims import verify_claim
 from market_arkhai_mediation.models import DeliveryEndClaim, SignedDeliveryEndClaim
-from market_deal_lifecycle_client import LifecycleClient, LifecycleClientError
-from market_deal_lifecycle_contracts.models import CommitMessage, ListDealsRequest
+from market_deal_lifecycle_contracts.models import ListDealsRequest
 from market_deal_servicing import EndSession
 from market_deal_servicing.evidence import transaction
 from market_identity import Ed25519Signer, TrustedIdentitySet, canonical_json
+from served_storefront import buyer_read, served
 
 
 async def main():
@@ -35,14 +34,20 @@ async def main():
         setup = harness.__wrapped__(Path(root), True)
         state = await anext(setup)
         try:
-            transport = httpx.ASGITransport(app=state.app)
             trust = TrustedIdentitySet(identities=(SELLER.identity,))
-            async with LifecycleClient("http://test", BUYER, trust, transport=transport) as client:
+
+            def client_of(signer, role):
+                return signed_client("http://test", signer=signer, role=role, trusted=trust,
+                                     transport=served(state.app, base_url="http://test"))
+
+            async with client_of(BUYER, "buyer") as client:
                 state.serve()
-                message = CommitMessage(
-                    negotiation_id=state.negotiation_id,
-                    commitment_ref=state.data.transaction_id, operation_key="first-use-commit",
-                )
+
+                def commit():
+                    return client.lifecycle_commit(
+                        state.negotiation_id, commitment_ref=state.data.transaction_id, operation_key="first-use-commit",
+                    )
+
                 if len(sys.argv) > 1:
                     mode = sys.argv[1]
                     if mode not in {"before-dispatch", "create-in-flight"}:
@@ -65,9 +70,9 @@ async def main():
 
                         state.provisioning.schedule_resource = paused_schedule
                         state.runtime.capacity_client.release = release_reservation
-                    pending = asyncio.create_task(client.commit(message))
+                    pending = asyncio.create_task(commit())
                     await asyncio.wait_for(started.wait(), timeout=5)
-                    ack = await client.end_delivery(state.negotiation_id, operation_key="racing-end")
+                    ack = await client.lifecycle_end_delivery(state.negotiation_id, operation_key="racing-end")
                     assert ack.delivery.progress == "end_recorded"
                     assert state.provisioning.terminated == []
                     release.set()
@@ -81,15 +86,15 @@ async def main():
                     assert record.committed_at == 1_800_000_000
                     print(mode + ": durable surrender returns without waiting for create; adopted work ends once; no credential disclosure")
                     return
-                assert (await client.commit(message)).outcome.status == "accepted"
-                assert (await client.commit(message)).outcome.status == "accepted"
+                assert (await commit()).outcome.status == "accepted"
+                assert (await commit()).outcome.status == "accepted"
                 assert len(state.provisioning.begin_calls) == 1
                 kept = await state.runtime.lifecycle.evidence.read(state.negotiation_id)
                 assert any(item.kind == "verified_market_envelope" for item in kept.items)
                 deals = await state.runtime.lifecycle.seller.list(ListDealsRequest())
                 assert state.negotiation_id in {deal.negotiation_id for deal in deals.deals}
-                ack = await client.end_delivery(state.negotiation_id, operation_key="first-use-end")
-                again = await client.end_delivery(state.negotiation_id, operation_key="first-use-end")
+                ack = await client.lifecycle_end_delivery(state.negotiation_id, operation_key="first-use-end")
+                again = await client.lifecycle_end_delivery(state.negotiation_id, operation_key="first-use-end")
                 assert ack.receipt_at == again.receipt_at
                 assert again.delivery.progress == "tearing_down"
                 assert len(state.provisioning.terminated) == 1
@@ -100,7 +105,7 @@ async def main():
                     seller=SELLER.identity,
                     claim=DeliveryEndClaim(kind="delivery_end", ended_at=ack.receipt_at, delivered=True, cause="payer"),
                 )
-                read = await client.read(state.negotiation_id)
+                read = await buyer_read(client, state.negotiation_id)
                 assert read.delivery.recorded_end.cause == "buyer_surrender"
                 # Deterministic public development site identity, never for a
                 # public network. Its stored event does not prove access revoked.
@@ -114,13 +119,11 @@ async def main():
                     source_state="active", reason="buyer-surrender:" + ack.operation_key,
                     caller=SELLER.identity,
                 ), site)
-                async with StorefrontClient("http://test", signer=site, caller_role="service",
-                                            expected_publishers=trust, transport=transport) as sender:
+                async with client_of(site, "service") as sender:
                     for _ in range(2):
-                        assert await sender.report_lease_ended(
-                            "reservation-pay", report.model_dump(mode="json"),
-                        ) == {"status": "recorded"}
-                before = await client.read(state.negotiation_id)
+                        taken = await sender.report_lease_ended("reservation-pay", report.model_dump(mode="json"))
+                        assert taken.status == "recorded"
+                before = await buyer_read(client, state.negotiation_id)
                 assert before.delivery.progress == "tearing_down"
                 assert len(before.delivery.site_reports) == 1
                 assert json.loads(before.delivery.site_reports[0].body) == report.model_dump(mode="json")
@@ -130,26 +133,24 @@ async def main():
 
                 state.provisioning.get_lease = lease
                 await state.runtime.lifecycle.recover_site(state.negotiation_id)
-                assert (await client.read(state.negotiation_id)).delivery.site_reports == before.delivery.site_reports
-                async with StorefrontClient("http://test", signer=ADMIN, caller_role="service",
-                                            expected_publishers=trust, transport=transport) as wrong_site:
+                assert (await buyer_read(client, state.negotiation_id)).delivery.site_reports == before.delivery.site_reports
+                async with client_of(ADMIN, "service") as wrong_site:
                     try:
                         await wrong_site.report_lease_ended("reservation-pay", report.model_dump(mode="json"))
-                    except StorefrontClientError as exc:
-                        assert exc.status_code == 403
+                    except RefusalError as exc:
+                        assert exc.status == 403
                     else:
                         raise AssertionError("wrong site was admitted")
-                async with StorefrontClient("http://test", signer=site, caller_role="service",
-                                            expected_publishers=trust, transport=transport) as sender:
-                    await sender.notify_capacity_released("reservation-pay", site_id="site-a")
-                after = await client.read(state.negotiation_id)
+                async with client_of(site, "service") as sender:
+                    await sender.report_capacity_released({"capacity_reservation_id": "reservation-pay", "site_id": "site-a"})
+                after = await buyer_read(client, state.negotiation_id)
                 assert after.delivery.progress == "released"
                 assert after.delivery.site_reports == before.delivery.site_reports
-            async with LifecycleClient("http://test", ADMIN, trust, transport=transport) as client:
+            async with client_of(ADMIN, "buyer") as client:
                 try:
-                    await client.end_delivery(state.negotiation_id, operation_key="wrong-buyer")
-                except LifecycleClientError as exc:
-                    assert exc.status_code == 403
+                    await client.lifecycle_end_delivery(state.negotiation_id, operation_key="wrong-buyer")
+                except RefusalError as exc:
+                    assert exc.status == 403
                 else:
                     raise AssertionError("wrong buyer was admitted")
             print("hosted commit and surrender replay once; wrong buyer/site refuse; exact site report survives push retry/pull; only proven release advances capacity")

@@ -5,11 +5,11 @@ export UV_BUILD_CONSTRAINT := $(or $(wildcard $(abspath ../build-constraints.txt
 export SOURCE_DATE_EPOCH := $(or $(shell cat ../.source-date-epoch 2>/dev/null),$(error ../.source-date-epoch not found))
 
 .PHONY: test dist dist-release dist-compute dist-compute-delivery dist-vms dist-vms-listings dist-vms-negotiation dist-vms-settlement dist-bare-metal dist-bare-metal-buyer \
-	dist-bare-metal-storefront dist-storefront dist-provisioning-operator-client dist-provisioning-adapters \
-	dist-apicredits-domain dist-apicredits-service dist-apicredits-storefront \
+	dist-bare-metal-storefront dist-storefront dist-vms-storefront-client dist-bare-metal-storefront-client dist-provisioning-adapters \
+	dist-apicredits-domain dist-apicredits-service dist-apicredits-service-client dist-apicredits-storefront dist-apicredits-storefront-client \
 	dist-apicredits-middleware dist-apicredits-sample-app dist-apicredits-buyer \
 	dist-buyer test-provisioning-iac test-provisioning-adapter test-storefront \
-	test-bare-metal test-compute test-compute-delivery test-vms-domain test-vms-buyer test-apicredits test-apicredits-middleware
+	test-bare-metal test-compute test-compute-delivery test-vms-domain test-vms-buyer test-vms-storefront-client test-bare-metal-storefront-client test-apicredits test-apicredits-middleware
 
 DIST_DIR ?= $(abspath ../.dist)
 
@@ -17,14 +17,14 @@ DIST_DIR ?= $(abspath ../.dist)
 # The domains' part of the release set: every domains-scoped wheel but the API-credit
 # sample app, the demo API the end-to-end harness drives, which no operator installs.
 dist-release: dist-compute dist-compute-delivery dist-vms dist-vms-listings dist-vms-negotiation dist-vms-settlement dist-bare-metal dist-bare-metal-buyer dist-bare-metal-storefront \
-	dist-storefront dist-provisioning-operator-client dist-provisioning-adapters \
-	dist-apicredits-domain dist-apicredits-service dist-apicredits-storefront \
+	dist-storefront dist-vms-storefront-client dist-bare-metal-storefront-client dist-provisioning-adapters \
+	dist-apicredits-domain dist-apicredits-service dist-apicredits-service-client dist-apicredits-storefront dist-apicredits-storefront-client \
 	dist-apicredits-middleware dist-apicredits-buyer \
 	dist-buyer ## Build every domains-scoped wheel the release set carries
 
 dist: dist-release dist-apicredits-sample-app ## Build every domains-scoped wheel
 
-test: test-storefront test-bare-metal test-compute test-compute-delivery test-vms-domain test-vms-buyer test-apicredits test-provisioning-adapter test-provisioning-iac
+test: test-storefront test-bare-metal test-compute test-compute-delivery test-vms-domain test-vms-buyer test-vms-storefront-client test-bare-metal-storefront-client test-apicredits test-provisioning-adapter test-provisioning-iac
 
 # ---------------------------------------------------------------------------
 # Dist -- leaf wheel-build recipes for domains/-scoped packages, mirroring
@@ -104,11 +104,19 @@ dist-storefront: dist-vms dist-vms-listings dist-vms-negotiation dist-vms-settle
 	@ls $(DIST_DIR)/arkhai_vms_storefront-*-none-any.whl > /dev/null 2>&1 || \
 		(echo "ERROR: arkhai-vms-storefront produced a platform-specific wheel -- must build inside Docker" && exit 1)
 
-dist-provisioning-operator-client: ## Build arkhai-vms-provisioning-operator-client wheel into .dist/ (needs arkhai-compute-provisioning -- see root Makefile)
+dist-vms-storefront-client: ## Build arkhai-vms-storefront-client wheel into .dist/
 	-mkdir -p $(DIST_DIR)
-	cd vms/provisioning/client && uv build --wheel --out-dir $(DIST_DIR)
+	cd vms/storefront-client && $(MAKE) build DIST_DIR=$(DIST_DIR)
+	@ls $(DIST_DIR)/arkhai_vms_storefront_client-*-none-any.whl > /dev/null 2>&1 || \
+		(echo "ERROR: arkhai-vms-storefront-client produced a platform-specific wheel -- must build inside Docker" && exit 1)
 
-dist-provisioning-adapters: dist-bare-metal dist-provisioning-operator-client ## Build VM and bare-metal provisioning adapter wheels (also needs kit + arkhai-compute-provisioning -- see root Makefile)
+dist-bare-metal-storefront-client: ## Build arkhai-bare-metal-storefront-client wheel into .dist/
+	-mkdir -p $(DIST_DIR)
+	cd bare_metal/storefront-client && $(MAKE) build DIST_DIR=$(DIST_DIR)
+	@ls $(DIST_DIR)/arkhai_bare_metal_storefront_client-*-none-any.whl > /dev/null 2>&1 || \
+		(echo "ERROR: arkhai-bare-metal-storefront-client produced a platform-specific wheel -- must build inside Docker" && exit 1)
+
+dist-provisioning-adapters: dist-bare-metal ## Build VM and bare-metal provisioning adapter wheels (also needs kit + arkhai-compute-provisioning -- see root Makefile)
 	-mkdir -p $(DIST_DIR)
 	cd vms/provisioning/adapter && uv build --wheel --out-dir $(DIST_DIR)
 	cd bare_metal/provisioning/adapter && uv build --wheel --out-dir $(DIST_DIR)
@@ -125,11 +133,23 @@ dist-apicredits-service: ## Build arkhai-apicredits-service wheel into .dist/
 	@ls $(DIST_DIR)/arkhai_apicredits_service-*-none-any.whl > /dev/null 2>&1 || \
 		(echo "ERROR: arkhai-apicredits-service produced a platform-specific wheel -- must build inside Docker" && exit 1)
 
+dist-apicredits-service-client: ## Build arkhai-apicredits-service-client wheel into .dist/
+	-mkdir -p $(DIST_DIR)
+	cd apicredits/service-client && $(MAKE) build DIST_DIR=$(DIST_DIR)
+	@ls $(DIST_DIR)/arkhai_apicredits_service_client-*-none-any.whl > /dev/null 2>&1 || \
+		(echo "ERROR: arkhai-apicredits-service-client produced a platform-specific wheel -- must build inside Docker" && exit 1)
+
 dist-apicredits-storefront: dist-apicredits-domain ## Build arkhai-apicredits-storefront wheel into .dist/
 	-mkdir -p $(DIST_DIR)
 	cd apicredits/storefront && uv build --wheel --out-dir $(DIST_DIR)
 	@ls $(DIST_DIR)/arkhai_apicredits_storefront-*-none-any.whl > /dev/null 2>&1 || \
 		(echo "ERROR: arkhai-apicredits-storefront produced a platform-specific wheel -- must build inside Docker" && exit 1)
+
+dist-apicredits-storefront-client: ## Build arkhai-apicredits-storefront-client wheel into .dist/
+	-mkdir -p $(DIST_DIR)
+	cd apicredits/storefront-client && $(MAKE) build DIST_DIR=$(DIST_DIR)
+	@ls $(DIST_DIR)/arkhai_apicredits_storefront_client-*-none-any.whl > /dev/null 2>&1 || \
+		(echo "ERROR: arkhai-apicredits-storefront-client produced a platform-specific wheel -- must build inside Docker" && exit 1)
 
 dist-apicredits-middleware: ## Build arkhai-apicredits-middleware wheel into .dist/
 	-mkdir -p $(DIST_DIR)
@@ -187,6 +207,14 @@ test-vms-domain: ## VM market-domain package tests
 
 test-vms-buyer: ## Buyer CLI tests
 	cd vms/buyer && $(MAKE) test
+
+test-vms-storefront-client: ## The VM storefront's client: its suite and its type check
+	cd vms/storefront-client && $(MAKE) test
+	cd vms/storefront-client && $(MAKE) typecheck
+
+test-bare-metal-storefront-client: ## The bare-metal storefront's client: its suite and its type check
+	cd bare_metal/storefront-client && $(MAKE) test
+	cd bare_metal/storefront-client && $(MAKE) typecheck
 
 test-apicredits: ## Full apicredits domain test suite
 	cd apicredits && $(MAKE) test

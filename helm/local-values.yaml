@@ -25,10 +25,10 @@
 # repair_required. `check-local-secrets` requires the ConfigMap and the
 # overlay's Secret, not what the overlay holds: the storefront itself reports a
 # Secret written without the token, its payments readiness blocked by
-# arkhai_payments.api_key_missing, and `helm test`'s payments check fails at its
-# configuration step, naming neither api_key nor api_key_env configured. The
-# release serves no payment scenario; that check reads
-# Bob's own balance at the double.
+# arkhai_payments.api_key_missing, which names the overlay's api_key, and `helm
+# test`'s payments check fails at its configuration step, finding no key
+# configured. The release serves no payment scenario; that check reads Bob's own
+# balance at the double.
 #
 # The registry below recommends the mediation lane double this overlay enables
 # beside the payments double, which it reaches as `payments-double`. Bob's copied
@@ -130,7 +130,8 @@ provisioning:
 registry:
   persistence:
     retainOnUninstall: false
-  # The mediation lane double's identity, params and advertisement
+  # The mediation lane double's identity, params and advertisement, and the one of
+  # its rule systems, which the release's deals name
   # (tools/mediation-lane-double/fixtures/authority.toml), which sellers and
   # buyers take from the registry's recommendations, as the Compose lanes'
   # registries recommend it. Public development values: its origin is a service
@@ -146,6 +147,7 @@ registry:
         advertisement:
           mechanisms: [arkhai.payments.v1]
           minimum_dispute_window_seconds: 0
+        rule_system: mechanical-and-contested
   # The registry smoke test signs its reads as the release's development buyer.
   # Its credential is never here: it layers the e2e-tests chart's out-of-band
   # Secret's config-e2e-secret.yml, whose buyer.marketplace_credential
@@ -215,7 +217,7 @@ e2e-tests:
       target: "the local Helm release"
       parties:
         bob-storefront:
-          kind: storefront
+          kind: vm-storefront
           url_setting: seller.api_url
           admin_scheme: eip191
           admin_credential_setting: seller.admin_credential
@@ -231,7 +233,6 @@ e2e-tests:
         registry:
           kind: registry
           url_setting: registry.api_url
-          authority_id_setting: registry.authority_id
           authority_scheme: eip191
           authority_identifier_setting: registry.identifier
           caller_scheme: eip191

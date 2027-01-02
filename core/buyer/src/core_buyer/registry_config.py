@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 from market_core import RegistryDescriptor
 from market_identity import Identity, Signer, TrustedIdentitySet
-from registry_client import CertificateSource, SyncRegistryClient
+from registry_client import CertificateSource, schema_identity, signed_client
 
 from core_buyer.account_certificates import registry_certificates
 
@@ -143,16 +143,15 @@ def registry_account_certificates(
     there by a client of its own, as the public read it is."""
 
     def read_descriptor() -> RegistryDescriptor:
-        with SyncRegistryClient(
+        with signed_client(
             url,
             signer=signer,
-            caller_role="buyer",
-            expected_registries=registry_authority.principals,
-            registry_authority=registry_authority.authority,
+            role="buyer",
+            trusted=registry_authority.principals,
             timeout=timeout,
             api_key=api_key,
         ) as client:
-            return client.get_registry_descriptor()
+            return client.read_descriptor_sync()
 
     return registry_certificates(url, read_descriptor=read_descriptor)
 
@@ -181,12 +180,11 @@ def registry_schema_id(
     if key in _SCHEMA_ID_CACHE:
         return _SCHEMA_ID_CACHE[key]
     try:
-        with SyncRegistryClient(
+        with signed_client(
             base_url,
             signer=signer,
-            caller_role="buyer",
-            expected_registries=registry_authority.principals,
-            registry_authority=registry_authority.authority,
+            role="buyer",
+            trusted=registry_authority.principals,
             timeout=(
                 timeout
                 if timeout is not None and timeout > 0
@@ -205,7 +203,7 @@ def registry_schema_id(
                 api_key=api_key,
             ),
         ) as client:
-            declared = client.get_filter_spec().schema_id
+            declared, _ = schema_identity(client.get_filter_spec_sync())
     except Exception:
         declared = None
     _SCHEMA_ID_CACHE[key] = declared
@@ -231,16 +229,15 @@ def registry_descriptors(
     for url in selected:
         trust = pins[url]
         try:
-            with SyncRegistryClient(
+            with signed_client(
                 url,
                 signer=signer,
-                caller_role="buyer",
-                expected_registries=trust.principals,
-                registry_authority=trust.authority,
+                role="buyer",
+                trusted=trust.principals,
                 api_key=api_keys.get(url),
                 timeout=timeout if timeout is not None else resolve_discovery_timeout(),
             ) as client:
-                descriptors[url] = client.get_registry_descriptor()
+                descriptors[url] = client.read_descriptor_sync()
         except Exception as exc:
             logging.getLogger(__name__).warning(
                 "registry descriptor unavailable for %s (%s)", url, type(exc).__name__

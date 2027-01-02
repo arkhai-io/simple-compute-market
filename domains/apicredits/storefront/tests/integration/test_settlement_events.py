@@ -20,6 +20,8 @@ from apicredits_storefront.settlement_composition import (
 from apicredits_storefront.utils.migrations import migrate_storefront_database
 from apicredits_storefront.utils.sqlite_client import SQLiteClient
 
+from tests.credits_authority import CreditsAuthority
+
 # Deterministic development keys; never use them on a public network.
 _SELLER = Ed25519Signer(b"\x22" * 32)
 _BUYER = Ed25519Signer(b"\x23" * 32)
@@ -30,6 +32,7 @@ async def test_a_failing_servicing_step_is_recorded_as_a_claims_event(
 ) -> None:
     migrate_storefront_database(tmp_path / "events.db")
     composition = build_api_credit_settlement_composition(
+        credits_client=CreditsAuthority().service(),
         domain=get_market_domain_contract(),
         sqlite_client=SQLiteClient(str(tmp_path / "events.db")),
         alkahest_clients={},

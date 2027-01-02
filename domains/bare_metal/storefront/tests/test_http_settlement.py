@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from types import SimpleNamespace
 import json
@@ -19,11 +21,9 @@ from arkhai_bare_metal_storefront.settlement_composition import (
     BareMetalStorefrontSettlementComposition,
 )
 
-import httpx
 import pytest
 from fastapi.testclient import TestClient
-from storefront_client import StorefrontClient, StorefrontClientError
-from storefront_client.models import SettleResponse, SettleStatusResponse
+
 from market_core.schemas import Agreement, EscrowProposal, SettlementPlan
 from market_core import VersionedEnvelope
 from compute_provisioning_contracts import (
@@ -47,9 +47,6 @@ from arkhai_bare_metal_storefront.server import (
 from arkhai_bare_metal_storefront.settlement import build_bare_metal_settlement_plan
 from arkhai_bare_metal_storefront.sqlite_client import SQLiteClient
 from arkhai_bare_metal.fixtures.listing import LISTING_HARDWARE
-from arkhai_bare_metal_buyer.fulfillment import BareMetalFulfillmentTransport
-from core_buyer.negotiation_client import AuthenticatedHTTPError
-from loopback import serving
 from market_alkahest.alkahest import get_recipient_arbiter
 from market_alkahest.dev_chain import anvil_address_book_path
 from seeded_threads import seed_thread
@@ -57,6 +54,9 @@ from settlement_compositions import ChainClient, EscrowOnChain, alkahest_composi
 from signed_requests import signed_request
 from site_trust import seeded_sites
 from source_sites import SourceSites, loaded_source_projections
+from bare_metal_storefront_client import BareMetalStorefrontClient, RefusalError, signed_client
+from bare_metal_storefront_client.generated import Settlement, SettlementStatus
+from served_storefront import BASE_URL, served
 
 
 def _app(runtime: BareMetalStorefrontRuntime):
@@ -80,26 +80,20 @@ OTHER_ESCROW_UID = "0x" + "cd" * 32
 TOKEN = "0x2222222222222222222222222222222222222222"
 
 
-def _buyer(app) -> StorefrontClient:
+def _buyer(app) -> BareMetalStorefrontClient:
     """The canonical storefront client, as the buyer, over the in-process app."""
-    return StorefrontClient(
+    return signed_client(
         "http://seller",
         signer=BUYER_SIGNER,
-        caller_role="buyer",
-        expected_publishers=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
-        transport=httpx.ASGITransport(app=app),
+        role="buyer",
+        trusted=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
+        transport=served(app),
     )
 
 
-def _settled(response: SettleResponse | SettleStatusResponse) -> dict:
-    """A typed settle or status response as the wire object it was read from."""
-    return {
-        "escrow_uid": response.escrow_uid,
-        "status": response.status,
-        "buyer_principal": response.buyer_principal.model_dump(mode="json"),
-        "seller_principal": response.seller_principal.model_dump(mode="json"),
-        **response.extra,
-    }
+def _settled(response: Settlement | SettlementStatus) -> dict:
+    """What a settle or a status read answered, each member stated."""
+    return {name: value for name, value in response.to_dict().items() if value is not None}
 
 
 def _settle_body(negotiation_id: str) -> dict:
@@ -296,7 +290,7 @@ async def test_settlement_is_verified_idempotently_without_fulfillment_claims(
             retry = await buyer.settle_evm(
                 ESCROW_UID, negotiation_id=negotiation_id, buyer_evm_address=BUYER
             )
-            with pytest.raises(StorefrontClientError) as conflict:
+            with pytest.raises(RefusalError) as conflict:
                 await buyer.settle_evm(
                     OTHER_ESCROW_UID, negotiation_id=negotiation_id, buyer_evm_address=BUYER
                 )
@@ -323,7 +317,7 @@ async def test_settlement_is_verified_idempotently_without_fulfillment_claims(
             )
             status = await buyer.get_settle_status(ESCROW_UID)
 
-    obligation_ref = first.extra.get("obligation_ref")
+    obligation_ref = first.obligation_ref
     assert isinstance(obligation_ref, str) and len(obligation_ref) == 64
     expected = {
         "escrow_uid": ESCROW_UID,
@@ -337,8 +331,8 @@ async def test_settlement_is_verified_idempotently_without_fulfillment_claims(
     assert _settled(first) == expected
     assert _settled(retry) == expected
     assert _settled(status) == expected
-    assert conflict.value.status_code == 409
-    assert "negotiation already has a primary escrow" in str(conflict.value)
+    assert conflict.value.status == 409
+    assert "negotiation already has a primary escrow" in conflict.value.reason
     # Status re-checks the accepted escrow on chain before reporting it verified.
     assert len(calls) == 2
     assert (
@@ -352,8 +346,8 @@ async def test_settlement_is_verified_idempotently_without_fulfillment_claims(
     assert all(call["escrow_address"] == ESCROW_ADDRESS for call in calls)
     assert all("listing" not in call for call in calls)
     assert "ssh_public_key" not in body
-    assert (first.provisioning_job_id, first.fulfillment_id) == (None, None)
-    assert not ({"tenant_credentials", "receipt", "result"} & first.extra.keys())
+    assert first.fulfillment_id is None
+    assert not ({"tenant_credentials", "receipt", "result"} & first.to_dict().keys())
     assert _settled(restart_retry) == expected
     # The restarted process services the obligation through the same
     # composition the first one verified it with.
@@ -469,13 +463,13 @@ async def test_settlement_rejects_replacement_access_input_and_failed_verificati
         replacement = client.post(f"/api/v1/settle/{ESCROW_UID}", content=content, headers=headers)
     async with app.router.lifespan_context(app):
         async with _buyer(app) as buyer:
-            with pytest.raises(StorefrontClientError) as failed:
+            with pytest.raises(RefusalError) as failed:
                 await buyer.settle_evm(
                     ESCROW_UID, negotiation_id=negotiation_id, buyer_evm_address=BUYER
                 )
 
     assert replacement.status_code == 422
-    assert failed.value.status_code == 400
+    assert failed.value.status == 400
     assert await runtime.db.load_escrow(escrow_uid=ESCROW_UID) is None
 
 
@@ -492,13 +486,13 @@ async def test_settlement_rejects_unmatched_obligation_without_registering_claim
     app = _app(runtime)
     async with app.router.lifespan_context(app):
         async with _buyer(app) as buyer:
-            with pytest.raises(StorefrontClientError) as refused:
+            with pytest.raises(RefusalError) as refused:
                 await buyer.settle_evm(
                     ESCROW_UID, negotiation_id=negotiation_id, buyer_evm_address=BUYER
                 )
 
-    assert refused.value.status_code == 400
-    assert "settlement verification returned no exact obligation" in str(refused.value)
+    assert refused.value.status == 400
+    assert "settlement verification returned no exact obligation" in refused.value.reason
     assert await runtime.db.load_escrow(escrow_uid=ESCROW_UID) is None
     aggregate = await runtime.settlement_runtime.get_status(negotiation_id)
     assert aggregate.obligations == []
@@ -701,16 +695,11 @@ class _ProvisioningClient:
         )
 
 
-def _fulfillment_client(base_url: str) -> BareMetalFulfillmentTransport:
-    """The production bare-metal buyer's fulfillment client, pointed at ``base_url``."""
-    return BareMetalFulfillmentTransport(
-        seller_url=base_url,
-        principal=BUYER_SIGNER.identity,
-        signer=BUYER_SIGNER,
-        resolve_seller_principals=lambda: TrustedIdentitySet(
-            identities=(SELLER_SIGNER.identity,)
-        ),
-    )
+@asynccontextmanager
+async def _buying(app) -> AsyncIterator[BareMetalStorefrontClient]:
+    """The buyer's client of ``app``, run with its lifespan."""
+    async with app.router.lifespan_context(app), _buyer(app) as buyer:
+        yield buyer
 
 
 @pytest.mark.parametrize(
@@ -852,22 +841,15 @@ async def test_http_fulfillment_restarts_on_recorded_site_and_redacts_result(
         capacity_client=capacity,
         fulfillment_client=provisioning,
     )
-    with serving(_app(runtime)) as base_url:
-        async with StorefrontClient(
-            base_url,
-            signer=BUYER_SIGNER,
-            caller_role="buyer",
-            expected_publishers=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
-        ) as storefront:
-            settled = await storefront.settle_evm(
-                ESCROW_UID, negotiation_id=negotiation_id, buyer_evm_address=BUYER
-            )
-        buyer = _fulfillment_client(base_url)
+    async with _buying(_app(runtime)) as buyer:
+        settled = await buyer.settle_evm(
+            ESCROW_UID, negotiation_id=negotiation_id, buyer_evm_address=BUYER
+        )
         # Settlement started fulfillment; the buyer only observes it.
-        ready = buyer.status(negotiation_id)
-        result = buyer.result(negotiation_id)
-        access = buyer.access(negotiation_id)
-        tearing_down = buyer.teardown(negotiation_id)
+        ready = await buyer.get_fulfillment_status(negotiation_id)
+        result = (await buyer.get_fulfillment_result_without_preload_content(negotiation_id)).json()
+        access = (await buyer.get_fulfillment_access_without_preload_content(negotiation_id)).json()
+        tearing_down = await buyer.lifecycle_end_delivery(negotiation_id, operation_key="surrender")
 
     restarted_capacity = _CapacityClient()
     restarted_db = SQLiteClient(path, domain=runtime.domain)
@@ -882,26 +864,29 @@ async def test_http_fulfillment_restarts_on_recorded_site_and_redacts_result(
         site_bindings=bindings,
         service_peer_trust=trust,
     )
-    with serving(_app(restarted)) as base_url:
-        buyer = _fulfillment_client(base_url)
-        torn_down = buyer.status(negotiation_id)
+    app = _app(restarted)
+    async with _buying(app) as buyer:
+        torn_down = await buyer.get_fulfillment_status(negotiation_id)
         # The site releases the capacity after the teardown and says so.
-        async with StorefrontClient(
-            base_url,
+        async with signed_client(
+            BASE_URL,
             signer=SITE_SIGNER,
-            caller_role="service",
-            expected_publishers=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
+            role="service",
+            trusted=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
+            transport=served(app),
         ) as site:
-            recorded = await site.notify_capacity_released("reservation-a", site_id="site-a")
-        released = buyer.status(negotiation_id)
-        repeated = buyer.status(negotiation_id)
+            recorded = await site.report_capacity_released(
+                {"capacity_reservation_id": "reservation-a", "site_id": "site-a"}
+            )
+        released = await buyer.get_fulfillment_status(negotiation_id)
+        repeated = await buyer.get_fulfillment_status(negotiation_id)
 
     assert settled.status == "settlement_verified"
-    assert ready["state"] == "active"
-    assert tearing_down["delivery"]["progress"] == "tearing_down"
-    assert torn_down["state"] == "torn_down"
-    assert recorded == {"capacity_reservation_id": "reservation-a", "state": "released"}
-    assert released["state"] == "released"
+    assert ready.state == "active"
+    assert tearing_down.delivery.progress == "tearing_down"
+    assert torn_down.state == "torn_down"
+    assert (recorded.capacity_reservation_id, recorded.state) == ("reservation-a", "released")
+    assert released.state == "released"
     assert repeated == released
     assert capacity.reserve_calls[0]["site"] == "site-a"
     assert capacity.reserve_calls[0]["claim"]["resource_id"] == "resource-1"
@@ -957,17 +942,9 @@ async def _accepted_deal(
     return runtime, negotiation_id
 
 
-async def _settle(base_url: str, negotiation_id: str) -> None:
+async def _settle(buyer: BareMetalStorefrontClient, negotiation_id: str) -> None:
     """The buyer settles the deal, which starts its fulfillment."""
-    async with StorefrontClient(
-        base_url,
-        signer=BUYER_SIGNER,
-        caller_role="buyer",
-        expected_publishers=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
-    ) as storefront:
-        await storefront.settle_evm(
-            ESCROW_UID, negotiation_id=negotiation_id, buyer_evm_address=BUYER
-        )
+    await buyer.settle_evm(ESCROW_UID, negotiation_id=negotiation_id, buyer_evm_address=BUYER)
 
 
 @pytest.mark.parametrize(
@@ -980,8 +957,8 @@ async def test_a_delivery_other_than_the_recorded_result_is_a_conflict(
 ) -> None:
     """The site reports a different delivery: the buyer's status, result, and
     access reads answer 409 ``delivery_conflict``, and the recorded result
-    stands. The buyer's end of the deal is not refused for the conflict: the
-    production buyer's teardown, the lifecycle ``end``, terminates the lease.
+    stands. The buyer's end of the deal is not refused for the conflict: its
+    surrender terminates the lease.
     Afterwards the reads report the ending, as for any ended lease: status
     reports the lease ending, the result read answers the recorded result,
     and access is refused outside an active lease, none with
@@ -991,40 +968,41 @@ async def test_a_delivery_other_than_the_recorded_result_is_a_conflict(
 
     provisioning = _ProvisioningClient(tears_down_on_termination=teardown_begun)
     runtime, negotiation_id = await _accepted_deal(tmp_path, provisioning)
-    with serving(_app(runtime)) as base_url:
-        await _settle(base_url, negotiation_id)
-        buyer = _fulfillment_client(base_url)
-        recorded = buyer.result(negotiation_id)
+    async with _buying(_app(runtime)) as buyer:
+        await _settle(buyer, negotiation_id)
+        recorded = await buyer.get_fulfillment_result(negotiation_id)
         provisioning.delivered_user = "tenant-b"
 
         refusals = []
-        for read in (buyer.status, buyer.result, buyer.access):
-            with pytest.raises(AuthenticatedHTTPError) as refused:
-                read(negotiation_id)
+        for read in (
+            buyer.get_fulfillment_status, buyer.get_fulfillment_result, buyer.get_fulfillment_access
+        ):
+            with pytest.raises(RefusalError) as refused:
+                await read(negotiation_id)
             refusals.append(refused.value)
-        ended = buyer.teardown(negotiation_id)
-        status_after_end = buyer.status(negotiation_id)
-        result_after_end = buyer.result(negotiation_id)
-        with pytest.raises(AuthenticatedHTTPError) as access_after_end:
-            buyer.access(negotiation_id)
+        ended = await buyer.lifecycle_end_delivery(negotiation_id, operation_key="surrender")
+        status_after_end = await buyer.get_fulfillment_status(negotiation_id)
+        result_after_end = await buyer.get_fulfillment_result(negotiation_id)
+        with pytest.raises(RefusalError) as access_after_end:
+            await buyer.get_fulfillment_access(negotiation_id)
 
-    assert recorded["result"]["ssh_user"] == "tenant-a"
-    assert [refusal.status_code for refusal in refusals] == [409, 409, 409]
+    assert recorded.result.ssh_user == "tenant-a"
+    assert [refusal.status for refusal in refusals] == [409, 409, 409]
     assert [refusal.body["detail"]["error"] for refusal in refusals] == [
         "delivery_conflict"
     ] * 3
-    assert ended["delivery"]["progress"] == "tearing_down"
+    assert ended.delivery.progress == "tearing_down"
     assert provisioning.terminations == [
         ("reservation-a", stable_ref(negotiation_id, "terminate", "terminate"))
     ]
-    assert status_after_end["state"] == ("torn_down" if teardown_begun else "terminating")
+    assert status_after_end.state == ("torn_down" if teardown_begun else "terminating")
     assert result_after_end == recorded
-    assert access_after_end.value.status_code == 409
+    assert access_after_end.value.status == 409
     assert access_after_end.value.body["detail"] == (
         "bare-metal access is unavailable outside an active lease"
     )
     stands = await runtime.db.load_bare_metal_result(negotiation_id=negotiation_id)
-    assert stands.model_dump(mode="json") == recorded["result"]
+    assert stands.model_dump(mode="json") == recorded.result.to_dict()
 
 
 async def test_a_result_is_read_as_recorded_while_its_lease_ends(tmp_path) -> None:
@@ -1035,16 +1013,15 @@ async def test_a_result_is_read_as_recorded_while_its_lease_ends(tmp_path) -> No
 
     provisioning = _ProvisioningClient(tears_down_on_termination=False)
     runtime, negotiation_id = await _accepted_deal(tmp_path, provisioning)
-    with serving(_app(runtime)) as base_url:
-        await _settle(base_url, negotiation_id)
-        buyer = _fulfillment_client(base_url)
-        recorded = buyer.result(negotiation_id)
-        buyer.teardown(negotiation_id)
-        ending = buyer.status(negotiation_id)
-        result_while_ending = buyer.result(negotiation_id)
+    async with _buying(_app(runtime)) as buyer:
+        await _settle(buyer, negotiation_id)
+        recorded = await buyer.get_fulfillment_result(negotiation_id)
+        await buyer.lifecycle_end_delivery(negotiation_id, operation_key="surrender")
+        ending = await buyer.get_fulfillment_status(negotiation_id)
+        result_while_ending = await buyer.get_fulfillment_result(negotiation_id)
 
-    assert recorded["receipt"]["status"] == "ready"
-    assert ending["state"] == "terminating"
+    assert recorded.receipt.status == "ready"
+    assert ending.state == "terminating"
     assert result_while_ending == recorded
 
 
@@ -1057,21 +1034,20 @@ async def test_a_lease_ended_before_delivery_has_no_result(tmp_path) -> None:
     provisioning = _ProvisioningClient(tears_down_on_termination=False)
     provisioning.state = "dispatch_pending"
     runtime, negotiation_id = await _accepted_deal(tmp_path, provisioning)
-    with serving(_app(runtime)) as base_url:
-        await _settle(base_url, negotiation_id)
-        buyer = _fulfillment_client(base_url)
-        ended = buyer.teardown(negotiation_id)
-        ending = buyer.status(negotiation_id)
-        with pytest.raises(AuthenticatedHTTPError) as refused:
-            buyer.result(negotiation_id)
+    async with _buying(_app(runtime)) as buyer:
+        await _settle(buyer, negotiation_id)
+        ended = await buyer.lifecycle_end_delivery(negotiation_id, operation_key="surrender")
+        ending = await buyer.get_fulfillment_status(negotiation_id)
+        with pytest.raises(RefusalError) as refused:
+            await buyer.get_fulfillment_result(negotiation_id)
 
     assert len(provisioning.begin_calls) == 1
-    assert ended["delivery"]["progress"] == "tearing_down"
+    assert ended.delivery.progress == "tearing_down"
     assert provisioning.terminations == [
         ("reservation-a", stable_ref(negotiation_id, "terminate", "terminate"))
     ]
-    assert ending["state"] == "terminating"
-    assert refused.value.status_code == 409
+    assert ending.state == "terminating"
+    assert refused.value.status == 409
     assert refused.value.body["detail"] == "bare-metal fulfillment result is not ready"
     assert await runtime.db.load_bare_metal_result(negotiation_id=negotiation_id) is None
     assert await runtime.db.load_bare_metal_receipt(negotiation_id=negotiation_id) is None
@@ -1100,14 +1076,9 @@ async def test_a_scheduled_resource_the_terms_did_not_sell_is_reported_as_a_conf
     runtime = replace(
         runtime, capacity_client=_CapacityClient(), fulfillment_client=provisioning
     )
-    with caplog.at_level(logging.INFO, logger="stage"), serving(_app(runtime)) as base_url:
-        async with StorefrontClient(
-            base_url,
-            signer=BUYER_SIGNER,
-            caller_role="buyer",
-            expected_publishers=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
-        ) as storefront:
-            settled = await storefront.settle_evm(
+    with caplog.at_level(logging.INFO, logger="stage"):
+        async with _buying(_app(runtime)) as buyer:
+            settled = await buyer.settle_evm(
                 ESCROW_UID, negotiation_id=negotiation_id, buyer_evm_address=BUYER
             )
 
@@ -1525,11 +1496,11 @@ async def test_verify_refuses_a_thread_with_no_committed_plan(tmp_path) -> None:
     app = _app(runtime)
     async with app.router.lifespan_context(app):
         async with _buyer(app) as buyer:
-            with pytest.raises(StorefrontClientError) as refused:
+            with pytest.raises(RefusalError) as refused:
                 await buyer.settle_evm(
                     ESCROW_UID, negotiation_id=negotiation_id, buyer_evm_address=BUYER
                 )
 
-    assert refused.value.status_code == 409
-    assert "no committed settlement plan" in str(refused.value)
+    assert refused.value.status == 409
+    assert "no committed settlement plan" in refused.value.reason
     assert (await runtime.settlement_runtime.get_status(negotiation_id)).obligations == []

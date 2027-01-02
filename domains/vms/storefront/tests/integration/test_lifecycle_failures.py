@@ -26,6 +26,7 @@ from market_storefront.failure_actions import (
     FulfillmentFailureContext,
     apply_fulfillment_failure_policy,
 )
+from tests.admission import run_cycle
 from tests._settings_overrides import settings_overrides
 from tests.integration.test_payment_settlement import LISTING, NEGOTIATION, SELLER
 from tests.integration.test_payment_settlement import make as make
@@ -331,7 +332,7 @@ async def test_a_recurring_deals_lapse_waits_for_a_payment_observation_then_is_t
 
         # The payment authority is next read at an instant after the lapse.
         payments.observed_at = now
-        await world.app.client.admin_run_lifecycle_cycle("deal-servicing")
+        await run_cycle(world.app.client, "deal-servicing")
 
         with transaction(path) as conn:
             end = EndSession(conn)

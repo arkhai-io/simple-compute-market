@@ -23,11 +23,8 @@ import logging
 
 import httpx
 import pytest
-from market_deal_lifecycle_client import LifecycleClient
-from market_deal_lifecycle_contracts.models import Rejected, Unknown
-from market_identity import TrustedIdentitySet
 
-from tests.integration.test_payment_settlement import BUYER, NEGOTIATION, SELLER, make
+from tests.integration.test_payment_settlement import BUYER, NEGOTIATION, _client, make
 
 # A dispute authority under .invalid, a top-level domain reserved never to
 # resolve, with a record key that has no usable private half. Public development
@@ -69,21 +66,18 @@ async def test_the_authority_outcome_follows_whether_the_credentials_ca_bundle_l
     await h.delivered()
 
     assert await h.lifecycle.cycle() == 1
-    async with LifecycleClient(
-        "http://test", BUYER, TrustedIdentitySet(identities=(SELLER.identity,)),
-        transport=h.transport,
-    ) as buyer:
-        view = await buyer.read(NEGOTIATION)
+    async with _client(BUYER, "buyer", h.transport) as buyer:
+        view = await buyer.lifecycle_buyer_read(NEGOTIATION)
 
     unusable = [record.getMessage() for record in caplog.records
                 if "is unusable" in record.getMessage()]
     if bundle == "none":
         assert attempts, "a credential naming no bundle reaches the authority"
-        assert isinstance(view.authority.outcome, Unknown), view
+        assert view.authority.outcome.status == "unknown", view
         assert unusable == []
     else:
         assert attempts == []
-        assert isinstance(view.authority.outcome, Rejected), view
+        assert view.authority.outcome.status == "rejected", view
         assert view.authority.outcome.reason.startswith("repair required"), view
         # The repair reason names the credential missing; the log says why it is
         # unusable, without the credential.

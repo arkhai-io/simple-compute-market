@@ -29,12 +29,14 @@ from core_buyer import (
 from core_buyer.deal_helpers import is_negotiation_complete
 from core_buyer.orchestration import make_negotiate_hook, make_settle_hook, make_escrow_settle_hook
 from core_buyer.run_log import RunLog
+from core_buyer.storefront_calls import STOREFRONT_FAILURES, failure_text
 from market_alkahest.plans import require_escrow_terms_fund_plan
 from market_alkahest.proposals import escrow_proposal_from_accepted_entry
 from market_alkahest.schemas import EscrowProposal
 from market_alkahest.token import TokenResolutionError, resolve_token
-from market_core.schemas import SettlementSelection
+from market_core.schemas import SettlementOption, SettlementSelection
 from market_policy.scalar_policies import selected_settlement_artifact
+from market_settlement_runtime.buyer_terms import rule_system_row
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
@@ -59,6 +61,7 @@ from .settlement_composition import (
     validate_buyer_acceptance,
     select_buyer_proposal,
 )
+from .storefront_calls import credits_storefront_calls
 
 
 def chain_address_book(chain_name: str) -> str | None:
@@ -93,10 +96,10 @@ def _confirm_settlement_interactive(
         return False
 
 
-def _confirm_payment_interactive(
-    *, mandate: Any, transaction_id: str, listing: dict, quantity: int, console: Console
-) -> bool:
-    """Show the validated Arkhai mandate before approving its payment."""
+def payment_panel(
+    *, transaction_id: str, listing: dict, option: SettlementOption, quantity: int,
+) -> Panel:
+    """The payment a buyer is asked to approve."""
     table = Table.grid(padding=(0, 2))
     table.add_column(style="bold")
     table.add_column()
@@ -107,7 +110,18 @@ def _confirm_payment_interactive(
     table.add_row("Listing", str(listing.get("listing_id") or ""))
     table.add_row("Quantity", str(quantity))
     table.add_row("Transaction", transaction_id)
-    console.print(Panel(table, title="Confirm Arkhai payment", border_style="yellow"))
+    table.add_row(*rule_system_row(option))
+    return Panel(table, title="Confirm Arkhai payment", border_style="yellow")
+
+
+def _confirm_payment_interactive(
+    *, mandate: Any, transaction_id: str, listing: dict, option: SettlementOption,
+    quantity: int, console: Console,
+) -> bool:
+    """Show the validated Arkhai mandate before approving its payment."""
+    console.print(payment_panel(
+        transaction_id=transaction_id, listing=listing, option=option, quantity=quantity,
+    ))
     console.print(
         Panel(
             json.dumps(mandate.model_dump(mode="json", by_alias=True), indent=2),
@@ -679,8 +693,10 @@ def register(credits_app: typer.Typer) -> None:
             policy_mode=policy_mode,
             default_guards=buyer_policies.APICREDITS_BUYER_GUARDS,
         )
+        storefront_calls = credits_storefront_calls(config.signer)
         negotiate_hook = make_negotiate_hook(
             config=config,
+            storefront_calls=storefront_calls,
             constraints=constraints,
             provision=provision,
             unit_count=float(quantity),
@@ -700,6 +716,7 @@ def register(credits_app: typer.Typer) -> None:
                 raise RuntimeError("Alkahest settlement adapters were not initialized")
             alkahest_settle_hook = make_escrow_settle_hook(
                 config=config,
+                storefront_calls=storefront_calls,
                 unit_count=float(quantity),
                 duration_seconds=0,
                 build_escrow_terms=build_escrow_terms,
@@ -722,7 +739,9 @@ def register(credits_app: typer.Typer) -> None:
             if not assume_yes and os.isatty(0):
                 payment_confirmation = lambda mandate, transaction_id: _confirm_payment_interactive(
                     mandate=mandate, transaction_id=transaction_id,
-                    listing=negotiation.match or {}, quantity=int(quantity), console=console,
+                    listing=negotiation.match or {},
+                    option=negotiation.outcome.agreement.settlement,
+                    quantity=int(quantity), console=console,
                 )
             return stage.settle(
                 negotiation, on_event, alkahest=alkahest_settle_hook,
@@ -748,9 +767,10 @@ def register(credits_app: typer.Typer) -> None:
                 max_matches_to_try=max_matches,
                 on_event=_observe,
             )
-        except RuntimeError as exc:
-            run_log.end("error", error=str(exc))
-            typer.secho(f"Buy failed: {exc}", err=True, fg=typer.colors.RED)
+        except STOREFRONT_FAILURES as exc:
+            error = failure_text(exc)
+            run_log.end("error", error=error)
+            typer.secho(f"Buy failed: {error}", err=True, fg=typer.colors.RED)
             raise typer.Exit(3)
         credentials = (
             result.tenant_credentials

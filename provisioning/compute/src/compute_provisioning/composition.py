@@ -44,9 +44,9 @@ class ExecutorAdapterBundle:
 
     The family's relays contribute one too, with no executor or provider: the
     release effect, definitions document, and worker every domain a relay
-    carries shares, registered once. A domain's routes are not part of it: the service mounts them when it
-    builds the app, before any bundle exists, through the router factories the
-    adapter exports. Execution readiness is not either: the composition root
+    carries shares, registered once. A domain's handlers are not part of it: the
+    service builds its routes before any bundle exists, from the handler factories
+    the adapter exports. Execution readiness is not either: the composition root
     reports it from the executors it composed.
 
     ``release_effects`` run whenever the site releases a reservation's

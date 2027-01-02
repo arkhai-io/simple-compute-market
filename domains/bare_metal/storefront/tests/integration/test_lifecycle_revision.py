@@ -10,7 +10,6 @@ public network.
 
 import json
 
-import httpx
 import injected_time
 import pytest
 from compute_provisioning_contracts.lease_ends import LeaseEndedEvent, sign_lease_end
@@ -20,19 +19,19 @@ from market_arkhai_mediation.contract import INTERFACE
 from market_arkhai_mediation.fixtures.authority import MediationContractFake
 from market_deal_lifecycle.adapters import DeliveryEndIntent, DisputeAdapterTable, DisputeBinding, submit_dispute
 from market_deal_lifecycle.terms import DisputeAuthority
-from market_deal_lifecycle_client import SellerLifecycleClient
 from market_deal_lifecycle_contracts.models import LifecycleCommand
 from market_deal_servicing import EndSession
 from market_deal_servicing.evidence import transaction
 from market_identity import Ed25519Signer, TrustedIdentitySet
 from pydantic import SecretStr
 from site_trust import seeded_sites
-from storefront_client import StorefrontClient
 
 from integration.test_lifecycle_dispatch import UnreachableSite, _mediation, peer, step
 from integration.test_payment_settlement_client import ADMIN, SELLER
 from integration.test_payment_settlement_client import enabled as enabled
 from integration.test_payment_settlement_client import harness as harness
+from bare_metal_storefront_client import signed_client
+from served_storefront import deal_page, seller_read, served
 
 SITE = Ed25519Signer(bytes.fromhex("44" * 32))
 
@@ -85,12 +84,12 @@ async def test_a_payee_revision_after_the_buyer_s_case_is_filed_and_its_ruling_r
         record = end.read(h.negotiation_id)
         end.available(h.negotiation_id, at=started, expected_revision=record.revision, now=started)
     trust = TrustedIdentitySet(identities=(SELLER.identity,))
-    transport = httpx.ASGITransport(app=h.app)
+    transport = served(h.app, base_url="http://test")
 
     # The buyer ends delivery and files its case.
     injected_source.set(started + 60)
     async with peer(h) as buyer:
-        ack = await buyer.end_delivery(h.negotiation_id, operation_key="end")
+        ack = await buyer.lifecycle_end_delivery(h.negotiation_id, operation_key="end")
     surrender = await file_buyer_case(mediation, h, record.commitment_ref, ack.receipt_at)
     assert surrender.status == "accepted"
 
@@ -101,18 +100,16 @@ async def test_a_payee_revision_after_the_buyer_s_case_is_filed_and_its_ruling_r
         effective_at=failed_at, cause="force_release", source_state="active",
         caller=SITE.identity, reason="host failed",
     ), SITE)
-    async with StorefrontClient("http://test", signer=SITE, caller_role="service",
-                                expected_publishers=trust, transport=transport) as site:
+    async with signed_client("http://test", signer=SITE, role="service", trusted=trust, transport=transport) as site:
         await site.report_lease_ended("reservation-pay", report.model_dump(mode="json"))
     injected_source.set(started + 90)
     payment_writes = [name for name, _ in h.payments.calls if name in {"submit", "submit_event", "reverse"}]
-    async with StorefrontClient("http://test", signer=ADMIN, caller_role="admin",
-                                expected_publishers=trust, transport=transport) as admin:
-        seller = SellerLifecycleClient(admin)
+    async with signed_client("http://test", signer=ADMIN, role="admin", trusted=trust, transport=transport) as admin:
+        seller = admin
         # One cycle files the revision; the next reads the authority's record.
         await step(h, "deal-servicing")
         await step(h, "deal-servicing")
-        [summary] = (await seller.list()).deals
+        [summary] = (await deal_page(seller)).deals
         filed = [record["entry"] for record in mediation.entries if record["entry"]["kind"] == "filed"]
         assert [(entry["filing"]["request"]["cause"], entry["filing"]["request"]["ended_at"]) for entry in filed] == [
             ("payer", ack.receipt_at), ("payee", failed_at),
@@ -128,7 +125,7 @@ async def test_a_payee_revision_after_the_buyer_s_case_is_filed_and_its_ruling_r
         }])
         injected_source.set(started + 120)
         await step(h, "deal-servicing")
-        read = await seller.read(h.negotiation_id)
+        read = await seller_read(seller, h.negotiation_id)
     assert read.authority.outcome.status == "accepted"
     assert next(case for case in read.authority.cases if case.case_ref == revision).state == "closed"
     with transaction(h.runtime.db.db_path) as conn:

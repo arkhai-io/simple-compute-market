@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator
 
 
 def _address_component(value: str) -> str:
@@ -67,18 +67,12 @@ class PoolOverrideRecord(PoolOverrideAddress):
             raise ValueError("must be omitted or a non-empty list")
         return value
 
-    @model_validator(mode="after")
-    def _states_something(self) -> "PoolOverrideRecord":
-        if (
-            self.listing_shapes is None
-            and self.settlements is None
-            and self.asking_rates is None
-            and not self.terms
-        ):
-            raise ValueError(
-                "an override must state listing shapes, settlements, asking rates, or terms"
-            )
-        return self
+    @property
+    def states_something(self) -> bool:
+        """Whether it replaces anything at all, which a write must."""
+        return bool(
+            self.listing_shapes or self.settlements or self.asking_rates is not None or self.terms
+        )
 
     @property
     def address(self) -> PoolOverrideAddress:

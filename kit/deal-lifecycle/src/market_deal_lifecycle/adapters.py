@@ -17,6 +17,7 @@ from typing import Literal, Protocol
 from market_deal_lifecycle_contracts.models import (
     AuthorityView, EvidenceItem, Instant, LifecycleCommand, LifecycleOutcome, Reference, Rejected, WireModel,
 )
+from market_identity import Identity
 from pydantic import Field, JsonValue, ValidationError
 
 from .delivery import (
@@ -73,8 +74,14 @@ class DisputeAdapter(Protocol):
         """Map or refuse before I/O; concrete signing belongs to the owning dispute kit."""
         ...
 
-    def build_append(self, case_ref: str, items: list[EvidenceItem]) -> dict[str, JsonValue] | Rejected:
-        """Own the interface's evidence packaging and append vocabulary."""
+    def build_append(
+        self, case_ref: str, items: list[EvidenceItem], *, producer: Identity,
+    ) -> dict[str, JsonValue] | Rejected:
+        """Own the interface's evidence packaging and append vocabulary.
+
+        ``producer`` is the party exporting ``items``, whoever signed what an item
+        holds. An adapter serves either party to the Agreement, so its caller says.
+        """
         ...
 
     def validate_request(self, request: InterfaceRequest) -> Rejected | None: ...

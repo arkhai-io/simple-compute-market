@@ -93,17 +93,12 @@ legacy DTOs and the site ledger's existing correlation API retain escrow names.
 
 ## Implementation composition
 
-The storefront talks to the credits service through one domain-owned
-HTTP client, `CreditsServiceClient` (`domains/apicredits/src/arkhai_apicredits/settlement/credits_client.py`),
-constructed once at the storefront's composition boundary
-(`apicredits_storefront/services/credits_service_client.py`'s
-`get_credits_service_client()`) and reused by every settlement and
-key-lookup caller, rather than each operation constructing its own
-transient client. This mirrors the `kit/site` + `kit/site-client` split
-used for the separate operator-facing capacity-administration surface
-(`SiteCapacityAdminClient`): a typed client package, independently
-versioned request/response models, and centralized authentication,
-timeout, and error-translation behavior.
+The storefront talks to the credits service through that service's one generated
+client, `CreditsServiceClient` (`domains/apicredits/service-client`). Two classes of
+the storefront's hold it: `CreditsService`
+(`apicredits_storefront/services/credits_service_client.py`), for every settlement and
+key-lookup caller, and `QuotaSite` (`apicredits_storefront/services/quota_site.py`),
+for the capacity calls to one quota site.
 
 The service tracks its own schema evolution in a `schema_migrations`
 table. Its packaged command, `apicredits-service-migrate`, applies its chain,
@@ -132,7 +127,7 @@ binding from this record, never from the published `listing_resource`.
 
 The pool is read from the credits service's resource-pool projection, which
 carries each pool's declarations because the service hands its pool directory
-to the site's capacity router, through `read_site_declarations` in the resource-pool
+to the site's capacity handlers, through `read_site_declarations` in the resource-pool
 contracts package. Both credit
 seller stages declare `fulfils_through_capacity`, since each issues against
 quota, so a pool declaring itself unbacked leaves no option to publish and yields
@@ -178,6 +173,7 @@ API credits intentionally has no compute-provisioning capability. A non-physical
 
 ## Related contracts
 
+- [API-credit service configuration](configuration.md): the shared admin key's forms and refusals
 - [Market composition](../market-composition/spec.md)
 - [Negotiation protocol](../negotiation-protocol/spec.md)
 - [Settlement servicing](../settlement-servicing/spec.md)

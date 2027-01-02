@@ -528,9 +528,9 @@ def _without_helmignore_line(chart: Path, line: str) -> None:
 @pytest.mark.usefixtures("pinned_helm_on_path")
 def test_the_chart_package_stores_the_chart_and_none_of_its_tooling_or_tests(tmp_path) -> None:
     # The files under helm/ that are not the chart — the Makefiles, scripts, the
-    # packing build, release values, render tests and their fixtures — stay out of
-    # the package, so editing one takes no chart version; the Helm test pods'
-    # templates stay.
+    # packing build, release values, each chart's example values, render tests and
+    # their fixtures — stay out of the package, so editing one takes no chart
+    # version; the Helm test pods' templates stay.
     chart = _tracked_chart(tmp_path / "chart")
     assert (chart / "helm-build.json").is_file()
     stored = {path.split("/", 1)[1] for path in read_chart_package(
@@ -542,7 +542,7 @@ def test_the_chart_package_stores_the_chart_and_none_of_its_tooling_or_tests(tmp
     assert not stored & outside, sorted(stored & outside)
     assert not [path for path in stored
                 if path.split("/")[0] in {"scripts", "tests", "fixtures"}
-                or re.fullmatch(r"charts/[^/]+/tests/.*", path)]
+                or re.fullmatch(r"charts/[^/]+/(tests|examples)/.*", path)]
     assert {"Chart.yaml", "values.yaml", "templates/tests/helm-profile.yaml",
             "charts/e2e-tests/templates/tests/e2e-scenarios-test.yaml",
             "charts/dev-env/files/alkahest_anvil_addresses.json"} <= stored

@@ -1,10 +1,9 @@
 """The bare-metal storefront's admission core: whom it trusts in each role, and the
 evidence it keeps of its signed exchanges.
 
-One core serves one application. The routes are declared when the application is
-built, before its lifespan has built the runtime they serve, so the core reads its
-signer, trust and database through a :class:`RuntimeSlot` its composition fills
-once the runtime exists.
+One core serves one application, and is built with it, before the lifespan has built
+the runtime, so the core reads its signer, trust and database through a
+:class:`RuntimeSlot` its composition fills once the runtime exists.
 """
 
 from __future__ import annotations
@@ -23,7 +22,7 @@ from core_storefront.admission import (
 )
 from core_storefront.auth import AuthError
 from market_authenticated_requests import AdmissionCore, AuthenticatedRequestsSettings, SignedOutcome, Trust
-from market_deal_servicing import LIFECYCLE_OPERATIONS, LifecycleRouteServices, lifecycle_outcome_capture
+from market_deal_servicing import LIFECYCLE_OPERATIONS, lifecycle_outcome_capture
 from market_deal_servicing.evidence import EvidenceSession, transaction
 from market_identity import Identity, TrustedIdentitySet
 
@@ -85,11 +84,11 @@ class _ServicePeers:
 
 
 def storefront_trust(slot: RuntimeSlot) -> Callable[[str], Trust]:
-    """Whom the storefront trusts in each role a route admits.
+    """Whom the storefront trusts in each role an operation admits.
 
     Administrators are its configured administrator principals; the seller is
     its own principal; a service is a configured site's peer; a buyer is any
-    principal whose signature verified, each buyer route checking the principal
+    principal whose signature verified, each buyer handler checking the principal
     against the deal or body it acts on.
     """
 
@@ -101,8 +100,8 @@ def storefront_trust(slot: RuntimeSlot) -> Callable[[str], Trust]:
             return TrustedIdentitySet(identities=(runtime.seller_principal,))
         if role == SERVICE_ROLE:
             return _ServicePeers(runtime)
-        # The core asks only for a role a route binds, and the buyer is the one
-        # left.
+        # The core asks only for a role some operation admits, and the buyer is the
+        # one left.
         return AnyVerifiedPrincipal()
 
     return trust
@@ -151,18 +150,18 @@ def bare_metal_admission_core(
     slot: RuntimeSlot,
     *,
     operations: Iterable[str],
-    lifecycle: Callable[[], LifecycleRouteServices],
     settings: AuthenticatedRequestsSettings,
 ) -> AdmissionCore:
-    """The core admitting every route of one bare-metal application.
+    """The core admitting every signed operation of one bare-metal application.
 
-    ``operations`` are the storefront's own operations, whose signed answers may
-    carry an accepted Agreement; the lifecycle routes keep their own evidence.
+    ``operations`` are the names its callers sign. The answers to the deal lifecycle's
+    are kept as that lifecycle's evidence; another's is kept where it carries an accepted
+    Agreement.
     """
 
     captures = SignedOutcomeCaptures()
-    captures.register(operations, seller_response_capture(slot))
-    captures.register(LIFECYCLE_OPERATIONS, lifecycle_outcome_capture(lifecycle))
+    captures.register(frozenset(operations) - frozenset(LIFECYCLE_OPERATIONS), seller_response_capture(slot))
+    captures.register(LIFECYCLE_OPERATIONS, lifecycle_outcome_capture(lambda: slot.runtime.lifecycle.routes()))
     return storefront_admission_core(
         signer=lambda: slot.runtime.marketplace_signer,
         trust=storefront_trust(slot),

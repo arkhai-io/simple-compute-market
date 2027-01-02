@@ -41,9 +41,9 @@ def test_api_credit_stack_has_no_committed_admin_credential():
     assert "api-credits-admin-key:ro" not in compose
     binding = "./dev-env/identities/api-credits-admin-key:/run/secrets/arkhai/api-credits-admin-key:ro"
     assert [name for name, service in overlay.items() if binding in service.get("volumes", [])] == [
-        "credits-service", "sample-app", "credits-storefront",
+        "credits-service", "sample-app",
     ]
-    assert 'admin_key_file      = "/run/secrets/arkhai/api-credits-admin-key"' in storefront
+    assert "admin_key" not in storefront
 
 
 def test_api_credit_state_uses_independent_named_volumes():
@@ -91,11 +91,9 @@ def test_bare_metal_stack_requires_real_selected_site_inputs():
     provisioning = yaml.safe_load(domain_compose)["services"]["bare-metal-provisioning"]
     assert not [item for item in provisioning["environment"] if "mock" in item]
     assert "MOCK_PROVISIONING" not in rendered
-    # The definition documents' container paths are topology; the documents
-    # themselves, and the storefront's configuration, are the deployment's, with
-    # no committed fallback.
-    assert "PROVISIONING_HOST_DEFINITIONS_PATH=/run/config/host-definitions.yaml" in domain_compose
-    assert "PROVISIONING_POOL_DEFINITIONS_PATH=/run/config/resource-pools.yaml" in domain_compose
+    # The definition documents, the site profile naming them, and the
+    # storefront's configuration are the deployment's, with no committed fallback.
+    assert "DEFINITIONS_PATH" not in rendered
     services = {
         **yaml.safe_load(domain_compose)["services"], **yaml.safe_load(wrapper)["services"],
     }
@@ -245,8 +243,8 @@ def _without_lane_payments(config: dict, settlement: str) -> dict:
 def test_a_lane_storefront_configuration_is_its_stack_profile_plus_payments(
     lane, settlement, profile
 ):
-    """The VM and API-credit lanes run their own copy of a profile the full local
-    stack also runs, so the stack runs no payments and wall time; the copy
+    """The VM and API-credit lanes run their own copy of the profile their
+    development overlay mounts, which runs no payments and wall time; the copy
     differs only in what payments adds and in the lane's injected time."""
     copy = _toml(lane)
     assert copy.pop("Time") == {"source": "injected"}
@@ -353,12 +351,10 @@ def test_a_runner_without_the_lane_profiles_has_no_payments_target():
 def test_the_double_runs_only_in_the_lanes_and_publishes_no_host_port():
     double = _compose("compose.payments-double.yml")["services"]["payments-double"]
     makefile = (_REPO_ROOT / "e2e-tests/Makefile").read_text(encoding="utf-8")
-    full_stack = (_REPO_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
 
     assert double["image"] == "arkhai:payments-lane-double"
     assert "ports" not in double
     assert makefile.count("-f compose.payments-double.yml") == 3
-    assert "payments" not in full_stack
     for shared in ("compose.vms-local.yml", "compose.apicredits-local.yml"):
         services = _compose(shared)["services"]
         assert "payments-double" not in services

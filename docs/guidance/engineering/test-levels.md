@@ -37,10 +37,30 @@ value or side effects of a specific method ([Test seams](test-seams.md)).
 
 **What they do not cover:** orchestration. If a function's sole purpose is to call
 other functions in sequence, that function has no meaningful unit tests — the
-correctness of the sequence is an integration-test concern. The final abstraction
-before an external boundary (a database write, a subprocess invocation, an HTTP
-call) is similarly not meaningful to unit test in isolation; its behaviour is proven
-by integration tests against the real boundary or a well-defined double of it.
+correctness of the sequence is an integration-test concern. Where a coordinating
+function also branches on what those functions return, its branches are unit tested,
+with mocks of the functions it calls. A final abstraction before an external boundary
+(a database write, a subprocess invocation, an HTTP call) that only passes the call
+through is similarly not meaningful to unit test in isolation; its behaviour is
+proven by integration tests against the real boundary or a well-defined double of
+it.
+
+**An adapter over a client library.** An adapter wraps a client library for a service
+the codebase does not own. Its own logic is the request it builds from its arguments
+and the error of its own that it raises for each error the library raises. A unit test
+proves that logic over a mock of the library's client class. The mock is built from
+that class, so a call to a method the class does not have fails the test, and the
+answers it gives are built from the library's own response and error types.
+
+Such a test proves the adapter's side only. That the service gives the answer, or the
+library raises the error, that the mock was programmed with is the test's premise. Each
+premise is cited from the service's documentation or verified against the live
+service, as [Testing](testing.md), "A dependency's documented guarantee is cited; a
+double of it is verified live", says of any claim about a dependency. The design names
+each premise that is neither.
+
+A failure the live service cannot be asked to produce, such as an outage or a denied
+permission, is proven by this test alone, and the design says so.
 
 ## Integration tests
 
@@ -56,7 +76,9 @@ external double, not exhaustive parametrization.
 
 **The external boundary:** any I/O that crosses a process boundary — a subprocess
 invocation, a call to a service the codebase does not own, a blockchain RPC call. A
-test doubles it at the point the codebase's own code wraps that boundary, not deeper.
+test doubles it at the point the codebase's own code wraps that boundary
+([Implementation](implementation.md#an-external-program-or-service-is-reached-through-one-component)),
+not deeper.
 
 Integration takes three forms, each named by what it runs:
 
@@ -99,6 +121,28 @@ services to interact over the network to produce a meaningful result
 These tests are expensive to run and brittle to maintain; they are minimal in count
 and cover only the cross-service contract, not any one service's internal logic.
 
+## What each level proves of each kind of function
+
+The kinds are those of
+[Implementation, "Separate creation from use"](implementation.md#separate-creation-from-use).
+
+| Kind | Unit tests | Integration tests |
+|---|---|---|
+| Creates, by building or parsing what it is given | exhaustive | none of its own |
+| Creates, by fetching | the structure built from each kind of answer, and the error raised for each failure, with the client it fetches through mocked | that a real call returns the answer the unit tests gave the mock |
+| Calculates | exhaustive | none of its own |
+| Coordinates | each branch, with mocks of the functions it calls passed in | that the real functions work together in sequence |
+
+A repository class, for example, builds an order from the rows its database client
+returns. Its unit tests mock the client with expected rows and cover every form an
+order takes. Its integration test runs the real query against a real database and
+shows that the rows match the ones the unit tests used. Both take the rows from one
+[contract fixture](contract-fixtures.md), so the mock and the database cannot drift
+apart unnoticed.
+
+What only the real dependency can show, such as a query selecting the right rows, a
+constraint, a lock or a transaction, is an integration test's to prove.
+
 ## Coverage between the levels
 
 Duplicating coverage across levels creates maintenance burden without a
@@ -107,9 +151,9 @@ place.
 
 | Concern | Unit | Integration | Smoke | System |
 |---|---|---|---|---|
-| Data transformation / parsing logic | ✅ exhaustive | one happy path | ❌ | ❌ |
+| Calculation, decision, transformation, and parsing logic | ✅ exhaustive | one happy path | ❌ | ❌ |
 | Request/response model validation rules | ✅ exhaustive | ❌ | ❌ | ❌ |
-| Orchestration / job lifecycle | ❌ | ✅ exhaustive | ❌ | ❌ |
+| Orchestration / job lifecycle | branching logic only | ✅ exhaustive | ❌ | ❌ |
 | Retry / backoff arithmetic | ✅ | one case | ❌ | ❌ |
 | Auth middleware enforcement | ❌ | ✅ | one case | ❌ |
 | Client ↔ API contract | ❌ | ✅ | ❌ | ❌ |

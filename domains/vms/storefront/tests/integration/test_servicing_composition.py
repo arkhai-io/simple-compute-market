@@ -13,6 +13,7 @@ from market_deal_servicing import Classification, EndSession, FinalRequest, Sell
 from market_deal_servicing.evidence import EvidenceSession, transaction
 from market_identity import Identity
 
+from tests.admission import run_cycle
 from tests.integration.test_payment_settlement import BUYER, SELLER, NEGOTIATION, make
 from tests.integration.test_rate_delivery import PAYER as RATE_PAYER
 from tests.integration.test_rate_delivery import accepted_recurring_deal, approve
@@ -51,7 +52,7 @@ async def test_a_running_rate_deal_is_still_serviced_after_its_treatment_is_with
         settled.payments.engine.submit(data.transaction_id, {
             "account": RATE_PAYER, "requestId": "buyer-stop", "event": {"kind": "stop"},
         })
-        await world.app.client.admin_run_lifecycle_cycle("deal-servicing")
+        await run_cycle(world.app.client, "deal-servicing")
         with transaction(world.app.db.db_path) as conn:
             end = EndSession(conn)
             record = end.read(negotiation_id)

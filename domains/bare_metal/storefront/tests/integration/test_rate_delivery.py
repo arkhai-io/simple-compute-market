@@ -23,6 +23,7 @@ from market_deal_servicing import DeliveryRecord, EndSession
 from market_deal_servicing.evidence import transaction
 
 from recurring_world import MECHANISM, PAYMENTS_SERVICE, recurring_world
+from served_storefront import buyer_read, open_negotiation, run_cycle
 
 #: Fixture payer account; never a real account.
 PAYER = "11111111-1111-4111-8111-111111111111"
@@ -32,13 +33,14 @@ async def accepted_recurring_deal(world) -> tuple[str, PaymentSettlementData]:
     """Publish, then negotiate the on-demand option to acceptance through the buyer's typed client."""
     report = await world.publish()
     (listing_id,) = [item["listing_id"] for item in report["actions"] if item["action"] == "publish"]
-    options = (await world.admin.get_listing(listing_id)).extra["settlement_options"]
+    options = (await world.admin.get_listing(listing_id)).settlement_options
     on_demand = next(
         option for option in options
         if "period" in option["settlement"]
         and "payee" not in option["lifecycle"]["early_termination"]["entitlements"]
     )
-    reply = await world.buyer.negotiate_new(
+    reply = await open_negotiation(
+        world.buyer,
         listing_id=listing_id,
         # One period at the clause's 2.5 an hour, in base units.
         initial_amount=625_000,
@@ -49,7 +51,6 @@ async def accepted_recurring_deal(world) -> tuple[str, PaymentSettlementData]:
             "option_id": on_demand["option_id"],
             "settlement": {"schema": MECHANISM, "payer_account": PAYER},
         },
-        selection_only=True,
     )
     assert reply["action"] == "accept"
     negotiation_id = reply["agreement"]["negotiation_id"]
@@ -142,9 +143,9 @@ async def recovered(tmp_path, payments, negotiation_id, *, at: int) -> Lifecycle
     """
     payments.observed_at = at
     async with recurring_world(tmp_path, payments=payments, clock=lambda: at) as world:
-        await world.admin.admin_run_lifecycle_cycle("deal-servicing")
+        await run_cycle(world.admin, "deal-servicing")
     async with recurring_world(tmp_path, payments=payments) as world:
-        return await world.buyer_lifecycle.read(negotiation_id)
+        return await buyer_read(world.buyer, negotiation_id)
 
 
 async def test_a_buyer_stop_while_the_storefront_is_down_wins_over_the_deadline_at_recovery(tmp_path):
@@ -195,7 +196,7 @@ async def test_an_unreadable_authority_at_the_deadline_records_nothing_until_a_l
     payments.observed_at = record.deadline + 60
     reads = payments.count("get_transaction")
     async with recurring_world(tmp_path, payments=payments, clock=lambda: record.deadline + 60) as world:
-        await world.admin.admin_run_lifecycle_cycle("deal-servicing")
+        await run_cycle(world.admin, "deal-servicing")
         # The cycle asked the authority for the deal, and the read failed.
         assert payments.count("get_transaction") > reads
         with transaction(world.db.db_path) as conn:

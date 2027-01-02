@@ -15,7 +15,6 @@ development fixture, never used on any network.
 from __future__ import annotations
 
 import json
-import re
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -31,26 +30,26 @@ REPO = E2E.parent
 LANES = ("vms", "bare-metal", "apicredits")
 #: Each lane's parties, by name and kind, as the lane runs them.
 PARTIES = {
-    "vms": [("bob-storefront", "storefront"), ("alice-storefront", "storefront"),
+    "vms": [("bob-storefront", "vm-storefront"), ("alice-storefront", "vm-storefront"),
             ("bob-provisioning", "provisioning"), ("alice-provisioning", "provisioning"),
             ("registry-a", "registry"), ("registry-b", "registry"),
             ("payments-double", "control"), ("mediation-double", "control"),
             ("account-double", "control"), ("anvil", "chain"), ("buyer-file", "buyer")],
-    "bare-metal": [("bare-metal-storefront", "storefront"),
+    "bare-metal": [("bare-metal-storefront", "bare-metal-storefront"),
                    ("bare-metal-provisioning", "provisioning"),
                    ("bare-metal-registry", "registry"),
                    ("payments-double", "control"), ("mediation-double", "control"),
                    ("anvil", "chain"), ("buyer-file", "buyer")],
-    "apicredits": [("credits-storefront", "storefront"), ("credits-service", "credits"),
+    "apicredits": [("credits-storefront", "credits-storefront"), ("credits-service", "credits"),
                    ("api-credits-registry", "registry"), ("compute-registry", "registry"),
                    ("payments-double", "control"), ("mediation-double", "control"),
                    ("sample-app", "control"), ("anvil", "chain"), ("buyer-file", "buyer")],
 }
 #: Where each lane configures each service party's time source, in the form that
 #: party takes its settings in: a storefront's lane configuration file, mounted
-#: by the lane's overlay; a provisioning service's lane profile, and a
-#: registry's, each layered through the service's ACTIVE_PROFILES; and the
-#: environment of a service configured by it.
+#: by the lane's overlay; a provisioning service's lane profile, the credits
+#: service's, and a registry's, each layered through the service's
+#: ACTIVE_PROFILES; and the environment of a service configured by it.
 CONFIGURED = {
     "vms": {
         "bob-storefront": ("storefront", "compose.vms-lane.yml", "bob-storefront"),
@@ -72,8 +71,7 @@ CONFIGURED = {
     },
     "apicredits": {
         "credits-storefront": ("storefront", "compose.apicredits-lane.yml", "credits-storefront"),
-        "credits-service": ("environment", "compose.apicredits-lane.yml", "credits-service",
-                            "APICREDITS_TIME__SOURCE"),
+        "credits-service": ("apicredits", "compose.apicredits-lane.yml", "credits-service"),
         "api-credits-registry": ("registry", "compose.apicredits-lane.yml",
                                  "api-credits-registry"),
         "compute-registry": ("registry", "compose.apicredits-lane.yml", "compute-registry"),
@@ -156,9 +154,9 @@ def _source(form: str, compose: str, service: str, *variable: str) -> str | None
                      if volume.split(":")[1] == "/etc/arkhai/storefront.toml"]
         return tomllib.loads((REPO / mounted).read_text())["Time"]["source"]
     profiles = _environment(compose, service)["ACTIVE_PROFILES"].split(",")
-    if form == "provisioning":
+    if form in {"provisioning", "apicredits"}:
         assert "lane-time" in profiles, service
-        lane = yaml.safe_load((REPO / "dev-env/provisioning/config-lane-time.yml").read_text())
+        lane = yaml.safe_load((REPO / f"dev-env/{form}/config-lane-time.yml").read_text())
         return lane["time"]["source"]
     assert "payments-lane" in profiles, service
     return _env(REPO / "dev-env/registry/config-payments-lane.env").get("TIME_SOURCE")
@@ -178,12 +176,12 @@ def test_every_service_party_of_the_lane_is_configured_for_injected_time(lane: s
         assert _source(*where) == "injected", name
 
 
-def test_alice_s_lane_configuration_is_her_full_stack_one_with_the_lane_s_time() -> None:
+def test_alice_s_lane_configuration_is_her_local_run_s_with_the_lane_s_time() -> None:
     lane = tomllib.loads((REPO / "domains/vms/storefront/storefront.alice.lane.toml").read_text())
-    full = tomllib.loads((REPO / "domains/vms/storefront/storefront.alice.toml").read_text())
+    local = tomllib.loads((REPO / "domains/vms/storefront/storefront.alice.toml").read_text())
 
     assert lane.pop("Time") == {"source": "injected"}
-    assert lane == full
+    assert lane == local
 
 
 def test_the_sample_app_s_control_token_is_the_one_the_lane_gives_it() -> None:
@@ -199,7 +197,6 @@ def test_each_registry_s_administrator_key_is_its_profile_s(lane: str) -> None:
         if entry["kind"] == "registry":
             profile = _env(REPO / "dev-env" / "registry" / REGISTRY_PROFILES[name])
             assert entry["admin_key"] == profile["REGISTRY_ADMIN_API_KEY"], name
-            assert entry["authority_id"] == profile["REGISTRY_AUTHORITY_ID"], name
             assert entry["authority_identifier"] == profile["REGISTRY_AUTHORITY_IDENTIFIER"], name
 
 
@@ -244,10 +241,8 @@ def test_the_service_credentials_are_the_runner_s_own() -> None:
 
 
 def test_the_credits_operator_is_the_principal_the_lane_trusts_as_admin() -> None:
-    compose = yaml.safe_load((REPO / "compose.apicredits-lane.yml").read_text())
-    [setting] = [entry for entry in compose["services"]["credits-service"]["environment"]
-                 if entry.startswith("APICREDITS_TRUSTED_PRINCIPALS=")]
-    principals = json.loads(re.sub(r"^APICREDITS_TRUSTED_PRINCIPALS=@json ", "", setting))
+    lane = yaml.safe_load((REPO / "dev-env/apicredits/config-lane-time.yml").read_text())
+    principals = lane["trusted_principals"]
     sample_app = yaml.safe_load((REPO / "domains/apicredits/compose.yml").read_text())
     [authority] = [entry for entry in sample_app["services"]["sample-app"]["environment"]
                    if entry.startswith("APICREDITS_MIDDLEWARE_AUTHORITY_PRINCIPALS=")]

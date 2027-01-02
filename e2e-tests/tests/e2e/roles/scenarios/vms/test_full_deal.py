@@ -126,7 +126,6 @@ from market_alkahest.alkahest import (
     resolve_alkahest_address_config,
 )
 from market_alkahest.dev_chain import anvil_address_book_path
-from registry_client import ValidatePublishRequest
 
 from tests.e2e.roles.helpers.compute_deal import advance_storefront
 from tests.e2e.roles.helpers.compute_deal_stages import (
@@ -316,13 +315,13 @@ class TestStage02b_CreateListingPaused:
             deal_state, "_registry_reachable", "_supply_seeded",
         )
 
-        resp = storefront_seller_client.create_listing(
-            listing_resource=OFFER_RESOURCE,
-            capacity_source=capacity_source_for(OFFER_RESOURCE),
-            accepted_escrows=ACCEPTED_ESCROWS,
-            max_duration_seconds=DURATION_HOURS * 3600,
-            paused=True,
-        )
+        resp = storefront_seller_client.create_listing_sync({
+            "listing_resource": OFFER_RESOURCE,
+            "capacity_source": capacity_source_for(OFFER_RESOURCE),
+            "accepted_escrows": ACCEPTED_ESCROWS,
+            "max_duration_seconds": DURATION_HOURS * 3600,
+            "paused": True,
+        })
         listing_id = resp.listing_id
         assert listing_id, (
             f"No listing_id in response — listing-create returned no id.\n"
@@ -331,7 +330,7 @@ class TestStage02b_CreateListingPaused:
         )
 
         # Confirm locally visible with paused=True
-        listing = storefront_admin_client.get_listing(listing_id)
+        listing = storefront_admin_client.get_listing_sync(listing_id)
         assert listing.status == "open", (
             f"Expected status=open, got {listing.status!r}"
         )
@@ -340,8 +339,8 @@ class TestStage02b_CreateListingPaused:
         )
 
         # Confirm registry does NOT yet contain the listing
-        result = registry_client.list_listings(status="open", limit=200)
-        ids = {o.id for o in result.listings}
+        result = registry_client.list_listings_sync(status="open", limit=200)
+        ids = {o.listing_id for o in result.items}
         assert listing_id not in ids, (
             f"Listing {listing_id} found in registry before resume — "
             f"paused=True did not suppress the publish."
@@ -371,14 +370,13 @@ class TestStage03a_ValidatePublish:
         call advertised so the dry-run matches the to-be-published shape.
         """
         require_state(deal_state, "seller_listing_id")
-        req = ValidatePublishRequest(
-            listing_id=deal_state.seller_listing_id,
-            storefront_url="http://bob-storefront:8001/",
-            listing_resource=OFFER_RESOURCE,
-            accepted_escrows=ACCEPTED_ESCROWS,
-            max_duration_seconds=DURATION_HOURS * 3600,
-        )
-        result = registry_seller_client.validate_publish_listing(req)
+        result = registry_seller_client.validate_publish_listing_sync({
+            "listing_id": deal_state.seller_listing_id,
+            "storefront_url": "http://bob-storefront:8001/",
+            "listing_resource": OFFER_RESOURCE,
+            "accepted_escrows": ACCEPTED_ESCROWS,
+            "max_duration_seconds": DURATION_HOURS * 3600,
+        })
         assert result.valid, (
             f"Registry validate-publish returned valid=False for listing "
             f"{deal_state.seller_listing_id}.\n"
@@ -402,7 +400,7 @@ class TestStage03b_ResumePublishesToRegistry:
         """
         require_state(deal_state, "seller_listing_id", "_registry_validate_passed")
 
-        result = storefront_admin_client.resume_listing(deal_state.seller_listing_id)
+        result = storefront_admin_client.resume_listing_sync(deal_state.seller_listing_id)
         assert result.paused is False, (
             f"Expected paused=False after resume, got: {result}"
         )
@@ -414,14 +412,14 @@ class TestStage03b_ResumePublishesToRegistry:
         )
 
         # Confirm local paused flag cleared
-        listing = storefront_admin_client.get_listing(deal_state.seller_listing_id)
+        listing = storefront_admin_client.get_listing_sync(deal_state.seller_listing_id)
         assert listing.paused is False, (
             f"Local listing still shows paused=True after resume: {listing}"
         )
 
         # Confirm registry now contains the listing (synchronous — publish already committed)
-        reg_result = registry_client.list_listings(status="open", limit=200)
-        ids = {o.id for o in reg_result.listings}
+        reg_result = registry_client.list_listings_sync(status="open", limit=200)
+        ids = {o.listing_id for o in reg_result.items}
         assert deal_state.seller_listing_id in ids, (
             f"Listing {deal_state.seller_listing_id} absent from registry immediately after "
             f"resume.\nregistry_status was 'published' but listing not found — "
@@ -542,7 +540,7 @@ class TestStage09bb_ClaimSubmittedForTheFulfilledEscrow:
         # services what is due. The assertion that matters either way is that a
         # fulfilled escrow has a registered seller claim — an empty log here means
         # a settled deal nobody will ever get paid for.
-        events = storefront_admin_client.get_events(
+        events = storefront_admin_client.get_events_sync(
             since_id=0, limit=500, stage="claims",
         )
         # 500 is the server's page cap; asking for more is rejected outright.

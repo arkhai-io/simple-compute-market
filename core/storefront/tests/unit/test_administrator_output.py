@@ -1,17 +1,11 @@
-"""What the compute storefronts' CLIs print for ``status`` and ``create-key``.
-
-The statuses are the canonical client's ``HealthResponse``, built from its
-contract fixture, so these tests are also its fit to the ``SystemStatus`` port.
-"""
+"""What the compute storefronts' CLIs print for ``status`` and ``create-key``."""
 
 from __future__ import annotations
 
+from typing import Any
+
+import pytest
 from market_identity import CredentialReference, Ed25519Signer
-from storefront_client.fixtures.system_status import (
-    build_identity_report,
-    build_inactive_configured_entry,
-)
-from storefront_client.models import HealthResponse
 
 from core_storefront.administrator_key import CreatedAdministratorKey
 from core_storefront.administrator_output import created_key_document, status_document
@@ -21,16 +15,15 @@ _OPERATOR = Ed25519Signer(b"\x61" * 32).identity
 
 
 def test_a_reported_list_is_printed_entry_by_entry() -> None:
-    entry = build_inactive_configured_entry(cause="not_active")
-    status = HealthResponse.from_dict(
-        {"status": "healthy", "paused": True, "identity": build_identity_report(entry)}
-    )
-
-    assert status_document(status) == {
-        "status": "healthy",
-        "paused": True,
-        "identity": {"inactive_configured": [entry]},
+    entry = {
+        "authority": "service-peer.v1",
+        "subject": "site_a_authority",
+        "principal": _OPERATOR.model_dump(mode="json"),
+        "cause": "not_active",
     }
+    status = {"status": "healthy", "paused": True, "identity": {"inactive_configured": [entry]}}
+
+    assert status_document(status) == status
 
 
 def test_the_whole_status_is_printed_its_diagnostics_and_domain_fields_among_it() -> None:
@@ -44,17 +37,21 @@ def test_the_whole_status_is_printed_its_diagnostics_and_domain_fields_among_it(
         "settlement": [{"mechanism": "escrow", "ready": True}],
         "time": {"source": "injected", "now": 1794822300},
         "disclosures": {},
-        "identity": build_identity_report(),
+        "identity": {"inactive_configured": []},
         "sites": {"site-a": {"reachable": True}},
     }
 
-    assert status_document(HealthResponse.from_dict(reported)) == reported
+    assert status_document(reported) == reported
 
 
 def test_an_omitted_report_is_printed_as_none_not_an_empty_list() -> None:
-    document = status_document(HealthResponse.from_dict({"status": "healthy"}))
+    assert status_document({"status": "healthy"}) == {"status": "healthy", "identity": None}
 
-    assert document["identity"] is None
+
+@pytest.mark.parametrize("identity", [None, {}, {"inactive_configured": [{"cause": "never_bound"}]}])
+def test_a_malformed_report_is_refused_rather_than_read_as_omitted(identity: Any) -> None:
+    with pytest.raises(ValueError, match="identity field is malformed"):
+        status_document({"status": "healthy", "identity": identity})
 
 
 def test_a_created_key_is_printed_as_its_principal_and_entry() -> None:

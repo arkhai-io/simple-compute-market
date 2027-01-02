@@ -5,12 +5,16 @@ tags: [engineering, testing, python]
 # Testing Python
 
 The Python forms of the testing rules. Each section names the neutral rule it
-applies.
+applies, where one is written.
 
 ## Doubles for injected collaborators
 
 Use `unittest.mock.MagicMock` and `AsyncMock` for injected collaborators, passed in
 through the constructor ([Test seams](test-seams.md), "Injected collaborators").
+
+A mock of a client library's class is `MagicMock(spec=<Class>)` or
+`create_autospec(<Class>)`, never a bare `MagicMock()`
+([Test levels](test-levels.md), "Unit tests").
 
 ## A command module's factories are its seam
 
@@ -56,6 +60,14 @@ A real server a test cannot replace with an in-process transport, whose library 
 only at its next poll, is the one standing exception to waiting on events: run
 `socketserver`'s `serve_forever` with `poll_interval=0.01`, and stop a loopback
 server on an event rather than at its library's poll.
+
+## Running a suite in several processes
+
+Divide a suite with `pytest-xdist`: `-n <count>`, with `--dist worksteal` so an idle
+process takes work from a busy one. Set `tmp_path_retention_policy = "failed"`, so
+`tmp_path` keeps only failed tests' files. A session-scoped fixture runs once in each
+process, not once for the suite. A Unix socket goes in a short directory of its own,
+since the operating system limits its path's length and `tmp_path` can exceed it.
 
 ## Contract fixture modules
 

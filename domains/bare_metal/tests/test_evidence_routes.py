@@ -1,32 +1,26 @@
-"""The evidence route's contract, route service, and typed client, without HTTP.
+"""The evidence's route service and its reader's check, without HTTP.
 
-The route service is exercised over an in-memory store and signer; the client
-over a recording transport standing where a storefront client's generic
-``authenticated_request`` stands. The route bound in a storefront is exercised
-through this client in that storefront's own integration tests.
+The route service is exercised over an in-memory store and signer. The operation a
+storefront serves with it is exercised through that storefront's client in its own
+tests.
 """
 
 from __future__ import annotations
 
 import asyncio
 import base64
-import json
-import inspect
 
 import pytest
 
 from arkhai_bare_metal import CanonicalPrincipal, build_bare_metal_lease_ready_evidence
 from arkhai_bare_metal.evidence import bare_metal_digest
 from arkhai_bare_metal.evidence_routes import (
-    EVIDENCE_OPERATION,
-    BareMetalEvidenceClient,
     BareMetalEvidenceContractError,
     BareMetalEvidenceRouteError,
     BareMetalEvidenceRouteService,
     BareMetalSignedLeaseReadyEvidence,
-    SyncBareMetalEvidenceClient,
-    evidence_path,
     evidence_resource,
+    signed_lease_ready_evidence,
 )
 
 from test_evidence import alkahest_binding, lease_ready_result
@@ -62,7 +56,6 @@ def _service(*stored):
 def test_the_resource_is_the_digest_with_or_without_its_prefix():
     assert evidence_resource(DIGEST) == "ab" * 32
     assert evidence_resource("ab" * 32) == "ab" * 32
-    assert evidence_path(DIGEST) == "/api/v1/evidence/bare-metal/" + "ab" * 32
     for malformed in ("sha256:AB" + "ab" * 31, "ab" * 31, "sha256:"):
         with pytest.raises(BareMetalEvidenceContractError):
             evidence_resource(malformed)
@@ -102,95 +95,46 @@ def test_the_response_carries_the_sellers_proof_over_the_canonical_body():
     assert signed.evidence == evidence
 
 
-class _Recording:
-    def __init__(self, response):
-        self.response = response
-        self.calls = []
-
-    def authenticated_request(self, method, path, **kwargs):
-        self.calls.append((method, path, kwargs))
-        return self.response
+def _answer() -> dict:
+    """The storefront's answer to a read of the evidence, as JSON."""
+    return _service(_alkahest()).respond(_alkahest()).model_dump(mode="json")
 
 
-class _AsyncRecording(_Recording):
-    async def authenticated_request(self, method, path, **kwargs):
-        return super().authenticated_request(method, path, **kwargs)
-
-
-def test_both_clients_sign_the_contracts_operation_and_resource():
+def test_a_reader_is_given_the_evidence_it_asked_for():
     evidence = _alkahest()
-    payload = json.loads(_service(evidence).respond(evidence).model_dump_json())
-    sync_transport = _Recording(payload)
-    async_transport = _AsyncRecording(payload)
 
-    from_sync = SyncBareMetalEvidenceClient(
-        sync_transport, role="seller"
-    ).lease_ready_evidence(evidence.evidence_digest)
-    from_async = asyncio.run(
-        BareMetalEvidenceClient(async_transport, role="seller").lease_ready_evidence(
-            evidence.evidence_digest, request_id="request-1"
-        )
-    )
-
-    assert from_sync.evidence == from_async.evidence == evidence
-    resource = evidence.evidence_digest.removeprefix("sha256:")
-    assert sync_transport.calls == [
-        (
-            "GET",
-            f"/api/v1/evidence/bare-metal/{resource}",
-            {
-                "role": "seller",
-                "operation": EVIDENCE_OPERATION,
-                "resource": resource,
-                "request_id": None,
-            },
-        )
-    ]
-    assert async_transport.calls[0][2]["request_id"] == "request-1"
+    for digest in (evidence.evidence_digest, evidence_resource(evidence.evidence_digest)):
+        assert signed_lease_ready_evidence(_answer(), digest).evidence == evidence
 
 
-def test_a_client_refuses_a_role_no_reader_signs_as():
-    with pytest.raises(BareMetalEvidenceContractError):
-        SyncBareMetalEvidenceClient(
-            _Recording({}), role="service"
-        ).lease_ready_evidence(DIGEST)
-
-
-@pytest.mark.parametrize("client_kind", ["sync", "async"])
-def test_clients_refuse_a_valid_document_with_the_wrong_requested_digest(client_kind):
-    payload = _service(_alkahest()).respond(_alkahest()).model_dump(mode="json")
+def test_a_reader_refuses_a_valid_document_with_the_wrong_requested_digest():
     with pytest.raises(ValueError, match="expected digest"):
-        if client_kind == "sync":
-            SyncBareMetalEvidenceClient(
-                _Recording(payload), role="buyer"
-            ).lease_ready_evidence(DIGEST)
-        else:
-            asyncio.run(
-                BareMetalEvidenceClient(
-                    _AsyncRecording(payload), role="buyer"
-                ).lease_ready_evidence(DIGEST)
-            )
+        signed_lease_ready_evidence(_answer(), DIGEST)
 
 
-@pytest.mark.parametrize("client_kind", ["sync", "async"])
-def test_clients_refuse_malformed_content(client_kind):
-    payload = _service(_alkahest()).respond(_alkahest()).model_dump(mode="json")
-    payload["evidence"]["result"].pop("expires_at")
-    payload["evidence"]["result_digest"] = bare_metal_digest(
-        payload["evidence"]["result"]
-    )
-    digest = bare_metal_digest(payload["evidence"])
+@pytest.mark.parametrize("answer", [None, [], {}, {"proof": "x"}])
+def test_a_reader_refuses_an_answer_with_no_evidence(answer):
+    with pytest.raises(BareMetalEvidenceContractError, match="no evidence object"):
+        signed_lease_ready_evidence(answer, DIGEST)
+
+
+def test_a_reader_refuses_malformed_content():
+    answer = _answer()
+    answer["evidence"]["result"].pop("expires_at")
+    answer["evidence"]["result_digest"] = bare_metal_digest(answer["evidence"]["result"])
+
     with pytest.raises(ValueError):
-        if client_kind == "sync":
-            SyncBareMetalEvidenceClient(
-                _Recording(payload), role="buyer"
-            ).lease_ready_evidence(digest)
-        else:
-            asyncio.run(
-                BareMetalEvidenceClient(
-                    _AsyncRecording(payload), role="buyer"
-                ).lease_ready_evidence(digest)
-            )
+        signed_lease_ready_evidence(answer, bare_metal_digest(answer["evidence"]))
+
+
+@pytest.mark.parametrize("access_ready", [1, 1.0])
+def test_a_reader_refuses_numeric_readiness_with_matching_requested_digest(access_ready):
+    answer = _answer()
+    answer["evidence"]["result"]["access_ready"] = access_ready
+    answer["evidence"]["result_digest"] = bare_metal_digest(answer["evidence"]["result"])
+
+    with pytest.raises(ValueError, match="access_ready must be JSON true"):
+        signed_lease_ready_evidence(answer, bare_metal_digest(answer["evidence"]))
 
 
 def test_signed_carrier_has_original_envelope_and_all_field_reads():
@@ -211,9 +155,6 @@ def test_signed_carrier_has_original_envelope_and_all_field_reads():
         assert getattr(signed.evidence.result, name) == getattr(
             evidence.result.value, name
         )
-    assert inspect.signature(
-        BareMetalEvidenceClient.lease_ready_evidence
-    ) == inspect.signature(SyncBareMetalEvidenceClient.lease_ready_evidence)
 
 
 def test_signed_carrier_schema_describes_existing_wire_in_both_modes():
@@ -228,27 +169,3 @@ def test_signed_carrier_schema_describes_existing_wire_in_both_modes():
         assert schema["properties"]["evidence"]["properties"]["result"][
             "$ref"
         ].endswith("BareMetalLeaseReadyResult")
-
-
-@pytest.mark.parametrize("client_kind", ["sync", "async"])
-@pytest.mark.parametrize("access_ready", [1, 1.0])
-def test_clients_refuse_numeric_readiness_with_matching_requested_digest(
-    client_kind, access_ready
-):
-    payload = _service(_alkahest()).respond(_alkahest()).model_dump(mode="json")
-    payload["evidence"]["result"]["access_ready"] = access_ready
-    payload["evidence"]["result_digest"] = bare_metal_digest(
-        payload["evidence"]["result"]
-    )
-    digest = bare_metal_digest(payload["evidence"])
-    with pytest.raises(ValueError, match="access_ready must be JSON true"):
-        if client_kind == "sync":
-            SyncBareMetalEvidenceClient(
-                _Recording(payload), role="buyer"
-            ).lease_ready_evidence(digest)
-        else:
-            asyncio.run(
-                BareMetalEvidenceClient(
-                    _AsyncRecording(payload), role="buyer"
-                ).lease_ready_evidence(digest)
-            )

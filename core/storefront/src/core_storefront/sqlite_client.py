@@ -274,8 +274,11 @@ def write_listing_update(
     closed is refused unless ``reopened_by`` is ``seller``, and a
     reconciliation close of a seller-closed listing keeps the seller's reason,
     so no reconciliation path can turn a seller's close into one it may undo.
-    The closure reason is read and written in the caller's transaction, which
-    should be ``BEGIN IMMEDIATE`` so no other writer interleaves.
+    A close that changes neither the status nor the reason, and supplies no
+    other column, writes nothing, ``updated_at`` included, so a repeated close
+    leaves the listing as the writes since the first one left it. The closure
+    reason is read and written in the caller's transaction, which should be
+    ``BEGIN IMMEDIATE`` so no other writer interleaves.
     """
     if status is not None:
         _require_consistent_closure(status, closed_by)

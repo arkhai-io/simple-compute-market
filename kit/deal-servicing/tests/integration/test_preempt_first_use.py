@@ -2,7 +2,7 @@
 
 The example is the operator's entry point to the seller's notice on a lane-only
 fixture; running its ``main`` here holds it to the seller half, the payments
-fixtures and the typed lifecycle client as they are, rather than leaving a first
+fixtures and the lifecycle contract as they are, rather than leaving a first
 use that only fails when someone follows the instructions.
 """
 

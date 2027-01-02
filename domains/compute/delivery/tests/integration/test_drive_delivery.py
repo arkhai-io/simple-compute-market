@@ -20,7 +20,6 @@ from market_deal_servicing import (
 )
 from market_deal_lifecycle_contracts.models import Rejected, Unknown
 from market_identity import Ed25519Signer
-from market_site_client import SiteCapacityClientError
 
 from compute_delivery import (
     AcceptedDeal,
@@ -197,7 +196,7 @@ async def test_expiry_claiming_the_lease_first_ends_the_deal_without_billing(rig
 
 async def test_a_refused_activation_of_a_lease_still_running_is_unexplained(rig):
     await dispatched(rig)
-    rig.site.refuse_first["activate"] = SiteCapacityClientError("refused", status_code=409)
+    rig.site.refuse_first["activate"] = rig.site.refusal(409, "refused")
     outcome = await rig.drive()
     assert (outcome.kind, outcome.reason) == (OutcomeKind.REPAIR_REQUIRED, RepairReason.ACTIVATION_UNEXPLAINED)
     assert outcome.evidence_ref == "lease:res-1" and "active" in outcome.detail

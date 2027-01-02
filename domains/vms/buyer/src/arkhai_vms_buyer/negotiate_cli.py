@@ -15,6 +15,7 @@ from typing import Any
 
 import injected_time
 import typer
+from core_buyer.storefront_calls import STOREFRONT_FAILURES, failure_text
 from market_core.schemas import SettlementSelection
 from market_identity import TrustedIdentitySet
 from market_settlement_runtime import CompiledSettlementClause
@@ -50,6 +51,7 @@ from .settlement_composition import (
     buyer_compute_disclosure,
     buyer_lifecycle_disclosure,
 )
+from .storefront_calls import vm_storefront_calls
 
 
 def _normalize_start_utc(value: str | None) -> str | None:
@@ -615,8 +617,8 @@ def register(app: typer.Typer) -> None:
         # in buyer.toml, mirroring the seller's [negotiation] knob.
         # `policies` is the explicit ordered list; `policy_mode` is the
         # legacy single-terminal key. The buyer wheel installs without
-        # torch by default — set "bisection" to avoid the RL self-register
-        # path blowing up. When both are unset, negotiate_with_seller
+        # torch by default, and an `rl` policy then exits its first round
+        # with `torch_unavailable`. When both are unset, negotiate_with_seller
         # falls through to its default chain.
         chain = None
         if resume_state is not None:
@@ -646,7 +648,7 @@ def register(app: typer.Typer) -> None:
             outcome = negotiate_with_seller(
                 seller_url=seller_url,
                 principal=identity.principal,
-                signer=signer,
+                storefront_calls=vm_storefront_calls(signer, capture=evidence_store().capture),
                 listing_id=listing_id,
                 listing=listing_dict if listing_dict is not None else listing_record,
                 initial_price=initial_price or 0,
@@ -659,7 +661,6 @@ def register(app: typer.Typer) -> None:
                 resume=resume_state,
                 chain=chain,
                 resolve_seller_principals=resolve_seller_principals,
-                capture=evidence_store().capture,
                 policy_params=negotiation_policy_params,
                 waivers=waivers,
                 validate_advertised_plan=(
@@ -668,9 +669,10 @@ def register(app: typer.Typer) -> None:
                     else None
                 ),
             )
-        except RuntimeError as exc:
-            run_log.end("error", error=str(exc))
-            typer.secho(f"Negotiation failed: {exc}", err=True, fg=typer.colors.RED)
+        except STOREFRONT_FAILURES as exc:
+            error = failure_text(exc)
+            run_log.end("error", error=error)
+            typer.secho(f"Negotiation failed: {error}", err=True, fg=typer.colors.RED)
             raise typer.Exit(3) from exc
 
         from core_buyer.deal_helpers import settlement_acceptance_fields

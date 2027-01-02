@@ -219,7 +219,7 @@ class ListingService:
             if settlement_clauses is None
             else tuple(settlement_clauses)
         )
-        configured_escrows, settlement_options, readiness = (
+        configured_escrows, settlement_options, readiness, refusals = (
             await self._settlement_composition.publication_artifacts(
                 {
                     "claimant_principal": self._seller_principal,
@@ -229,7 +229,7 @@ class ListingService:
                 list(clauses) if clauses else None,
             )
             if clauses or not accepted_escrows
-            else ([], [], ())
+            else ([], [], (), ())
         )
         # Escrows the request supplies are Alkahest options, so they publish
         # only while Alkahest is ready on their own chains, as the escrows the
@@ -318,7 +318,8 @@ class ListingService:
                     for blocker in status.blockers
                 )
             )
-            suffix = f" ({', '.join(blockers)})" if blockers else ""
+            causes = [*blockers, *refusals]
+            suffix = f" ({', '.join(causes)})" if causes else ""
             raise ValueError(f"no settlement alternative is ready{suffix}")
         accepted_escrows, settlement_options = _admissible_settlement_terms(
             pool, accepted_escrows=accepted_escrows, settlement_options=settlement_options

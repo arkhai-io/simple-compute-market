@@ -36,11 +36,12 @@ the code imports carries its language's tag.
 | `engineering` | layer | Holds in a repository that uses neither the change workflow nor OpenSpec |
 | `documentation` | topic | Permanent documents: the kind of material each holds, current state, provenance, citations and relative links, maintaining written rules |
 | `comments` | topic | Comments and docstrings: what they say and what they never say |
-| `diagrams` | topic | Diagrams, their sources, and what holds them to what they draw |
+| `diagrams` | topic | Diagrams, their sources and exports, what holds them to what they draw, and what they draw and label |
 | `dependencies` | topic | Imports and declared dependencies, and where a package belongs |
 | `testing` | topic | Test levels, the coverage between them, seams, doubles, and determinism |
-| `implementation` | topic | How production code is written: guards, libraries, composition and class hierarchies, service layering, operations safe to repeat, the time a process reads, operator controls |
+| `implementation` | topic | How production code is written: guards, libraries, composition and class hierarchies, reaching external programs, service layering, separating creation from use, operations safe to repeat, the time a process reads, operator controls |
 | `adversarial-design` | topic | Systems whose components answer to parties that do not trust one another: authority over a decision, claim admissibility, clocks, order and deadlines between parties, evidence, dispute adjudication, and enforcement |
+| `generated-code` | topic | Code a generator writes: what is written and what is generated from it, when it is reused, where a generator runs, and what may depend on one |
 | `repository-content` | topic | What may enter a repository, private or public |
 | `terms` | topic | Vocabulary: one name per concept, one home per term |
 | `persistence` | topic | Stored representations, schema changes, migrations, and cutovers |

@@ -1,15 +1,14 @@
 [project]
 name = "arkhai-compute-provisioning-service"
-version = "0.31.1"
+version = "0.33.1"
 license = "MIT"
 description = "Deployable cross-domain compute provisioning service"
 requires-python = ">=3.12"
 dependencies = [
     # The job view carrying its structured failure.
-    "arkhai-compute-provisioning-contracts>=0.19.0",
-    # The first version exporting the site-declaration reader its tests read the
-    # projection through.
-    "arkhai-kit-resource-pools-contracts>=0.6.0",
+    "arkhai-compute-provisioning-contracts>=0.20.0",
+    # The first version whose request models refuse a member of another JSON type.
+    "arkhai-kit-resource-pools-contracts>=0.8.0",
     "arkhai-core>=0.4.0",
     # The service's event store, its schema steps in the chain, and the event
     # reads its administrator routes serve.
@@ -24,32 +23,30 @@ dependencies = [
     # authority's reader answering it, which this root composes; each also
     # exports its table baseline, which the migration chain composes. The
     # site's events are its transitions' from 0.15.0 too.
-    "arkhai-kit-site>=0.15.0",
+    "arkhai-kit-site>=0.16.0",
     "arkhai-kit-resource-pools>=0.12.0",
     # The first version exporting its table baseline, which the migration
     # chain composes.
     "arkhai-kit-fulfillment>=0.9.1",
     # The job record's structured failure and its migration, which the
     # chain composes.
-    "arkhai-compute-provisioning>=0.31.0",
+    "arkhai-compute-provisioning>=0.32.0",
     # The engine the chain runs on, over the service's SQLAlchemy engine.
     "arkhai-kit-schema-migrations[sqlalchemy]>=0.2.0",
     # The admission core every signed route admits through, and its replay
     # store over the service's database.
-    "arkhai-kit-authenticated-requests[sqlalchemy]>=0.2.0",
+    "arkhai-kit-authenticated-requests[sqlalchemy]>=0.3.0",
     "arkhai-request-replay>=0.1.0",
     # The executor classifying a failed run through the codec's classify.
-    "arkhai-compute-provisioning-ansible>=0.10.0",
-    "arkhai-core-storefront-client==0.32.0",
-    "arkhai-kit-identity==0.9.0",
+    "arkhai-compute-provisioning-ansible>=0.11.0",
+    # The storefront's client, whose four operations both compute storefronts declare.
+    "arkhai-vms-storefront-client>=0.1.0",
+    "arkhai-kit-identity==0.10.0",
     "dynaconf>=3.0.0",
     "fastapi>=0.115.0",
     "uvicorn[standard]>=0.34.0",
-    "python-multipart>=0.0.20",
     "dependency-injector>=4.41.0",
-    "fastapi-utils>=0.8.0",
-    "typing-inspect>=0.9.0",
-    "pydantic>=2.7",
+    "pydantic>=2.14",
     "sqlalchemy>=2.0",
     "psycopg2-binary>=2.9",
     "httpx>=0.28.1",
@@ -62,8 +59,8 @@ dependencies = [
 [project.optional-dependencies]
 adapters = [
     # Both codecs classify their failures for the executor.
-    "arkhai-vms-provisioning-adapter>=0.22.0",
-    "arkhai-bare-metal-provisioning-adapter>=0.16.0",
+    "arkhai-vms-provisioning-adapter>=0.23.0",
+    "arkhai-bare-metal-provisioning-adapter>=0.17.0",
 ]
 
 [project.scripts]
@@ -77,31 +74,41 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/compute_provisioning_service"]
+artifacts = ["src/compute_provisioning_service/generated/"]
 
 [tool.pytest.ini_options]
+tmp_path_retention_policy = "failed"
 pythonpath = ["src"]
 testpaths = ["tests/unit", "tests/integration"]
 asyncio_mode = "auto"
 
 [dependency-groups]
 dev = [
-    "arkhai-vms-provisioning-adapter>=0.22.0",
-    # VM's typed operator client, which the integration suite drives VM's
-    # routes with.
-    "arkhai-vms-provisioning-operator-client>=0.13.0",
-    "arkhai-bare-metal-provisioning-adapter>=0.16.0",
+    "arkhai-vms-provisioning-adapter>=0.23.0",
+    "arkhai-bare-metal-provisioning-adapter>=0.17.0",
     # The bare-metal view's contract fixture, which the producer test validates
     # its projected views against.
     "arkhai-bare-metal>=0.13.0",
-    # The canonical typed clients the integration suite drives every route with.
-    "arkhai-compute-provisioning-client>=0.14.0",
-    "arkhai-kit-resource-pools-client>=0.1.0",
-    "arkhai-kit-site-client>=0.14.0",
+    # The service's client, which the integration suite drives every operation with.
+    "arkhai-compute-provisioning-client>=0.15.0",
     # The storefront-side projection state and the aggregate it reads sites
-    # through, which one integration test composes over the real site client
-    # against this service.
-    "arkhai-kit-capacity-publication==0.15.0",
+    # through, which one integration test composes over the service's client.
+    "arkhai-kit-capacity-publication==0.16.0",
     "arkhai-core-storefront>=0.20.0",
+    "arkhai-kit-authenticated-requests[class-agreement]>=0.3.0",
+    "arkhai-kit-signed-http[answer-check]>=0.1.0",
+    # The bare-metal storefront's specification, which the service's calls are held to
+    # beside the VM storefront's.
+    "arkhai-bare-metal-storefront-client>=0.1.0",
+    "jsonschema>=4.23,<5",
     "pytest>=9.0.2",
     "pytest-asyncio>=0.23",
+    "pytest-xdist>=3.5",
 ]
+
+# The reads of the process environment that are not settings, each by its file
+# under src/. make check-environment-reads refuses any other.
+[tool.arkhai.environment-reads."compute_provisioning_service/app_runtime.py"]
+kind = "subprocess"
+whole = ["apply_ansible_config"]
+reason = "Sets ANSIBLE_CONFIG and ANSIBLE_ROLES_PATH in the environment that ansible-playbook inherits."

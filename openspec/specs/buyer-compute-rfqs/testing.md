@@ -15,18 +15,17 @@ Every application-integration case drives the registry's served application, ove
 migrated database, through its typed client (`RegistryClient`), signing as the role the
 operation fixes
 ([`integration-tests.md`, "No raw calls: the typed client is the contract"](../../../docs/guidance/engineering/integration-tests.md#no-raw-calls-the-typed-client-is-the-contract)).
-The RFQ routes are mounted for a test by the `rfqs_offered` fixture
-(`core/registry/tests/integration/conftest.py`), as a registry started with RFQs on mounts
-them, with introduction custody composed into the application without its timers, so every
-RFQ route test runs against custody. A raw call remains only on a rejection path asserting a
-status alone, such as an `If-Match` header on RFQ search, commented as such, and for the
-administrator's API-key mint and revoke, which have no client method yet (an unowned row in
-the change index). An `Authorization` header of another scheme, which the typed client never
+An RFQ route test runs the application whose `rfqs` condition holds, and the `rfqs_offered`
+fixture (`core/registry/tests/integration/conftest.py`) composes introduction custody into it
+without its timers and states the offer in the descriptor, as a registry started with RFQs on
+does, so every RFQ route test runs against custody. A raw call remains only on a rejection path asserting a
+status and code alone, such as an `If-Match` header on RFQ search, labelled as such. An
+`Authorization` header of another scheme, which the typed client never
 sends, goes through a transport standing for an intermediary that sets it.
 
-What the typed client cannot show is shown one level down: a case reading the owner's detail
-or the administrator's read as the service answers it, every field included, since the
-client's models drop a field they do not name, is library integration over the service
+The client keeps a field its specification does not name, so the owner's detail and the
+administrator's read are shown as the service answers them, every field included, through the
+client. The races, and what no request can reach, are library integration over the service
 module.
 
 ## Account-granted writes

@@ -1,10 +1,10 @@
 """The introduction routes under the admission core, over real SQLite tables.
 
-A test binding stands in for a storefront's: each route admits through the
-admission core under the kit's declaration, and the composition reveals from
-introduction custody in a migrated storefront database, so an exact replay
-reaches the route service as the core dispatches it. Requests are signed with ``kit/identity``'s version 3
-profile; the storefront clients are the storefronts' to exercise.
+The kit's handlers are served from a small specification that declares the operations as
+the storefronts' do, and the composition reveals from introduction custody in a migrated
+storefront database, so an exact replay reaches the route service as the core dispatches
+it. Requests are signed with ``kit/identity``'s version 3 profile; the storefront clients
+are the storefronts' to exercise.
 """
 
 from __future__ import annotations
@@ -19,33 +19,31 @@ from typing import Any
 import httpx
 import injected_time
 import pytest
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import FastAPI
 from market_authenticated_requests import (
     SQLITE_REPLAY_TABLE_MIGRATION,
-    Admitted,
     AdmissionCore,
-    RouteAdmission,
-    install,
-    path_resource,
+    ServiceRoutes,
+    install_service,
+    read_specification,
     sqlite_replay_store,
 )
+from market_authenticated_requests.fixtures.small_specification import signed, small_specification
 from market_contact_exchange import (
+    DELETE_INTRODUCTION_PAYLOADS_OPERATION,
     INTRODUCTION_END_OPERATION,
+    INTRODUCTION_READ_OPERATION,
     INTRODUCTION_START_OPERATION,
     ContactSettlementConfig,
-    IntroductionEnd,
-    IntroductionStart,
     contact_accepted_obligation_builder,
 )
 from market_contact_exchange_storefront import (
-    INTRODUCTION_ROUTES,
-    AuthorizedIntroductionRequest,
     ContactExchangeComposition,
     CustodyIntroductionStore,
     IntroductionAgreement,
-    IntroductionRouteError,
     SQLiteSellerDispatchClaims,
 )
+from market_contact_exchange_storefront.handlers import introduction_handlers
 from market_core.schemas import SettlementPlan, derive_settlement_option_id
 from market_identity import (
     Ed25519Signer,
@@ -64,9 +62,31 @@ from .custody_fixtures import build_storefront_database, keyset_text
 # Well-known deterministic development keys, never for a public network.
 STOREFRONT = Ed25519Signer(bytes(range(32)))
 BUYER = Ed25519Signer(bytes(range(1, 33)))
+STRANGER = Ed25519Signer(bytes(range(2, 34)))
 SELLER = STOREFRONT.identity
 NEGOTIATION = "neg-1"
 NOW = 1_800_000_000
+
+
+START = ("post", "/api/v1/introductions")
+READ = ("get", "/api/v1/introductions/{obligation_ref}")
+END = ("post", "/api/v1/introductions/{obligation_ref}/end")
+DELETE = ("delete", "/api/v1/admin/introductions/{obligation_ref}/payloads")
+_NAMED = "{$request.path.obligation_ref}"
+
+#: Each operation, as the storefronts' specifications declare it.
+OPERATIONS = {
+    START: (
+        "start_introduction",
+        signed(INTRODUCTION_START_OPERATION, roles=["buyer"], resource="{$request.body#/obligation_ref}"),
+    ),
+    READ: ("read_introduction", signed(INTRODUCTION_READ_OPERATION, roles=["buyer", "seller"], resource=_NAMED)),
+    END: ("end_introduction", signed(INTRODUCTION_END_OPERATION, roles=["buyer", "seller"], resource=_NAMED)),
+    DELETE: (
+        "delete_introduction_payloads",
+        signed(DELETE_INTRODUCTION_PAYLOADS_OPERATION, roles=["admin"], recorded=True, resource=_NAMED),
+    ),
+}
 
 
 class AnyVerifiedPrincipal:
@@ -83,6 +103,8 @@ class World:
         self.seller_contact = {"email": "ops@west.example"}
         self.delivered: list[tuple[Mapping[str, Any], IntroductionAgreement]] = []
         self.collect_failures = 0
+        self.registered = False
+        self.enabled = True
 
     def config(self) -> ContactSettlementConfig:
         return ContactSettlementConfig.model_validate(
@@ -135,7 +157,8 @@ class Runtime:
     def __init__(self, world: World) -> None:
         self.world = world
 
-    async def register_plan(self, **_: Any) -> None: ...
+    async def register_plan(self, **_: Any) -> None:
+        self.world.registered = True
 
     async def materialize(self, **_: Any) -> None: ...
 
@@ -156,13 +179,22 @@ def _app(world: World) -> tuple[Any, str]:
         return {"terminal_state": "success", "settlement_plan": plan} if negotiation_id == NEGOTIATION else None
 
     async def load_obligation(obligation_ref: str) -> Mapping[str, Any] | None:
-        return None
+        # The obligation exists once a start's completion registered its plan.
+        if obligation_ref != ref or not world.registered:
+            return None
+        return {
+            "obligation_ref": ref,
+            "agreement_ref": NEGOTIATION,
+            "obligation_index": 0,
+            "obligation_hash": "0" * 64,
+            "obligation": plan["obligations"][0],
+        }
 
     async def load_origin(negotiation_id: str) -> str | None:
         return "dc-west"
 
     composition = ContactExchangeComposition(
-        config=world.config,
+        config=lambda: world.config() if world.enabled else None,
         custody=CustodyIntroductionStore(
             world.engine, IntroductionCustody(load_keyset(keyset_text(), setting="test keyset"))
         ),
@@ -185,86 +217,10 @@ def _app(world: World) -> tuple[Any, str]:
         clock=lambda: NOW,
     )
 
-    async def authorize(
-        admitted: Admitted,
-        operation: str,
-        resource_id: str,
-        allowed: tuple[Identity, ...],
-        body: Mapping[str, Any] | None,
-    ) -> AuthorizedIntroductionRequest:
-        if admitted.request.principal not in allowed:
-            raise IntroductionRouteError(403, "caller is not an introduction party")
-        return AuthorizedIntroductionRequest(principal=admitted.request.principal)
-
-    service = composition.reveal_service(authorize)
-    assert service is not None
-    start_route = INTRODUCTION_ROUTES[INTRODUCTION_START_OPERATION]
-
-    def obligation_in_body(path_params: dict[str, str], body: bytes) -> str:
-        return str(json.loads(body)[start_route.resource_field])
-
-    app = FastAPI()
-
-    @app.post(start_route.path)
-    async def start(
-        body: IntroductionStart,
-        admitted: Admitted = Depends(
-            RouteAdmission(
-                core,
-                operation=start_route.operation,
-                roles=start_route.roles,
-                exact_retry=start_route.exact_retry,
-                resource=obligation_in_body,
-            )
-        ),
-    ) -> Mapping[str, Any]:
-        try:
-            return await service.start(admitted, body)
-        except IntroductionRouteError as exc:
-            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-
-    read_route = INTRODUCTION_ROUTES["introduction_read"]
-
-    @app.get(read_route.path)
-    async def read(
-        obligation_ref: str,
-        admitted: Admitted = Depends(
-            RouteAdmission(
-                core,
-                operation=read_route.operation,
-                roles=read_route.roles,
-                exact_retry=read_route.exact_retry,
-                resource=path_resource(read_route.resource_field),
-            )
-        ),
-    ) -> Mapping[str, Any]:
-        try:
-            return await service.read(admitted, obligation_ref)
-        except IntroductionRouteError as exc:
-            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-
-    end_route = INTRODUCTION_ROUTES[INTRODUCTION_END_OPERATION]
-
-    @app.post(end_route.path)
-    async def end(
-        obligation_ref: str,
-        body: IntroductionEnd,
-        admitted: Admitted = Depends(
-            RouteAdmission(
-                core,
-                operation=end_route.operation,
-                roles=end_route.roles,
-                exact_retry=end_route.exact_retry,
-                resource=path_resource(end_route.resource_field),
-            )
-        ),
-    ) -> Mapping[str, Any]:
-        try:
-            return await service.end(admitted, obligation_ref, body)
-        except IntroductionRouteError as exc:
-            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-
-    return install(app, core), ref
+    routes = ServiceRoutes(
+        read_specification(small_specification(OPERATIONS)), introduction_handlers(lambda: composition), conditions={}
+    )
+    return install_service(FastAPI(), routes, admission=core), ref
 
 
 @pytest.fixture
@@ -291,37 +247,42 @@ def frozen_time() -> Iterator[None]:
     injected_time.install(previous)
 
 
-async def _start(app: Any, ref: str, *, request_id: str) -> httpx.Response:
-    """Send the buyer's start under ``request_id``, signed now; an exact replay
-    reuses the request ID and origin, re-signed."""
+async def _send(
+    app: Any,
+    ref: str,
+    route: tuple[str, str],
+    *,
+    request_id: str,
+    signer: Ed25519Signer = BUYER,
+    role: str = "buyer",
+    body: Mapping[str, Any] | None = None,
+) -> httpx.Response:
+    """Send one request under ``request_id``, signed now, and verify its answer's
+    signature; an exact replay reuses the request ID and origin, re-signed."""
 
-    body = json.dumps(
-        {
-            "negotiation_id": NEGOTIATION,
-            "obligation_ref": ref,
-            "contact_payload": {"email": "buyer@example.com"},
-        }
-    ).encode()
+    method, path = route
+    content = json.dumps(body).encode() if body is not None else b""
     request = MarketRequest(
-        method="POST",
-        role="buyer",
-        operation=INTRODUCTION_START_OPERATION,
+        method=method.upper(),
+        role=role,
+        operation=OPERATIONS[route][1]["signed_operation"],
         resource=ref,
         request_id=request_id,
         origin=NOW,
     )
-    signed = sign_market_request(
-        signer=BUYER,
+    proof = sign_market_request(
+        signer=signer,
         request=request,
-        body=body,
+        body=content,
         created=NOW,
         audience=TrustedIdentitySet(identities=(STOREFRONT.identity,)),
     )
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://storefront") as http:
-        response = await http.post(
-            "/api/v1/introductions",
-            content=body,
-            headers={**signed.headers, "Content-Type": "application/json"},
+        response = await http.request(
+            method,
+            path.format(obligation_ref=ref),
+            content=content,
+            headers={**proof.headers, "Content-Type": "application/json"},
         )
     verification = verify_market_response(
         status=response.status_code,
@@ -334,6 +295,18 @@ async def _start(app: Any, ref: str, *, request_id: str) -> httpx.Response:
     )
     assert verification.verified, verification.code
     return response
+
+
+async def _start(app: Any, ref: str, *, request_id: str) -> httpx.Response:
+    """The buyer's start of the introduction."""
+
+    return await _send(
+        app,
+        ref,
+        START,
+        request_id=request_id,
+        body={"negotiation_id": NEGOTIATION, "obligation_ref": ref, "contact_payload": {"email": "buyer@example.com"}},
+    )
 
 
 async def test_a_failed_start_replayed_exactly_completes_the_reveal_and_dispatches_once(world) -> None:
@@ -388,43 +361,62 @@ async def test_a_completed_start_replayed_after_the_contact_changed_is_answered_
     assert world.replay_bodies() == [None]
 
 
-async def _end(app: Any, ref: str, *, signer: Ed25519Signer, role: str, request_id: str) -> httpx.Response:
-    """Send a party's end under ``request_id``, signed now; an exact replay
-    reuses the request ID and origin, re-signed."""
+async def _read(app: Any, ref: str, *, signer: Ed25519Signer = BUYER, role: str = "buyer") -> httpx.Response:
+    return await _send(app, ref, READ, request_id=uuid.uuid4().hex, signer=signer, role=role)
 
-    body = json.dumps({"negotiation_id": NEGOTIATION}).encode()
-    request = MarketRequest(
-        method="POST",
-        role=role,
-        operation=INTRODUCTION_END_OPERATION,
-        resource=ref,
-        request_id=request_id,
-        origin=NOW,
-    )
-    signed = sign_market_request(
-        signer=signer,
-        request=request,
-        body=body,
-        created=NOW,
-        audience=TrustedIdentitySet(identities=(STOREFRONT.identity,)),
-    )
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://storefront") as http:
-        response = await http.post(
-            f"/api/v1/introductions/{ref}/end",
-            content=body,
-            headers={**signed.headers, "Content-Type": "application/json"},
-        )
-    verification = verify_market_response(
-        status=response.status_code,
-        headers=response.headers,
-        body=response.content,
-        request=request.binding,
-        expected_principals=TrustedIdentitySet(identities=(STOREFRONT.identity,)),
-        now=NOW,
-        max_skew=300,
-    )
-    assert verification.verified, verification.code
-    return response
+
+async def _end(app: Any, ref: str, *, request_id: str) -> httpx.Response:
+    """The buyer's end of the introduction."""
+
+    return await _send(app, ref, END, request_id=request_id, body={"negotiation_id": NEGOTIATION})
+
+
+async def _delete(app: Any, ref: str) -> httpx.Response:
+    """An operator's deletion of the introduction's contacts."""
+
+    return await _send(app, ref, DELETE, request_id=uuid.uuid4().hex, signer=STRANGER, role="admin")
+
+
+async def test_each_party_reads_the_others_contact_and_a_stranger_neither(world) -> None:
+    app, ref = _app(world)
+    assert (await _start(app, ref, request_id=uuid.uuid4().hex)).status_code == 200
+
+    buyer = await _read(app, ref)
+    seller = await _read(app, ref, signer=STOREFRONT, role="seller")
+    stranger = await _read(app, ref, signer=STRANGER)
+
+    assert buyer.json()["counterparty_contact"] == {"email": "ops@west.example"}
+    assert seller.json()["counterparty_contact"] == {"email": "buyer@example.com"}
+    assert (stranger.status_code, stranger.json()) == (403, {"detail": "caller is not an introduction party"})
+
+
+async def test_an_operators_deletion_leaves_neither_party_a_contact_to_read(world) -> None:
+    app, ref = _app(world)
+    assert (await _start(app, ref, request_id=uuid.uuid4().hex)).status_code == 200
+
+    deleted = await _delete(app, ref)
+    repeated = await _delete(app, ref)
+
+    assert (deleted.status_code, deleted.json()["redacted"]) == (200, True)
+    assert (repeated.status_code, repeated.json()["redacted"]) == (200, False)
+    assert repeated.json()["payloads_deleted_at"] == deleted.json()["payloads_deleted_at"]
+    assert (await _read(app, ref)).status_code == 410
+
+
+async def test_every_operation_is_not_found_while_the_mechanism_is_disabled(world) -> None:
+    app, ref = _app(world)
+    world.enabled = False
+
+    answers = [
+        await _start(app, ref, request_id=uuid.uuid4().hex),
+        await _read(app, ref),
+        await _end(app, ref, request_id=uuid.uuid4().hex),
+        await _delete(app, ref),
+    ]
+
+    assert [(answer.status_code, answer.json()["detail"]) for answer in answers] == [
+        (404, "contact exchange is disabled")
+    ] * 4
 
 
 async def test_an_end_replayed_exactly_answers_the_deleted_outcome_and_records_nothing(world) -> None:
@@ -433,8 +425,8 @@ async def test_an_end_replayed_exactly_answers_the_deleted_outcome_and_records_n
     assert started.status_code == 200
     request_id = uuid.uuid4().hex
 
-    ended = await _end(app, ref, signer=BUYER, role="buyer", request_id=request_id)
-    replayed = await _end(app, ref, signer=BUYER, role="buyer", request_id=request_id)
+    ended = await _end(app, ref, request_id=request_id)
+    replayed = await _end(app, ref, request_id=request_id)
 
     assert (ended.status_code, replayed.status_code) == (200, 200)
     assert ended.json()["code"] == "introduction_payloads_deleted"
@@ -447,7 +439,7 @@ async def test_a_start_replayed_exactly_after_an_end_answers_the_deleted_outcome
     request_id = uuid.uuid4().hex
     first = await _start(app, ref, request_id=request_id)
     assert first.status_code == 200
-    ended = await _end(app, ref, signer=BUYER, role="buyer", request_id=uuid.uuid4().hex)
+    ended = await _end(app, ref, request_id=uuid.uuid4().hex)
     assert ended.status_code == 200
 
     replayed = await _start(app, ref, request_id=request_id)

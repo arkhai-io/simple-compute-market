@@ -1,0 +1,334 @@
+{
+  "vocabulary": {
+    "replay": "Each registry first holds the listings stated for it, published in the order given and then given the status stated. A case's steps are sent in order, and no case changes what a registry holds.",
+    "registries": {
+      "authority": "the name this file gives the principal the registry signs its answers with, which the replayer supplies; no two registries share one",
+      "addresses": "where the registry is served; a step is sent to the first unless it names another",
+      "listings": "each `publication` holds the listing's own fields, published beside `terms`, which every listing here has"
+    },
+    "steps": {
+      "registry": "the registry the step is sent to, `a` unless it names another",
+      "operation": "the operation of the registry's specification, openapi.json, by its operationId",
+      "inputs": "what the caller gives the operation, by parameter name",
+      "request": "the method, and the path with its query exactly as sent, of a request with no body, signed as the specification says; null where the inputs are refused before anything is signed or sent",
+      "capture": "names fields of a step's answer as bindings, written `$name`, for the case's later steps"
+    },
+    "expect": {
+      "status": "the answer's status, the answer verified as signed by the registry's authority",
+      "listings": "the IDs of the page's listings, in order",
+      "listing": "the ID of the listing read",
+      "count": "the length of the page",
+      "total_after_filter": "the number of listings that match, on every page",
+      "detail": "a refusal's `detail`"
+    },
+    "publications": "every publication the case's answers hold. A listing ID is its registry's own, so a publication is known by the authority that signed it and its listing ID together, wherever it was read: `read_from` lists each address it was read from, in order."
+  },
+  "terms": {
+    "accepted_escrows": [
+      {
+        "chain_name": "anvil",
+        "escrow_address": "0x1111111111111111111111111111111111111111",
+        "literal_fields": {}
+      }
+    ],
+    "settlement_options": [],
+    "demands": []
+  },
+  "registries": {
+    "a": {
+      "authority": "authority-a",
+      "addresses": ["https://registry-a.example", "https://registry-a-mirror.example"],
+      "listings": [
+        {
+          "publication": {
+            "listing_id": "listing-5",
+            "storefront_url": "https://storefront-a.example",
+            "listing_resource": {"gpu_model": "H100", "region": "ES"}
+          },
+          "status": "expired"
+        },
+        {
+          "publication": {
+            "listing_id": "listing-4",
+            "storefront_url": "https://storefront-a.example",
+            "listing_resource": {"gpu_model": "H100", "region": "ES"}
+          },
+          "status": "closed"
+        },
+        {
+          "publication": {
+            "listing_id": "listing-3",
+            "storefront_url": "https://storefront-a.example",
+            "listing_resource": {"gpu_model": "A100", "region": "ES"}
+          },
+          "status": "open"
+        },
+        {
+          "publication": {
+            "listing_id": "listing-2",
+            "storefront_url": "https://storefront-a.example",
+            "listing_resource": {"gpu_model": "H100", "region": "ES"}
+          },
+          "status": "open"
+        },
+        {
+          "publication": {
+            "listing_id": "listing-1",
+            "storefront_url": "https://storefront-a.example",
+            "listing_resource": {"gpu_model": "H100", "region": "ES"}
+          },
+          "status": "open"
+        }
+      ]
+    },
+    "b": {
+      "authority": "authority-b",
+      "addresses": ["https://registry-b.example"],
+      "listings": [
+        {
+          "publication": {
+            "listing_id": "listing-1",
+            "storefront_url": "https://storefront-b.example",
+            "listing_resource": {"gpu_model": "A100", "region": "JP"}
+          },
+          "status": "open"
+        }
+      ]
+    }
+  },
+  "cases": [
+    {
+      "name": "status_omitted_then_empty",
+      "summary": "An omitted status reads open listings alone, and an empty one listings of every status.",
+      "steps": [
+        {
+          "operation": "list_listings",
+          "inputs": {},
+          "request": {"method": "GET", "path": "/listings"},
+          "expect": {
+            "status": 200,
+            "listings": ["listing-1", "listing-2", "listing-3"],
+            "count": 3,
+            "total_after_filter": 3
+          }
+        },
+        {
+          "operation": "list_listings",
+          "inputs": {"status": ""},
+          "request": {"method": "GET", "path": "/listings?status="},
+          "expect": {
+            "status": 200,
+            "listings": ["listing-1", "listing-2", "listing-3", "listing-4", "listing-5"],
+            "count": 5,
+            "total_after_filter": 5
+          }
+        }
+      ]
+    },
+    {
+      "name": "empty_filter_value",
+      "summary": "A filter with an empty value is ignored: the search answers as it does without it.",
+      "steps": [
+        {
+          "operation": "list_listings",
+          "inputs": {"filters": {"gpu_model": "H100"}},
+          "request": {"method": "GET", "path": "/listings?gpu_model=H100"},
+          "expect": {
+            "status": 200,
+            "listings": ["listing-1", "listing-2"],
+            "count": 2,
+            "total_after_filter": 2
+          }
+        },
+        {
+          "operation": "list_listings",
+          "inputs": {"filters": {"gpu_model": ""}},
+          "request": {"method": "GET", "path": "/listings?gpu_model="},
+          "expect": {
+            "status": 200,
+            "listings": ["listing-1", "listing-2", "listing-3"],
+            "count": 3,
+            "total_after_filter": 3
+          }
+        }
+      ]
+    },
+    {
+      "name": "unknown_filter",
+      "summary": "A filter the filter specification does not name is refused, and so is a strict override of one.",
+      "steps": [
+        {
+          "operation": "list_listings",
+          "inputs": {"filters": {"no_such_filter": "1"}},
+          "request": {"method": "GET", "path": "/listings?no_such_filter=1"},
+          "expect": {"status": 400, "detail": "unknown filter: 'no_such_filter'"}
+        },
+        {
+          "operation": "list_listings",
+          "inputs": {"filters": {"strict.no_such_filter": "true"}},
+          "request": {"method": "GET", "path": "/listings?strict.no_such_filter=true"},
+          "expect": {"status": 400, "detail": "strict.no_such_filter: unknown filter"}
+        }
+      ]
+    },
+    {
+      "name": "filter_specification_etag",
+      "summary": "A search states the version of the filter specification its filters were compiled from, and is refused under any other.",
+      "steps": [
+        {
+          "operation": "get_filter_spec",
+          "inputs": {},
+          "request": {"method": "GET", "path": "/filter-spec"},
+          "expect": {"status": 200},
+          "capture": {"etag": "etag"}
+        },
+        {
+          "operation": "list_listings",
+          "inputs": {"filter_spec_etag": "$etag", "filters": {"gpu_model": "H100"}},
+          "request": {"method": "GET", "path": "/listings?filter_spec_etag=$etag&gpu_model=H100"},
+          "expect": {
+            "status": 200,
+            "listings": ["listing-1", "listing-2"],
+            "count": 2,
+            "total_after_filter": 2
+          }
+        },
+        {
+          "operation": "list_listings",
+          "inputs": {"filter_spec_etag": "superseded", "filters": {"gpu_model": "H100"}},
+          "request": {"method": "GET", "path": "/listings?filter_spec_etag=superseded&gpu_model=H100"},
+          "expect": {"status": 412, "detail": {"error": "filter-spec etag mismatch", "current_etag": "$etag"}}
+        }
+      ]
+    },
+    {
+      "name": "page_shorter_than_its_total",
+      "summary": "The number of matches is `total_after_filter`; `count` is only the page's length.",
+      "steps": [
+        {
+          "operation": "list_listings",
+          "inputs": {"limit": 2},
+          "request": {"method": "GET", "path": "/listings?limit=2"},
+          "expect": {
+            "status": 200,
+            "listings": ["listing-1", "listing-2"],
+            "count": 2,
+            "total_after_filter": 3
+          }
+        },
+        {
+          "operation": "list_listings",
+          "inputs": {"limit": 2, "offset": 2},
+          "request": {"method": "GET", "path": "/listings?limit=2&offset=2"},
+          "expect": {"status": 200, "listings": ["listing-3"], "count": 1, "total_after_filter": 3}
+        }
+      ]
+    },
+    {
+      "name": "request_repeated",
+      "summary": "A search sent again is a new signed request, answered as the first was.",
+      "steps": [
+        {
+          "operation": "list_listings",
+          "inputs": {"limit": 1},
+          "request": {"method": "GET", "path": "/listings?limit=1"},
+          "expect": {"status": 200, "listings": ["listing-1"], "count": 1, "total_after_filter": 3}
+        },
+        {
+          "operation": "list_listings",
+          "inputs": {"limit": 1},
+          "request": {"method": "GET", "path": "/listings?limit=1"},
+          "expect": {"status": 200, "listings": ["listing-1"], "count": 1, "total_after_filter": 3}
+        }
+      ]
+    },
+    {
+      "name": "one_listing_id_at_two_registries",
+      "summary": "Two registries of different authorities each hold a listing under one ID: they are two publications.",
+      "steps": [
+        {
+          "registry": "a",
+          "operation": "get_listing",
+          "inputs": {"listing_id": "listing-1"},
+          "request": {"method": "GET", "path": "/listings/listing-1"},
+          "expect": {"status": 200, "listing": "listing-1"}
+        },
+        {
+          "registry": "b",
+          "operation": "get_listing",
+          "inputs": {"listing_id": "listing-1"},
+          "request": {"method": "GET", "path": "/listings/listing-1"},
+          "expect": {"status": 200, "listing": "listing-1"}
+        }
+      ],
+      "publications": [
+        {
+          "authority": "authority-a",
+          "listing_id": "listing-1",
+          "storefront_url": "https://storefront-a.example",
+          "read_from": ["https://registry-a.example"]
+        },
+        {
+          "authority": "authority-b",
+          "listing_id": "listing-1",
+          "storefront_url": "https://storefront-b.example",
+          "read_from": ["https://registry-b.example"]
+        }
+      ]
+    },
+    {
+      "name": "one_registry_at_two_addresses",
+      "summary": "One registry read at two addresses answers under one authority: what it holds is one publication.",
+      "steps": [
+        {
+          "address": "https://registry-a.example",
+          "operation": "get_listing",
+          "inputs": {"listing_id": "listing-1"},
+          "request": {"method": "GET", "path": "/listings/listing-1"},
+          "expect": {"status": 200, "listing": "listing-1"}
+        },
+        {
+          "address": "https://registry-a-mirror.example",
+          "operation": "get_listing",
+          "inputs": {"listing_id": "listing-1"},
+          "request": {"method": "GET", "path": "/listings/listing-1"},
+          "expect": {"status": 200, "listing": "listing-1"}
+        }
+      ],
+      "publications": [
+        {
+          "authority": "authority-a",
+          "listing_id": "listing-1",
+          "storefront_url": "https://storefront-a.example",
+          "read_from": ["https://registry-a.example", "https://registry-a-mirror.example"]
+        }
+      ]
+    },
+    {
+      "name": "publisher_half_named",
+      "summary": "A publisher is named by its scheme and its identifier together.",
+      "steps": [
+        {"operation": "list_listings", "inputs": {"publisher_scheme": "ed25519"}, "request": null},
+        {
+          "operation": "list_listings",
+          "inputs": {"publisher_identifier": "0xabababababababababababababababababababab"},
+          "request": null
+        }
+      ]
+    },
+    {
+      "name": "listing_id_not_one_path_segment",
+      "summary": "A listing ID that is not one path segment would address another resource.",
+      "steps": [
+        {"operation": "get_listing", "inputs": {"listing_id": ""}, "request": null},
+        {"operation": "get_listing", "inputs": {"listing_id": "."}, "request": null},
+        {"operation": "get_listing", "inputs": {"listing_id": ".."}, "request": null},
+        {
+          "operation": "get_listing",
+          "inputs": {"listing_id": "listing-1/publication"},
+          "request": null
+        }
+      ]
+    }
+  ]
+}

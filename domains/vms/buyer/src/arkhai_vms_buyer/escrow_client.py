@@ -7,7 +7,9 @@ import logging
 from collections.abc import Mapping
 from typing import Any, Callable, Optional
 
+from core_buyer.storefront_calls import failure_text
 from market_alkahest.schemas import EscrowProposal, EscrowTerms
+from market_signed_http import RefusalError
 
 logger = logging.getLogger(__name__)
 
@@ -60,13 +62,14 @@ def make_alkahest_settlement_payload_fn(
     return _build
 
 
-def looks_like_propagation_lag(exc: RuntimeError) -> bool:
-    """Classify transient EVM read failures after escrow creation."""
-    message = str(exc)
-    if "HTTP 400" not in message:
+def looks_like_propagation_lag(exc: Exception) -> bool:
+    """Whether a settle was refused because the storefront's node has not yet read the
+    escrow just created."""
+    if not isinstance(exc, RefusalError) or exc.status != 400:
         return False
+    said = failure_text(exc)
     return any(
-        hint in message
+        hint in said
         for hint in ("buffer overrun", "ABI decoding", "Failed to read escrow")
     )
 

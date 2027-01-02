@@ -503,7 +503,8 @@ neither mounts it separately nor types it, since the service refuses a missing k
 ([`helm.md`, "A chart's values schema types the chart's own values"](../../../docs/guidance/engineering/helm.md#a-charts-values-schema-types-the-charts-own-values)).
 
 With RFQs on, the registry serves the RFQ routes and runs all three workers. With them off it
-needs no keyset and no RFQ setting: the RFQ router is not mounted, so the admission core answers
+needs no keyset and no RFQ setting: the registry's specification declares each RFQ operation as
+served under its `rfqs` condition, which does not hold, so the admission core answers
 every RFQ path with its signed 404 `operation_not_served`, `/rfqs/filter-spec` included, and the
 descriptor states `{"offered": false}`
 ([registry discovery, "Self-description boundary"](../registry-discovery/architecture.md#self-description-boundary)).
@@ -637,8 +638,6 @@ a listing and a marketplace deal of their own.
 - Principal-owned RFQs do not survive a key rotation.
 - A takedown records no reason; whether and how one is shown is an open question.
 - Matching several known region formats, cities and cloud-region geography are unowned gaps.
-- The registry's routes declare their operation, roles and exact retry in `RouteAdmission` and again
-  in the typed client's `request_route`, with no route contract both sides read.
 - The lanes grant their RFQ writes with the stack's write-scoped key, the parties' account
   certificates carried beside it, since every lane registry gates reads or leaves writes open;
   account-granted RFQ writes are proven in the registry's integration suite

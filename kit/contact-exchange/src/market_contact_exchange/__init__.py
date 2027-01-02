@@ -1,20 +1,14 @@
 """Introduction-only settlement mechanism: contact exchange.
 
 The mechanism's half every party installs: its registration, the route
-contract and wire models of its introduction routes, the buyer's, seller's and
-operator's clients of those routes, and the buyer's introduction commands. The
-storefront's runtime of the mechanism is ``market_contact_exchange_storefront``,
-which depends on this package; this package never imports it, introduction
+contract and wire models of its introduction routes, the calls the buyer, the
+seller and the operator make of a storefront and what is done around them, and
+the buyer's introduction commands. The storefront's runtime of the mechanism is
+``market_contact_exchange_storefront``, which depends on this package; this package never imports it, introduction
 custody's store, SQLAlchemy or Tink, so a buyer installs none of them. See
 docs/guidance/repository/package-layers.md, "Scope".
 """
 
-from .admin_client import IntroductionAdminClient, SyncIntroductionAdminClient
-from .buyer_client import (
-    IntroductionBuyerClient,
-    IntroductionPayloadsDeleted,
-    SyncIntroductionBuyerClient,
-)
 from .buyer_commands import (
     IntroductionCommandContext,
     RecoveredIntroductionRun,
@@ -22,17 +16,20 @@ from .buyer_commands import (
     introduction_obligation_ref,
     parse_contact,
 )
+from .calls import BuyerIntroductionCalls, OperatorIntroductionCalls, SellerIntroductionCalls
 from .client import ContactExchangeClient
+from .introductions import (
+    BuyerIntroductions,
+    IntroductionPayloadsDeleted,
+    OperatorIntroductions,
+    SellerIntroductions,
+)
 from .routes import (
     DELETE_INTRODUCTION_PAYLOADS_OPERATION,
     INTRODUCTION_END_OPERATION,
-    INTRODUCTION_END_ROUTE,
     INTRODUCTION_PAYLOADS_DELETED,
-    INTRODUCTION_PAYLOADS_ROUTE,
     INTRODUCTION_READ_OPERATION,
-    INTRODUCTION_ROUTE,
     INTRODUCTION_START_OPERATION,
-    INTRODUCTION_START_ROUTE,
     IntroductionDeletedOutcome,
     IntroductionEnd,
     IntroductionPayloadsDeletion,
@@ -41,7 +38,6 @@ from .routes import (
     ObligationRef,
     validate_obligation_ref,
 )
-from .seller_client import IntroductionSellerClient, SyncIntroductionSellerClient
 from .settlement_config import (
     CONTACT_CONFIG_KEY,
     DEFAULT_RETENTION_SECONDS,
@@ -72,34 +68,30 @@ __all__ = [
     "DELETE_INTRODUCTION_PAYLOADS_OPERATION",
     "INTRODUCTION_ASSET",
     "INTRODUCTION_END_OPERATION",
-    "INTRODUCTION_END_ROUTE",
     "INTRODUCTION_PAYLOADS_DELETED",
-    "INTRODUCTION_PAYLOADS_ROUTE",
     "INTRODUCTION_READ_OPERATION",
-    "INTRODUCTION_ROUTE",
     "INTRODUCTION_START_OPERATION",
-    "INTRODUCTION_START_ROUTE",
     "MECHANISM",
+    "BuyerIntroductionCalls",
+    "BuyerIntroductions",
     "ContactExchangeClient",
     "ContactOrigin",
     "ContactProfile",
     "ContactPublicationInput",
     "ContactSettlementConfig",
-    "IntroductionAdminClient",
-    "IntroductionBuyerClient",
     "IntroductionCommandContext",
     "IntroductionDeletedOutcome",
     "IntroductionEnd",
     "IntroductionPayloadsDeleted",
     "IntroductionPayloadsDeletion",
     "IntroductionReveal",
-    "IntroductionSellerClient",
     "IntroductionStart",
     "ObligationRef",
+    "OperatorIntroductionCalls",
+    "OperatorIntroductions",
     "RecoveredIntroductionRun",
-    "SyncIntroductionAdminClient",
-    "SyncIntroductionBuyerClient",
-    "SyncIntroductionSellerClient",
+    "SellerIntroductionCalls",
+    "SellerIntroductions",
     "contact_accepted_obligation_builder",
     "contact_buyer_compatibility",
     "contact_channel_projection",

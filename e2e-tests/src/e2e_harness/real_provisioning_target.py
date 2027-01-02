@@ -8,6 +8,7 @@ fails before scenario mutations.
 from __future__ import annotations
 
 import ipaddress
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal, Self
@@ -17,7 +18,7 @@ from pydantic import (
     field_validator, model_validator,
 )
 
-from vm_provisioning_operator import check_service_unit_name
+from compute_provisioning_client import specification
 
 from e2e_harness.ssh_host_key import canonical_host_public_key
 
@@ -27,6 +28,24 @@ PROFILE_FILE = f"config-{PROFILE}.yml"
 SUPPORTED_VERSIONS = (2,)
 _Count = Annotated[int, Field(strict=True, gt=0)]
 _Text = Annotated[str, Field(strict=True, min_length=1)]
+
+
+def _diagnosable_unit() -> Mapping[str, Any]:
+    """The schema of a unit a host diagnostics job may name, as the service's API
+    specification states it, so a target it would refuse fails before any mutation."""
+
+    (schema,) = (
+        parameter["schema"]
+        for path in specification()["paths"].values()
+        for operation in path.values()
+        if isinstance(operation, Mapping) and operation.get("operationId") == "diagnose_host"
+        for parameter in operation["parameters"]
+        if parameter.get("name") == "management_unit"
+    )
+    return schema
+
+
+_UNIT_NAME = _diagnosable_unit()
 
 
 #: The private ranges the VM host kit's guest policy drops a guest's forwarded
@@ -178,7 +197,9 @@ class VmHost(_Host):
     @field_validator("management_unit")
     @classmethod
     def service_unit_name(cls, value: str | None) -> str | None:
-        return value if value is None else check_service_unit_name(value)
+        if value is not None and (len(value) > _UNIT_NAME["maxLength"] or not re.fullmatch(_UNIT_NAME["pattern"], value)):
+            raise ValueError(f"{value!r} is not a systemd service unit name")
+        return value
 
     @field_validator("listing_shape")
     @classmethod

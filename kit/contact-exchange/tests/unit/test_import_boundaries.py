@@ -1,7 +1,7 @@
 """``market_contact_exchange`` loads none of the storefront's runtime.
 
 The mechanism is two kits: this light one, which buyers install for the
-registration, route contract, clients and buyer commands, and
+registration, route contract, each party's introductions and the buyer commands, and
 ``market_contact_exchange_storefront``, the runtime only a storefront composes,
 which depends on this one. Both hold the mechanism's scope, so
 `make check-architecture` permits an edge between them in either direction and

@@ -37,15 +37,29 @@ import httpx
 import typer
 from market_core import MarketDomainContract
 from market_identity import CredentialProviderError, ProfileStoreError
+from pydantic import ValidationError
 from registry_client import (
     AdmissionRequiredError,
-    FilterSpecResponse,
-    RegistryClientError,
-    RfqDeclarationResponse,
-    RfqDetail,
-    RfqResponseView,
-    SyncRegistryClient,
+    PathValueRefused,
+    RefusalError,
+    RegistryClient,
     compile_resource_query,
+    request_identity,
+    schema_identity,
+    signed_client,
+)
+from registry_client.generated.models import (
+    OwnRfqResponse,
+    RfqClose,
+    RfqDeadlineMove,
+    RfqDeclaration,
+    RfqDetail,
+    RfqResponse,
+    RfqResponseDisclosed,
+    RfqResponseSubmission,
+    RfqRetentionShown,
+    RfqSelection,
+    RfqSelectionDisclosed,
 )
 
 from core_buyer.account_certificates import RegistryAttachment, installed_registry_attachment
@@ -68,7 +82,7 @@ def registry_urls() -> list[str]:
     return resolve_indexer_urls()
 
 
-def registry_client(url: str, role: str = "buyer") -> SyncRegistryClient:
+def registry_client(url: str, role: str = "buyer") -> RegistryClient:
     """A client of the configured registry at ``url``, signing as the selected
     profile under ``role``, pinned to the registry's authority, and carrying the
     account certificate where the registry's descriptor lists the profile's
@@ -80,12 +94,11 @@ def registry_client(url: str, role: str = "buyer") -> SyncRegistryClient:
     authority = resolve_registry_authorities(registry_urls())[url]
     api_key = resolve_registry_api_keys().get(url)
     timeout = resolve_discovery_timeout()
-    return SyncRegistryClient(
+    return signed_client(
         url,
         signer=signer,
-        caller_role=role,
-        expected_registries=authority.principals,
-        registry_authority=authority.authority,
+        role=role,
+        trusted=authority.principals,
         timeout=timeout,
         api_key=api_key,
         certificates=registry_account_certificates(
@@ -119,31 +132,43 @@ def _fail(message: str, code: int = 1) -> NoReturn:
     raise typer.Exit(code)
 
 
-def _refusal_body(error: RegistryClientError) -> dict[str, Any] | None:
-    try:
-        body = json.loads(error.body)
-    except ValueError:
-        return None
-    return body if isinstance(body, dict) and "code" in body else None
+def _refusal_body(error: RefusalError) -> dict[str, Any] | None:
+    return error.body if isinstance(error.body, dict) and "code" in error.body else None
 
 
-def _refusal(error: RegistryClientError) -> str:
+def _refusal(error: RefusalError) -> str:
     """A registry's refusal as the buyer reads it: its code, detail and any
     problems it names, or its status where its body is not an RFQ refusal."""
 
     body = _refusal_body(error)
     if body is None:
-        return f"the request failed (HTTP {error.status_code}): {error.body.strip()[:500]}"
+        return f"the request failed (HTTP {error.status}): {str(error if error.body is None else error.body)[:500]}"
     lines = [f"the registry refused the request: {body['code']}: {body.get('detail') or ''}".rstrip(": ")]
     lines.extend(f"  {problem}" for problem in body.get("problems") or ())
     return "\n".join(lines)
+
+
+def _unsendable(error: ValidationError) -> str:
+    """What the client would not send, by field and never by value, since a contact may
+    be among it."""
+
+    problems = (f"{'.'.join(map(str, each['loc']))}: {each['msg']}" for each in error.errors())
+    return "\n".join(["the request cannot be sent as given:", *(f"  {problem}" for problem in problems)])
+
+
+def _unreadable(url: str, error: ValidationError) -> str:
+    """A registry's answer that is not what its operation answers, by field and never by
+    value, which is the registry's text."""
+
+    fields = ", ".join(sorted({".".join(map(str, each["loc"])) for each in error.errors()} - {""}))
+    return f"the registry at {url} gave an answer this command cannot read" + (f": {fields}" if fields else "")
 
 
 #: What a consent's disclosure holds, as a refusal names a part of it.
 _DISCLOSED = {"retention": "the contact retention", "latest_respond_by": "the RFQ's latest deadline"}
 
 
-def _consent_refusal(error: RegistryClientError, sent: dict[str, Any]) -> str:
+def _consent_refusal(error: RefusalError, sent: dict[str, Any]) -> str:
     """A refused consent: the refusal, and where the consent is stale what
     changed -- the counterparty's reference, or each part of the disclosure
     that differs from the one ``sent`` -- so the sender reviews it again."""
@@ -175,7 +200,7 @@ def _disclosure_lines(disclosed: dict[str, Any]) -> list[str]:
     return lines
 
 
-def _response(view: RfqResponseView) -> dict[str, Any]:
+def _response(view: RfqResponse | OwnRfqResponse) -> dict[str, Any]:
     return {
         "response_id": view.response_id,
         "rfq_id": view.rfq_id,
@@ -194,7 +219,7 @@ def _detail(detail: RfqDetail) -> dict[str, Any]:
         **_outcome(detail),
         "registry": detail.registry,
         "note": detail.note,
-        "request": detail.request,
+        "request": detail.additional_properties,
         "responses": [_response(response) for response in detail.responses],
     }
 
@@ -229,7 +254,7 @@ def _file_body(path: Path | None) -> dict[str, Any]:
     return body
 
 
-def _requirement_value(name: str, raw: str, declaration: RfqDeclarationResponse) -> Any:
+def _requirement_value(name: str, raw: str, declaration: RfqDeclaration) -> Any:
     """``raw`` read as the type the declaration gives the requirement ``name``;
     a name it does not declare is sent as written, for the registry to refuse."""
 
@@ -249,7 +274,7 @@ def _requirement_value(name: str, raw: str, declaration: RfqDeclarationResponse)
     return raw
 
 
-def _requirements(raw: Sequence[str], declaration: RfqDeclarationResponse) -> dict[str, Any]:
+def _requirements(raw: Sequence[str], declaration: RfqDeclaration) -> dict[str, Any]:
     requirements: dict[str, Any] = {}
     for index, item in enumerate(raw):
         name, separator, value = item.partition("=")
@@ -380,7 +405,7 @@ def build_rfq_app(domains: Sequence[MarketDomainContract]) -> typer.Typer:
     @contextmanager
     def rfq_registry(
         ctx: typer.Context, role: str = "buyer"
-    ) -> Iterator[tuple[str, SyncRegistryClient, RfqDeclarationResponse, dict[str, Any]]]:
+    ) -> Iterator[tuple[str, RegistryClient, RfqDeclaration, dict[str, Any]]]:
         """The selected registry's URL, a client of it, its RFQ declaration, and
         the retention its descriptor discloses for RFQ contacts."""
         url = selected_url(ctx.obj)
@@ -393,25 +418,33 @@ def build_rfq_app(domains: Sequence[MarketDomainContract]) -> typer.Typer:
             _fail(str(error), 2)
         try:
             with client:
-                rfqs = client.get_registry_descriptor().rfqs
-                if not rfqs.offered:
+                try:
+                    rfqs = client.read_descriptor_sync().rfqs
+                    declaration = client.get_rfq_filter_spec_sync() if rfqs.offered else None
+                except ValidationError as error:
+                    _fail(_unreadable(url, error))
+                if declaration is None:
                     _fail(f"the registry at {url} does not offer RFQs", 2)
                 # The descriptor's model refuses RFQs offered without a retention.
                 assert rfqs.retention is not None
-                declaration = client.get_rfq_filter_spec()
-                if declaration.derived_from.id not in understood:
+                schema_id, _ = schema_identity(declaration)
+                if schema_id not in understood:
                     readable = ", ".join(sorted(understood)) or "none"
                     _fail(
                         f"the registry at {url} states its RFQs in the listing schema "
-                        f"{declaration.derived_from.id!r}, which no installed buyer domain "
+                        f"{schema_id!r}, which no installed buyer domain "
                         f"reads (they read: {readable})",
                         2,
                     )
                 yield url, client, declaration, rfqs.retention.model_dump(mode="json")
         except AdmissionRequiredError as error:
             _fail(registry_attachment().explain(error))
-        except RegistryClientError as error:
+        except RefusalError as error:
             _fail(_refusal(error))
+        except PathValueRefused as error:
+            _fail(str(error), 2)
+        except ValidationError as error:
+            _fail(_unsendable(error), 2)
         except httpx.HTTPError as error:
             _fail(f"the registry at {url} could not be reached ({error})")
         except _PROFILE_FAILURES as error:
@@ -456,13 +489,14 @@ def build_rfq_app(domains: Sequence[MarketDomainContract]) -> typer.Typer:
                 body, "target_rate", _given(amount=target_rate, asset=target_rate_asset, period=target_rate_period)
             )
             typer.secho(f"[market] create request ID {request_id}", err=True)
-            _emit({**_outcome(client.create_rfq(body, request_id=request_id)), "request_id": request_id})
+            created = client.create_rfq_sync(body, _headers=request_identity(request_id=request_id))
+            _emit({**_outcome(created), "request_id": request_id})
 
     @app.command("show")
     def show(ctx: typer.Context, rfq_id: str) -> None:
         """Show an RFQ's detail, its note among it."""
         with rfq_registry(ctx) as (_, client, _, _):
-            _emit(_detail(client.get_rfq(rfq_id)))
+            _emit(_detail(client.get_rfq_sync(rfq_id)))
 
     @app.command("search")
     def search(
@@ -475,22 +509,16 @@ def build_rfq_app(domains: Sequence[MarketDomainContract]) -> typer.Typer:
     ) -> None:
         """Search the registry's open RFQs; no result carries a note."""
         with rfq_registry(ctx) as (url, client, declaration, _):
-            vocabulary = FilterSpecResponse(
-                version=declaration.version,
-                etag=declaration.etag,
-                listing_shape=declaration.rfq_shape,
-                filters=declaration.filters,
-                schema_id=declaration.derived_from.id,
-                schema_version=declaration.derived_from.version,
-            )
             filters: dict[str, str] = {}
             if query.strip():
                 try:
-                    compiled = compile_resource_query(query, filter_spec=vocabulary, registry_url=url)
+                    compiled = compile_resource_query(query, filter_spec=declaration, registry_url=url)
                 except ValueError as exc:
                     _fail(f"--query: {exc}", 2)
                 filters = compiled.as_params()
-            page = client.search_rfqs(limit=limit, offset=offset, etag=declaration.etag, **filters)
+            page = client.search_rfqs_sync(
+                limit=limit, offset=offset, filter_spec_etag=declaration.etag, filters=filters
+            )
             _emit(
                 {
                     "count": page.count,
@@ -500,7 +528,7 @@ def build_rfq_app(domains: Sequence[MarketDomainContract]) -> typer.Typer:
                             "state": item.state,
                             "created_at": item.created_at,
                             "respond_by": item.respond_by,
-                            "request": item.request,
+                            "request": item.additional_properties,
                         }
                         for item in page.items
                     ],
@@ -515,7 +543,7 @@ def build_rfq_app(domains: Sequence[MarketDomainContract]) -> typer.Typer:
     ) -> None:
         """List your own RFQs at the registry, in every state."""
         with rfq_registry(ctx) as (_, client, _, _):
-            page = client.list_own_rfqs(limit=limit, offset=offset)
+            page = client.list_own_rfqs_sync(limit=limit, offset=offset)
             _emit(
                 {
                     "count": page.count,
@@ -541,8 +569,9 @@ def build_rfq_app(domains: Sequence[MarketDomainContract]) -> typer.Typer:
     ) -> None:
         """Move an open RFQ's deadline, naming the version just read."""
         with rfq_registry(ctx) as (_, client, _, _):
-            read = client.get_rfq(rfq_id)
-            _emit(_outcome(client.move_rfq_deadline(rfq_id, version=read.version, respond_by=respond_by)))
+            read = client.get_rfq_sync(rfq_id)
+            move = RfqDeadlineMove(version=read.version, respond_by=respond_by)
+            _emit(_outcome(client.move_rfq_deadline_sync(rfq_id, move)))
 
     @app.command("close")
     def close(
@@ -554,7 +583,8 @@ def build_rfq_app(domains: Sequence[MarketDomainContract]) -> typer.Typer:
     ) -> None:
         """Close an open RFQ, naming its replacement if any."""
         with rfq_registry(ctx) as (_, client, _, _):
-            _emit(_outcome(client.close_rfq(rfq_id, replacement=replacement)))
+            closing = RfqClose() if replacement is None else RfqClose(replacement=replacement)
+            _emit(_outcome(client.close_rfq_sync(rfq_id, closing)))
 
     @app.command("respond")
     def respond(
@@ -579,7 +609,7 @@ def build_rfq_app(domains: Sequence[MarketDomainContract]) -> typer.Typer:
         _require_consent(counterparty, contact_file, consent)
         request_id = uuid.uuid4().hex
         with rfq_registry(ctx, "seller") as (_, client, _, retention):
-            rfq = client.get_rfq(rfq_id)
+            rfq = client.get_rfq_sync(rfq_id)
             disclosed = {"retention": retention, "latest_respond_by": rfq.latest_respond_by}
             named, contact = _consented(
                 counterparty=counterparty,
@@ -590,15 +620,20 @@ def build_rfq_app(domains: Sequence[MarketDomainContract]) -> typer.Typer:
             )
             typer.secho(f"[market] respond request ID {request_id}", err=True)
             try:
-                answer = client.respond_to_rfq(
+                answer = client.respond_to_rfq_sync(
                     rfq_id,
-                    counterparty=named,
-                    disclosed=disclosed,
-                    contact=contact,
-                    node_count=node_count,
-                    request_id=request_id,
+                    RfqResponseSubmission(
+                        counterparty=named,
+                        consent=True,
+                        disclosed=RfqResponseDisclosed(
+                            retention=RfqRetentionShown(**retention), latest_respond_by=rfq.latest_respond_by
+                        ),
+                        contact=contact,
+                        **_given(node_count=node_count),
+                    ),
+                    _headers=request_identity(request_id=request_id),
                 )
-            except RegistryClientError as error:
+            except RefusalError as error:
                 _fail(_consent_refusal(error, disclosed))
             _answer(
                 as_json,
@@ -610,7 +645,7 @@ def build_rfq_app(domains: Sequence[MarketDomainContract]) -> typer.Typer:
     def withdraw(ctx: typer.Context, rfq_id: str, reference: str) -> None:
         """Withdraw your pending response, by its reference; its contact is deleted."""
         with rfq_registry(ctx, "seller") as (_, client, _, _):
-            _emit(_response(client.withdraw_rfq_response(rfq_id, reference)))
+            _emit(_response(client.withdraw_rfq_response_sync(rfq_id, reference, {})))
 
     @app.command("responses")
     def responses(
@@ -620,11 +655,11 @@ def build_rfq_app(domains: Sequence[MarketDomainContract]) -> typer.Typer:
     ) -> None:
         """List your own responses at the registry, in every state."""
         with rfq_registry(ctx, "seller") as (_, client, _, _):
-            page = client.list_own_rfq_responses(limit=limit, offset=offset)
+            page = client.list_own_rfq_responses_sync(limit=limit, offset=offset)
             _emit(
                 {
                     "count": page.count,
-                    "items": [{**_response(entry.response), "request_id": entry.request_id} for entry in page.items],
+                    "items": [{**_response(entry), "request_id": entry.request_id} for entry in page.items],
                 }
             )
 
@@ -632,7 +667,7 @@ def build_rfq_app(domains: Sequence[MarketDomainContract]) -> typer.Typer:
     def dismiss(ctx: typer.Context, rfq_id: str, reference: str) -> None:
         """Dismiss a pending response to your RFQ, by its reference; its contact is deleted."""
         with rfq_registry(ctx) as (_, client, _, _):
-            _emit(_response(client.dismiss_rfq_response(rfq_id, reference)))
+            _emit(_response(client.dismiss_rfq_response_sync(rfq_id, reference, {})))
 
     @app.command("select")
     def select(
@@ -660,8 +695,16 @@ def build_rfq_app(domains: Sequence[MarketDomainContract]) -> typer.Typer:
                 sharing=f"the respondent to RFQ {rfq_id}",
             )
             try:
-                answer = client.select_rfq_response(rfq_id, counterparty=named, disclosed=disclosed, contact=contact)
-            except RegistryClientError as error:
+                answer = client.select_rfq_response_sync(
+                    rfq_id,
+                    RfqSelection(
+                        counterparty=named,
+                        consent=True,
+                        disclosed=RfqSelectionDisclosed(retention=RfqRetentionShown(**retention)),
+                        contact=contact,
+                    ),
+                )
+            except RefusalError as error:
                 _fail(_consent_refusal(error, disclosed))
             _answer(
                 as_json,
@@ -685,25 +728,25 @@ def build_rfq_app(domains: Sequence[MarketDomainContract]) -> typer.Typer:
     ) -> None:
         """Show the other party's contact and the retention it is kept under."""
         with rfq_registry(ctx, _part(role)) as (_, client, _, _):
-            read = client.get_rfq_introduction(introduction_id)
+            read = client.get_rfq_introduction_sync(introduction_id)
             value = {
                 "introduction_id": read.introduction_id,
                 "rfq_id": read.rfq_id,
                 "respondent_reference": read.respondent_reference,
                 "counterparty_contact": read.counterparty_contact,
                 "revealed_at": read.revealed_at,
-                "retention": read.retention,
+                "retention": read.retention.to_dict(),
             }
             lines = [f"introduction {read.introduction_id} for RFQ {read.rfq_id}, revealed {read.revealed_at}:"]
             lines.extend(f"  {key}: {item}" for key, item in sorted(read.counterparty_contact.items()))
-            lines.extend(_disclosure_lines({"retention": read.retention}))
+            lines.extend(_disclosure_lines({"retention": read.retention.to_dict()}))
             _answer(as_json, value, "\n".join(lines))
 
     @introduction.command("end")
     def end_introduction(ctx: typer.Context, introduction_id: str, role: str = role_option) -> None:
         """End an introduction: both parties' contacts are deleted for both."""
         with rfq_registry(ctx, _part(role)) as (_, client, _, _):
-            ended = client.end_rfq_introduction(introduction_id)
+            ended = client.end_rfq_introduction_sync(introduction_id, {})
             _emit(
                 {
                     "code": ended.code,

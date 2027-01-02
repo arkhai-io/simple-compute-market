@@ -1,9 +1,8 @@
 """The mechanism's buyer introduction commands over an injected domain context.
 
-The context hands each command the mechanism's real buyer client over a
-recording double standing where a storefront client's ``authenticated_request``
-does, so these tests see what the commands send, what they refuse before
-sending, and how they report the storefront's answers.
+The context hands each command a recording stand-in for the calls a buyer's storefront
+client supplies, so these tests see what the commands call, what they refuse before
+calling, and how they report the storefront's answers.
 """
 
 from __future__ import annotations
@@ -18,14 +17,13 @@ from market_contact_exchange import (
     MECHANISM,
     ContactSettlementConfig,
     RecoveredIntroductionRun,
-    SyncIntroductionBuyerClient,
     contact_accepted_obligation_builder,
     create_contact_command_group,
 )
 from market_core.schemas import SettlementPlan, derive_settlement_option_id
 from market_identity import Identity, IdentityScheme
 from market_settlement_runtime import derive_obligation_ref
-from storefront_client import StorefrontClientError
+from market_signed_http import RefusalError
 from typer.testing import CliRunner
 
 BUYER = Identity(scheme=IdentityScheme.EIP191, identifier="0x" + "11" * 20)
@@ -74,33 +72,40 @@ def _reveal(ref: str) -> dict[str, Any]:
 
 
 class Storefront:
-    """Stands where the storefront client's ``authenticated_request`` does.
+    """``BuyerIntroductionCalls`` answering each call as the storefront would, or raising
+    ``refusal`` for every one."""
 
-    It answers each route as the storefront would, or raises ``refusal`` for
-    every request, as the core client raises a refused signed response.
-    """
-
-    def __init__(self, ref: str, refusal: StorefrontClientError | None = None) -> None:
+    def __init__(self, ref: str, refusal: RefusalError | None = None) -> None:
         self.ref = ref
         self.refusal = refusal
-        self.calls: list[tuple[str, str, dict[str, Any]]] = []
+        self.calls: list[tuple[Any, ...]] = []
 
-    def authenticated_request(self, method: str, path: str, **kwargs: Any) -> Any:
-        self.calls.append((method, path, kwargs))
+    def start_introduction(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self._answer(_reveal(self.ref), "start", body)
+
+    def read_introduction(self, obligation_ref: str) -> dict[str, Any]:
+        return self._answer(_reveal(self.ref), "read", obligation_ref)
+
+    def end_introduction(self, obligation_ref: str, body: dict[str, Any]) -> dict[str, Any]:
+        return self._answer(dict(DELETED), "end", obligation_ref, body)
+
+    def _answer(self, answer: dict[str, Any], *call: Any) -> dict[str, Any]:
+        self.calls.append(call)
         if self.refusal is not None:
             raise self.refusal
-        if path.endswith("/end"):
-            return dict(DELETED)
-        return _reveal(self.ref)
+        return answer
 
 
-def _deleted_refusal() -> StorefrontClientError:
-    return StorefrontClientError("storefront answered 410", 410, body={"detail": DELETED})
+def _refusal(status: int, body: Any) -> RefusalError:
+    return RefusalError(
+        f"start_introduction was refused with HTTP {status}",
+        operation_id="start_introduction", status=status, body=body,
+    )
 
 
 class Context:
     def __init__(
-        self, *, refusal: StorefrontClientError | None = None, failing_sink: bool = False
+        self, *, refusal: RefusalError | None = None, failing_sink: bool = False
     ) -> None:
         self.plan, self.ref = _plan()
         self.storefront = Storefront(self.ref, refusal)
@@ -122,7 +127,7 @@ class Context:
         return RecoveredIntroductionRun(
             negotiation_id="neg-1",
             settlement_plan=self.plan,
-            client=SyncIntroductionBuyerClient(self.storefront),
+            calls=self.storefront,
             record=lambda name, **fields: self.events.append((name, fields)),
             deliver=deliver_copy if deliver else None,
         )
@@ -149,18 +154,11 @@ def test_introduce_starts_records_and_delivers_after_printing() -> None:
     assert json.loads(result.output) == _reveal(context.ref)
     assert context.storefront.calls == [
         (
-            "POST",
-            "/api/v1/introductions",
+            "start",
             {
-                "role": "buyer",
-                "operation": "introduction_start",
-                "resource": context.ref,
-                "body": {
-                    "negotiation_id": "neg-1",
-                    "obligation_ref": context.ref,
-                    "contact_payload": {"email": "buyer@example.com"},
-                },
-                "request_id": None,
+                "negotiation_id": "neg-1",
+                "obligation_ref": context.ref,
+                "contact_payload": {"email": "buyer@example.com"},
             },
         )
     ]
@@ -197,7 +195,7 @@ def test_a_contact_over_the_payload_bounds_is_a_usage_error_with_nothing_sent(
 
 
 def test_a_deleted_introduction_is_reported_and_exits_successfully() -> None:
-    context = Context(refusal=_deleted_refusal())
+    context = Context(refusal=_refusal(410, {"detail": DELETED}))
     result = _introduce(context, "email=b@example.com")
     assert result.exit_code == 0, result.output
     assert json.loads(result.output) == {
@@ -216,7 +214,7 @@ def test_a_deleted_introduction_is_reported_and_exits_successfully() -> None:
 
 
 def test_a_deleted_introduction_read_is_reported_with_nothing_delivered() -> None:
-    context = Context(refusal=_deleted_refusal())
+    context = Context(refusal=_refusal(410, {"detail": DELETED}))
     result = CliRunner().invoke(
         _app(context), ["contact", "introduction", "--run-id", "run-1", "--deliver"]
     )
@@ -226,11 +224,21 @@ def test_a_deleted_introduction_read_is_reported_with_nothing_delivered() -> Non
     assert context.delivered == []
 
 
-def test_any_other_refusal_fails_the_command() -> None:
-    context = Context(refusal=StorefrontClientError("storefront answered 409", 409, body=None))
-    result = _introduce(context, "email=b@example.com")
-    assert result.exit_code != 0
-    assert isinstance(result.exception, StorefrontClientError)
+@pytest.mark.parametrize(
+    "command",
+    [
+        ("introduce", "--contact", "email=b@example.com"),
+        ("introduction",),
+        ("introduction", "end"),
+    ],
+    ids=["introduce", "read", "end"],
+)
+def test_any_other_refusal_fails_the_command_with_the_storefront_s_reason(command) -> None:
+    context = Context(refusal=_refusal(409, {"detail": "not revealed"}))
+    result = CliRunner().invoke(_app(context), ["contact", *command, "--run-id", "run-1"])
+    assert result.exit_code == 1
+    assert "not revealed" in result.stderr
+    assert result.stdout == ""
     assert context.events == []
     assert context.delivered == []
 
@@ -247,17 +255,7 @@ def test_reading_sends_the_read_and_delivers_only_when_asked() -> None:
     assert again.exit_code == 0, again.output
     assert context.delivered == [_reveal(context.ref)]
     assert context.recovered_with_delivery == [False, True]
-    read = (
-        "GET",
-        f"/api/v1/introductions/{context.ref}",
-        {
-            "role": "buyer",
-            "operation": "introduction_read",
-            "resource": context.ref,
-            "request_id": None,
-        },
-    )
-    assert context.storefront.calls == [read, read]
+    assert context.storefront.calls == [("read", context.ref)] * 2
 
 
 def test_a_failing_sink_leaves_the_reveal_printed() -> None:
@@ -286,19 +284,7 @@ def test_introduction_end_ends_the_run_s_introduction_and_prints_the_deleted_out
         "code": INTRODUCTION_PAYLOADS_DELETED,
         "payloads_deleted_at": DELETED_AT,
     }
-    assert context.storefront.calls == [
-        (
-            "POST",
-            f"/api/v1/introductions/{context.ref}/end",
-            {
-                "role": "buyer",
-                "operation": "introduction_end",
-                "resource": context.ref,
-                "body": {"negotiation_id": "neg-1"},
-                "request_id": None,
-            },
-        )
-    ]
+    assert context.storefront.calls == [("end", context.ref, {"negotiation_id": "neg-1"})]
     assert context.events == [
         (
             "introduction_ended",

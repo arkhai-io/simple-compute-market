@@ -45,6 +45,7 @@ from compute_provisioning_service.services.definition_documents import (
     HostDefinitionsRejected,
 )
 
+
 _HOSTS_KIND = "hosts"
 
 # A development-only Fernet key, generated per run and never used on any

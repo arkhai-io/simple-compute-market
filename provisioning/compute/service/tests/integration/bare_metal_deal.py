@@ -25,6 +25,8 @@ from market_site.ledger import ALLOCATION_MODE_EXCLUSIVE
 
 from compute_provisioning_service import container as _container_module
 
+from .conftest import stated
+
 HOST_ID = "bm-node-1"
 SSH_HOST = "192.0.2.10"
 PHYSICAL_HOST_ID = "host-physical-1"
@@ -38,8 +40,8 @@ async def bare_metal_capacity(
 
     ``public_host`` and ``public_port`` give the host a tenant-facing route.
     """
-    await clients.pools.create_pool(
-        PoolCreate(
+    await clients.operator.create_pool(
+        stated(PoolCreate(
             id=POOL_ID,
             label=POOL_ID,
             provider="bare_metal.ansible",
@@ -48,10 +50,10 @@ async def bare_metal_capacity(
                 "advertisable_modes": [],
                 "capacity_backing": "backed",
             },
-        )
+        ))
     )
-    await clients.family.register_host(
-        HostCreate(
+    await clients.operator.register_host(
+        stated(HostCreate(
             host_id=HOST_ID,
             connection=ssh_connection(
                 ssh_host=SSH_HOST,
@@ -61,7 +63,7 @@ async def bare_metal_capacity(
                 public_port=public_port,
                 key_path="/fake/id_ed25519",
             ),
-        )
+        ))
     )
     _container_module.resolved_capacity_ledger_service.register_resource(
         resource_id="bare-metal-node-1",
@@ -100,12 +102,12 @@ def committed_reservation(escrow_uid: str, *, lease_end: datetime | None = None)
 
 
 async def schedule(clients, capacity_reservation_id: str) -> None:
-    await clients.family.schedule_resource(
-        FulfillmentScheduleRequest(
+    await clients.operator.schedule_resource(
+        stated(FulfillmentScheduleRequest(
             capacity_reservation_id=capacity_reservation_id,
             market="bare_metal",
             requirements={"resource_kind": "compute.bare-metal"},
-        )
+        ))
     )
 
 
@@ -133,8 +135,8 @@ def fulfillment_body(capacity_reservation_id: str, escrow_uid: str) -> Fulfillme
 
 async def begin(clients, capacity_reservation_id: str, escrow_uid: str) -> str:
     """Begin the deal's fulfillment, which dispatches the grant; its id."""
-    accepted = await clients.family.begin_fulfillment(
-        fulfillment_body(capacity_reservation_id, escrow_uid)
+    accepted = await clients.operator.begin_fulfillment(
+        stated(fulfillment_body(capacity_reservation_id, escrow_uid))
     )
     return accepted.fulfillment_id
 

@@ -1,0 +1,545 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Shelf service",
+    "version": "0.1.0",
+    "description": "A fixture service that keeps numbered items on shelves. It exists for tests of what reads a specification."
+  },
+  "x-scm-service": {
+    "version": "1",
+    "request_profile": "arkhai.market-request-signature.v3",
+    "response_profile": "arkhai.market-response-signature.v3",
+    "conditions": {
+      "archive": "The service keeps an archive.",
+      "injected-time": "The service runs on injected time."
+    }
+  },
+  "paths": {
+    "/items": {
+      "get": {
+        "operationId": "list_items",
+        "summary": "List every item.",
+        "description": "Open to anyone.",
+        "x-scm-operation": {
+          "access": "unsigned"
+        },
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ItemPage"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "create_item",
+        "summary": "Create an item.",
+        "description": "The item's name is the signed resource.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "item.create",
+          "roles": [
+            "seller"
+          ],
+          "resource": {
+            "value": "{$request.body#/item}"
+          },
+          "exact_retry": "recorded"
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ItemCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Item"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/items/{item}": {
+      "parameters": [
+        {
+          "name": "item",
+          "in": "path",
+          "required": true,
+          "description": "The item's name.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "read_item",
+        "summary": "Read one item.",
+        "description": "A read key is asked for where the service has one.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "item.read",
+          "roles": [
+            "buyer",
+            "seller"
+          ],
+          "resource": {
+            "value": "{$request.path.item}"
+          },
+          "exact_retry": "rerun"
+        },
+        "security": [
+          {
+            "read_key": []
+          },
+          {}
+        ],
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Item"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/items/search": {
+      "get": {
+        "operationId": "describe_search",
+        "summary": "Describe the search.",
+        "description": "Answered signed to an unsigned request.",
+        "x-scm-operation": {
+          "access": "public",
+          "signed_operation": "search.describe"
+        },
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchDescription"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/items/{item}/raise": {
+      "post": {
+        "operationId": "raise_item",
+        "summary": "Raise an item's value to at least the one given.",
+        "description": "Raising to a value already reached changes nothing.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "item.raise",
+          "roles": [
+            "seller"
+          ],
+          "resource": {
+            "value": "{$request.path.item}"
+          },
+          "exact_retry": "rerun"
+        },
+        "parameters": [
+          {
+            "name": "item",
+            "in": "path",
+            "required": true,
+            "description": "The item's name.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ItemRaise"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Item"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/shelves/entry": {
+      "get": {
+        "operationId": "read_shelf_entry",
+        "summary": "Read one shelf's entry for an item.",
+        "description": "The shelf and the item are percent-encoded in the resource, since either may hold a slash.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "shelf.entry.read",
+          "roles": [
+            "seller"
+          ],
+          "resource": {
+            "value": "{$request.query.shelf}/{$request.query.item}",
+            "percent_encode": true
+          },
+          "exact_retry": "rerun"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Shelf"
+          },
+          {
+            "name": "item",
+            "in": "query",
+            "required": true,
+            "description": "The item's name.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShelfEntry"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/archive": {
+      "get": {
+        "operationId": "read_archive",
+        "summary": "List the archived items.",
+        "description": "Served only where the service keeps an archive.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "archive.read",
+          "roles": [
+            "seller"
+          ],
+          "resource": null,
+          "exact_retry": "rerun",
+          "served_when": "archive"
+        },
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ItemPage"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/time": {
+      "post": {
+        "operationId": "set_time",
+        "summary": "Set the service's time.",
+        "description": "Served only where the service runs on injected time.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "time_set",
+          "roles": [
+            "admin"
+          ],
+          "resource": null,
+          "exact_retry": "rerun",
+          "served_when": "injected-time"
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TimeSet"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeState"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "Shelf": {
+        "name": "shelf",
+        "in": "query",
+        "required": true,
+        "description": "The shelf's name.",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "securitySchemes": {
+      "read_key": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Read-Key"
+      }
+    },
+    "schemas": {
+      "Item": {
+        "type": "object",
+        "required": [
+          "item",
+          "value"
+        ],
+        "properties": {
+          "item": {
+            "type": "string"
+          },
+          "value": {
+            "type": "integer"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Free text, or null where there is none."
+          }
+        }
+      },
+      "ItemCreate": {
+        "type": "object",
+        "required": [
+          "item",
+          "value"
+        ],
+        "properties": {
+          "item": {
+            "type": "string",
+            "minLength": 1
+          },
+          "value": {
+            "type": "integer"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ItemRaise": {
+        "type": "object",
+        "required": [
+          "value"
+        ],
+        "properties": {
+          "value": {
+            "type": "integer"
+          }
+        }
+      },
+      "ItemPage": {
+        "type": "object",
+        "required": [
+          "items",
+          "total"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Item"
+            }
+          },
+          "total": {
+            "type": "integer"
+          }
+        }
+      },
+      "SearchDescription": {
+        "type": "object",
+        "required": [
+          "fields"
+        ],
+        "properties": {
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "ShelfEntry": {
+        "type": "object",
+        "required": [
+          "shelf",
+          "item"
+        ],
+        "properties": {
+          "shelf": {
+            "type": "string"
+          },
+          "item": {
+            "type": "string"
+          }
+        }
+      },
+      "TimeSet": {
+        "type": "object",
+        "required": [
+          "now"
+        ],
+        "properties": {
+          "now": {
+            "type": "integer"
+          }
+        }
+      },
+      "TimeState": {
+        "type": "object",
+        "required": [
+          "source",
+          "now"
+        ],
+        "properties": {
+          "source": {
+            "type": "string"
+          },
+          "now": {
+            "type": "integer"
+          }
+        }
+      },
+      "Refusal": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

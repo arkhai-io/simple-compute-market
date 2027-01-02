@@ -38,22 +38,58 @@ GIT_NAME   ?= simple-compute-market
 FOUNDRY_VERSION := v1.5.1
 DIST_DIR := ${CURDIR}/.dist
 
-.PHONY: helm-values-schema review-wheelhouse review-wheelhouse-scope build build-dev build-seller build-apicredits-service build-apicredits-storefront build-apicredits-sample-app test test-core test-compute-provisioning-contracts test-compute-provisioning-client test-compute-provisioning test-compute-provisioning-ansible test-provisioning test-provisioning-iac test-registry test-kits dist dist-release dist-ci dist-ci-kits dist-storefront-client dist-policy dist-compute-provisioning-contracts dist-compute-provisioning-client dist-compute-provisioning dist-compute-provisioning-service dist-compute-provisioning-ansible dist-compute-provisioning-service dist-kits dist-registry-client dist-registry dist-identity dist-core dist-arkhai-core-buyer dist-arkhai-core-storefront dist-alkahest dist-config dist-clean init init-prerequisites init-submodules init-zero-tier init-buyer init-storefront init-bare-metal-storefront init-arkhai-core-registry check-packaging check-release-components check-workflow-credentials check-market-binary check-release-versions check-release-record check-release-bom chart-content-digest check-uv-setup check-locks check-uv-version check-python-version check-build-requirements check-project-layout lock
-.PHONY: check-architecture check-architecture-layers check-architecture-scope check-architecture-dependencies check-architecture-kinds check-architecture-change architecture-report
-.PHONY: test-release-tooling test-deployment-packaging test-registry-client test-registry-postgres test-e2e-unit
-.PHONY: test-frp-grant-admission test-frp-grant-admission-frp test-frp-grant-admission-floor build-frp-grant-admission
-.PHONY: test-injected-time dist-injected-time
-.PHONY: test-build-inventory
-.PHONY: pack-chart
-.PHONY: test-keyset-aead dist-keyset-aead
-.PHONY: test-request-replay dist-request-replay
-.PHONY: test-eventing dist-eventing
-.PHONY: test-lane-double-controls dist-lane-double-controls dist-account-lane-double test-payments-lane-double test-mediation-lane-double test-account-lane-double build-tools
-.PHONY: dist-arkhai-core-registry dist-release-set dist-apicredits-sample-app
-.PHONY: build-market-binary build-bare-metal-storefront build-e2e-base build-e2e-vm build-e2e-bare-metal build-e2e-apicredits build-e2e-native-gate test-provisioning-iac-native test-bare-metal-iac-native
-.PHONY: run-e2e run-ci fetch-e2e-logs help
-.PHONY: helm-topology-up helm-topology-down helm-topology-check helm-topology-secrets
-.PHONY: validate-local validate-ci validate-helm validate-parallel check-repository install-gitleaks check-public-content check-secrets audit-secrets check-history-wording check-version-bumps check-local-imports check-time-reads check-capability-index check-guidance record-capacity review-diff last-diff code-snapshot review-wheelhouse-prepare review-locks pre-push
+# The targets that name no file, grouped by action.
+.PHONY: init init-arkhai-core-registry init-bare-metal-storefront init-buyer init-prerequisites \
+	init-storefront init-submodules init-zero-tier
+.PHONY: diagrams generate-api-code helm-values-schema
+.PHONY: install-gitleaks install-openapi-generator
+.PHONY: lock review-locks
+.PHONY: dist dist-account-lane-double dist-alkahest dist-apicredits-sample-app \
+	dist-arkhai-core-buyer dist-arkhai-core-registry dist-arkhai-core-storefront dist-ci \
+	dist-ci-kits dist-clean dist-compute-provisioning dist-compute-provisioning-ansible \
+	dist-compute-provisioning-client dist-compute-provisioning-contracts \
+	dist-compute-provisioning-service dist-config dist-core dist-domains dist-eventing \
+	dist-identity dist-injected-time dist-keyset-aead dist-kits dist-lane-double-controls \
+	dist-policy dist-registry-client dist-release dist-release-set dist-request-replay \
+	dist-specification-reader
+.PHONY: build build-anvil-state build-apicredits-sample-app build-apicredits-service \
+	build-apicredits-storefront build-bare-metal-storefront build-declared build-dev \
+	build-dev-env build-e2e-apicredits build-e2e-bare-metal build-e2e-base \
+	build-e2e-native-gate build-e2e-vm build-frp-grant-admission build-market-binary \
+	build-provisioning build-registry build-seller build-storefront build-test-image \
+	build-tools
+.PHONY: chart-content-digest inventory load load-build load-charts load-cli load-images \
+	load-wheels pack-chart
+.PHONY: test test-account-lane-double test-bare-metal-iac-native test-build-inventory \
+	test-compute-provisioning test-compute-provisioning-ansible \
+	test-compute-provisioning-client test-compute-provisioning-contracts test-core \
+	test-deployment test-deployment-packaging test-domains test-drawio-svg test-e2e-unit \
+	test-eventing test-frp-grant-admission test-frp-grant-admission-floor \
+	test-frp-grant-admission-frp test-injected-time test-keyset-aead test-kits \
+	test-lane-double-controls test-mediation-lane-double test-openapi-build \
+	test-payments-lane-double test-provisioning test-provisioning-iac \
+	test-provisioning-iac-native test-registry test-registry-client \
+	test-registry-postgres test-release-tooling test-request-replay test-rl
+.PHONY: architecture-report audit-secrets check-api-specifications check-architecture \
+	check-architecture-change check-architecture-dependencies check-architecture-kinds \
+	check-architecture-layers check-architecture-scope check-build-requirements \
+	check-capability-index check-comment-hygiene check-diagrams check-doc-citations \
+	check-environment-reads check-guidance check-history-wording check-local-imports \
+	check-locks check-market-binary check-packaging check-project-layout \
+	check-public-content check-python-version check-release-bom check-release-components \
+	check-release-record check-release-versions check-repository check-secrets \
+	check-time-reads check-typescript-clients check-uv-setup check-uv-version \
+	check-version-bumps check-workflow-credentials compare-api-specifications \
+	pre-push
+.PHONY: record-capacity validate-ci validate-helm validate-local validate-parallel
+.PHONY: fetch-e2e-logs run-ci run-e2e
+.PHONY: deploy deploy-dev-env deploy-docker deploy-helm deploy-provisioning deploy-registry \
+	deploy-storefront helm-topology-check helm-topology-down helm-topology-secrets \
+	helm-topology-up registry-install registry-keys registry-mint-key registry-secrets \
+	seller-check-host seller-install seller-keys seller-secrets stop
+.PHONY: code-snapshot last-diff review-diff review-wheelhouse review-wheelhouse-prepare \
+	review-wheelhouse-scope
+.PHONY: help
 
 # ---------------------------------------------------------------------------
 # Dist — build pure-Python wheels for internal packages before image builds.
@@ -71,7 +107,7 @@ dist-release: ## Build the wheel set a release carries.
 
 # Every internal wheel but the lane doubles' control contract and the API-credit
 # sample app.
-dist-release-set:dist-injected-time dist-keyset-aead dist-request-replay dist-eventing dist-storefront-client dist-identity dist-core dist-arkhai-core-buyer dist-arkhai-core-storefront dist-arkhai-core-registry dist-kits dist-alkahest dist-config dist-policy dist-compute-provisioning-contracts dist-compute-provisioning-client dist-compute-provisioning dist-compute-provisioning-ansible dist-domains dist-compute-provisioning-service dist-registry-client
+dist-release-set:dist-injected-time dist-keyset-aead dist-request-replay dist-eventing dist-identity dist-core dist-arkhai-core-buyer dist-arkhai-core-storefront dist-arkhai-core-registry dist-kits dist-alkahest dist-config dist-policy dist-compute-provisioning-contracts dist-compute-provisioning-client dist-compute-provisioning dist-compute-provisioning-ansible dist-domains dist-compute-provisioning-service dist-registry-client
 
 # The release set and the wheels only tests depend on: the lane doubles' control
 # contract, which the lanes' images install from .dist, for the e2e runner image,
@@ -80,19 +116,25 @@ dist-release-set:dist-injected-time dist-keyset-aead dist-request-replay dist-ev
 # buyer CLI's login tests run in process.
 dist: dist-release-set dist-lane-double-controls dist-account-lane-double dist-apicredits-sample-app
 
-dist-ci: dist-injected-time dist-keyset-aead dist-request-replay dist-eventing dist-storefront-client dist-identity dist-core dist-arkhai-core-buyer dist-arkhai-core-storefront dist-arkhai-core-registry dist-ci-kits dist-alkahest dist-config dist-policy dist-compute-provisioning-contracts dist-compute-provisioning-client dist-compute-provisioning dist-compute-provisioning-ansible dist-domains dist-compute-provisioning-service dist-registry-client dist-lane-double-controls dist-account-lane-double dist-apicredits-sample-app ## Build repository-owned Python wheels without fetching separately released artifacts.
+# These targets build in a directory whose wheels carry code generated from a
+# specification, so it is made current first, under -j too.
+dist-apicredits-sample-app dist-arkhai-core-registry dist-compute-provisioning-client dist-compute-provisioning-service dist-domains dist-registry-client: generate-api-code
 
-dist-domains: dist-core dist-arkhai-core-buyer dist-arkhai-core-storefront dist-storefront-client dist-registry-client dist-ci-kits dist-compute-provisioning dist-compute-provisioning-ansible ## Build every domains-scoped wheel the release set carries through the domain aggregate
+# Each service's API is built by the component under tools/, which reads
+# openapi-build.toml. What it generates, installs or compiles needs the standard library
+# alone, so those targets run it from its source in this checkout.
+OPENAPI_BUILD = PYTHONPATH=tools/openapi-build/src python3 -m openapi_build
+
+generate-api-code: ## Make each service's classes and client current with its specification: generated, or taken from the user's cache, only where an input or a file changed
+	@$(OPENAPI_BUILD) generate
+
+dist-ci: dist-injected-time dist-keyset-aead dist-request-replay dist-eventing dist-identity dist-core dist-arkhai-core-buyer dist-arkhai-core-storefront dist-arkhai-core-registry dist-ci-kits dist-alkahest dist-config dist-policy dist-compute-provisioning-contracts dist-compute-provisioning-client dist-compute-provisioning dist-compute-provisioning-ansible dist-domains dist-compute-provisioning-service dist-registry-client dist-lane-double-controls dist-account-lane-double dist-apicredits-sample-app ## Build repository-owned Python wheels without fetching separately released artifacts.
+
+dist-domains: dist-core dist-arkhai-core-buyer dist-arkhai-core-storefront dist-registry-client dist-ci-kits dist-compute-provisioning dist-compute-provisioning-ansible ## Build every domains-scoped wheel the release set carries through the domain aggregate
 	cd domains && $(MAKE) dist-release DIST_DIR=$(DIST_DIR)
 
 dist-apicredits-sample-app: ## Build the API-credit sample app's wheel into .dist/
 	cd domains && $(MAKE) dist-apicredits-sample-app DIST_DIR=$(DIST_DIR)
-
-dist-storefront-client: ## Build arkhai-core-storefront-client wheel into .dist/
-	-mkdir -p $(DIST_DIR)
-	cd core/storefront-client && $(MAKE) build DIST_DIR=$(DIST_DIR)
-	@ls $(DIST_DIR)/arkhai_core_storefront_client-*-none-any.whl > /dev/null 2>&1 || \
-		(echo "ERROR: arkhai-core-storefront-client produced a platform-specific wheel -- must build inside Docker" && exit 1)
 
 dist-policy: ## Build arkhai-kit-policy wheel into .dist/
 	-mkdir -p $(DIST_DIR)
@@ -141,8 +183,6 @@ dist-arkhai-core-registry: dist-registry-client ## Build arkhai-core-registry wh
 	cd core/registry && uv build --wheel --out-dir $(DIST_DIR)
 	@ls $(DIST_DIR)/arkhai_core_registry-*-none-any.whl > /dev/null 2>&1 || \
 		(echo "ERROR: arkhai-core-registry produced a platform-specific wheel — must build inside Docker" && exit 1)
-
-dist-registry: dist-registry-client ## Compatibility alias for dist-registry-client.
 
 dist-identity: ## Build arkhai-kit-identity wheel into .dist/
 	-mkdir -p $(DIST_DIR)
@@ -222,6 +262,11 @@ dist-account-lane-double: ## Build the account service double's wheel into .dist
 	@ls $(DIST_DIR)/account_lane_double-*-none-any.whl > /dev/null 2>&1 || \
 		(echo "ERROR: account-lane-double produced a platform-specific wheel" && exit 1)
 
+# The wheels the services' own reader of a specification comes in, for a check that
+# calls it.
+dist-specification-reader: dist-identity dist-injected-time dist-request-replay
+	$(MAKE) -C kit dist-authenticated-requests DIST_DIR=$(DIST_DIR)
+
 # The chart is packed only by `docker run` of the packing image the deployer
 # supplies, HELM_PACK_IMAGE=<ref>@sha256:<digest>, refused unless it reports the
 # build helm/helm-build.json declares (scripts/pack_chart.py). Every other Helm
@@ -229,10 +274,28 @@ dist-account-lane-double: ## Build the account service double's wheel into .dist
 pack-chart: ## Pack the declared chart into .dist/ with the packing image HELM_PACK_IMAGE=<ref>@sha256:<digest>, checked against helm/helm-build.json; prints the package's path and SHA-256
 	python3 scripts/pack_chart.py --image "$(HELM_PACK_IMAGE)" --dist-dir "$(DIST_DIR)"
 
+# How many processes a parallel suite runs in, here and in each subproject's Makefile,
+# whose own default is the same; 0 runs it in one, for debugging.
+TEST_PROCESSES ?= 4
+
+# `loadgroup` keeps the tests of one xdist_group in one process, as those sharing a
+# Docker fixture need, and hands out the rest as processes come free.
 test-release-tooling: dist-identity ## Run the scripts' tests, among them the release declaration's, its checks', and the wheelhouse's; TESTS names files or node ids to run alone, PYTEST_ARGS adds pytest's own options (-k, -x)
-	uv run --no-project --with pytest --with 'eth-account>=0.13,<0.14' \
-		--with 'arkhai-kit-identity' --with pyyaml --find-links "$(DIST_DIR)" \
-		pytest -q $(PYTEST_ARGS) $(or $(TESTS),scripts/tests)
+	uv run --no-project --with-requirements scripts/tests/requirements.txt --find-links "$(DIST_DIR)" \
+		pytest -q -n $(TEST_PROCESSES) --dist loadgroup \
+		-o tmp_path_retention_policy=failed $(PYTEST_ARGS) $(or $(TESTS),scripts/tests)
+
+# The RL policy's inference needs torch, which no default environment installs, so
+# `make test` skips these tests. Each project's `rl` extra goes into an environment
+# removed afterwards, leaving the project's own as it is. The wheelhouse is named
+# relative to the project, as its lock names it: uv rewrites the lock to follow the
+# path it is given.
+RL_PYTEST = environment=$$(mktemp -d) && trap 'rm -rf "$$environment"' EXIT && \
+	UV_PROJECT_ENVIRONMENT="$$environment" uv run --extra rl --find-links ../../../.dist pytest
+
+test-rl: dist-ci ## Run the RL policy's inference tests, the storefront's and the VM buyer's; downloads torch
+	cd domains/vms/storefront && $(RL_PYTEST) tests/unit/test_rl_middleware.py
+	cd domains/vms/buyer && $(RL_PYTEST) tests/test_buyer_client.py
 
 test-deployment-packaging: test-release-tooling ## Run release tooling plus Helm schema/render contracts.
 	$(MAKE) -C helm test-render
@@ -240,7 +303,7 @@ test-deployment-packaging: test-release-tooling ## Run release tooling plus Helm
 dist-clean: ## Remove .dist/ directory
 	rm -rf $(DIST_DIR)
 
-test: test-domains test-core test-kits test-compute-provisioning-contracts test-compute-provisioning-client test-compute-provisioning test-compute-provisioning-ansible test-provisioning test-provisioning-iac test-registry test-registry-postgres test-registry-client test-e2e-unit test-deployment-packaging test-frp-grant-admission test-injected-time test-build-inventory test-keyset-aead test-request-replay test-eventing test-lane-double-controls test-payments-lane-double test-mediation-lane-double test-account-lane-double ## Run every unit and integration suite; the docker-compose e2e scenarios and cluster `helm test` are separate
+test: test-domains test-core test-kits test-compute-provisioning-contracts test-compute-provisioning-client test-compute-provisioning test-compute-provisioning-ansible test-provisioning test-provisioning-iac test-registry test-registry-postgres test-registry-client test-e2e-unit test-deployment-packaging test-frp-grant-admission test-injected-time test-build-inventory test-drawio-svg test-openapi-build test-keyset-aead test-request-replay test-eventing test-lane-double-controls test-payments-lane-double test-mediation-lane-double test-account-lane-double ## Run every unit and integration suite; the docker-compose e2e scenarios and cluster `helm test` are separate
 
 test-domains:
 	$(MAKE) -C domains test
@@ -323,6 +386,36 @@ test-injected-time:
 # target builds it.
 test-build-inventory:
 	$(MAKE) -C tools/build-inventory test
+
+# The standalone diagram renderer under tools/: its type check, its unit tests, the
+# vectors and the structure test holding its boundary among them, and the
+# external-process integration tests of its commands and of its built wheel
+# installed with no checkout. It is built here by its own `make build` and is no
+# release component, so no dist- target builds it.
+test-drawio-svg:
+	$(MAKE) -C tools/drawio-svg test
+
+# The standalone builder from specifications under tools/: its type check, its unit
+# tests, the structure test holding its boundary among them, and the external-process
+# integration tests of what the pinned generators, oasdiff and the TypeScript compiler
+# make of a sample service, and of its built wheel installed with no checkout. It is
+# built here by its own `make build` and is no release component, so no dist- target
+# builds it.
+test-openapi-build:
+	$(MAKE) -C tools/openapi-build test
+
+# Every diagram's draw.io source: not the archived changes', whose diagrams are
+# records, nor the renderer's own test vectors, which its tests hold. The renderer
+# runs from its source in this checkout, on the standard library alone, so neither
+# target needs an environment.
+DIAGRAM_SOURCES = $(shell git ls-files -- '*.drawio' ':!openspec/changes/archive' ':!tools/drawio-svg')
+DRAWIO_SVG = PYTHONPATH=tools/drawio-svg/src python3 -m drawio_svg
+
+diagrams: ## Render every diagram's SVG export from its draw.io source, beside it
+	@$(DRAWIO_SVG) render $(DIAGRAM_SOURCES)
+
+check-diagrams: ## Fail if a diagram's SVG export is missing or is not what its draw.io source renders, or a source holds what the renderer does not draw
+	@$(DRAWIO_SVG) check $(DIAGRAM_SOURCES)
 
 # The standalone keyed-encryption component under tools/: its type check, then its
 # unit tests, the structure test holding its Tink-only boundary among them.
@@ -463,14 +556,6 @@ build-e2e-native-gate: ## Build the provisioning image the native Ansible gate r
 build-seller: init-prerequisites dist-release-set ## Build only what a seller needs: storefront + provisioning images.
 	$(MAKE) -j3 build-storefront build-bare-metal-storefront build-provisioning
 
-# Same as build-seller, but the provisioning image's in-container appuser
-# is built with the current host user's UID/GID. Required on hosts where
-# the operator's UID isn't 1000 — otherwise the seller-provisioning
-# container can't read mode-0600 SSH keys bind-mounted from the operator's
-# home, and ansible falls over with `Permission denied (publickey)`.
-build-seller-for-host: ## build-seller with appuser UID/GID matching the current user
-	$(MAKE) build-seller APPUSER_UID=$(shell id -u) APPUSER_GID=$(shell id -g)
-
 # The release's `market` binary: the buyer CLI frozen with every declared buyer
 # domain, installed from its locked project, core/buyer/market-binary, in the
 # build image that project's Dockerfile pins by digest. scripts/market_binary.py
@@ -522,7 +607,7 @@ build-provisioning:
 
 # Native gates run the Ansible, collections, playbooks and tests packaged in the
 # candidate image, with loopback networking only. A separate parse pass uses the
-# shared service configuration and image role path, as service jobs do.
+# shared configuration and roles path the service exports for its jobs.
 PROVISIONING_IMAGE ?= arkhai:compute-provisioning$(IMAGE_SUFFIX)
 test-bare-metal-iac-native: ## Native helper account/IPC/mount checks in a disposable private container
 	@docker image inspect $(PROVISIONING_IMAGE) >/dev/null 2>&1 || { \
@@ -623,10 +708,6 @@ init-bare-metal-storefront: dist-ci
 init-arkhai-core-registry: dist-ci
 	cd core/registry && make init
 
-deploy-compose:
-	docker compose up
-	docker compose ps
-
 # Top-level Helm deploy consumes pre-existing Secret names from helm/values.yaml;
 # credential files never pass through Helm values, while a host definitions
 # document, which names keys by path and carries none, is the provisioning
@@ -657,6 +738,41 @@ helm-topology-down: ## Uninstall the local two-release Helm topology, the bare-m
 helm-topology-check: ## Run both releases' helm tests against the installed two-release topology
 	$(MAKE) -C helm topology-check
 
+# A first deployment's steps, as the seller and indexer quickstarts run them
+# (scripts/operator_release.py). Each acts only on what its parameters name, given on
+# the command line: `given` ignores a variable of that name in the environment, where
+# a shell may set NAME or HOST. HELM_CONTEXT, the cluster's context, is read from
+# either, and is the current one when neither gives it. DIR is the operator's directory
+# outside the checkout. `quoted` hands a value to the shell as one word, unread.
+quoted = '$(subst ','\'',$(1))'
+given = $(call quoted,$(if $(findstring command line,$(origin $(1))),$($(1))))
+OPERATOR_RELEASE = python3 scripts/operator_release.py
+OPERATOR_NAMESPACE = --namespace $(call given,NAMESPACE) --context $(call quoted,$(HELM_CONTEXT))
+
+seller-keys: ## Generate a seller's signing keys and provisioning SSH key in DIR=<directory>/keys, keeping any that exist
+	@$(OPERATOR_RELEASE) keys seller --dir $(call given,DIR)
+
+seller-secrets: ## Create a seller's Secrets in NAMESPACE=<namespace> from the files in DIR=<directory>, keeping any that exist ([HELM_CONTEXT=<context>])
+	@$(OPERATOR_RELEASE) secrets seller --dir $(call given,DIR) $(OPERATOR_NAMESPACE)
+
+seller-install: ## Install or upgrade a seller's two charts, SELLER=vm|bare-metal, in NAMESPACE=<namespace> from the values files in DIR=<directory>, and wait for each ([HELM_CONTEXT=<context>])
+	@$(OPERATOR_RELEASE) install seller --seller $(call given,SELLER) --dir $(call given,DIR) $(OPERATOR_NAMESPACE)
+
+seller-check-host: ## Reach a host from the provisioning pod with its mounted key (SELLER=vm|bare-metal NAMESPACE=<namespace> HOST=<ssh_host> HOST_USER=<ssh_user> HOST_KEY="<type> <base64>" [HOST_PORT=<ssh_port>, 22 when not given] [HELM_CONTEXT=<context>])
+	@$(OPERATOR_RELEASE) check-host --seller $(call given,SELLER) --host $(call given,HOST) --host-port $(call given,HOST_PORT) --host-user $(call given,HOST_USER) --host-key $(call given,HOST_KEY) $(OPERATOR_NAMESPACE)
+
+registry-keys: ## Generate a registry's signing key in DIR=<directory>/keys, keeping one that exists
+	@$(OPERATOR_RELEASE) keys registry --dir $(call given,DIR)
+
+registry-secrets: ## Create a registry's Secrets in NAMESPACE=<namespace> from the files in DIR=<directory>, keeping any that exist ([HELM_CONTEXT=<context>])
+	@$(OPERATOR_RELEASE) secrets registry --dir $(call given,DIR) $(OPERATOR_NAMESPACE)
+
+registry-install: ## Install or upgrade the registry's chart in NAMESPACE=<namespace> from the values file in DIR=<directory>, and wait for it ([HELM_CONTEXT=<context>])
+	@$(OPERATOR_RELEASE) install registry --dir $(call given,DIR) $(OPERATOR_NAMESPACE)
+
+registry-mint-key: ## Mint an API key at a registry and print it: URL=<registry URL> NAME=<who holds it> SCOPE=read|write, with the administrator key of DIR=<directory>/config-secret.env
+	@$(OPERATOR_RELEASE) mint-key --dir $(call given,DIR) --url $(call given,URL) --name $(call given,NAME) --scope $(call given,SCOPE)
+
 ## Docker-run based local deploy (legacy, still useful for local dev without k8s).
 deploy-docker: deploy-dev-env deploy-registry deploy-storefront deploy-provisioning
 
@@ -678,11 +794,6 @@ test-deployment:
 
 stop:
 	docker ps -aq | xargs -r docker stop
-
-#We're also going to want some targets built to idempotently smoke test a deployment
-stop-compose:
-	docker compose down
-	docker compose rm
 
 # ---------------------------------------------------------------------------
 # The load (scripts/load.py): one build of the tree, stored in one environment's
@@ -721,8 +832,6 @@ AR_PREFIX   ?= $(AR_PROJECT)
 INVENTORY_BUCKET ?= $(if $(AR_PROJECT),$(AR_PROJECT)-inventories)
 LOAD_COMMAND = python3 scripts/load.py --project "$(AR_PROJECT)" --location "$(AR_LOCATION)" \
 	--prefix "$(AR_PREFIX)" --inventory-bucket "$(INVENTORY_BUCKET)"
-
-.PHONY: test-domains dist-domains build-declared load load-build load-wheels load-images load-charts load-cli inventory
 
 # Everything a load stores but its wheels and the chart's package, built from the
 # wheelhouse already in .dist: the market binary, and every release and development
@@ -783,6 +892,15 @@ check-comment-hygiene: ## Fail if change-ID/task-number references leak outside 
 check-time-reads: ## Fail on a direct wall-clock read (time.time, datetime.now, …) in production source or the lane doubles, naming each file and line
 	@python3 scripts/check_time_reads.py
 
+# check-environment-reads — a service's settings reach it through its
+# configuration system (docs/guidance/repository/service-configuration.md): no
+# read of the process environment in a service's source but its resolver
+# variables and the reads its pyproject.toml declares, and no declaration that
+# matches no read. What counts as a read, the projects scanned and the exemption
+# are scripts/check_environment_reads.py's. check-packaging runs it.
+check-environment-reads: ## Fail on a service's undeclared read of its process environment, or a declaration matching no read, naming each file and line
+	@python3 scripts/check_environment_reads.py
+
 # ---------------------------------------------------------------------------
 # check-doc-citations — citations resolve (docs/guidance/engineering/documentation.md),
 # here every openspec/, docs/, tools/, scripts/, e2e-tests/, and .agents/ path
@@ -827,7 +945,7 @@ check-uv-version: ## Fail if the installed uv is older than the minimum that wri
 	@python3 scripts/check_uv_version.py
 
 check-packaging: dist ## Run every packaging check against the tree and a freshly built wheelhouse
-	@$(MAKE) --no-print-directory check-uv-setup check-locks check-python-version check-build-requirements check-project-layout check-architecture check-release-components check-time-reads
+	@$(MAKE) --no-print-directory check-uv-setup check-locks check-python-version check-build-requirements check-project-layout check-architecture check-release-components check-time-reads check-environment-reads
 
 # Every rule of scripts/check_release_components.py; check-workflow-credentials
 # and check-market-binary each run one of them alone.
@@ -876,6 +994,22 @@ check-build-requirements: ## Fail if a project's build requirement is not pinned
 check-project-layout: ## Fail if a distribution is not one package under src/ or cannot install editable
 	@python3 scripts/check_project_layout.py
 
+# Checking and comparing read this repository's own rules of a specification, a module of
+# the services' reader, so both run the build tool in its locked environment with that
+# reader's wheels added, each named by its file.
+SPECIFICATION_READER = $$(python3 scripts/uv_project.py wheels --project kit/authenticated-requests)
+OPENAPI_BUILD_WITH_RULES = uv run --locked --project tools/openapi-build --no-dev $(SPECIFICATION_READER) openapi-build
+
+check-api-specifications: dist-specification-reader ## Refuse a service's specification that is no OpenAPI 3.1, that its service would refuse at startup, or that no client can be made from, naming the operation and the field; and one openapi-build.toml does not name, or a mapped class that does not exist
+	$(OPENAPI_BUILD_WITH_RULES) check
+	python3 scripts/api_specifications.py
+
+compare-api-specifications: dist-specification-reader ## Refuse a service's specification that differs incompatibly from itself on the branch the change lands on, or in the newest release holding it, without the version that takes, naming the operation ([CHANGE_BASE=dev])
+	$(OPENAPI_BUILD_WITH_RULES) compare$(if $(strip $(CHANGE_BASE)), --base "$(CHANGE_BASE)")
+
+check-typescript-clients: ## Refuse a service's specification whose generated TypeScript client does not compile under --strict; needs node
+	@$(OPENAPI_BUILD) compile-typescript
+
 # check-architecture -- the package layer, scope, and kind rules of
 # docs/guidance/repository/package-layers.md, over every import and every declared
 # internal dependency, against docs/development/ARCHITECTURE.toml. Each part
@@ -918,8 +1052,8 @@ architecture-report: ## Write the full architecture report, no exception applied
 # .claude/skills and .codex/skills unzip as empty directories, and the snapshot no
 # longer shows which skills each harness loads.
 code-snapshot: ## Zip all git-tracked files for sharing (excludes gitignored artifacts).
-	@mkdir -p .snapshot
-	@OUTFILE="$(CURDIR)/.snapshot/$(GIT_NAME)-$(GIT_SUFFIX).zip"; \
+	@mkdir -p .artifacts
+	@OUTFILE="$(CURDIR)/.artifacts/$(GIT_NAME)-$(GIT_SUFFIX).zip"; \
 	echo "Creating $$OUTFILE ..."; \
 	git ls-files --recurse-submodules | zip -y -@ "$$OUTFILE"; \
 	SIZE=$$(du -sh "$$OUTFILE" | cut -f1); \
@@ -933,8 +1067,8 @@ code-snapshot: ## Zip all git-tracked files for sharing (excludes gitignored art
 # to exactly its pre-run state, so the target's own "without changing git
 # state" guarantee still holds once it completes.
 review-diff: ## Write a binary-safe HEAD-relative diff for review without changing git state; not while a round view is open, when the branch points at the round's base rather than its commit
-	@mkdir -p .snapshot
-	@OUTFILE="${CURDIR}/.snapshot/$(GIT_NAME)-${GIT_SUFFIX}.diff"; \
+	@mkdir -p .artifacts
+	@OUTFILE="${CURDIR}/.artifacts/$(GIT_NAME)-${GIT_SUFFIX}.diff"; \
 	echo "Creating $$OUTFILE ..."; \
 	git add -A -N .; \
 	git diff --binary HEAD > "$$OUTFILE"; \
@@ -942,8 +1076,8 @@ review-diff: ## Write a binary-safe HEAD-relative diff for review without changi
 	echo "Done: $$OUTFILE"
 
 last-diff: ## Write a binary-safe diff for the most recent commit; not while a round view is open, when the branch points at the round's base rather than its commit
-	@mkdir -p .snapshot
-	@OUTFILE="${CURDIR}/.snapshot/$(GIT_NAME)-${GIT_SUFFIX}-last.diff"; \
+	@mkdir -p .artifacts
+	@OUTFILE="${CURDIR}/.artifacts/$(GIT_NAME)-${GIT_SUFFIX}-last.diff"; \
 	echo "Creating $$OUTFILE ..."; \
 	git diff --binary HEAD^ HEAD > "$$OUTFILE"; \
 	echo "Done: $$OUTFILE"
@@ -964,7 +1098,9 @@ review-locks: ## Refresh selected project lockfiles against current repository w
 # HELM_CONTEXT given to `make validate`, reaches the Helm part's command through the
 # environment: make exports a variable set on its command line to every command it
 # runs, the validation session included, and the part's own make reads it there.
-CHANGE_WORKFLOW_FRAGMENT := $(shell command -v change-workflow >/dev/null 2>&1 && change-workflow fragment)
+# WITHOUT_CHANGE_WORKFLOW, set to anything, leaves the workflow out where it is
+# installed, as the scripts' tests do: asking the command starts it once per make.
+CHANGE_WORKFLOW_FRAGMENT := $(if $(WITHOUT_CHANGE_WORKFLOW),,$(shell command -v change-workflow >/dev/null 2>&1 && change-workflow fragment))
 ifneq ($(strip $(CHANGE_WORKFLOW_FRAGMENT)),)
 include $(CHANGE_WORKFLOW_FRAGMENT)
 
@@ -991,10 +1127,11 @@ check-decision-destinations: ## Fail if a `### D<n>` decision of a change's desi
 
 # The workflow's default citation check, turned off in .agents/workflow.toml, as
 # scripts/check_citations.py keeps it: every document but the attachments, run
-# under the engine's interpreter, which the command's own first line names, since
-# it imports the engine's modules. Named with a change, it reports what the change
-# wrote or broke since the merge-base with the branch it lands on.
-CHANGE_WORKFLOW_PYTHON = $(shell sed -n '1s/^#!//p' "$$(command -v change-workflow)")
+# under the engine's interpreter, since it imports the engine's modules. That is the
+# `python` beside the command, links resolved: the command's first line names
+# `/bin/sh` where it is installed as a shell script. Named with a change, it reports
+# what the change wrote or broke since the merge-base with the branch it lands on.
+CHANGE_WORKFLOW_PYTHON = $(dir $(realpath $(shell command -v change-workflow)))python
 
 check-citations: ## Fail if a citation does not resolve — a path, a link and its anchor, a test's node id, a requirement id, or a workflow guidance section — the workflow's default citation check, reading every document but the attachments (CHANGE=<change> [CHANGE_BASE=<branch>] to scope)
 	@$(CHANGE_WORKFLOW_PYTHON) scripts/check_citations.py$(if $(strip $(CHANGE)), "$(CHANGE)")$(if $(strip $(CHANGE_BASE)), --base "$(CHANGE_BASE)")
@@ -1043,16 +1180,16 @@ HELM_CONTEXT ?= docker-desktop
 TREE ?=
 COMMIT ?=
 
-validate-local: ## Clear the wheelhouse, check packaging, and run every suite on the worktree as it stands, without changing it, keeping the evidence under .snapshot/evidence/<tree>/local/; not while a round view is open, when the branch points at the round's base rather than its commit ([TREE=<tree>])
+validate-local: ## Clear the wheelhouse, check packaging, and run every suite on the worktree as it stands, without changing it, keeping the evidence under .artifacts/evidence/<tree>/local/; not while a round view is open, when the branch points at the round's base rather than its commit ([TREE=<tree>])
 	@python3 scripts/validate_slice.py local $(if $(strip $(TREE)),--tree "$(TREE)")
 
 WORKFLOW ?=
 CI_AFTER_RUN ?=
 
-validate-ci: ## Validate HEAD on a CI run dispatched by run-ci: wait for the run newer than CI_AFTER_RUN, keep its job logs, and class each failure against the same job in the latest completed dev run of code the branch contains, keeping the evidence under .snapshot/evidence/<commit>/ci-<workflow>/; not while a round view is open, when the branch points at the round's base rather than its commit (WORKFLOW=<file> CI_AFTER_RUN=<id> [COMMIT=<commit>])
+validate-ci: ## Validate HEAD on a CI run dispatched by run-ci: wait for the run newer than CI_AFTER_RUN, keep its job logs, and class each failure against the same job in the latest completed dev run of code the branch contains, keeping the evidence under .artifacts/evidence/<commit>/ci-<workflow>/; not while a round view is open, when the branch points at the round's base rather than its commit (WORKFLOW=<file> CI_AFTER_RUN=<id> [COMMIT=<commit>])
 	@python3 scripts/validate_slice.py ci --workflow "$(WORKFLOW)" $(if $(strip $(CI_AFTER_RUN)),--after-run "$(CI_AFTER_RUN)") $(if $(strip $(COMMIT)),--commit "$(COMMIT)")
 
-validate-helm: ## Validate the worktree's tree on the Helm charts in the change's namespace: preflights, the change's images, render checks, the release upgraded from zero over deleted volumes, the pipeline's scenarios as a pod there, keeping the evidence under .snapshot/evidence/<tree>/helm/; not while a round view is open, when the branch points at the round's base rather than its commit (CHANGE=<change> HELM_CONTEXT=docker-desktop [TREE=<tree>] [HELM_ALL_SCENARIOS=1])
+validate-helm: ## Validate the worktree's tree on the Helm charts in the change's namespace: preflights, the change's images, render checks, the release upgraded from zero over deleted volumes, the pipeline's scenarios as a pod there, keeping the evidence under .artifacts/evidence/<tree>/helm/; not while a round view is open, when the branch points at the round's base rather than its commit (CHANGE=<change> HELM_CONTEXT=docker-desktop [TREE=<tree>] [HELM_ALL_SCENARIOS=1])
 	@python3 scripts/validate_slice.py helm --context "$(HELM_CONTEXT)" $(if $(CHANGE),--change "$(CHANGE)") $(if $(filter 1,$(HELM_ALL_SCENARIOS)),--all-scenarios) $(if $(strip $(TREE)),--tree "$(TREE)")
 
 # It deploys, so it is named as a validation and its script outside `check_*`:
@@ -1069,14 +1206,14 @@ run-e2e: ## Run the E2E GitHub Actions workflow on the current branch, ending wi
 run-ci: ## Dispatch a CI workflow validation may dispatch on the current branch, refusing any other, ending with the newest run of it there before the dispatch; not while a round view is open, when the branch points at the round's base rather than its commit (WORKFLOW=<file>)
 	@python3 scripts/ci_evidence.py dispatch "$(WORKFLOW)"
 
-E2E_LOG_DIR ?= $(CURDIR)/.snapshot/e2e-logs
+E2E_LOG_DIR ?= $(CURDIR)/.artifacts/e2e-logs
 E2E_RUN_ID ?=
 E2E_COMMIT ?=
 E2E_AFTER_RUN ?=
 
 # With COMMIT, the fetch is validation's pipeline evidence for that commit: the run
 # dispatched for it, its logs and summary.json under
-# .snapshot/evidence/<commit>/pipeline/<attempt>/, and no archive.
+# .artifacts/evidence/<commit>/pipeline/<attempt>/, and no archive.
 fetch-e2e-logs: ## Wait for an E2E run, fetch its logs, and zip the resulting directory; with COMMIT, keep them as the pipeline evidence of that commit instead ([COMMIT=<commit>] [E2E_AFTER_RUN=<id>])
 	@$(CURDIR)/scripts/fetch-e2e-logs.py \
 		$(if $(strip $(COMMIT)),--evidence "$(COMMIT)",--output-dir "$(E2E_LOG_DIR)") \
@@ -1087,6 +1224,9 @@ fetch-e2e-logs: ## Wait for an E2E run, fetch its logs, and zip the resulting di
 
 install-gitleaks: ## Install the gitleaks release scripts/gitleaks-pins.toml pins, verified against its sha256; needs no root and does nothing when it is already on PATH ([GITLEAKS_INSTALL_DIR=~/.local/bin])
 	@python3 scripts/install_gitleaks.py$(if $(strip $(GITLEAKS_INSTALL_DIR)), --dir "$(GITLEAKS_INSTALL_DIR)")
+
+install-openapi-generator: ## Install the OpenAPI Generator and Java runtime tools/openapi-build pins under the user's cache, verified against their sha256s; does nothing when they are installed
+	@$(OPENAPI_BUILD) install
 
 check-public-content: ## Scan staged changes for recognizable private content, and for private keys and provider credentials through the pinned gitleaks
 	@status=0; \

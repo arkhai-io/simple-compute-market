@@ -15,7 +15,6 @@ import logging
 from dataclasses import dataclass, field
 
 import pytest
-from market_pool_overrides import SyncPoolOverrideClient
 
 from e2e_harness.settings import settings
 from tests.e2e.roles.scenarios.vms.host_registry import (
@@ -128,7 +127,7 @@ def _declare_pool_sla(storefront_admin_client, pool_id: str) -> None:
     A pool's own `sla` hint is consulted only by a storefront configured to
     trust it, so the storefront states the SLA these listings advertise.
     """
-    SyncPoolOverrideClient(storefront_admin_client).put_pool_override(
+    storefront_admin_client.put_pool_override_sync(
         {
             "site_id": capacity_site_id(),
             "pool_id": pool_id,
@@ -140,7 +139,7 @@ def _declare_pool_sla(storefront_admin_client, pool_id: str) -> None:
 
 def _listing_statuses(storefront_admin_client, ids_by_gpu_count: dict[int, str]) -> dict[int, str]:
     return {
-        gpu_count: storefront_admin_client.get_listing(listing_id).status
+        gpu_count: storefront_admin_client.get_listing_sync(listing_id).status
         for gpu_count, listing_id in ids_by_gpu_count.items()
     }
 
@@ -214,7 +213,7 @@ class TestComputeDynamicListings:
         # deprecated key earns an operator-visible entry naming what to
         # change, so an alias that silently worked forever would be a defect
         # of its own.
-        status = storefront_admin_client.get_system_status()
+        status = storefront_admin_client.get_system_status_sync()
         explanations = status.listing_cardinality_mode_explanations or {}
         notices = {
             pool_id: notice
@@ -247,14 +246,14 @@ class TestComputeDynamicListings:
         require_state(dynamic_state, "supply_declared")
 
         for gpu_count in range(1, 5):
-            resp = storefront_seller_client.create_listing(
-                listing_resource=_offer(gpu_count),
-                capacity_source=capacity_source_for(_offer(gpu_count)),
-                accepted_escrows=ACCEPTED_ESCROWS,
-                max_duration_seconds=3600,
-            )
+            resp = storefront_seller_client.create_listing_sync({
+                "listing_resource": _offer(gpu_count),
+                "capacity_source": capacity_source_for(_offer(gpu_count)),
+                "accepted_escrows": ACCEPTED_ESCROWS,
+                "max_duration_seconds": 3600,
+            })
             assert resp.listing_id, f"create_listing returned no id for {gpu_count}x: {resp}"
-            listing = storefront_admin_client.get_listing(resp.listing_id)
+            listing = storefront_admin_client.get_listing_sync(resp.listing_id)
             assert listing.status == "open"
             dynamic_state.listing_ids_by_gpu_count[gpu_count] = resp.listing_id
 
@@ -267,14 +266,14 @@ class TestComputeDynamicListings:
         require_state(dynamic_state, "listing_ids_by_gpu_count")
 
         listing_2x = dynamic_state.listing_ids_by_gpu_count[2]
-        result = storefront_admin_client.admin_reserve_capacity(
-            required_attributes={
+        result = storefront_admin_client.reserve_capacity_sync({
+            "required_attributes": {
                 "resource_id": DYNAMIC_RESOURCE_ID,
                 "gpu_count": 2,
             },
-            listing_id=listing_2x,
-            escrow_uid="e2e-dynamic-reserve-2x",
-        )
+            "listing_id": listing_2x,
+            "escrow_uid": "e2e-dynamic-reserve-2x",
+        })
 
         assert result.capacity_reservation_id
         # `pool_id` rather than a resource: the boundary reports pool membership
@@ -309,11 +308,11 @@ class TestComputeDynamicListings:
     ):
         require_state(dynamic_state, "capacity_reservation_id")
 
-        result = storefront_service_client.notify_capacity_released(
-            dynamic_state.capacity_reservation_id,
-            site_id=capacity_site_id(),
-            released_at="2026-01-01T00:00:00Z",
-        )
+        result = storefront_service_client.report_capacity_released_sync({
+            "capacity_reservation_id": dynamic_state.capacity_reservation_id,
+            "site_id": capacity_site_id(),
+            "released_at": "2026-01-01T00:00:00Z",
+        }).to_dict()
 
         assert result["state"] == "released"
         assert set(dynamic_state.reserve_closed_listing_ids).issubset(
@@ -392,14 +391,14 @@ class TestFungibleComputeDynamicListings:
         require_state(fungible_state, "supply_declared")
 
         for gpu_count in range(1, 5):
-            resp = storefront_seller_client.create_listing(
-                listing_resource=_pool_offer(gpu_count),
-                capacity_source=capacity_source_for(_pool_offer(gpu_count)),
-                accepted_escrows=ACCEPTED_ESCROWS,
-                max_duration_seconds=3600,
-            )
+            resp = storefront_seller_client.create_listing_sync({
+                "listing_resource": _pool_offer(gpu_count),
+                "capacity_source": capacity_source_for(_pool_offer(gpu_count)),
+                "accepted_escrows": ACCEPTED_ESCROWS,
+                "max_duration_seconds": 3600,
+            })
             assert resp.listing_id, f"create_listing returned no id for {gpu_count}x: {resp}"
-            listing = storefront_admin_client.get_listing(resp.listing_id)
+            listing = storefront_admin_client.get_listing_sync(resp.listing_id)
             assert listing.status == "open"
             fungible_state.listing_ids_by_gpu_count[gpu_count] = resp.listing_id
 
@@ -410,17 +409,17 @@ class TestFungibleComputeDynamicListings:
     ):
         require_state(fungible_state, "listing_ids_by_gpu_count")
 
-        result = storefront_admin_client.admin_reserve_capacity(
-            required_attributes={
+        result = storefront_admin_client.reserve_capacity_sync({
+            "required_attributes": {
                 "pool_id": FUNGIBLE_POOL_ID,
                 "gpu_count": 2,
             },
-            listing_id=fungible_state.listing_ids_by_gpu_count[2],
-            escrow_uid="e2e-fungible-reserve-2x",
-        )
+            "listing_id": fungible_state.listing_ids_by_gpu_count[2],
+            "escrow_uid": "e2e-fungible-reserve-2x",
+        })
 
         assert result.capacity_reservation_id
-        assert result.extra.get("pool_id") == FUNGIBLE_POOL_ID or result.pool_id == FUNGIBLE_POOL_ID
+        assert result.pool_id == FUNGIBLE_POOL_ID
         assert result.gpu_count == 2
         assert result.closed_listing_ids == []
         statuses = _listing_statuses(
@@ -435,14 +434,14 @@ class TestFungibleComputeDynamicListings:
     ):
         require_state(fungible_state, "reservation_2x_id")
 
-        result = storefront_admin_client.admin_reserve_capacity(
-            required_attributes={
+        result = storefront_admin_client.reserve_capacity_sync({
+            "required_attributes": {
                 "pool_id": FUNGIBLE_POOL_ID,
                 "gpu_count": 4,
             },
-            listing_id=fungible_state.listing_ids_by_gpu_count[4],
-            escrow_uid="e2e-fungible-reserve-4x",
-        )
+            "listing_id": fungible_state.listing_ids_by_gpu_count[4],
+            "escrow_uid": "e2e-fungible-reserve-4x",
+        })
 
         assert result.capacity_reservation_id
         assert result.gpu_count == 4

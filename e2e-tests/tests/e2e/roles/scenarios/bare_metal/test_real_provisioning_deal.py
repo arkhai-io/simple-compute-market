@@ -51,6 +51,7 @@ from tests.e2e.roles.scenarios.bare_metal.working_data_qualification import (
 from tests.e2e.roles.scenarios.bare_metal.real_compute_deal_driver import (
     RealBareMetalComputeDealDriver, RealBareMetalDealState, bare_metal_executor_is_real,
 )
+from tests.helpers.provisioning import service_status
 
 pytestmark = [
     pytest.mark.usefixtures(
@@ -119,7 +120,7 @@ def real_bare_metal_target():
 
 @pytest.fixture(scope="module")
 def real_bare_metal_execution(real_bare_metal_target, provisioning_client, cleanup_preflight):
-    executor = bare_metal_executor_is_real(provisioning_client.get_system_status().execution)
+    executor = bare_metal_executor_is_real(service_status(provisioning_client).execution)
     configured_relay(provisioning_client, real_bare_metal_target)
     return executor
 
@@ -152,11 +153,11 @@ def buyer_config(buyer_key):
 
 @pytest.fixture(scope="module")
 def deal_driver(real_bare_metal_target, bare_metal_site_operator, bare_metal_site_capacity,
-                provisioning_client, storefront_admin_client, buyer_fulfillment, site_capacity, buyer_config):
+                provisioning_client, storefront_admin_client, storefront_client, site_capacity, buyer_config):
     return RealBareMetalComputeDealDriver(
         site_operator=bare_metal_site_operator, site_capacity_admin=bare_metal_site_capacity,
         provisioning_client=provisioning_client, storefront_admin_client=storefront_admin_client,
-        fulfillment=buyer_fulfillment, site_capacity=site_capacity, buyer_config=buyer_config,
+        storefront_client=storefront_client, site_capacity=site_capacity, buyer_config=buyer_config,
         site_id=lane_setting("site_id"), target=real_bare_metal_target, jobs=JobWatch(provisioning_client),
     )
 

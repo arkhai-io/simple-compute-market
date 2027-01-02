@@ -43,9 +43,10 @@ empty body:
   ``Recurring09``'s balance and ``Recurring10``'s seller list.
 
 The rate servicing rows (``rate_servicing_stages.py``) share every stage up to
-``Recurring07`` and end their deals their own ways, and so do the VM live
-verification modules (``scenarios/vms/live/``), which run them against an
-external payments target on wall time.
+``Recurring07`` and end their deals their own ways, and so do the live
+verification modules of both domains (``scenarios/vms/live/``,
+``scenarios/bare_metal/live/``), which run them against an external payments
+target on wall time.
 ``tests/unit/test_recurring_purchase_stages.py`` holds every module to its
 order.
 
@@ -66,14 +67,13 @@ from typing import Any, Optional, Protocol
 
 import pytest
 from market_arkhai_payments import ARKHAI_PAYMENTS_MECHANISM, verify_receipt, verify_snapshot
+from market_arkhai_payments.models import SignedTransactionSnapshot
 from market_core.schemas import SettlementOption, compute_rate_total
 from market_deal_lifecycle_buyer import EndDeliveryProgress
-from market_deal_lifecycle_client import SyncSellerLifecycleClient
 from market_deal_lifecycle_contracts.models import (
     Accepted,
     DealSummary,
     LifecycleRead,
-    ListDealsRequest,
 )
 
 from tests.e2e.roles.helpers.buyer_purchase_stages import (
@@ -93,6 +93,7 @@ from tests.e2e.roles.helpers.payments import (
     payment_setting,
 )
 from tests.e2e.roles.helpers.producer_assertions import assert_payer_stop
+from tests.helpers.storefront import deal_page
 
 log = logging.getLogger(__name__)
 
@@ -138,8 +139,8 @@ class RateTerms:
     The lanes' are ``LANE_RATE_TERMS``, a ``PERIOD`` long; a live run states
     its own period (``helpers/live_verification.py``), since on wall time a
     period passes only in real time. The option reserves one period ahead, so
-    approval reserves one period's price. A setup-priced option, which only a
-    lane's setup rows list, also charges ``setup_amount`` once: its mandate's
+    approval reserves one period's price. A setup-priced option, which a setup
+    row lists, also charges ``setup_amount`` once: its mandate's
     first part is that once part, owed from approval, and its rate part
     follows.
     """
@@ -299,6 +300,23 @@ def transaction_snapshot(payments_config: Any, payer: str, transaction: str) -> 
     return signed.snapshot.model_dump(mode="json", by_alias=True, exclude_none=True)
 
 
+def verified_snapshot(payments_config: Any,
+                      deal_state: RecurringPurchaseState) -> SignedTransactionSnapshot:
+    """The deal's transaction's signed snapshot, read with the payer's own token
+    and verified against the receipt keys the payments configuration trusts,
+    bound to the deal's Agreement and mandate."""
+    data = deal_state.payment_settlement
+    with buyer_payments_client(payments_config, str(deal_state.payer_account)) as client:
+        signed = client.get_transaction(data.transaction_id)
+    assert verify_snapshot(signed, payments_config.receipt_trust, mandate=data.mandate,
+                           agreement_json=deal_state.agreement,
+                           livemode=payments_config.livemode), (
+        f"the snapshot of {data.transaction_id} is not the pinned service's for this "
+        "Agreement and mandate"
+    )
+    return signed
+
+
 def payer_available(payments_config: Any, payer: str) -> dict[str, int]:
     """The payer's own available balance by asset, read with its token."""
     with buyer_payments_client(payments_config, payer) as client:
@@ -342,17 +360,16 @@ def reach_lane_instant(lane_time: LaneTime | None, instant: int, *,
 
 def seller_deal(storefront_admin_client: Any, negotiation_id: str) -> DealSummary:
     """The deal as the seller's list shows it, read page by page as its
-    administrator through the typed seller lifecycle client."""
-    client = SyncSellerLifecycleClient(storefront_admin_client)
-    request = ListDealsRequest(limit=100)
+    administrator."""
+    continuation: str | None = None
     while True:
-        page = client.list(request)
+        page = deal_page(storefront_admin_client, continuation)
         for deal in page.deals:
             if deal.negotiation_id == negotiation_id:
                 return deal
         if page.continuation is None:
             raise AssertionError(f"the seller's list does not show {negotiation_id}")
-        request = ListDealsRequest(limit=100, continuation=page.continuation)
+        continuation = page.continuation
 
 
 def begin_teardown(
@@ -376,11 +393,11 @@ def begin_teardown(
     status = deal_driver.purchase_fulfillment(deal_state.negotiation_id)
     fulfillment_id = str(status.get("fulfillment_id") or "")
     assert fulfillment_id and fulfillment_id == lease.get("fulfillment_id"), (status, lease)
-    pending = provisioning_client.get_fulfillment_status(fulfillment_id).model_dump(mode="json")
+    pending = provisioning_client.get_fulfillment_status_sync(fulfillment_id).to_dict()
     assert pending.get("state") == "teardown_dispatch_pending", pending
 
-    provisioning_client.advance_fulfillment_convergence_cycle()
-    dispatched = provisioning_client.get_fulfillment_status(fulfillment_id).model_dump(mode="json")
+    provisioning_client.advance_fulfillment_convergence_cycle_sync()
+    dispatched = provisioning_client.get_fulfillment_status_sync(fulfillment_id).to_dict()
     assert dispatched.get("state") == "tearing_down", dispatched
     assert deal_state.deal_lease.resource_consumed(
         storefront_admin_client, deal_state.reserved_resource_id
@@ -505,17 +522,11 @@ class Recurring04_MandateApproved:
 
         payer = str(deal_state.payer_account)
         payee = str(payment_setting("SELLER_ACCOUNT"))
-        with buyer_payments_client(payments_config, payer) as client:
-            signed = client.get_transaction(data.transaction_id)
-            after = available_balances(client.get_balance(payer))
-        trust = payments_config.receipt_trust
-        bound = {"mandate": data.mandate, "agreement_json": agreement,
-                 "livemode": payments_config.livemode}
-        assert verify_snapshot(signed, trust, **bound), (
-            f"the snapshot of {data.transaction_id} is not the pinned service's for this "
-            "Agreement and mandate"
-        )
-        assert verify_receipt(signed.snapshot.receipt, trust, **bound), (
+        signed = verified_snapshot(payments_config, deal_state)
+        after = payer_available(payments_config, payer)
+        assert verify_receipt(signed.snapshot.receipt, payments_config.receipt_trust,
+                              mandate=data.mandate, agreement_json=agreement,
+                              livemode=payments_config.livemode), (
             f"the receipt of {data.transaction_id} does not cover the Agreement's mandate"
         )
         receipt = signed.snapshot.receipt.receipt.model_dump(mode="json", by_alias=True, exclude_none=True)

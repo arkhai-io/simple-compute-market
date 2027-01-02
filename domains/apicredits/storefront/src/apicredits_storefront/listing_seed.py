@@ -39,16 +39,13 @@ from functools import partial
 from typing import Any
 
 import httpx
+from apicredits_service_client import RefusalError
 from market_alkahest.alkahest import get_erc20_escrow_obligation_default
 from market_identity import Signer
-from market_site_client import (
-    SiteCapacityAdminClient,
-    SiteCapacityAdminClientError,
-    SiteCapacityClientError,
-)
 
 from apicredits_storefront.services.capacity_client import configured_sites
 from apicredits_storefront.services.listing_service import SettlementMechanismUnreachable
+from apicredits_storefront.services.quota_site import QuotaSite
 from apicredits_storefront.utils.config import CHAINS, chain_address_books, settings
 
 logger = logging.getLogger(__name__)
@@ -84,10 +81,10 @@ class _Waiting(Exception):
         self.mechanisms = mechanisms
 
 
-def _unreachable(exc: SiteCapacityClientError) -> bool:
-    """Whether a site-client failure is the authority not answering, rather
-    than refusing: no response at all, or a server error."""
-    return exc.status_code is None or exc.status_code >= 500
+def _unanswered(exc: httpx.TransportError | RefusalError) -> bool:
+    """Whether a failed call is the authority not answering, rather than refusing: no
+    response at all, or a server error."""
+    return isinstance(exc, httpx.TransportError) or exc.status >= 500
 
 
 def capacity_authority_site() -> Any:
@@ -115,25 +112,21 @@ async def register_seed_quota(
     """Register the seed's quota resource in the credits-service ledger at ``site``.
 
     The ledger is the credits service's; the storefront is a client, so
-    registration goes through the typed capacity-administration client, signed
-    by ``signer`` and over ``transport`` when one is given. A re-registration
-    re-asserts the resource. Raises the client's error, which says whether the
-    ledger refused or did not answer.
+    registration goes through its typed client, signed by ``signer`` and over
+    ``transport`` when one is given. A re-registration re-asserts the resource.
+    Raises ``RefusalError`` where the ledger refused, and ``httpx.TransportError``
+    where it did not answer.
     """
-    admin_client = SiteCapacityAdminClient(
-        site.url,
-        signer=signer,
-        expected_authorities=site.expected_authorities,
-        timeout=30.0,
-        transport=transport,
-        max_timestamp_skew=300,
-    )
-    await admin_client.register_resource(
-        resource_id,
-        pool_id=_QUOTA_POOL_ID,
-        capacity={"units": total_units},
-        resource_type="api_credits",
-    )
+    quota = QuotaSite(site.url, signer=signer, trusted=site.expected_authorities, transport=transport)
+    try:
+        await quota.register_resource(
+            resource_id,
+            pool_id=_QUOTA_POOL_ID,
+            capacity={"units": total_units},
+            resource_type="api_credits",
+        )
+    finally:
+        await quota.close()
 
 
 async def _register_at_configured_site(
@@ -291,8 +284,8 @@ class ListingSeed:
                     resource_id=self.resource_id,
                     total_units=int(self.seed.get("total_units", 100)),
                 )
-            except SiteCapacityAdminClientError as exc:
-                if _unreachable(exc):
+            except (httpx.TransportError, RefusalError) as exc:
+                if _unanswered(exc):
                     raise _Waiting(CREDITS_SERVICE_UNANSWERED) from exc
                 raise
             self.registered = True
@@ -310,8 +303,8 @@ class ListingSeed:
             raise _Waiting(
                 SETTLEMENT_MECHANISM_UNREACHED, mechanisms=exc.mechanisms
             ) from exc
-        except SiteCapacityClientError as exc:
-            if _unreachable(exc):
+        except (httpx.TransportError, RefusalError) as exc:
+            if _unanswered(exc):
                 raise _Waiting(CREDITS_SERVICE_UNANSWERED) from exc
             raise
         self.state, self.reason, self.mechanisms = DONE, None, ()

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import pytest
 from market_identity import Identity, TrustedIdentitySet, create_signer
-from storefront_client import SyncStorefrontClient
 
 from e2e_harness.settings import settings
+from tests.helpers.apicredits import checked_credits_storefront_client
 
 
 def lane_setting(name: str) -> str:
@@ -26,14 +26,14 @@ def lane_setting(name: str) -> str:
 @pytest.fixture(scope="module")
 def credits_storefront_admin():
     """The credits storefront's administrator, which steps its loops."""
-    client = SyncStorefrontClient(
+    with checked_credits_storefront_client(
         lane_setting("API_CREDITS.STOREFRONT_URL"),
-        create_signer(
+        signer=create_signer(
             lane_setting("API_CREDITS.STOREFRONT_ADMIN_SCHEME"),
             lane_setting("API_CREDITS.STOREFRONT_ADMIN_CREDENTIAL"),
         ),
-        caller_role="admin",
-        expected_publishers=TrustedIdentitySet(
+        role="admin",
+        trusted=TrustedIdentitySet(
             identities=(
                 Identity(
                     scheme=lane_setting("API_CREDITS.STOREFRONT_SCHEME"),
@@ -41,6 +41,5 @@ def credits_storefront_admin():
                 ),
             )
         ),
-    )
-    yield client
-    client.close()
+    ) as client:
+        yield client

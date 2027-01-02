@@ -857,6 +857,8 @@ the CA bundle and credential file paths it mounts, and MUST supply outside the c
 system only values of that kind. Conformance is a compliance check of the source and charts,
 not a runtime refusal: a storefront MUST NOT refuse to start because a setting reached it
 through its environment, and the loader's override layer remains available to an operator.
+The check and tests of "A service's environment reads are checked in its source and
+definitions" hold a storefront's source, Compose stacks and images to this requirement.
 
 #### Scenario: An operator overrides a setting on a development cluster
 
@@ -870,6 +872,11 @@ through its environment, and the loader's override layer remains available to an
 - **THEN** its pod environment carries only the configuration directory, and every other
   value, the signing credential, the payments key and CA bundle path included, is in a
   mounted configuration, credential, or secret overlay file
+
+#### Scenario: A storefront's source reads a setting from its environment
+
+- **WHEN** a storefront's source reads a setting directly from its environment, outside its loader
+- **THEN** the environment-read check fails, naming the file and the line
 
 ### Requirement: The provisioning chart mounts operator files it gives no meaning
 The provisioning chart MUST render each entry of `configFiles` verbatim into its ConfigMap and mount it read-only in the application container at `/app/config/<name>`, beside the rendered profile. The chart MUST NOT derive a setting from an operator file: a setting under `config` names it by that path. The values schema MUST refuse a name that is not a single file name, a name the chart mounts itself, and `config.yml` or `config-*.yml` and their `.yaml` forms, which the service would load as configuration profiles. A file's content and name MUST reach the container exactly as given.
@@ -1049,7 +1056,7 @@ The storefront and bare-metal storefront charts MUST offer an option that mounts
 
 ### Requirement: A storefront's secrets reach it through its secret overlay
 
-A storefront's payments key, dispute credentials and wallet key MUST reach it as settings in its secret overlay (`storefront.secrets.toml`, or the API-credit storefront's secret layer), which a deployment supplies from a Secret, never as an environment variable its configuration names and never in a chart's public `config`. The storefront charts MUST offer no option that exposes a payments key as an environment variable, and their values schema MUST refuse in `config`, in any spelling and as null, the payments key `[Settlement.arkhai_payments].api_key`, the variable reference `[Settlement.arkhai_payments].api_key_env`, and every `[[DisputeCredential]]` entry.
+A storefront's payments key, dispute credentials and wallet key MUST reach it as settings in its secret overlay (`storefront.secrets.toml`, or the API-credit storefront's secret layer), which a deployment supplies from a Secret, never as an environment variable its configuration names and never in a chart's public `config`. The storefront charts MUST offer no option that exposes a payments key as an environment variable, and their values schema MUST refuse in `config`, in any spelling and as null, the payments key `[Settlement.arkhai_payments].api_key`, the variable reference `[Settlement.arkhai_payments].api_key_env`, and every `[[DisputeCredential]]` entry. A static test MUST hold every committed storefront configuration — chart values and examples, Compose stacks' storefront files, development and lane configuration, and committed examples — to stating no `api_key_env`, under `[Settlement.arkhai_payments]` or in a `[[DisputeCredential]]` entry; a buyer's configuration is outside it.
 
 #### Scenario: A storefront is configured for payments
 
@@ -1075,6 +1082,11 @@ A storefront's payments key, dispute credentials and wallet key MUST reach it as
 
 - **WHEN** a release configures a storefront with payments and with Wallet, Chains and Alkahest removed and RPC off
 - **THEN** the chart renders it with the payments configuration and the CA bundle, and nothing for the removed settings
+
+#### Scenario: A committed storefront configuration names a payments key's variable
+
+- **WHEN** a committed storefront configuration, such as a Compose stack's storefront file or a development secret overlay, states `api_key_env` for its payments key or a dispute credential
+- **THEN** the static test fails, naming the file and the key, while a buyer's committed `api_key_env` passes
 
 ### Requirement: The local release rehearses a deployment's payments interface
 
@@ -1121,7 +1133,7 @@ Each storefront CLI MUST offer `check-payments --account <id>`, which loads the 
 
 ### Requirement: A stack's configuration lives in committed files
 
-Every Compose stack the repository runs — each end-to-end lane and the full local stack — MUST take its configuration from committed overlay, profile and secret-overlay files. A Makefile MAY choose which configuration loads, such as the provisioning mode, the runner's profiles, or a release candidate's image suffix, and MUST NOT generate or carry configuration values. A base or domain Compose file MUST carry only values its topology fixes; a deployment's own binds and values MUST be in its overlay, and a base file MUST NOT give a credential or definition document a committed fallback.
+Every Compose stack the repository runs — each end-to-end lane — MUST take its configuration from committed overlay, profile and secret-overlay files. The repository MUST ship no Compose stack its end-to-end lanes do not run: an operator deploys through the charts. A Makefile MAY choose which configuration loads, such as the provisioning mode, the runner's profiles, or a release candidate's image suffix, and MUST NOT generate or carry configuration values. A base or domain Compose file MUST carry only values its topology fixes; a deployment's own binds and values MUST be in its overlay, and a base file MUST NOT give a credential or definition document a committed fallback.
 
 #### Scenario: A lane stack is brought up
 
@@ -1278,12 +1290,12 @@ A concrete storefront composition MUST declare its chain from the shared core st
 
 ### Requirement: A storefront checks its mediation configuration from its own container
 
-The VM storefront CLI MUST offer `check-mediation --origin <authority>`, which loads the storefront's configuration as the running storefront does, selects the dispute credential for the named authority, makes one authenticated read through the mediation kit with that credential's token and configured trust, prints one JSON outcome containing no credential, and exits nonzero naming the failing step: configuration, credential, transport, or the authority's refusal code. It MUST assert nothing about the read's answer and MUST change no state at the authority. The storefront chart MUST offer a Helm test that runs it directly, not through the storefront's entrypoint, for an agent with a dispute credential and a named authority to check, with the storefront's image, configuration and secrets mounts, identity credential and CA bundle mount, rendered from the same chart definitions as the storefront Deployment, and without the storefront's data volume, health probes, or network-overlay capabilities and device. Helm validation MUST run each such test and count it passed only on its pod's own exit status of 0.
+The VM, bare-metal and API-credits storefront CLIs MUST each offer `check-mediation --origin <authority>`, through one function of the mediation kit, which loads the storefront's configuration as the running storefront does, selects the dispute credential for the named authority, makes one authenticated read through the mediation kit with that credential's token and configured trust, then reads the authority's public description and compares it with the rule system the storefront's options under that authority would name, prints one JSON outcome containing no credential, and exits nonzero naming the failing step: configuration, credential, transport, the authority's refusal code, the registry whose recommendation it could not read, or the rule system. It MUST fail at the rule-system step where the authority does not hold the name, naming it and the default its cases would take; otherwise the outcome MUST state the rule system a case would take, the one named or the authority's default where none is, and whether its chain holds the mechanical rules, whose absence is not a failure. For an authority the storefront does not offer, the outcome MUST say so and state no rule system. Where the storefront takes the authority from a registry's recommendation, the check MUST read that registry as the running storefront does. It MUST fail at the configuration step where the description names another authority than the storefront's entry, `params` included. It MUST assert nothing else about either read's answer and MUST change no state at the authority, and publication MUST NOT depend on it. The VM storefront chart MUST offer a Helm test that runs it directly, not through the storefront's entrypoint, for an agent with a dispute credential and a named authority to check, with the storefront's image, configuration and secrets mounts, identity credential and CA bundle mount, rendered from the same chart definitions as the storefront Deployment, and without the storefront's data volume, health probes, or network-overlay capabilities and device. Helm validation MUST run each such test and count it passed only on its pod's own exit status of 0.
 
 #### Scenario: The storefront can reach its dispute authority
 
 - **WHEN** an operator or Helm validation runs `check-mediation` for the authority a configured storefront's dispute credential names
-- **THEN** it prints an `ok` outcome naming the authority's origin and exits zero, whatever the read returned
+- **THEN** it prints an `ok` outcome naming the authority's origin and exits zero, whatever the authenticated read returned
 
 #### Scenario: The copied credential names a CA file the pod lacks
 
@@ -1309,6 +1321,46 @@ The VM storefront CLI MUST offer `check-mediation --origin <authority>`, which l
 
 - **WHEN** no dispute credential in the storefront's configuration names the given origin
 - **THEN** the check prints a `failed` outcome naming the configuration step and exits nonzero
+
+#### Scenario: The authority does not hold the rule system
+
+- **WHEN** the storefront's entry for the authority states a `rule_system` the authority's description does not list
+- **THEN** the check prints a `failed` outcome naming the rule-system step, the name, and the default rule system its cases would take, and exits nonzero
+
+#### Scenario: The rule system holds no mechanical rules
+
+- **WHEN** the authority holds the rule system the storefront names, and no link of its chain holds the mechanical rules
+- **THEN** the check prints an `ok` outcome naming the rule system and stating that it holds none, and exits zero
+
+#### Scenario: The storefront names no rule system
+
+- **WHEN** the storefront's entry for the authority states no `rule_system`
+- **THEN** the check prints an `ok` outcome naming the authority's default rule system and whether it holds the mechanical rules
+
+#### Scenario: The storefront no longer offers the authority
+
+- **WHEN** the storefront holds a dispute credential for an authority that neither its entries nor its registries offer, and the authenticated read succeeds
+- **THEN** the check prints an `ok` outcome stating that the storefront's options do not name the authority, and exits zero
+
+#### Scenario: The recommending registry cannot be read
+
+- **WHEN** the storefront has no entry of its own for the authority and its registry cannot be read
+- **THEN** the check prints a `failed` outcome naming the registry step and exits nonzero, since the rule system its options would name is unknown
+
+#### Scenario: A registry's recommendation is malformed
+
+- **WHEN** the storefront has no entry of its own for the authority and its registry answers with a recommendation the storefront cannot read
+- **THEN** the check prints a `failed` outcome naming the registry step and that registry, not the storefront's configuration, and exits nonzero
+
+#### Scenario: The entry is not the authority's
+
+- **WHEN** the authority's description names another account, record key or `params` than the storefront's entry
+- **THEN** the check prints a `failed` outcome naming the configuration step and exits nonzero
+
+#### Scenario: A bare-metal or API-credits seller checks its authority
+
+- **WHEN** an operator runs `check-mediation` through the bare-metal or the API-credits storefront's CLI
+- **THEN** it makes the same reads and prints the same outcomes as the VM storefront's
 
 ### Requirement: Continuous integration publishes nothing
 
@@ -1667,7 +1719,9 @@ A static check MUST refuse `"injected"` as any party's time source in committed 
 
 ### Requirement: The VM storefront chart ships a production example offering on-demand and spot
 
-The VM storefront chart MUST ship a production example values file whose agent settles
+The VM storefront chart MUST ship, in its chart directory's `examples/`, which the
+repository publishes and the chart's package leaves out, a production example values
+file whose agent settles
 in `arkhai.payments.v1` in live mode, declares rate servicing for `charged` and
 `returned` with no setup charge, states a finite default listing horizon, and publishes
 an on-demand and a spot recurring clause whose payments clause sets
@@ -1782,7 +1836,8 @@ table in its own database.
 `HELM_PACK_IMAGE`, and MUST run, in order, `load-build`, `load-wheels`, `load-images`,
 `load-charts`, `load-cli` and `inventory`. `load-build` MUST take a snapshot of the tree
 as `git add -A` would stage it, without writing the checkout's index, holding no file
-Git ignores and, for a committed tree, being HEAD's tree; build the wheelhouse once in
+Git ignores and, for a committed tree, being the tree of the commit the build is named for,
+which is HEAD as the load first read it; build the wheelhouse once in
 it; run the version check; pack the chart; build the binary and every declared image
 and development image in it from that wheelhouse; refuse, writing no record, an image
 labelled with another wheelhouse digest or a wheelhouse whose digest moved while it
@@ -1831,6 +1886,12 @@ stderr, and it MUST exit non-zero when any step refuses.
   copies from, where its ignore file would admit it
 - **THEN** the snapshot the wheels and images are built from does not hold the file, and
   no wheel or image the load records holds it
+
+#### Scenario: A commit lands while the load reads the tree
+
+- **WHEN** `make load-build` runs on a committed tree and a commit lands after it reads
+  HEAD, before it takes the snapshot
+- **THEN** it builds nothing, writes no record, names both trees, and exits non-zero
 
 #### Scenario: A stage runs after the build moved
 
@@ -1976,6 +2037,88 @@ that collides with a selector label. Helm test pods MUST NOT take pod labels.
 - **WHEN** `podLabels` sets a key a chart's selector labels use
 - **THEN** rendering fails and names the key
 
+### Requirement: A service's environment reads are checked in its source and definitions
+
+A repository check MUST scan the source of every service composition root — the storefronts with the storefront packages they share and the VM negotiation package, whose policy the VM storefront runs, the provisioning service with the packages only it composes, and the API-credit service — and fail on any read of the process environment, by any import form, that is neither one of the service's resolver variables nor declared in the reading package's own `pyproject.toml`. A read is any use of the process environment, setting a variable in it and expanding the variables a string names among them. The resolver variables are `XDG_CONFIG_HOME` for a storefront, and `CONFIG_DIRECTORY` and `ACTIVE_PROFILES` for a profile-loaded service. A declaration MUST name its file, its kind, the variables it reads or the functions in which it takes the whole environment, and its reason, and its kind MUST be one of: platform metadata, an environment handed to a subprocess or read inside one from its parent, or a configuration migration's diagnostics. A whole-environment read in a function its file's declaration does not name MUST fail, and a declaration that matches no read MUST fail. The registry is exempt until it reads its configuration through the shared configuration loader. A project the check scans, or the exempt registry's, that does not exist MUST fail.
+
+Static configuration tests MUST hold every committed Compose stack of those services to setting only their resolver variables, and each of their images to setting, in its Dockerfile's runtime stage, only its resolver variables and `PATH`, beside the chart render tests. Conformance is a check of source and definitions, never a runtime refusal: a service MUST NOT refuse to start because a value reached it through its environment.
+
+#### Scenario: A service reads an undeclared setting from its environment
+
+- **WHEN** a service's source in scope reads a variable that is neither a resolver variable nor declared for its file
+- **THEN** the check fails, naming the file, the line, and the read
+
+#### Scenario: A declared read
+
+- **WHEN** a storefront's logging reads `K_SERVICE`, and its package declares that file's read of `K_SERVICE` as platform metadata with a reason
+- **THEN** the check passes
+
+#### Scenario: A declaration outlives its read
+
+- **WHEN** a package declares a read for a file that no longer reads that variable, or a function that no longer takes the whole environment
+- **THEN** the check fails, naming the package and the declaration
+
+#### Scenario: A second whole-environment read in a declared file
+
+- **WHEN** a file whose declaration names `run_step` as taking the whole environment also takes it in another function
+- **THEN** the check fails, naming the file, the line, and the function, until the declaration names that function with its reason
+
+#### Scenario: A storefront's negotiation policy reads a setting from its environment
+
+- **WHEN** the VM negotiation package's RL policy reads its node-type count or checkpoint path from the process environment
+- **THEN** the check fails, naming the file and the read, since the storefront passes those settings from its configuration
+
+#### Scenario: A stack sets an application setting as a container variable
+
+- **WHEN** a committed Compose stack sets a provisioning setting such as `PROVISIONING_IDENTITY__SCHEME` in the provisioning service's environment
+- **THEN** the static configuration test fails, naming the stack, the service, and the variable
+
+#### Scenario: An image bakes an application setting
+
+- **WHEN** a service's image sets a variable other than its resolver variables and `PATH` in its runtime stage
+- **THEN** the static configuration test fails, naming the image and the variable
+
+#### Scenario: The registry reads its own profiles
+
+- **WHEN** the check runs over a tree whose registry reads its profile-shaped env files through its own loader
+- **THEN** the registry's reads are not checked, and the check reports the registry as exempt
+
+### Requirement: The bare-metal storefront chart ships a payments example offering on-demand and spot
+
+The bare-metal storefront chart MUST ship, beside its Alkahest production example in its
+chart directory's `examples/`, which the repository publishes and the chart's package
+leaves out, a payments example values file whose storefront settles in `arkhai.payments.v1` in live
+mode, declares rate servicing for `charged` and `returned` with a setup charge, states a
+finite default listing horizon, and publishes an on-demand and a spot recurring clause,
+each pricing a setup amount, whose payments clause sets `delivery_deadline_seconds` and a
+dispute window covering that deadline plus the authority's minimum filing window. The
+example MUST render, its rendered storefront configuration MUST pass the bare-metal
+storefront's startup check, and it MUST set no injected time.
+
+#### Scenario: The payments example is rendered
+
+- **WHEN** the chart render tests render the bare-metal storefront chart with its
+  payments example
+- **THEN** the render succeeds and the bare-metal storefront's startup check accepts the
+  rendered configuration
+
+#### Scenario: The payments example publishes both recurring options with a setup charge
+
+- **WHEN** the rendered example's configuration is loaded and its recurring clauses are
+  derived against a representative dispute authority advertisement under the example's
+  own default listing horizon
+- **THEN** an on-demand and a spot option are published, each with the clause's setup
+  amount, its delivery deadline, a dispute window covering it plus the authority's
+  minimum filing window, and the `charged` and `returned` treatments, and no clause is
+  refused
+
+#### Scenario: The Alkahest example is unchanged
+
+- **WHEN** the chart render tests render the bare-metal storefront chart with its
+  Alkahest production example
+- **THEN** it renders and passes the startup check, carrying none of the payments
+  example's values
+
 ## Evidence
 
 - Configurable registry endpoints and independently composed service stacks: core buyer registry configuration plus domain Compose and Helm manifests.
@@ -1992,6 +2135,7 @@ that collides with a selector label. Helm test pods MUST NOT take pod labels.
 - One project layout: `scripts/check_project_layout.py` and its tests; every project's `[tool.hatch.build.targets.wheel]`.
 - One Python version: the root `.python-version`, the `UV_PYTHON` export in each Makefile that runs uv, and the CI step that sets it.
 - Extracted compute API/worker packaging and image lifecycle: `provisioning/compute/service/pyproject.toml`, `provisioning/compute/service/Dockerfile`, and its composition, worker, and image smoke tests.
+- Service environment reads, and the definitions' environments: `scripts/check_environment_reads.py` and `scripts/tests/test_check_environment_reads.py`; `scripts/tests/test_service_environments.py` over every Compose stack and service image; `scripts/tests/test_committed_storefront_secrets.py` over committed storefront configuration; and the storefront, bare-metal storefront and provisioning charts' `tests/test_render.py`.
 - Explicit contribution configuration and secret-free render surfaces: `domains/vms/storefront/tests/unit/test_config_loader.py`, `test_cli.py`, `helm/charts/storefront/templates/tests/storefront-environment-test.yaml`, and Helm schema fixtures.
 - Bare-metal staged-wheel/image boundary and installed contribution: `domains/bare_metal/storefront/pyproject.toml`, `domains/bare_metal/storefront/Dockerfile`, `domains/bare_metal/storefront/tests/test_package.py`, `test_import_boundaries.py`, and `test_app_composition.py`.
 

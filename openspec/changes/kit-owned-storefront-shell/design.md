@@ -1,5 +1,16 @@
 # Design: kit-owned-storefront-shell
 
+> **Owed before this design is settled: reverification against
+> [`establish-shared-sdk-contract`](../establish-shared-sdk-contract/design.md)**,
+> which on 2026-12-28 took part of this change. Each storefront's routes are declared in that
+> storefront's own OpenAPI specification and built from it, and its client is generated
+> from it. So there is no shared route contract table and no binder (D2), and where the
+> table lives, which admission form routes use and how a contribution declares its own
+> routes (Q2, Q3, Q4) are answered. This change keeps the kit's route services, the contracts
+> carve-out (D4, Q1), the convergence of behaviour (D8, D13, Q5), assembly and the status
+> service. `contract-driven-authenticated-routing`, which the text below names, was absorbed
+> by that change and is removed.
+
 ## Context
 
 **What the kit owns.** `kit/storefront` builds every storefront's application from a
@@ -9,7 +20,7 @@ route contribution of routers, an admission core and extra unauthenticated paths
 (`kit/storefront/src/market_storefront_kit/composition.py`). Its lifespan calls the
 service hooks and holds what `build` returns on the application's state, and
 `build_composed_storefront_app` wraps the application in the admission core
-(`install` in `kit/authenticated-requests/src/market_authenticated_requests/inventory.py`).
+(`install_service` in `kit/authenticated-requests/src/market_authenticated_requests/service_routes.py`).
 The kit also owns the loop controller (`lifecycle.py`, `StorefrontLoopController`) and
 framework-free route services for the lifecycle controls, time, the trading pause,
 the stage-event read and the negotiation controls (`lifecycle_routes.py`,
@@ -19,8 +30,8 @@ own controls (`kit/settlement-runtime/src/market_settlement_runtime/admin_routes
 `kit/capacity-publication/src/market_capacity_publication/admin_routes.py`,
 `kit/pool-overrides/src/market_pool_overrides/route_service.py`,
 `kit/contact-exchange-storefront/src/market_contact_exchange_storefront/introduction_routes.py`).
-No kit defines a router for the listing, negotiation, settlement or system routes;
-the deal-servicing kit ships one for the deal lifecycle routes.
+No kit defines a router: a storefront's specification states its routes, and the kits
+define handlers.
 
 **Two storefronts remain.** The VM storefront
 (`domains/vms/storefront/src/market_storefront/`, 22,870 lines) and the API-credit
@@ -136,41 +147,16 @@ operation, the resource a request binds, the roles it admits and how an exact re
 is resolved (`docs/guidance/engineering/implementation.md`, "Route contracts and
 their HTTP binding").
 
-- The typed client states each operation and resource as literals in each method
-  (`core/storefront-client/src/storefront_client/client.py`).
-- The VM storefront declares each route inline, as a dependency on the route
-  (`admission` in `domains/vms/storefront/src/market_storefront/admission.py`).
-- The API-credit storefront declares them in one mapping by operation (`ROUTES` in
-  `domains/apicredits/storefront/src/apicredits_storefront/admission.py`), and each
-  route names its operation.
-- Bare metal's program declares them in a route table with each route's endpoint
-  (`STOREFRONT_ROUTES` in
-  `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/api.py`) and builds
-  its routers from the table.
-- Three contracts are declared once for both sides. The settle, settle status and
-  refund routes are in `core/storefront-client/src/storefront_client/settlement_routes.py`,
-  which the client and all three storefronts bind from. The deal lifecycle routes are
-  a table in a contracts kit
-  (`kit/deal-lifecycle-contracts/src/market_deal_lifecycle_contracts/routes.py`), which
-  its client and the deal-servicing kit's router factory read
-  (`create_lifecycle_router` in `kit/deal-servicing/src/market_deal_servicing/routes.py`).
-  The pool-override routes are in their kit
-  (`kit/pool-overrides/src/market_pool_overrides/contract.py`), the reference instance
-  `docs/guidance/repository/production-code.md` names.
+- Each storefront's OpenAPI specification states its operations
+  (`domains/vms/storefront/src/market_storefront/openapi.json`, and `openapi.json` in
+  each of the other two packages), and its typed client is generated from it.
+- Each storefront's routes module names every operation's handler, its own and the
+  kits', by the operation's `operationId`
+  (`domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/routes.py`, for
+  one). The kits define handlers and no router.
 
-Each of these declarations has a row type of its own: `SettlementRoute`,
-`PoolOverrideRoute`, the lifecycle table's mappings, the API-credit storefront's
-`Declaration` and bare metal's `StorefrontRoute`.
-
-**The admission core admits in two forms, and an application uses one.** In the
-request-dependency form each route carries its declaration (`RouteAdmission`) or a
-contract that binds each request (`ContractAdmission`,
-`kit/authenticated-requests/src/market_authenticated_requests/dependency.py`). In the
-middleware form the application is installed with a `RouteTable` that resolves every
-request (`routes.py` beside it), as the provisioning service and the site kit are.
-`install` refuses an application installed with a table in which a route also admits
-through a dependency. Every storefront is in the request-dependency form, the
-deal-servicing kit's router included.
+**One admission core admits every storefront's requests**, by the operations its
+specification states (`install_service` in `kit/authenticated-requests`).
 
 **What each root assembles around the kit's application.**
 
@@ -220,7 +206,7 @@ deleted only when every import it excuses is gone. What they import:
 The modules those imports reach are about 3,700 of the package's 12,283 lines:
 `publication_sources.py`, `capacity.py`, `aggregation.py`, `site_projections.py`,
 `publication_runner.py`, `registry_publication.py`, `domain_registry.py`,
-`app_startup.py`, `app_composition.py`, `openapi.py`, `admission.py` and `models/`.
+`app_startup.py`, `app_composition.py`, `admission.py` and `models/`.
 Beyond the standard library and pydantic, none imports more than core, the identity
 kit, the admission core kit, the process time source and, for the registry,
 `market_resource_pools_contracts`. About 150 files across the tree import
@@ -344,12 +330,9 @@ server (its D11). Here it is edited only where a kit signature it calls changes,
 that it keeps running until then, and the requirement "An extracted concern leaves no
 domain-local implementation" is restated over the storefronts that remain. The
 bare-metal fulfillment routes are decided with the program that will serve them, in
-that change. They have no typed client: the bare-metal buyer package calls them
-through a hand-built transport
-(`domains/bare_metal/buyer/src/arkhai_bare_metal_buyer/fulfillment.py`), and their
-response models are in the bare-metal storefront's package. A typed client for them
-and where its closed response models live are `buyers-use-the-storefront-client`'s
-to settle.
+that change. The bare-metal buyer package calls them through the client generated from
+the storefront's specification
+(`domains/bare_metal/buyer/src/arkhai_bare_metal_buyer/storefront_calls.py`).
 
 Bare metal's program stays useful as a reference: it awaits its loops at shutdown,
 builds its routers from a table, and reads its services from what the kit's lifespan
@@ -703,7 +686,7 @@ kits, and its family's vocabulary (`docs/development/ARCHITECTURE.toml`,
   |---|---|
   | `models/`, `publication_sources.py`, `capacity.py`'s shapes and protocols, the placement protocol, `SellerClosedListingError`, the role names | a storefront contracts kit |
   | `aggregation.py`'s client, `site_projections.py`, `publication_runner.py`, `registry_publication.py` | `kit/capacity-publication` |
-  | `app_composition.py`, `openapi.py`, `app_startup.py`, `domain_registry.py`, `domain_plugins.py`, the rest of `admission.py` | `kit/storefront` |
+  | `app_composition.py`, `app_startup.py`, `domain_registry.py`, `domain_plugins.py`, the rest of `admission.py` | `kit/storefront` |
 
   The registry lands in a library kit, so its import of the resource-pool contracts
   breaks no allowlist. `kit/storefront` gains FastAPI as a declared runtime dependency,
@@ -816,8 +799,8 @@ for capacity or pool overrides or core's identity authority.
 
 Under (a) a table assembled from the kit's rows and a contribution's is held to what
 the provisioning service's table of contributions is held to
-(`docs/guidance/repository/production-code.md`, "Route contracts and their HTTP
-binding"): every mounted route resolves to exactly one row and every row to a mounted
+(`docs/guidance/repository/production-code.md`, "A service's API
+specification and its handlers"): every mounted route resolves to exactly one row and every row to a mounted
 route, two rows of different owners that one method and path could both match are
 refused when the table is composed, and a row's path pattern keeps to the restricted
 grammar that makes that overlap decidable.
@@ -869,8 +852,8 @@ row has one model.
 ### Q6 — How a route service reaches a storefront's services
 
 A route service the kit owns cannot read a storefront's module-level variables
-(`docs/guidance/repository/production-code.md`, "Route contracts and their HTTP
-binding"). The kit's lifespan already holds whatever a composition's `build` hook
+(`docs/guidance/repository/production-code.md`, "A service's API
+specification and its handlers"). The kit's lifespan already holds whatever a composition's `build` hook
 returns.
 
 - (a) **The binder takes accessors over what the lifespan holds, and a storefront's
@@ -1144,7 +1127,7 @@ proven on a real host (D11), and bare metal's program is proven only to keep run
 | Accepted decision | Permanent location |
 |---|---|
 | D1 the change covers the two storefronts that remain | `openspec/specs/market-composition/spec.md`, "An extracted concern leaves no domain-local implementation"; `docs/development/ROADMAP.md`, Goal 4 |
-| D2 one route contract table, kit route services and one binder | `openspec/specs/market-composition/spec.md` and `openspec/specs/market-composition/architecture.md`, "Storefront composition kit"; `docs/guidance/repository/production-code.md`, "Route contracts and their HTTP binding"; `openspec/specs/marketplace-identity/architecture.md`, "The admission core"; `docs/development/ARCHITECTURE.md`, "Kit areas" |
+| D2 one route contract table, kit route services and one binder | `openspec/specs/market-composition/spec.md` and `openspec/specs/market-composition/architecture.md`, "Storefront composition kit"; `docs/guidance/repository/production-code.md`, "A service's API specification and its handlers"; `openspec/specs/marketplace-identity/architecture.md`, "The admission core"; `docs/development/ARCHITECTURE.md`, "Kit areas" |
 | D3 the settlement routes are extracted, and settle status resolves through the settlement kit | `openspec/specs/settlement-servicing/spec.md`, "The settle wait resolves a settlement by its reference or its negotiation"; `docs/development/ROADMAP.md`, Goal 4 |
 | D4 the storefront contracts carve-out is this change's first section | `docs/development/ARCHITECTURE.md`, "Repository layers" and "Kit areas"; `openspec/specs/market-composition/architecture.md`, "Package ownership" and "Storefront composition kit"; `docs/development/ARCHITECTURE.toml` |
 | D5 the compute storefront is extracted where it stands | None: the change index and `docs/development/ARCHITECTURE.toml`'s owner fields record which change owns the move |

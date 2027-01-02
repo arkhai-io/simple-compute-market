@@ -16,6 +16,7 @@ import re
 from pathlib import Path
 
 import pytest
+from registry_client import RegistryClient
 
 TESTS = Path(__file__).resolve().parents[1]
 ROLES = TESTS / "e2e" / "roles"
@@ -34,10 +35,11 @@ PAUSE_OPERATIONS = frozenset(
         "resume_event_delivery",
         "pause_capacity_reservation_watchdog",
         "resume_capacity_reservation_watchdog",
-        "pause_loop",
-        "resume_loop",
     }
-)
+) | {
+    # A registry loop's, in every form its client gives them.
+    name for name in dir(RegistryClient) if name.startswith(("pause_loop", "resume_loop"))
+}
 #: The same operations' routes, for a call that posts to one without the
 #: typed client.
 PAUSE_ROUTES = (
@@ -180,10 +182,11 @@ def test_the_check_names_a_direct_pause_a_route_and_a_hold_helper_reference():
         "from helpers.compute_deal import lease_watchdog_held as hold\n"
         "def by_name(admin):\n"
         "    getattr(admin, 'admin_resume_lifecycle_loops')()\n"
-        "def registry_stage(registry, key):\n"
-        "    registry.pause_loop('rfq_deadline', admin_key=key)\n"
+        "async def registry_stage(registry):\n"
+        "    await registry.pause_loop('rfq_deadline')\n"
         "    http.post('/admin/lifecycle/rfq_deadline/pause')\n"
         "    http.post(f'{registry_url}/admin/lifecycle/{loop}/resume')\n"
+        "    registry.resume_loop_sync('rfq_deadline')\n"
     )
 
     assert forbidden_calls(planted, "planted.py") == [
@@ -197,6 +200,7 @@ def test_the_check_names_a_direct_pause_a_route_and_a_hold_helper_reference():
         "planted.py:13 pause_loop",
         "planted.py:14 lifecycle/<loop>/pause",
         "planted.py:15 lifecycle/<loop>/resume",
+        "planted.py:16 resume_loop_sync",
     ]
 
 

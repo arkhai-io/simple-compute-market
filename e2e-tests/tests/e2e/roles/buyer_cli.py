@@ -3,7 +3,7 @@
 The buyer has no long-running node: in production they invoke `market`
 on their own machine to negotiate, escrow, settle, and poll. Tests
 that want to verify cross-machine behavior should drive that same
-binary as a subprocess, not call ``SyncStorefrontClient`` directly.
+binary as a subprocess, not call a storefront's client directly.
 
 The buyer watchdog's delivered-deal cases are the one exception: they run the
 shipped ``buy``, its resume and the buyer's read in the harness's own process

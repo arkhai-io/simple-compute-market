@@ -3,9 +3,9 @@ export UV_PYTHON := $(or $(shell cat ../.python-version 2>/dev/null),$(error ../
 
 DIST_DIR ?= ../.dist
 
-.PHONY: test test-core test-core-buyer test-core-storefront test-core-storefront-client typecheck typecheck-core typecheck-core-registry-client
+.PHONY: test test-core test-core-buyer test-core-storefront typecheck typecheck-core typecheck-core-registry-client
 
-test: test-core test-core-buyer test-core-storefront test-core-storefront-client
+test: test-core test-core-buyer test-core-storefront
 
 typecheck: typecheck-core typecheck-core-registry-client
 
@@ -23,6 +23,3 @@ test-core-buyer:
 
 test-core-storefront:
 	cd storefront && make test
-
-test-core-storefront-client:
-	cd storefront-client && make test

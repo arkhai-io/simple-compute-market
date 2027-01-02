@@ -141,22 +141,6 @@ phases:
         workdir: buyer
         timeout_seconds: 120
 
-  - id: storefront_client_tests
-    name: Storefront client tests
-    category: code_test
-    blocking: false
-    requires:
-      - build
-    commands:
-      - id: storefront_client_sync
-        run: uv sync --dev
-        workdir: core/storefront-client
-        timeout_seconds: 600
-      - id: storefront_client_pytest
-        run: uv run pytest tests/ -v
-        workdir: core/storefront-client
-        timeout_seconds: 600
-
   - id: iac_contract_tests
     name: Compute provisioning IAC contract tests
     category: code_test
@@ -193,7 +177,7 @@ phases:
     commands:
       - id: no_existing_compose_stack
         run: |
-          existing=$(docker compose ${ISSUE_DISCOVERY_COMPOSE_ARGS:--f docker-compose.yml} ps -q)
+          existing=$(docker compose ${ISSUE_DISCOVERY_COMPOSE_ARGS:--f compose.vms.yml -f compose.vms-local.yml} ps -q)
           test -z "$existing"
     collect_on_failure:
       - compose_ps
@@ -209,7 +193,7 @@ phases:
       - compose_preexisting_stack_check
     commands:
       - id: compose_up
-        run: PROVISIONING_MODE=mock docker compose ${ISSUE_DISCOVERY_COMPOSE_ARGS:--f docker-compose.yml} up -d
+        run: PROVISIONING_MODE=mock docker compose ${ISSUE_DISCOVERY_COMPOSE_ARGS:--f compose.vms.yml -f compose.vms-local.yml} up -d
         timeout_seconds: 300
     collect_on_failure:
       - compose_config
@@ -265,10 +249,10 @@ phases:
     commands:
       - id: register_kvm1
         run: |
-          if curl -fsS http://localhost:8081/api/v1/hosts/ | jq -e '.hosts[]? | select(.name == "kvm1")' >/dev/null; then
+          if curl -fsS http://localhost:8081/api/v1/hosts | jq -e '.hosts[]? | select(.name == "kvm1")' >/dev/null; then
             exit 0
           fi
-          curl -fsS -X POST http://localhost:8081/api/v1/hosts/ \
+          curl -fsS -X POST http://localhost:8081/api/v1/hosts \
             -H 'Content-Type: application/json' \
             -d '{"host_id":"kvm1","connection":{"kind":"ssh","version":2,"public":{"ssh_host":"127.0.0.1","ssh_user":"appuser","key_path":"/home/appuser/.ssh/id_ed25519"}},"enabled":true}' \
             | jq .
@@ -368,4 +352,4 @@ phases:
     always_run: true
     commands:
       - id: compose_down
-        run: docker compose ${ISSUE_DISCOVERY_COMPOSE_ARGS:--f docker-compose.yml} down
+        run: docker compose ${ISSUE_DISCOVERY_COMPOSE_ARGS:--f compose.vms.yml -f compose.vms-local.yml} down

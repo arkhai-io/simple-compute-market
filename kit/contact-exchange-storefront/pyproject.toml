@@ -1,6 +1,6 @@
 [project]
 name = "arkhai-kit-contact-exchange-storefront"
-version = "0.1.0"
+version = "0.2.0"
 description = "The storefront's runtime of contact exchange: the introduction routes' service, custody, migrations and loops"
 requires-python = ">=3.12,<3.14"
 license = "MIT"
@@ -13,6 +13,8 @@ dependencies = [
   "arkhai-kit-introduction-custody-contracts>=0.1.0",
   "arkhai-kit-schema-migrations>=0.2.0",
   "arkhai-kit-settlement-runtime>=0.8.1",
+  # The parameters of `market_contact_exchange_storefront.handlers`.
+  "fastapi>=0.115",
   "pydantic>=2.7",
   "sqlalchemy>=2.0",
 ]
@@ -33,8 +35,7 @@ asyncio_mode = "auto"
 dev = [
   # The introduction routes' library integration binds them under the admission
   # core, as a storefront does.
-  "arkhai-kit-authenticated-requests>=0.1.0",
-  "fastapi>=0.115",
+  "arkhai-kit-authenticated-requests>=0.3.0",
   "httpx>=0.27",
   "pytest>=8.3.4,<9.0.0",
   "pytest-asyncio>=0.23",
@@ -50,7 +51,7 @@ dev = [
 # or other mechanism. make check-architecture holds it; see
 # docs/guidance/repository/package-layers.md, "Kind".
 [tool.arkhai.architecture]
-allowed-dependencies = ["arkhai-core", "arkhai-injected-time", "arkhai-kit-contact-exchange", "arkhai-kit-identity", "arkhai-kit-introduction-custody", "arkhai-kit-introduction-custody-contracts", "arkhai-kit-schema-migrations", "arkhai-kit-settlement-runtime", "pydantic", "sqlalchemy"]
+allowed-dependencies = ["arkhai-core", "arkhai-injected-time", "arkhai-kit-contact-exchange", "arkhai-kit-identity", "arkhai-kit-introduction-custody", "arkhai-kit-introduction-custody-contracts", "arkhai-kit-schema-migrations", "arkhai-kit-settlement-runtime", "fastapi", "pydantic", "sqlalchemy"]
 
 # The time component's import name differs from its distribution's.
 [tool.arkhai.architecture.import-roots]

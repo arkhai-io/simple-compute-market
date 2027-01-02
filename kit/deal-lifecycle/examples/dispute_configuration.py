@@ -27,6 +27,13 @@ toml_authority = authority | {
                       if key != "minimum_case_hold_seconds"}
 }
 assert DisputeEntry.model_validate(toml_authority).advertisement.minimum_case_hold_seconds is None
+# A seller's offers under the authority name its rule system, and take the window of
+# a clause that states none; with no case hold beside the window, the hold is unbounded.
+offering = DisputeEntry.model_validate(
+    toml_authority | {"rule_system": "mechanical-only", "dispute_window_seconds": 1296000}
+)
+assert (offering.rule_system, offering.dispute_window_seconds) == ("mechanical-only", 1296000)
+assert offering.case_hold_max_seconds is None
 buyer = dispute_config({}, role="buyer")
 seller = dispute_config({}, role="seller")
 assert buyer.authorities([entry], role="buyer") == ()

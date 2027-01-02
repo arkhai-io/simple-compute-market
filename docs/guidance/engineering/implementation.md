@@ -5,11 +5,11 @@ tags: [engineering, implementation]
 # Implementation
 
 How production code is written: what it guards against, what it builds rather than
-reuses, how shared behaviour is composed, which reading of shared data is definitive,
-how classes are related, how a service's layers divide the work, which operations are
-safe to repeat, where a process reads the time, and how a long-running worker is
-driven by hand. What an operational
-command does when run with no arguments is
+reuses, how shared behaviour is composed, how an external program or service is
+reached, which reading of shared data is definitive, how classes are related, how a
+service's layers and its functions divide the work, which operations are safe to
+repeat, where a process reads the time, and how a long-running worker is driven by
+hand. What an operational command does when run with no arguments is
 [Operational commands](operational-commands.md).
 
 ## No speculative guard code
@@ -59,6 +59,24 @@ its own source needs, such as its file format. Before adding behaviour to one of
 parts that handle one concern, check whether the other has it or needs it, so the
 difference is not introduced in the first place.
 
+## An external program or service is reached through one component
+
+Within a component that is installed as a whole, such as a service or a library, each
+external program or service it uses is reached through one wrapper, which the parts
+that need it are given. The wrapper offers what its callers need by name, such as the
+branch checked out, and keeps to itself how the program is started: its arguments,
+environment and time limit, how its output is read, and the error raised when it
+fails. Those are then settled once, a test has one place to put a stand-in, and a
+question asked repeatedly shows where it can be answered once.
+
+A media service that converts uploads with a command-line encoder, for example, has
+one encoder class with a method for each conversion; no request handler builds the
+encoder's command line itself.
+
+Two components installed separately may each have their own wrapper, and share one
+where [Composition from one component](#composition-from-one-component) calls for it.
+A standalone script that asks a program a question or two needs none.
+
 ## One interpreter is definitive
 
 Where several components interpret the same data, one of them is definitive, and the
@@ -96,43 +114,77 @@ Within a service, controllers stay thin: routing, request and response schemas, 
 translating errors into responses. Business rules, orchestration, and I/O
 composition live in the service layer beneath them.
 
-## Route contracts and their HTTP binding
+## Separate creation from use
 
-A capability that serves HTTP routes is split into five pieces. The component that
-owns the capability owns the wire models, the route contract, and the route service:
+A function generally does one of three things:
 
-1. **Typed client**: a method for every route, sync and async where both are
-   offered, built on the route contract. It may live beside the capability or in a
-   thin client package of its own that depends only on the models and the contract,
-   so a caller does not install the capability's service code to call it.
-2. **Route contract**: each route's method, path, signed operation name, the
-   resource a request binds, the caller roles it admits, and how an exact retry of an
-   authenticated request is resolved. Request authentication and the typed client
-   both bind requests from it, so the two cannot disagree.
-3. **Wire models**: the request and response schemas, with the validation that
-   refuses a malformed request before dispatch.
-4. **HTTP binding**: the thin controller that maps each route to its route service,
-   turns the route-service error into a response, and sits behind the process's
-   authentication. It belongs to whatever composes the process that serves the
-   routes.
-5. **Route service**: a framework-free class over the capability's collaborators
-   that validates and performs each route and shapes its response. It reports a
-   refusal as an error carrying a status code and detail, and it imports no web
-   framework.
+1. **Creates** a data structure: builds it, parses it, or fetches it from a database,
+   a file or another service.
+2. **Calculates** over data structures it is given, and returns the result.
+3. **Coordinates**: calls functions of the first two kinds and passes the results
+   between them.
 
-The diagram below follows one request through the five pieces. The route contract
-and the wire models stand between the caller and the serving process because the
-typed client on one side and the binding and route service on the other are built
-from them, so a client and the service it calls cannot disagree about a route. Solid
-arrows follow one request; a dashed arrow points from a piece to the contract piece
-it is built from. The diagram's source is
-[`route-contract-pattern.drawio`](route-contract-pattern.drawio), beside its export.
+A function that does more than one of these is split. A calculation that fetches its
+own input can be tested only with the source of that input in place, and changes
+whenever the source does; one that is given its input is tested by itself, on
+structures the test writes out directly.
 
-![The five pieces of a capability's HTTP surface](route-contract-pattern.svg)
+A shop deciding whether an order may be refunded, for example, has functions that
+load the order, its delivery status and its payment; one that takes all three and
+answers with the refund or the reason for refusing it; and one that calls the
+loaders, passes what they return to the decision, and has the result stored. A test
+of the refund rules needs no database, carrier or payment service.
+
+What each level of test proves of each kind is
+[Test levels, "What each level proves of each kind of function"](test-levels.md#what-each-level-proves-of-each-kind-of-function).
+
+The separation is between functions, not between moments in time. A coordinating
+function may fetch one structure, calculate on it, and only then decide whether to
+fetch the next, and it keeps the fetch, the calculation and the write that follows in
+one transaction where the result depends on the data not changing.
+
+## A service's specification is its API contract
+
+A service that serves HTTP has one specification of its API, such as an OpenAPI document,
+and it is the only place the API is stated: each operation's method, path, inputs and
+answers, how its request is authenticated, which callers it admits, and how an exact
+retry of an authenticated request is resolved. Everything else about the API is generated
+from the specification or tested against it ([Generated code](generated-code.md)), so a
+service and its callers cannot disagree about an operation. The specification describes
+every operation the service serves, the administrator's included.
+
+Around the specification, a service's HTTP surface has four pieces:
+
+1. **Wire classes**: the request and response classes, generated from the specification,
+   with the validation that refuses a malformed request before dispatch. A class written
+   by hand may stand in for one, where it has behaviour a schema cannot state or is shared
+   with code that reads no HTTP. A test then holds it to its schema.
+2. **Client**: one method for every operation, generated from the specification and
+   packaged apart from the service, so a caller does not install the service's code to
+   call it.
+3. **Routes and handlers**: the service builds its routes, and what authenticates and
+   admits each request, from the specification as it starts. The service supplies one
+   handler for each operation, named for it. A handler is a thin controller
+   ([Thin controllers](#thin-controllers)): it takes the wire classes, calls a route
+   service, and turns the route service's error into a response.
+4. **Route service**: a framework-free class over the service's collaborators that
+   validates and performs each operation and shapes its response. It reports a refusal as
+   an error carrying a status code and detail, and it imports no web framework.
+
+A mismatch refuses startup: an operation with no handler, a handler with no operation, or
+a declaration that is missing or unknown. A test that builds the service's application
+meets each first.
+
+The diagram below follows one request through the pieces. Solid arrows follow the request;
+a dashed arrow points from a piece to what it is generated or built from. The
+diagram's source is [`route-contract-pattern.drawio`](route-contract-pattern.drawio),
+beside its export.
+
+![A service's API specification, and the pieces of its HTTP surface made from it](route-contract-pattern.svg)
 
 A request is checked in the order of what it takes to judge it. What the request
-establishes by itself is validated by its wire models, so a typed caller and the
-server refuse it before dispatch or database work, as HTTP 422. Checks that need the
+establishes by itself is validated by its wire classes, so the server refuses it before
+dispatch or database work, as HTTP 422. Checks that need the
 composed service — registered providers, provider-owned configuration — or stored
 state — immutable fields — belong to the route service and refuse through its own
 error. A comparison of stored and proposed state is one pure function shared by
@@ -142,9 +194,9 @@ reordered, nor a lookup added, only to report a different error first.
 
 An exact retry is an authenticated request sent again under the request identity of
 one already received, as a caller does when it has lost the acknowledgement. Each
-route contract declares how an exact retry is resolved: the route runs again, or the
+operation declares how an exact retry is resolved: the operation runs again, or the
 retry is answered from the recorded outcome of its first attempt. The declaration is
-a required field with no default, so a route that omits it fails when the service
+required and has no default, so a specification that omits it is refused when the service
 starts: a default of running again applies twice a mutation that is not safe to
 repeat, and a default of recording keeps outcomes no retry needs. A mutation declared
 to run again is one that is safe to repeat

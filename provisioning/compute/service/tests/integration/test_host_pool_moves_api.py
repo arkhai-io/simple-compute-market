@@ -20,12 +20,14 @@ from datetime import datetime, timezone
 
 import pytest
 from compute_provisioning_ansible import ssh_connection
-from compute_provisioning_client import ComputeProvisioningError
+from compute_provisioning_client import RefusalError
 from compute_provisioning_contracts import HostCreate, HostUpdate, RelayCreate, RelayUpdate
 from market_resource_pools_contracts import PoolCreate, PoolUpdate
 
 from compute_provisioning_service import container as _container_module
 from compute_provisioning.relays import RelayPortLease
+
+from .conftest import stated
 
 _RELAY_POOL = "relay-pool"
 _PLAIN_POOL = "plain-pool"
@@ -40,27 +42,27 @@ def _inventory(pool_id: str, address: str = "10.0.0.1") -> str:
 
 
 async def _relay_and_pools(clients) -> None:
-    await clients.family.create_relay(
-        RelayCreate(
+    await clients.operator.create_relay(
+        stated(RelayCreate(
             id="site-a",
             relay_addr="203.0.113.9",
             relay_port=7000,
             vm_port_range_start=6100,
             vm_port_range_count=100,
-        )
+        ))
     )
     for pool_id, provider_config in (
         (_RELAY_POOL, {"playbook_path": "playbooks/vm-operations.yaml", "relay_id": "site-a"}),
         (_PLAIN_POOL, {"playbook_path": "playbooks/vm-operations.yaml"}),
     ):
-        await clients.pools.create_pool(
-            PoolCreate(
+        await clients.operator.create_pool(
+            stated(PoolCreate(
                 id=pool_id,
                 label=pool_id,
                 provider="vm.ansible",
                 policy_tags={"advertisable_modes": [], "capacity_backing": "backed"},
                 provider_config=provider_config,
-            )
+            ))
         )
 
 
@@ -90,17 +92,17 @@ async def test_an_inventory_moving_a_tunnelled_host_to_another_relay_is_refused(
 ):
     clients, _ = client_and_queue
     await _relay_and_pools(clients)
-    await clients.host_import.import_hosts_from_text(_inventory(_RELAY_POOL))
+    await clients.operator.import_hosts(("inventory.ini", _inventory(_RELAY_POOL).encode()))
     _bind_tunnel()
 
-    with pytest.raises(ComputeProvisioningError) as refused:
-        await clients.host_import.import_hosts_from_text(
-            _inventory(_PLAIN_POOL, address="10.0.0.99")
+    with pytest.raises(RefusalError) as refused:
+        await clients.operator.import_hosts(
+            ("inventory.ini", _inventory(_PLAIN_POOL, address="10.0.0.99").encode())
         )
 
-    assert refused.value.status_code == 409
-    assert "kvm1:6100" in str(refused.value)
-    host = await clients.family.get_host("kvm1")
+    assert refused.value.status == 409
+    assert "kvm1:6100" in str(refused.value.body)
+    host = await clients.operator.get_host("kvm1")
     assert host.pool_id == _RELAY_POOL
     assert host.connection.public["ssh_host"] == "10.0.0.1"
 
@@ -110,14 +112,14 @@ async def test_an_update_moving_a_tunnelled_host_to_another_relay_is_refused(
 ):
     clients, _ = client_and_queue
     await _relay_and_pools(clients)
-    await clients.host_import.import_hosts_from_text(_inventory(_RELAY_POOL))
+    await clients.operator.import_hosts(("inventory.ini", _inventory(_RELAY_POOL).encode()))
     _bind_tunnel()
 
-    with pytest.raises(ComputeProvisioningError) as refused:
-        await clients.family.update_host("kvm1", HostUpdate(pool_id=_PLAIN_POOL))
+    with pytest.raises(RefusalError) as refused:
+        await clients.operator.update_host("kvm1", stated(HostUpdate(pool_id=_PLAIN_POOL)))
 
-    assert refused.value.status_code == 409
-    assert (await clients.family.get_host("kvm1")).pool_id == _RELAY_POOL
+    assert refused.value.status == 409
+    assert (await clients.operator.get_host("kvm1")).pool_id == _RELAY_POOL
 
 
 async def test_an_inventory_unplacing_a_tunnelled_host_is_refused_whole(client_and_queue):
@@ -126,49 +128,51 @@ async def test_an_inventory_unplacing_a_tunnelled_host_is_refused_whole(client_a
     either."""
     clients, _ = client_and_queue
     await _relay_and_pools(clients)
-    await clients.host_import.import_hosts_from_text(_inventory(_RELAY_POOL))
+    await clients.operator.import_hosts(("inventory.ini", _inventory(_RELAY_POOL).encode()))
     _bind_tunnel()
 
     # The new host comes first, so it is applied before the refusal and only
     # the rollback can take it away.
-    with pytest.raises(ComputeProvisioningError) as refused:
-        await clients.host_import.import_hosts_from_text(
-            "[kvm_hosts]\n"
-            "kvm2  ansible_host=10.0.0.2  ansible_user=ubuntu  "
-            "ansible_ssh_private_key_file=/keys/id\n"
-            + _inventory("", address="10.0.0.99").removeprefix("[kvm_hosts]\n")
+    with pytest.raises(RefusalError) as refused:
+        await clients.operator.import_hosts(
+            ("inventory.ini", (
+                "[kvm_hosts]\n"
+                "kvm2  ansible_host=10.0.0.2  ansible_user=ubuntu  "
+                "ansible_ssh_private_key_file=/keys/id\n"
+                + _inventory("", address="10.0.0.99").removeprefix("[kvm_hosts]\n")
+            ).encode())
         )
 
-    assert refused.value.status_code == 409
-    assert "kvm1:6100" in str(refused.value)
-    host = await clients.family.get_host("kvm1")
+    assert refused.value.status == 409
+    assert "kvm1:6100" in str(refused.value.body)
+    host = await clients.operator.get_host("kvm1")
     assert (host.pool_id, host.connection.public["ssh_host"]) == (_RELAY_POOL, "10.0.0.1")
-    with pytest.raises(ComputeProvisioningError) as missing:
-        await clients.family.get_host("kvm2")
-    assert missing.value.status_code == 404
+    with pytest.raises(RefusalError) as missing:
+        await clients.operator.get_host("kvm2")
+    assert missing.value.status == 404
 
 
 async def test_an_update_unplacing_a_tunnelled_host_is_refused(client_and_queue):
     clients, _ = client_and_queue
     await _relay_and_pools(clients)
-    await clients.host_import.import_hosts_from_text(_inventory(_RELAY_POOL))
+    await clients.operator.import_hosts(("inventory.ini", _inventory(_RELAY_POOL).encode()))
     _bind_tunnel()
 
-    with pytest.raises(ComputeProvisioningError) as refused:
-        await clients.family.update_host("kvm1", HostUpdate(pool_id=None))
+    with pytest.raises(RefusalError) as refused:
+        await clients.operator.update_host("kvm1", stated(HostUpdate(pool_id=None)))
 
-    assert refused.value.status_code == 409
-    assert (await clients.family.get_host("kvm1")).pool_id == _RELAY_POOL
+    assert refused.value.status == 409
+    assert (await clients.operator.get_host("kvm1")).pool_id == _RELAY_POOL
 
 
 async def test_a_drained_host_moves_by_inventory(client_and_queue):
     clients, _ = client_and_queue
     await _relay_and_pools(clients)
-    await clients.host_import.import_hosts_from_text(_inventory(_RELAY_POOL))
+    await clients.operator.import_hosts(("inventory.ini", _inventory(_RELAY_POOL).encode()))
     _bind_tunnel()
     _release_tunnels()
 
-    imported = await clients.host_import.import_hosts_from_text(_inventory(_PLAIN_POOL))
+    imported = await clients.operator.import_hosts(("inventory.ini", _inventory(_PLAIN_POOL).encode()))
 
     assert [host.pool_id for host in imported.hosts] == [_PLAIN_POOL]
 
@@ -178,19 +182,19 @@ async def test_a_tunnelled_host_moves_to_a_bare_metal_pool_on_its_relay(client_a
     connection string moves and the move is accepted while the tunnel is bound."""
     clients, _ = client_and_queue
     await _relay_and_pools(clients)
-    await clients.pools.create_pool(
-        PoolCreate(
+    await clients.operator.create_pool(
+        stated(PoolCreate(
             id="bare-metal-relay-pool",
             label="bare-metal-relay-pool",
             provider="bare_metal.ansible",
             policy_tags={"advertisable_modes": [], "capacity_backing": "backed"},
             provider_config={"relay_id": "site-a"},
-        )
+        ))
     )
-    await clients.host_import.import_hosts_from_text(_inventory(_RELAY_POOL))
+    await clients.operator.import_hosts(("inventory.ini", _inventory(_RELAY_POOL).encode()))
     _bind_tunnel()
 
-    moved = await clients.family.update_host("kvm1", HostUpdate(pool_id="bare-metal-relay-pool"))
+    moved = await clients.operator.update_host("kvm1", stated(HostUpdate(pool_id="bare-metal-relay-pool")))
 
     assert moved.pool_id == "bare-metal-relay-pool"
 
@@ -202,47 +206,47 @@ async def test_a_host_reached_at_its_pools_relay_address_is_not_placed(client_an
     clients, _ = client_and_queue
     await _relay_and_pools(clients)
 
-    with pytest.raises(ComputeProvisioningError) as refused:
-        await clients.family.register_host(
-            HostCreate(
+    with pytest.raises(RefusalError) as refused:
+        await clients.operator.register_host(
+            stated(HostCreate(
                 host_id="kvm-relayed",
                 connection=ssh_connection(ssh_host="203.0.113.9", key_path="/keys/id"),
                 pool_id=_RELAY_POOL,
-            )
+            ))
         )
-    assert refused.value.status_code == 409
-    assert "kvm-relayed" in str(refused.value) and "site-a" in str(refused.value)
+    assert refused.value.status == 409
+    assert "kvm-relayed" in str(refused.value.body) and "site-a" in str(refused.value.body)
     assert await _absent(clients, "kvm-relayed")
 
-    with pytest.raises(ComputeProvisioningError) as refused:
-        await clients.host_import.import_hosts_from_text(
-            _inventory(_RELAY_POOL, address="203.0.113.9")
+    with pytest.raises(RefusalError) as refused:
+        await clients.operator.import_hosts(
+            ("inventory.ini", _inventory(_RELAY_POOL, address="203.0.113.9").encode())
         )
-    assert refused.value.status_code == 409
-    assert "kvm1" in str(refused.value) and "site-a" in str(refused.value)
+    assert refused.value.status == 409
+    assert "kvm1" in str(refused.value.body) and "site-a" in str(refused.value.body)
     assert await _absent(clients, "kvm1")
 
-    await clients.host_import.import_hosts_from_text(
-        _inventory(_PLAIN_POOL, address="203.0.113.9")
+    await clients.operator.import_hosts(
+        ("inventory.ini", _inventory(_PLAIN_POOL, address="203.0.113.9").encode())
     )
-    with pytest.raises(ComputeProvisioningError) as refused:
-        await clients.family.update_host("kvm1", HostUpdate(pool_id=_RELAY_POOL))
-    assert refused.value.status_code == 409
-    assert "kvm1" in str(refused.value) and "site-a" in str(refused.value)
-    assert (await clients.family.get_host("kvm1")).pool_id == _PLAIN_POOL
+    with pytest.raises(RefusalError) as refused:
+        await clients.operator.update_host("kvm1", stated(HostUpdate(pool_id=_RELAY_POOL)))
+    assert refused.value.status == 409
+    assert "kvm1" in str(refused.value.body) and "site-a" in str(refused.value.body)
+    assert (await clients.operator.get_host("kvm1")).pool_id == _PLAIN_POOL
 
 
 async def test_a_relay_is_not_moved_onto_a_placed_hosts_address(client_and_queue):
     clients, _ = client_and_queue
     await _relay_and_pools(clients)
-    await clients.host_import.import_hosts_from_text(_inventory(_RELAY_POOL, address="10.0.0.1"))
+    await clients.operator.import_hosts(("inventory.ini", _inventory(_RELAY_POOL, address="10.0.0.1").encode()))
 
-    with pytest.raises(ComputeProvisioningError) as refused:
-        await clients.family.update_relay("site-a", RelayUpdate(relay_addr="10.0.0.1"))
+    with pytest.raises(RefusalError) as refused:
+        await clients.operator.update_relay("site-a", stated(RelayUpdate(relay_addr="10.0.0.1")))
 
-    assert refused.value.status_code == 409
-    assert "kvm1" in str(refused.value) and "site-a" in str(refused.value)
-    assert (await clients.family.get_relay("site-a")).relay_addr == "203.0.113.9"
+    assert refused.value.status == 409
+    assert "kvm1" in str(refused.value.body) and "site-a" in str(refused.value.body)
+    assert (await clients.operator.get_relay("site-a")).relay_addr == "203.0.113.9"
 
 
 async def test_a_placed_hosts_connection_is_not_moved_onto_its_pools_relay(client_and_queue):
@@ -252,24 +256,24 @@ async def test_a_placed_hosts_connection_is_not_moved_onto_its_pools_relay(clien
     relay, and it keeps its previous connection."""
     clients, _ = client_and_queue
     await _relay_and_pools(clients)
-    await clients.host_import.import_hosts_from_text(_inventory(_RELAY_POOL, address="10.0.0.1"))
+    await clients.operator.import_hosts(("inventory.ini", _inventory(_RELAY_POOL, address="10.0.0.1").encode()))
 
-    with pytest.raises(ComputeProvisioningError) as refused:
-        await clients.family.update_host(
+    with pytest.raises(RefusalError) as refused:
+        await clients.operator.update_host(
             "kvm1",
-            HostUpdate(connection=ssh_connection(ssh_host="203.0.113.9", key_path="/keys/id")),
+            stated(HostUpdate(connection=ssh_connection(ssh_host="203.0.113.9", key_path="/keys/id"))),
         )
-    assert refused.value.status_code == 409
-    assert "kvm1" in str(refused.value) and "site-a" in str(refused.value)
+    assert refused.value.status == 409
+    assert "kvm1" in str(refused.value.body) and "site-a" in str(refused.value.body)
 
-    with pytest.raises(ComputeProvisioningError) as refused:
-        await clients.host_import.import_hosts_from_text(
-            _inventory(_RELAY_POOL, address="203.0.113.9")
+    with pytest.raises(RefusalError) as refused:
+        await clients.operator.import_hosts(
+            ("inventory.ini", _inventory(_RELAY_POOL, address="203.0.113.9").encode())
         )
-    assert refused.value.status_code == 409
-    assert "kvm1" in str(refused.value) and "site-a" in str(refused.value)
+    assert refused.value.status == 409
+    assert "kvm1" in str(refused.value.body) and "site-a" in str(refused.value.body)
 
-    host = await clients.family.get_host("kvm1")
+    host = await clients.operator.get_host("kvm1")
     assert (host.pool_id, host.connection.public["ssh_host"]) == (_RELAY_POOL, "10.0.0.1")
 
 
@@ -278,11 +282,11 @@ async def test_a_host_in_a_pool_without_a_relay_takes_the_relays_address(client_
     with no relay may be managed through that relay's address."""
     clients, _ = client_and_queue
     await _relay_and_pools(clients)
-    await clients.host_import.import_hosts_from_text(_inventory(_PLAIN_POOL, address="10.0.0.1"))
+    await clients.operator.import_hosts(("inventory.ini", _inventory(_PLAIN_POOL, address="10.0.0.1").encode()))
 
-    updated = await clients.family.update_host(
+    updated = await clients.operator.update_host(
         "kvm1",
-        HostUpdate(connection=ssh_connection(ssh_host="203.0.113.9", key_path="/keys/id")),
+        stated(HostUpdate(connection=ssh_connection(ssh_host="203.0.113.9", key_path="/keys/id"))),
     )
 
     assert (updated.pool_id, updated.connection.public["ssh_host"]) == (
@@ -299,49 +303,49 @@ async def test_a_pool_is_not_pointed_at_the_relay_its_host_is_managed_through(
     pool keeps its previous relay reference."""
     clients, _ = client_and_queue
     await _relay_and_pools(clients)
-    await clients.pools.create_pool(
-        PoolCreate(
+    await clients.operator.create_pool(
+        stated(PoolCreate(
             id="bare-metal-pool",
             label="bare-metal-pool",
             provider="bare_metal.ansible",
             policy_tags={"advertisable_modes": [], "capacity_backing": "backed"},
             provider_config={},
-        )
+        ))
     )
-    await clients.host_import.import_hosts_from_text(
-        "[kvm_hosts]\n"
+    await clients.operator.import_hosts(
+        ("inventory.ini", "[kvm_hosts]\n"
         "kvm1  ansible_host=203.0.113.9  ansible_user=ubuntu  "
         f"ansible_ssh_private_key_file=/keys/id  pool_id={_PLAIN_POOL}\n"
         "bm1  ansible_host=203.0.113.9  ansible_user=ubuntu  "
-        "ansible_ssh_private_key_file=/keys/id  pool_id=bare-metal-pool\n"
+        "ansible_ssh_private_key_file=/keys/id  pool_id=bare-metal-pool\n".encode())
     )
 
-    with pytest.raises(ComputeProvisioningError) as refused:
-        await clients.pools.patch_pool(
+    with pytest.raises(RefusalError) as refused:
+        await clients.operator.patch_pool(
             _PLAIN_POOL,
-            PoolUpdate(
+            stated(PoolUpdate(
                 provider_config={
                     "playbook_path": "playbooks/vm-operations.yaml",
                     "relay_id": "site-a",
                 }
-            ),
+            )),
         )
-    assert refused.value.status_code == 409
-    assert "kvm1" in str(refused.value) and "site-a" in str(refused.value)
-    assert (await clients.pools.get_pool(_PLAIN_POOL)).provider_config.get("relay_id") is None
+    assert refused.value.status == 409
+    assert "kvm1" in str(refused.value.body) and "site-a" in str(refused.value.body)
+    assert (await clients.operator.get_pool(_PLAIN_POOL)).provider_config.get("relay_id") is None
 
-    with pytest.raises(ComputeProvisioningError) as refused:
-        await clients.pools.patch_pool(
-            "bare-metal-pool", PoolUpdate(provider_config={"relay_id": "site-a"})
+    with pytest.raises(RefusalError) as refused:
+        await clients.operator.patch_pool(
+            "bare-metal-pool", stated(PoolUpdate(provider_config={"relay_id": "site-a"}))
         )
-    assert refused.value.status_code == 409
-    assert "bm1" in str(refused.value) and "site-a" in str(refused.value)
-    assert (await clients.pools.get_pool("bare-metal-pool")).provider_config == {}
+    assert refused.value.status == 409
+    assert "bm1" in str(refused.value.body) and "site-a" in str(refused.value.body)
+    assert (await clients.operator.get_pool("bare-metal-pool")).provider_config == {}
 
 
 async def _absent(clients, host_id: str) -> bool:
     try:
-        await clients.family.get_host(host_id)
-    except ComputeProvisioningError as missing:
-        return missing.status_code == 404
+        await clients.operator.get_host(host_id)
+    except RefusalError as missing:
+        return missing.status == 404
     return False

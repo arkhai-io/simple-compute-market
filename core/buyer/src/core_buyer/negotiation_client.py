@@ -2,9 +2,9 @@
 
 The buyer doesn't run a storefront or any HTTP server. They pick a
 seller, open a negotiation via HTTP, loop round-by-round until the
-thread ends, and return the outcome. Every request is authenticated by the
-buyer's injected marketplace signer so the seller can authorize the complete
-principal without requiring a chain wallet.
+thread ends, and return the outcome. The market's buyer supplies the calls to
+its storefront (``storefront_calls``), each signed by the buyer's marketplace
+principal, so the seller can authorize it without requiring a chain wallet.
 
 Public API:
     negotiate_with_seller(...) -> NegotiationOutcome
@@ -25,17 +25,13 @@ from __future__ import annotations
 
 import base64
 import binascii
-import json
 import logging
-import urllib.error
-import urllib.request
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any, Callable, Optional
 
-import injected_time
 from market_policy.negotiation_middleware import (
     NegotiationChainExhausted,
     NegotiationContext,
@@ -56,17 +52,9 @@ from market_core.schemas import (
     SettlementPlan,
     SettlementSelection,
 )
-from market_identity import (
-    EnvelopeCapture,
-    Identity,
-    MarketRequest,
-    Signer,
-    TrustedIdentitySet,
-    capture_envelope,
-    sign_market_request,
-    verify_market_response,
-)
-from market_identity.wire import CONTENT_DIGEST, SIGNATURE, SIGNATURE_INPUT
+from market_identity import Identity, TrustedIdentitySet
+
+from .storefront_calls import StorefrontCallsFactory
 
 
 DEFAULT_MAX_ROUNDS = 10
@@ -76,9 +64,9 @@ _RL_POLICY_NAMES = {"rl", "erc20_rl", "native_token_rl", "erc1155_rl"}
 DEFAULT_CHAIN_GUARDS: tuple[str, ...] = ("buyer_escrow_shape_guard",)
 
 #: Hook a domain package installs (at import, like the storefront's
-#: accepted-escrows synthesizer) so the chain loader can trigger
-#: self-registration of optional middlewares the core cannot import —
-#: today the VM plugin's torch RL strategy. Best-effort by contract.
+#: accepted-escrows synthesizer) so the chain loader can have it register
+#: middlewares the core cannot import: the VM plugin's torch RL strategy.
+#: Best-effort by contract.
 _RL_MIDDLEWARE_REGISTRAR: Callable[[], None] | None = None
 
 
@@ -88,11 +76,10 @@ def set_rl_middleware_registrar(fn: Callable[[], None] | None) -> None:
 
 
 def _maybe_register_rl_middleware() -> None:
-    """Trigger self-registration of the RL middleware, if a domain
-    package installed a registrar. Best-effort — if the strategy's
-    dependencies aren't installed, the middleware stays unregistered and
-    the chain loader's KeyError names it and the entry-point group that
-    would provide it."""
+    """Have the domain package register the RL middleware, if one installed a
+    registrar. Best-effort: with no registrar, or one that fails, the
+    middleware stays unregistered and the chain loader's KeyError names it and
+    the entry-point group that would provide it."""
     if _RL_MIDDLEWARE_REGISTRAR is None:
         return
     try:
@@ -166,9 +153,6 @@ def load_buyer_chain(
     if _policy_names_need_rl(names):
         _maybe_register_rl_middleware()
     return load_negotiation_chain(names)
-
-
-DEFAULT_TIMEOUT_SECONDS = 30.0
 
 
 def display_to_base_units(price: Any, decimals: Any, *, field: str) -> int:
@@ -629,189 +613,12 @@ def _validate_settlement_acceptance(
         )
 
 
-_MAX_RESPONSE_SKEW = 300
-
-
-class AuthenticatedHTTPError(RuntimeError):
-    """A storefront answered with an authenticated, verified non-success status.
-
-    Carries the status and the parsed body, which the response signature
-    covers, so a caller can tell one refusal from another by its contract
-    rather than by message text. Still a ``RuntimeError``, so callers that
-    treat any refusal as a failure are unaffected.
-    """
-
-    def __init__(self, message: str, *, status_code: int, body: Any) -> None:
-        super().__init__(message)
-        self.status_code = status_code
-        self.body = body
-
-
-def _header(headers: Mapping[str, str] | Any, name: str) -> str | None:
-    value = headers.get(name) if headers is not None else None
-    if value is not None:
-        return str(value)
-    if headers is None:
-        return None
-    lowered = name.lower()
-    for key, candidate in headers.items():
-        if str(key).lower() == lowered:
-            return str(candidate)
-    return None
-
-
-#: Every header the version 3 response signature is carried in.
-_RESPONSE_AUTHENTICATION_HEADERS = (SIGNATURE, SIGNATURE_INPUT, CONTENT_DIGEST)
-
-
-def _authentication_description(response_headers: Any) -> str | None:
-    """Say whether the answer carried its authentication, never with what; ``None``
-    when every field is present, so the signature itself decides."""
-
-    missing = [
-        name
-        for name in _RESPONSE_AUTHENTICATION_HEADERS
-        if not _header(response_headers, name)
-    ]
-    if len(missing) == len(_RESPONSE_AUTHENTICATION_HEADERS):
-        return "carried no response authentication"
-    if missing:
-        return (
-            "carried incomplete response authentication, missing "
-            + ", ".join(sorted(missing))
-        )
-    return None
-
-
-def _authenticated_json(
-    url: str,
-    body: dict[str, Any] | None,
-    *,
-    signer: Signer,
-    principal: Identity,
-    method: str,
-    operation: str,
-    resource: str | None,
-    expected_response_principals: TrustedIdentitySet,
-    timeout: float = DEFAULT_TIMEOUT_SECONDS,
-    request_id: str | None = None,
-    origin: int | None = None,
-    capture: EnvelopeCapture | None = None,
-) -> dict[str, Any]:
-    """Send one version 3 signed JSON request and verify its pinned response.
-
-    The request is addressed to ``expected_response_principals``, the storefront
-    principals the buyer accepts the answer from. ``resource`` names the one
-    object the operation acts on, or ``None`` for an operation with none. An
-    exact retry passes the ``request_id`` and ``origin`` of the request it
-    repeats; it is re-signed with a fresh ``created``. Both signed messages are
-    captured as records, the response's first.
-    """
-
-    if signer.identity != principal:
-        raise ValueError("buyer signer identity does not match request principal")
-    if not isinstance(expected_response_principals, TrustedIdentitySet):
-        raise ValueError("a pinned response principal set is required")
-    now = injected_time.now()
-    request = MarketRequest(
-        method=method.upper(),
-        role="buyer",
-        operation=operation,
-        resource=resource,
-        request_id=request_id or uuid.uuid4().hex,
-        origin=now if origin is None else origin,
-    )
-    data = b""
-    if body is not None:
-        data = json.dumps(
-            body,
-            separators=(",", ":"),
-            sort_keys=True,
-            ensure_ascii=False,
-        ).encode("utf-8")
-    signed = sign_market_request(
-        signer=signer,
-        request=request,
-        body=data,
-        created=now,
-        audience=expected_response_principals,
-    )
-    headers = {"Accept": "application/json", **signed.headers}
-    if body is not None:
-        headers["Content-Type"] = "application/json"
-    req = urllib.request.Request(
-        url, data=data if body is not None else None, headers=headers, method=request.method
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw_response = resp.read()
-            response_headers = getattr(resp, "headers", None)
-            response_status = int(getattr(resp, "status", 200))
-    except urllib.error.HTTPError as exc:
-        raw_response = exc.read()
-        response_headers = getattr(exc, "headers", None)
-        response_status = int(exc.code)
-    except Exception as exc:
-        raise RuntimeError(f"{method} {url} failed: {exc}") from exc
-    text = raw_response.decode("utf-8", errors="replace")
-
-    # A response with no authentication is indistinguishable by shape from one
-    # signed badly, and the two want different repairs: the first is usually a
-    # route, identity, or authorization problem several layers away, the second
-    # a protocol fault. The status and whether the answer was authenticated at
-    # all separate them. The body stays out -- that is what the redaction here
-    # is for -- and so do header values, which fingerprint the exchange.
-    missing = _authentication_description(response_headers)
-    if missing is not None:
-        raise RuntimeError(f"{method} {url} -> HTTP {response_status} {missing}")
-    verification = verify_market_response(
-        status=response_status,
-        headers=dict(response_headers or {}),
-        body=raw_response,
-        request=request.binding,
-        expected_principals=expected_response_principals,
-        now=injected_time.now(),
-        max_skew=_MAX_RESPONSE_SKEW,
-    )
-    if not verification.verified or verification.record is None:
-        raise RuntimeError(
-            f"{method} {url} response authentication failed: {verification.code.value}"
-        )
-    verified_at = injected_time.now()
-    capture_envelope(
-        capture,
-        envelope=verification.record,
-        raw_body=raw_response,
-        verified_at=verified_at,
-        expected_principals=expected_response_principals,
-    )
-    assert signed.record is not None
-    capture_envelope(
-        capture,
-        envelope=signed.record,
-        raw_body=data,
-        verified_at=verified_at,
-        expected_principals=TrustedIdentitySet(identities=(principal,)),
-    )
-
-    if text:
-        try:
-            payload = json.loads(text)
-        except ValueError as exc:
-            raise RuntimeError(
-                f"{method} {url} returned non-JSON: {text[:200]!r}"
-            ) from exc
-    else:
-        payload = {}
-    if not 200 <= response_status < 300:
-        raise AuthenticatedHTTPError(
-            f"{method} {url} -> authenticated HTTP {response_status}: {text[:500]}",
-            status_code=response_status,
-            body=payload,
-        )
-    if not isinstance(payload, dict):
-        raise RuntimeError(f"{method} {url} returned non-object JSON")
-    return payload
+def _stated_proposal(proposal: Mapping[str, Any]) -> dict[str, Any]:
+    """A proposal as a request states it: the settlement selection, which the policy chain
+    keeps inside its proposal, is a member of its own beside it."""
+    stated = dict(proposal)
+    selection = stated.pop("settlement_selection", None)
+    return {"proposal": stated} if selection is None else {"proposal": stated, "settlement_selection": selection}
 
 
 @dataclass(frozen=True)
@@ -836,8 +643,8 @@ class ResumeState:
     Built by ``market negotiate --from <run_id>``: the run-log gives
     us the server-assigned ``negotiation_id``, the rounds we've
     observed, and the seller's last-known proposal. We replay that
-    into the strategy and continue the round loop without going through
-    ``/api/v1/negotiate/new`` again (the seller has the thread already).
+    into the strategy and continue the round loop without opening the
+    negotiation again (the seller has the thread already).
     """
 
     negotiation_id: str
@@ -856,7 +663,7 @@ def negotiate_with_seller(
     *,
     seller_url: str,
     principal: Identity,
-    signer: Signer,
+    storefront_calls: StorefrontCallsFactory,
     listing_id: str,
     resolve_seller_principals: Callable[[], TrustedIdentitySet],
     initial_price: float,
@@ -877,9 +684,12 @@ def negotiate_with_seller(
     validate_advertised_plan: Callable[[SettlementPlan], None] | None = None,
     validate_acceptance: Callable[[NegotiationOutcome], None] | None = None,
     amount_codec: NegotiationAmountCodec | None = None,
-    capture: EnvelopeCapture | None = None,
 ) -> NegotiationOutcome:
     """Run a synchronous negotiation with one seller, round-by-round.
+
+    `storefront_calls` gives the calls to the seller's storefront, signed by
+    `principal`. `resolve_seller_principals` returns the principals the seller
+    answers with now, and is called once for each request.
 
     `initial_price` is what the buyer opens with (can be lower than max
     to haggle). `max_price` is the buyer's absolute ceiling — any seller
@@ -898,14 +708,14 @@ def negotiate_with_seller(
     is the buyer's proposed on-chain escrow tuple — picks one of the
     listing's ``accepted_escrows`` entries by ``(chain_name,
     escrow_address)`` and supplies the buyer-committable EscrowData
-    in ``fields`` plus ``expiration_unix``. Both are sent on
-    /api/v1/negotiate/new and validated server-side against the
+    in ``fields`` plus ``expiration_unix``. Both are sent in
+    the opening and validated server-side against the
     listing's acceptance set. Required for fresh starts; ignored in
     resume mode (the negotiation thread already has them committed).
 
     The negotiation_id is server-assigned (returned in the
-    /api/v1/negotiate/new response) and threaded through every subsequent
-    /negotiate/{neg_id} round; the buyer doesn't supply it.
+    opening's answer) and threaded through every subsequent
+    round; the buyer doesn't supply it.
 
     `on_round(round_idx, our_msg, their_reply)` is an optional observer
     hook (for CLI rendering, testing).
@@ -954,9 +764,16 @@ def negotiate_with_seller(
             on_round(round_idx, body, reply)
         return outcome
 
-    seller_url = seller_url.rstrip("/")
-    if signer.identity != principal:
-        raise ValueError("buyer signer identity does not match negotiation principal")
+    trusted_seller_principals: TrustedIdentitySet
+
+    def _trusted() -> TrustedIdentitySet:
+        """The principals this request's answer is accepted from, kept to hold the
+        seller its answer names to."""
+        nonlocal trusted_seller_principals
+        trusted_seller_principals = resolve_seller_principals()
+        return trusted_seller_principals
+
+    calls = storefront_calls(seller_url.rstrip("/"), _trusted)
     transcript: list[NegotiationRound] = []
     # Captured from the seller's round-0 response and threaded forward.
     # The seller commits to these at /negotiate/new (they're persisted on
@@ -1084,7 +901,7 @@ def negotiate_with_seller(
 
     neg_id: str | None
     if resume is not None:
-        # Resume mode: skip /api/v1/negotiate/new and the first counter exchange.
+        # Resume mode: skip the opening and the first counter exchange.
         # We trust the run-log's recorded transcript and the seller's last
         # counter proposal; the strategy decides our next move from there.
         if resume.last_seller_proposal is None:
@@ -1110,7 +927,7 @@ def negotiate_with_seller(
                 break
         round_idx = max(1, resume.rounds_completed)
     else:
-        # --- Round 0: /api/v1/negotiate/new ---------------------------------------
+        # --- Round 0: the opening -------------------------------------------------
         if provision_terms is None:
             raise RuntimeError(
                 "provision_terms is required for fresh negotiations "
@@ -1216,20 +1033,9 @@ def negotiate_with_seller(
             "listing_id": listing_id,
             "buyer_principal": principal.model_dump(mode="json"),
             "provision_terms": _dump_payload(provision_terms, mode="json"),
-            "proposal": pinned_proposal,
+            **_stated_proposal(pinned_proposal),
         }
-        trusted_seller_principals = resolve_seller_principals()
-        reply = _authenticated_json(
-            f"{seller_url}/api/v1/negotiate/new",
-            new_body,
-            signer=signer,
-            principal=principal,
-            method="POST",
-            operation="negotiate_new",
-            resource=listing_id,
-            expected_response_principals=trusted_seller_principals,
-            capture=capture,
-        )
+        reply = calls.negotiate_new(new_body, request_id=uuid.uuid4().hex)
 
         if amount_codec is not None and amount_codec.validate_reply is not None:
             amount_codec.validate_reply(reply)
@@ -1327,11 +1133,11 @@ def negotiate_with_seller(
         # From here on seller_action should be "counter".
         if seller_action != "counter":
             raise RuntimeError(
-                f"Unexpected seller action on /api/v1/negotiate/new: {seller_action!r}"
+                f"Unexpected seller action on opening a negotiation: {seller_action!r}"
             )
         if not neg_id:
             raise RuntimeError(
-                "/api/v1/negotiate/new returned counter but no negotiation_id"
+                "The seller countered an opening and named no negotiation_id"
             )
 
         transcript.append(
@@ -1402,20 +1208,14 @@ def negotiate_with_seller(
             # Release it with a protocol-level exit before erroring, so
             # the seller isn't left holding state until a watchdog.
             try:
-                _authenticated_json(
-                    f"{seller_url}/api/v1/negotiate/{neg_id}",
+                calls.negotiate_continue(
+                    neg_id,
                     {
                         "action": "exit",
                         "reason": "buyer_chain_no_decision",
                         "buyer_principal": principal.model_dump(mode="json"),
                     },
-                    signer=signer,
-                    principal=principal,
-                    method="POST",
-                    operation="negotiate_continue",
-                    resource=neg_id,
-                    expected_response_principals=resolve_seller_principals(),
-                    capture=capture,
+                    request_id=uuid.uuid4().hex,
                 )
             except Exception as notify_exc:
                 logger.warning(
@@ -1424,8 +1224,10 @@ def negotiate_with_seller(
                 )
             raise
 
+        # A buyer's policy rejects a counter by leaving the negotiation, which
+        # is the one refusal a storefront admits from its buyer.
         body: dict[str, Any] = {
-            "action": next_move.action,
+            "action": "exit" if next_move.action == "reject" else next_move.action,
             "buyer_principal": principal.model_dump(mode="json"),
         }
         if next_move.action in ("counter", "accept"):
@@ -1433,22 +1235,11 @@ def negotiate_with_seller(
                 raise RuntimeError(
                     f"chain returned {next_move.action!r} without a proposal"
                 )
-            body["proposal"] = _wire_proposal(next_move.proposal)
+            body.update(_stated_proposal(_wire_proposal(next_move.proposal)))
         elif next_move.action in ("exit", "reject"):
-            body["reason"] = next_move.reason or "buyer_exit"
+            body["reason"] = next_move.reason or f"buyer_{next_move.action}"
 
-        trusted_seller_principals = resolve_seller_principals()
-        reply = _authenticated_json(
-            f"{seller_url}/api/v1/negotiate/{neg_id}",
-            body,
-            signer=signer,
-            principal=principal,
-            method="POST",
-            operation="negotiate_continue",
-            resource=neg_id,
-            expected_response_principals=trusted_seller_principals,
-            capture=capture,
-        )
+        reply = calls.negotiate_continue(neg_id, body, request_id=uuid.uuid4().hex)
 
         if amount_codec is not None and amount_codec.validate_reply is not None:
             amount_codec.validate_reply(reply)

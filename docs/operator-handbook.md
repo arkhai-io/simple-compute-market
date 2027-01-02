@@ -15,8 +15,9 @@ It sits beside three other kinds of document:
   Where this handbook and a specification disagree, the specification is right
   and this handbook is corrected.
 - The seller quickstarts, [`seller-quickstart.md`](seller-quickstart.md) and
-  [`bare-metal-seller-quickstart.md`](bare-metal-seller-quickstart.md), walk
-  through a first setup under Compose.
+  [`bare-metal-seller-quickstart.md`](bare-metal-seller-quickstart.md), and the
+  registry's, [`indexer-quickstart.md`](indexer-quickstart.md), walk through a first
+  deployment with the Helm charts.
 
 ## Definition documents
 
@@ -189,13 +190,9 @@ them.
 The seed applies once: it records no digest, a site holding pools is never
 seeded, and an edit to the seed reaches no existing site. To start a fresh site
 with other pools while administering them through the API, point
-`pool_seed_path` at your own pool document:
-
-- under Helm, put the document in the provisioning chart's `configFiles` (for
-  example as `pool-seed.yaml`) and set `config.pool_seed_path` to
-  `/app/config/pool-seed.yaml`;
-- under Compose, mount the file into the provisioning service and set
-  `PROVISIONING_POOL_SEED_PATH` to its path in an override file.
+`pool_seed_path` at your own pool document: put it in the provisioning chart's
+`configFiles` (for example as `pool-seed.yaml`) and set `config.pool_seed_path` to
+`/app/config/pool-seed.yaml`.
 
 A relative path resolves against the directory of `settings.toml`. An empty
 `pool_seed_path` starts a fresh site with no pool. A seed that applies and is
@@ -224,11 +221,9 @@ a second pool:
 ### Host definitions
 
 A host document holds a top-level `hosts` list. It is configured by
-`host_definitions_path`, under Helm `definitions.hosts`, and under the Compose
-stacks by the file the stack mounts and names with
-`PROVISIONING_HOST_DEFINITIONS_PATH`. Each entry has the host registration
-API's field names: `host_id`, an optional `pool_id`, an optional `enabled`, and
-a `connection` of `kind`, a required `version`, and `public` — for `ssh`,
+`host_definitions_path`, under Helm `definitions.hosts`. Each entry has the host
+registration API's field names: `host_id`, an optional `pool_id`, an optional
+`enabled`, and a `connection` of `kind`, a required `version`, and `public` — for `ssh`,
 `ssh_host`, `ssh_user`, `ssh_port`, `public_host`, `public_port`, `key_path`,
 and `host_keys`:
 
@@ -279,8 +274,8 @@ membership".
   `enabled`. A declaration naming a host that is not registered is treated the
   same way, so register a host before declaring its capacity.
 - **The document names a key; it never carries one.** `key_path` is a file on
-  the service's filesystem — under Helm a Secret volume you mount, under Compose
-  the key file the stack mounts. An entry naming no `key_path` keeps the stored
+  the service's filesystem, which the provisioning chart mounts from the Secret
+  `sshKey.secretName` names. An entry naming no `key_path` keeps the stored
   host's protected key, and is refused for a host whose key is a key file, or
   for a new host. An entry stating `connection.secrets` is refused. Registering
   a host with key material is done through the API: `POST /api/v1/hosts` with
@@ -349,9 +344,7 @@ The provisioning service reads no INI at startup. `inventory_ini` and
 `inventory_path` are retired: a configuration stating either, in any layer and
 with any value, an empty one included, refuses to start, naming
 `host_definitions_path`. The upgraded service keeps every registered host and,
-until a host document is configured, applies none.
-
-Under Helm:
+until a host document is configured, applies none. To upgrade:
 
 1. Before upgrading, drop `inventory_ini` from the provisioning-secrets Secret
    the release mounts, even where it is empty, and any `inventory_path` you set.
@@ -360,17 +353,6 @@ Under Helm:
 4. Edit the export into the site's host document, and validate it.
 5. Set it as `definitions.hosts` and upgrade the release again. The first start
    with it applies it.
-
-Under Compose, both seller stacks require a host document, so:
-
-1. Remove `inventory_path` and `inventory_ini` from the provisioning service's
-   configuration, including any `PROVISIONING_INVENTORY_PATH` or
-   `PROVISIONING_INVENTORY_INI` variable an override file sets.
-2. Start the upgraded stack once with a host document holding `hosts: []`,
-   which applies nothing and leaves every host as it is.
-3. Export the registry, edit the export into the site's host document, and
-   validate it.
-4. Mount it in place of the empty one and restart the provisioning service.
 
 #### The INI import route
 
@@ -543,9 +525,10 @@ ways:
     -d '{"fingerprint": "SHA256:Q1m9xkP3…"}'
   ```
 
-  The family client's `capture_host_key(host_id, fingerprint, replace=False)`
-  makes the same call. The capture probes the host again and records the key
-  only when it presents the fingerprint you named, answering the endpoint and
+  The provisioning client's `capture_host_key(host_id, body)`, whose body names
+  the `fingerprint` and may state `replace`, makes the same call. The capture
+  probes the host again and records the key only when it presents the
+  fingerprint you named, answering the endpoint and
   the pinned fingerprints. It answers 404 for an unknown host, 422 for a host
   whose connection kind presents no key or for a malformed fingerprint (not
   `SHA256:` and a base64 digest), and, recording nothing, 409 with a `code`:
@@ -660,6 +643,12 @@ the configuration packaged with the service's Ansible distribution. The
 contract is the `physical-provisioning` requirement "Ansible output is kept only
 redacted unless an operator configures otherwise".
 
+A configuration of your own also decides where Ansible finds its collections: one
+stating `home` or `collections_path` must keep `/home/appuser/.ansible/collections`,
+where the image installs them, on that path. The shared roles the playbooks name are
+found through the service's `ansible_roles_path` whatever the configuration states;
+set it in a profile only where the roles are not at the image's path.
+
 - **The packaged configuration keeps no log file.** Ansible's output is kept
   only where the service redacts it: a job's logs, and a connectivity check's
   result.
@@ -724,8 +713,8 @@ The settings are
 [`physical-provisioning`'s "Operator events"](../openspec/specs/physical-provisioning/configuration.md#operator-events),
 and the kinds, with what each carries, are
 [`operator-events.md`](guidance/repository/operator-events.md#the-provisioning-services-operator-events).
-Every route below needs the `admin` role, and each has a typed method on
-`SyncComputeProvisioningClient` (and `ComputeProvisioningClient`), named beside it.
+Every route below needs the `admin` role, and each has a method on
+`ComputeProvisioningClient`, named beside it, and the same method's `_sync` form.
 
 ### Reading a job's failure class
 
@@ -848,8 +837,8 @@ POST /api/v1/events/destinations/storefront@storefront.example:8443~seller/resum
 {}
 ```
 
-(`resume_event_destination(name)`). A name two consumers share needs
-`{"consumer": "<consumer>"}` (`consumer=`); an unknown name is refused
+(`resume_event_destination(name, {})`). A name two consumers share needs
+`{"consumer": "<consumer>"}` as its body; an unknown name is refused
 `404 unknown_destination`, a shared one without its consumer
 `409 ambiguous_destination`, a retired one `409 destination_retired`, and an active
 one is answered as it is. The resumed destination receives, in order, the reports it
@@ -966,32 +955,59 @@ It prints one JSON line and exits 0 when the read succeeded:
 
 The line never contains the key.
 
-**A dispute authority is proven with `check-mediation`.** A VM storefront's
-`[[DisputeCredential]]` for an authority whose certificate chains to a private CA
-names the bundle as `ca_bundle_path`, a file the pod mounts; the chart's CA mount,
-`/etc/arkhai/ca/ca-bundle.pem`, serves when the same bundle covers it. Set the
-agent's `tests.mediationOrigin` to the authority's origin, and `helm test
-<release>` runs the agent's `<agent>-mediation-check` pod: `market-storefront
-check-mediation --origin <origin>`, one authenticated read of the authority's
-respondent listing with the credential whose `origin` is exactly that one. Rerun
-it after any change to the credential or its bundle, or run it in the running
-pod:
+**A dispute authority is proven with `check-mediation`.** Each storefront has the
+command: `market-storefront check-mediation --origin <origin>`,
+`bare-metal-storefront check-mediation --origin <origin>` and
+`apicredits-storefront check-mediation --origin <origin>`. It makes one
+authenticated read of the authority's respondent listing, with the
+`[[DisputeCredential]]` whose `origin` is exactly that one, then reads the
+authority's public description and checks that it holds the rule system the
+storefront's options under that authority name. Run it in the running pod:
 
 ```console
 kubectl exec deploy/<storefront deployment> -- market-storefront check-mediation --origin <authority origin>
 ```
 
+A credential for an authority whose certificate chains to a private CA names the
+bundle as `ca_bundle_path`, a file the pod mounts; the chart's CA mount,
+`/etc/arkhai/ca/ca-bundle.pem`, serves when the same bundle covers it. The VM chart
+also runs the check as a Helm test: set the agent's `tests.mediationOrigin` to the
+authority's origin, and `helm test <release>` runs the agent's
+`<agent>-mediation-check` pod.
+
+**Nothing runs the check for you, and a wrong rule system cannot be corrected in a
+deal.** The authority refuses no rule system's name: under one it does not hold, a
+deal's cases take its default, and the name in an accepted Agreement stays. A
+storefront publishes and trades as soon as it restarts, so the name is made right
+before the check, not by it:
+
+1. Whoever writes a name, in the storefront's own `[[Dispute]]` entry or in a
+   registry's recommendation, copies it from `rule_systems` in the authority's public
+   description, which its origin serves at `/`.
+2. Run `check-mediation` as soon as the storefront has restarted with the name, its
+   own or a recommended one; a storefront started by hand is checked before it
+   starts, since the command needs no running server. Run it again after any change to
+   the credential, its bundle, the entry or the recommendation, and when the authority
+   says its rule systems changed.
+
 It prints one JSON line, `{"check": "mediation", "outcome": …, "origin": …}`, and
-exits 0 when the read succeeded, whatever the listing held; 1 when a step failed,
-the line naming the `step` and a fixed-text `detail`; and 2 on a malformed origin.
-It files, rules and changes nothing, and never prints the token:
+exits 0 when every step succeeded, 1 when one failed, the line naming the `step` and a
+fixed-text `detail`, and 2 on a malformed origin. An `ok` line states the
+`rule_system` a case under the storefront's options takes, the one they name or the
+authority's default, and `mechanical_rules`, whether that one holds the rules that rule
+a seller's own filing without a person: `false` is a seller's legitimate choice. For an
+authority the storefront holds a credential for and no longer offers, it says instead
+that the storefront's options do not name it. The command files, rules and changes
+nothing, and never prints the token:
 
 | `step` | What failed | Look at |
 |---|---|---|
-| `configuration` | no credential, or more than one, names the origin; its identity or origin is refused; or its CA bundle cannot be loaded | the overlay's `[[DisputeCredential]]`, its `ca_bundle_path`, the pod's mounts |
+| `configuration` | the storefront's configuration cannot be read; no credential, or more than one, names the origin; its identity or origin is refused; its CA bundle cannot be loaded; or the authority describes itself with another account, record key or `params` than the entry the options take | the overlay's `[[DisputeCredential]]`, its `ca_bundle_path`, the pod's mounts; the `[[Dispute]]` entry or the registry's recommendation |
 | `credential` | the variable a buyer-style `api_key_env` names is unset or empty | the overlay: a storefront states `api_key` |
 | `transport` | the authority could not be reached over a trusted connection, or answered outside its contract | the origin, the network path, the CA bundle |
 | `refused` | the authority refused the read; `code` is its error code | the token |
+| `registry` | a registry whose recommendation decides the rule system could not be read, or its recommendation could not be | the registry, then run the check again; an entry of the storefront's own needs no registry |
+| `rule_system` | the authority does not hold the rule system the options name; the `detail` names it and the default its cases would take | the entry's or the recommendation's `rule_system`, against the authority's description; deals already accepted under the name keep it |
 
 ### Changing the payments service mode
 
@@ -1011,9 +1027,11 @@ issuance afterwards (`settlement-configuration`'s
 
 ## Serving rate deals
 
-A VM storefront declaring `[Settlement.rate_servicing.arkhai_payments]` sells
-on-demand and spot deals paid period by period
-([seller quickstart, "Offering on-demand and spot"](seller-quickstart.md#offering-on-demand-and-spot)).
+A VM or bare-metal storefront declaring `[Settlement.rate_servicing.arkhai_payments]`
+sells on-demand and spot deals paid period by period, with a setup charge where the
+declaration states `setup = true` and a clause prices one (["Offering on-demand and
+spot" for VMs](seller-quickstart.md#offering-on-demand-and-spot) and
+[for whole hosts](bare-metal-seller-quickstart.md#offering-on-demand-and-spot)).
 Such a deal runs until a stop at the payment authority — the buyer's, a spot seller's,
 its funds running out, its term end, or the dispute authority's — and its storefront
 services it for as long as it runs. The storefront's administrator reads its deals
@@ -1105,7 +1123,8 @@ leeway of its own.
 release committed, or one whose deal accepted no delivery deadline in a pool
 resolving `none`, has a null `activation_deadline_utc`,
 and the site ends it only at its `lease_end_utc`. As the provisioning service's
-administrator, list the VM leases still active:
+administrator, list the leases still active, a VM storefront's with
+`offering_mode=vm` and a bare-metal storefront's with `offering_mode=bare_metal`:
 
 ```text
 GET /api/v1/contract/leases?status=active&offering_mode=vm
@@ -1129,7 +1148,7 @@ Its `deal_ref.negotiation_id` names the storefront's deal.
   cycle that services the deal with a successful payment read records the
   non-delivery. While the payment authority
   is out of reach no cycle does: prove the storefront's access with
-  `market-storefront check-payments` ("Payments access" above). A storefront whose
+  `check-payments` ("Payments access" above). A storefront whose
   loops are held resumes them with `POST /api/v1/admin/lifecycle/resume`.
 - To end the deal at once, `POST /api/v1/admin/deals/{negotiation_id}/interrupt`
   with `{"interruption_kind": "failure", "reason": "<why>"}` records the operator's
@@ -1246,7 +1265,7 @@ outstanding:
 | `payment_running` | A payment part has no verified stop or end at the payment authority | See the ruled end with no stop below; otherwise wait for the stop the deal's terms give |
 | `case_open` | A case is open at the dispute authority | Nothing: the authority rules or dismisses it |
 | `case_unobserved` | The dispute authority has not yet been read | Wait for the next servicing cycle; if it persists, prove the storefront's reach of the authority with `check-mediation` ("Payments access" above) |
-| `filing_unanswered` | A filing of the deal's own has no answer from the dispute authority: a `delivery_end` the storefront journaled that is unsent, waiting for the Agreement's start, or of pending or unknown outcome. `filings` in `GET /api/v1/admin/lifecycle/{negotiation_id}` gives each filing's outcome and its reason | One waiting for the Agreement's start is sent once the start has passed, and a later filing waits while an earlier one is unanswered: wait. A servicing cycle sends a pending or unknown filing again each time it services the deal, under the filing's own operation key, so the authority records it once; run one with `POST /api/v1/admin/lifecycle/deal-servicing/run-cycle` and read the deal again. If it persists, prove the storefront's reach of the authority with `check-mediation` |
+| `filing_unanswered` | A filing of the deal's own has no answer from the dispute authority: a `delivery_end` the storefront journaled that is unsent, waiting for the Agreement's start, or of pending or unknown outcome, a claim whose end the authority's clock has not reached among them. `filings` in `GET /api/v1/admin/lifecycle/{negotiation_id}` gives each filing's outcome and its reason | One waiting for the Agreement's start is sent once the start has passed, and a later filing waits while an earlier one is unanswered: wait. A servicing cycle sends a pending or unknown filing again each time it services the deal, under the filing's own operation key, so the authority records it once; run one with `POST /api/v1/admin/lifecycle/deal-servicing/run-cycle` and read the deal again. If it persists, prove the storefront's reach of the authority with `check-mediation` |
 
 What the read and the list show for each outcome:
 
@@ -1262,11 +1281,14 @@ What the read and the list show for each outcome:
 | A ruling of reversals only | Delivery goes on; the reversals show in the payment authority's view (`authority.events`) |
 | No usable credential for the deal's dispute authority | `repair_required`: supply its `[[DisputeCredential]]` in the runtime Secret's overlay and prove it with `check-mediation` |
 
-How a dispute authority dismisses and rules cases, any advisory time to rule it
-publishes, and its continuity are its own published policy and procedures; read them
-where the authority publishes them. An `arkhai.mediation.v1` authority's description
-names the `contact` where its people are reached. This handbook restates none of
-them.
+Who rules a case is the rule system the deal's Agreement names, or the authority's
+default where it names none: a chain of adjudicators, each ruling the case or passing
+it on, and the authority's operator for a case none of them rules. How a dispute
+authority dismisses and rules cases and its continuity are its own published policy
+and procedures; read them where the authority publishes them. An
+`arkhai.mediation.v1` authority's public description states its rule systems, its
+default and the `contact` where its people are reached, and no time to rule. This
+handbook restates none of them.
 
 ## Introduction custody on a storefront
 
@@ -1478,8 +1500,8 @@ registry changes no key it already holds.
 ## Registry account issuers
 
 A registry authenticates the accounts of buyers who sign in through an account service
-only when its operator pins that service's keys: `config.accountIssuers` in the
-registry chart's values, or `REGISTRY_ACCOUNT_ISSUERS` in a Compose profile
+only when its operator pins that service's keys, as `config.accountIssuers` in the
+registry chart's values
 ([registry discovery configuration, "Account issuers"](../openspec/specs/registry-discovery/configuration.md#account-issuers)).
 The keys are public, so they go in values, never in a Secret, and the registry lists
 the issuers in its descriptor's `accountIssuers`. A registry trusting an issuer still
@@ -1544,9 +1566,6 @@ container log, saved to a file so each query below reads the same lines:
 ```console
 kubectl logs deploy/<registry deployment> -c registry > registry.log
 ```
-
-Under Compose, `docker compose logs --no-color <registry service> > registry.log`
-serves equally; the queries ignore the prefix Compose adds.
 
 1. **Which key wrote listing L.** Read the listing, `GET /listings/L`, a signed read
    made through the registry's client by a profile that pins the registry's
@@ -1627,10 +1646,9 @@ serves equally; the queries ignore the prefix Compose adds.
 The answer lasts only as long as the deployment keeps the registry's logs. The
 kubelet rotates a container's log, and `kubectl logs` reads only its newest file,
 with `--previous` the container before; the registry Deployment's `Recreate`
-strategy replaces its pod on every upgrade that changes it, and a Compose container
-recreated starts a new log, so the lines go with them unless the deployment ships
-container logs elsewhere. Admitted lines are INFO, so they are written only while
-the log level, `config.logLevel` in the chart and `LOG_LEVEL` under Compose, is
+strategy replaces its pod on every upgrade that changes it, so the lines go with it
+unless the deployment ships container logs elsewhere. Admitted lines are INFO, so
+they are written only while the log level, the chart's `config.logLevel`, is
 `info`, the default, or lower. An exact retry the registry answers from its first
 attempt's recorded outcome writes no line, the first attempt's line attributing the
 write; a retry presenting a key revoked since is still answered with that outcome,
@@ -1696,9 +1714,9 @@ A caller follows these rules:
    key, it was minted and the withdrawal leaves it as it is: while its `revoked_at` is
    null it stays usable until you revoke it as in step 3.
 
-**A program that calls these routes** can build against the recorded contract in the
-registry package, `core_registry/contract_data/`: the OpenAPI document and the recorded
-cases of the issuance, the withdrawal and the revoke
+**A program that calls these routes** can build against the contract in the registry
+package: its API's specification, `core_registry/openapi.json`, and the recorded cases of
+the issuance, the withdrawal and the revoke, in `core_registry/contract_data/`
 ([registry discovery architecture, "The recorded contract"](../openspec/specs/registry-discovery/architecture.md#the-recorded-contract)).
 Pin the files by revision and digest, and branch on an answer's status and `code`, never
 on its `detail`.
@@ -2029,13 +2047,15 @@ For each service, in its own deployment:
    release the refusal names before deploying, as "Supported databases" says. Back
    up and preview both API-credit databases before deploying either, and deploy
    neither if either is refused.
-3. **Deploy.** Under Helm the init container runs the command before the
-   application; under Compose the service's command runs it before the
-   application. A v0.3.0 database is adopted: its v0.3.0 records, and any an
-   earlier release wrote, are replaced by the baseline's without running the
-   baselines, and the migrations after the baseline are applied. If the migration fails, the application does not start;
-   the init container's or the container's log names the migration that failed,
-   and the migrations before it stay applied.
+3. **Deploy.** Under the charts an init container runs the command before the
+   application. The API-credit market has no chart: its service's image runs the
+   command before the application, and its storefront's does not, so run
+   `apicredits-storefront-migrate` before `apicredits-storefront serve`. A v0.3.0
+   database is adopted: its v0.3.0 records, and any an earlier release wrote, are
+   replaced by the baseline's without running the baselines, and the migrations after
+   the baseline are applied. If the migration fails, the application does not start;
+   that container's log names the migration that failed, and the migrations before it
+   stay applied.
 4. **Verify** with `--check`, which now exits 0, and the service's health.
 5. **For compute provisioning, pin or adopt its hosts.** The upgrade marks every
    host it holds pending adoption; check system status's
@@ -2048,6 +2068,30 @@ For each service, in its own deployment:
 
 To roll back, deploy the earlier image over the backup taken in step 1, never
 over the migrated database.
+
+### Naming a rule system
+
+A `[[Dispute]]` entry, a storefront's, a buyer's or a registry's recommendation, may
+state a `rule_system`, a `dispute_window_seconds` and a `case_hold_max_seconds`
+([dispute authority preferences](../openspec/specs/settlement-configuration/configuration.md#dispute-authority-preferences)).
+Marketplace 0.5.0 knows none of the three: its registry, storefronts and buyers refuse
+an entry stating one, a storefront reading such a recommendation fails to start, and
+its buyers refuse an option naming a rule system. So upgrade first, then state them:
+
+1. Upgrade the registry, then every storefront publishing to it and the buyers that
+   buy from them, with their configuration as it is. Options stay as they were.
+2. Copy the rule system's name from the authority's public description, state it in the
+   storefront's entry or the registry's recommendation, and restart what reads it.
+3. Run each storefront's `check-mediation` at once (["Payments access"](#payments-access)).
+
+**A storefront holding a deal that names a rule system does not go back to 0.5.0**,
+whose reading of the deal's terms refuses the key. Drain those deals first.
+
+**A deal that names no rule system takes the authority's default**, every deal accepted
+under 0.5.0 among them. A seller's filing on such a deal is ruled without a person only
+where the default holds the mechanical rules; otherwise the authority's operator rules
+it. An authority an operator runs is therefore given a default rule system holding the
+mechanical rules when it is upgraded to a release with rule systems.
 
 ### Rolling back past pool constraints
 
@@ -2106,7 +2150,7 @@ sequence:
      --scope publication --write --backup
    ```
 
-4. Repeat `--check` for every file and render the Helm or Compose deployment.
+4. Repeat `--check` for every file and render the Helm release.
    Do not proceed if a migration, typed configuration validation, generated
    schema check or image/config schema check fails.
    Validation reaches beyond what `config migrate` reads: rendering applies the
@@ -2374,8 +2418,8 @@ sequence:
 - **API-credit databases are adopted as a pair.** The API-credit storefront's and
   service's v0.3.0 databases are adopted in place, keeping their keys, grants,
   balances and issued credentials. Back up and preview both before deploying either.
-  Under Compose the service migrates first, and the storefront only once the service
-  is healthy:
+  Start the service first, which migrates its own, and the storefront only once the
+  service is healthy:
   - if the service's migration fails, the storefront does not start and its
     database is untouched;
   - if the storefront's migration fails after the service's succeeded, the
@@ -2387,7 +2431,9 @@ sequence:
 
 ## Upgrading from marketplace 0.5.0
 
-A deployment under the charts upgrades with its values unchanged. Three changes
+A deployment under the charts upgrades with its values unchanged; a rule system is
+named only once the registry, the storefronts and the buyers are all upgraded
+(["Naming a rule system"](#naming-a-rule-system)). Three changes
 reach a storefront or provisioning service whose configuration an operator writes
 by hand, and each refuses startup until it is made, so make them before the
 upgrade: under the charts' `Recreate` strategy a refusal is an outage until the

@@ -284,6 +284,37 @@ wheelhouse or pushes it.
 - From the repository root, `make test-build-inventory` runs its `make test` and is
   part of `make test` and the Tests workflow's matrix.
 
+### `openapi-build/`
+
+What a repository builds from its OpenAPI 3.1 specifications (distribution
+`arkhai-openapi-build`, import `openapi_build`, one command, `openapi-build`): it refuses a
+specification no client can be made from, generates Python classes and clients, refuses an
+incompatible difference that a specification's version hides, and compiles a TypeScript
+client of each. A repository states its services in `openapi-build.toml` and may name a
+module of its own rules; this repository's file is at its root, and its rules are
+`kit/authenticated-requests`'s. The tool pins the programs it downloads, by SHA-256. Its
+[README](openapi-build/README.md) is its interface, and its specification is
+[`openapi-build`](../openspec/specs/openapi-build/spec.md). What this repository generates
+from a specification, and why, is
+[`service-api-contracts`' architecture](../openspec/specs/service-api-contracts/architecture.md).
+
+It is no release component: no root target builds it into the wheelhouse or pushes it.
+Another repository takes its published wheel by version and SHA-256. Here it runs from this
+checkout's source, and no service, client or kit depends on it or imports it. Generation
+needs the standard library alone, so it runs before any wheel is built, and
+`scripts/uv_project.py` and `scripts/api_specifications.py` reach its source the same way.
+
+- `make test` (in its directory) type-checks the package and runs its unit tests, the
+  structure test holding its boundary among them, and its external-process integration
+  tests, over a sample service that names nothing of this marketplace. A test whose
+  program the machine has not got skips, except under `API_GENERATORS_REQUIRED=1`.
+- `make build` builds its wheel into its own `dist/`, or into `DIST_DIR`.
+- From the repository root, `make test-openapi-build` runs its `make test` and is part of
+  `make test` and the Tests workflow's matrix, whose job sets the gate variable.
+- `make generate-api-code`, `check-api-specifications`, `compare-api-specifications`,
+  `check-typescript-clients` and `install-openapi-generator` run its commands over this
+  repository's specifications; the Tests workflow runs the three checks in one job.
+
 ## Lane collaborators
 
 A lane collaborator is a stand-in for a service outside this repository, run by
@@ -307,6 +338,31 @@ repository root as its context so its Dockerfile can copy the wheelhouse. The
 root's `make build-tools` builds every lane double's image (the standalone
 components' images are `make build`'s); it is part of `make build-dev` and each
 lane's `build-e2e-*` target, and nothing pushes the images.
+
+### `drawio-svg/`
+
+Renders a draw.io source to the SVG that is its export (distribution
+`arkhai-drawio-svg`, import `drawio_svg`): shapes as shapes and text as text, the
+drawing alone, from the source's bytes alone, so the same source renders to the
+same bytes anywhere. It draws four kinds of cell, a rounded rectangle, a dot, a
+label and a connector, and refuses a source holding anything else, naming every
+problem at once by a stable code. Its two commands render each source's export
+beside it and check a committed export against its source; a third prints the graph
+a source's data states, its boxes and the edges joining them, for whoever holds a
+drawing to a model. Its test vectors,
+package data the built wheel ships, hold a renderer in any language to the same
+exports and refusals. It depends on the standard library alone and starts no
+process. Its [README](drawio-svg/README.md) is its interface.
+
+- `make test` (in its directory) type-checks the package, then runs its unit
+  tests, the vectors and the structure test among them, and the external-process
+  integration tests of its commands and of its built wheel.
+- `make build` builds its wheel into its own `dist/`.
+- From the repository root, `make test-drawio-svg` runs its `make test` and is part
+  of `make test` and the Tests workflow's matrix. `make diagrams` renders every
+  diagram's export from its source, and `make check-diagrams`, which the Tests
+  workflow's `check · diagrams` job runs, fails where an export is not what its
+  source renders ([`diagrams.md`](../docs/guidance/repository/diagrams.md)).
 
 ### `payments-lane-double/`
 

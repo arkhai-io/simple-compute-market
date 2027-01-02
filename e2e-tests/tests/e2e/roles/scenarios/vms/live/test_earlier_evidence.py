@@ -26,12 +26,11 @@ case closed (``producer_assertions.assert_payee_revision_ruled``). No operator
 endpoint is called, and no stage runs after the assertion.
 
 Every stage requires the module's one observation, whose outcome the module
-logs at its end (``helpers/qualification.py``). An authority that does not
-advertise mechanical revisions, or serves a description the vendored
-contract's schema refuses, is a blocked skip naming that requirement at the
-module's ``mechanical_revisions`` fixture, so the observation is unproven,
-never made. In no lane: a
-lane-owned payments or mediation target is a blocked skip. Its topology
+logs at its end (``helpers/qualification.py``). A recommended rule system whose
+mechanical rules rule no revisions, or that the authority does not hold, is a
+blocked skip naming the requirement at the module's ``rule_system`` fixture,
+before anything is bought, so the observation is unproven, never made. In no
+lane: a lane-owned payments or mediation target is a blocked skip. Its topology
 requirements are ``e2e-tests/README.md``'s "Live verification".
 """
 
@@ -63,6 +62,18 @@ from tests.e2e.roles.helpers.compute_deal_stages import (
     Stage09c2_ArmTeardownGate,
     Stage09c_LeaseRecorded,
 )
+from tests.e2e.roles.helpers.live_stages import (
+    MECHANICAL_REVISIONS,
+    REVISION,
+    Live00_LabelledLiveEvidence,
+    LiveDispute07_FirstPeriodHeld,
+    LiveRevision07_SiteEndsTheLeaseUnheard,
+    LiveRevision08_SecondPeriodHeld,
+    LiveRevision09_StorefrontFilesAsPayee,
+    LiveRevision10_EarlierRulingRead,
+    LiveRevision11_StorefrontFilesTheRevision,
+    LiveRevision12_RevisionRulingRead,
+)
 from tests.e2e.roles.helpers.live_verification import Provenance
 from tests.e2e.roles.helpers.rate_servicing_stages import SPOT_NOTICE_SECONDS
 from tests.e2e.roles.helpers.recurring_purchase_stages import (
@@ -77,17 +88,6 @@ from tests.e2e.roles.scenarios.vms.host_registry import (
     E2E_LIVE_EARLIER_EVIDENCE_POOL_ID,
     E2E_LIVE_EARLIER_EVIDENCE_RESOURCE_ID,
 )
-from tests.e2e.roles.scenarios.vms.live.stages import (
-    REVISION,
-    Live00_LabelledLiveEvidence,
-    LiveDispute07_FirstPeriodHeld,
-    LiveRevision07_SiteEndsTheLeaseUnheard,
-    LiveRevision08_SecondPeriodHeld,
-    LiveRevision09_StorefrontFilesAsPayee,
-    LiveRevision10_EarlierRulingRead,
-    LiveRevision11_StorefrontFilesTheRevision,
-    LiveRevision12_RevisionRulingRead,
-)
 from tests.e2e.roles.scenarios.vms.rate_servicing.conftest import RateRow
 from tests.e2e.roles.scenarios.vms.rate_servicing.stages import (
     VmRateCapacityEventCycle,
@@ -97,17 +97,19 @@ from tests.e2e.roles.scenarios.vms.rate_servicing.stages import (
 #: The observation every stage of this module requires.
 OBSERVATIONS = (REVISION,)
 
+#: What the module needs of the rule system its deal names.
+RULE_SYSTEM_NEED = MECHANICAL_REVISIONS
+
 pytestmark = [
-    # The prerequisites first — the payments and mediation targets, the
-    # dispute authority's mechanical revisions, the provenance, mock
-    # provisioning and the buyer's balance — so a topology
-    # missing one is a blocked skip naming it before the module's holds or
-    # purchase. Then the holds, taken before, and released after, every other
-    # fixture of the module, event delivery's among them so the site's report
-    # waits until a stage steps it; the cleanup follows them, so it runs while
-    # the holds stand.
+    # The prerequisites first — the payments and mediation targets, the rule
+    # system the deal names, the provenance, mock provisioning and the buyer's
+    # balance — so a topology missing one is a blocked skip naming it before
+    # the module's holds or purchase. Then the holds, taken before, and
+    # released after, every other fixture of the module, event delivery's among
+    # them so the site's report waits until a stage steps it; the cleanup
+    # follows them, so it runs while the holds stand.
     pytest.mark.usefixtures(
-        "payments_config", "mediation_target", "mechanical_revisions", "live_provenance",
+        "payments_config", "mediation_target", "rule_system", "live_provenance",
         "mock_provisioning", "funded_buyer",
         "storefront_loops_held", "fulfillment_convergence_held", "lease_watchdog_held",
         "event_delivery_held",

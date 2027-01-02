@@ -25,11 +25,11 @@ The bare-metal buyer CLI
 its tests replace `fresh_identity`, `recovery_identity`, `registry_client`,
 `payment_approval`, `end_target`, `watchdog_journal`, `watchdog_probe`,
 `wait_clock`, `_recovered_deal`, which recovers a run's deal, identity and
-publisher trust, `_recovered_transports`, which builds a run's deal, identity and
-fulfillment transport, and `storefront_client`, which builds the storefront client
-an introduction command signs with. The other CLIs' tests, and one unit test in the bare-metal buyer
-package, do not follow the rule: they replace library names and names the module
-imports, an unowned gap in
+publisher trust, and `_recovered_delivery`, which recovers a run's deal and builds its
+delivery reads, and, in `storefront_calls.py` beside it, `storefront_client`, which
+builds the client every call to a storefront signs with. The other CLIs' tests, and one
+unit test in the bare-metal buyer package, do not follow the rule: they replace library
+names and names the module imports, an unowned gap in
 [`ROADMAP.md`](../../development/ROADMAP.md), and are no model for a new test.
 
 ## Integration tests
@@ -58,9 +58,9 @@ Contract fixtures follow [`contract-fixtures.md`](../engineering/contract-fixtur
 placed as [`testing-python.md`, "Contract fixture modules"](../engineering/testing-python.md#contract-fixture-modules)
 says. A same-package fixture here is
 `domains/vms/storefront/tests/fixtures/publication_cycle.py`; a cross-package one
-is `core/storefront-client/src/storefront_client/fixtures/escrow.py`, imported as
-`from storefront_client.fixtures.escrow import build_claim_response` alongside
-`from storefront_client import SyncStorefrontClient`.
+is `provisioning/compute/client/src/compute_provisioning_client/fixtures/service.py`,
+imported as `from compute_provisioning_client.fixtures.service import build_answer`
+alongside `from compute_provisioning_client import ProvisioningSite`.
 
 ## Test file layout
 

@@ -86,8 +86,12 @@ gives obtaining one).
   when `domains/bare_metal/storefront/.venv` exists (`make
   init-bare-metal-storefront`; both targets build the wheelhouse first, and `make
   init` runs both): bare metal's loader, startup
-  refusal, clause compilation, and site binding over the example's rendered
-  document, and the refusal over the defaults'. That shows a rendered configuration
+  refusal, clause compilation, and site binding over its Alkahest example's
+  rendered document, and the refusal over the defaults'; and over its payments
+  example, `helm/charts/bare-metal-storefront/examples/payments-values.yaml`, the
+  startup refusal, which accepts the render, and the example's recurring clauses
+  derived as the VM example's are, publishing an on-demand and a spot option, each
+  with its clause's setup amount, delivery deadline and `charged` and `returned`. That shows a rendered configuration
   is publishable, not that the storefront starts on it, since the runtime also needs
   the credential, the overlay's wallet key, a writable database, and chain clients.
   Without its interpreter each check reports a skip. No CI job has both Helm and
@@ -114,7 +118,9 @@ gives obtaining one).
   rendered with an issuer carries its key in plain text in exactly one document, the
   registry's ConfigMap, whose profile line decodes to the entry as given, the issuer
   URL that keys it becoming its `issuer`; and an overlay adding a key to one of two
-  issuers and setting the other to `null` renders the one issuer with both keys.
+  issuers and setting the other to `null` renders the one issuer with both keys. A
+  recommended dispute authority renders into the profile as given, its optional keys
+  only where the values state them.
   It asserts RFQs: on by default, rendering `REGISTRY_RFQS_ENABLED` into the
   profile from `config.rfqsEnabled`, and off where that value says so; the chart
   names no keyset and mounts nothing for it, introduction custody's keyset
@@ -124,7 +130,9 @@ gives obtaining one).
   `compute-provisioning-migrate`, and that the application container mounts the
   SSH key from the Secret `sshKey.secretName` names only without `mockMode`,
   where an empty or absent name is refused naming it, while under `mockMode` no
-  key mounts and no name is needed.
+  key mounts and no name is needed. It also asserts that each of the Deployment's
+  containers holds `ACTIVE_PROFILES` and `CONFIG_DIRECTORY` in its environment and
+  nothing else.
 - `helm/tests/test_release_topology.py` asserts, over both topology releases,
   that no Pod annotated `helm.sh/hook: test` carries all of any Deployment's
   `matchLabels` or any Service's selector — every test pod carries
@@ -156,8 +164,9 @@ gives obtaining one).
   Deployment's image, environment, and configuration mounts but no data volume,
   probes, or ZeroTier device, rendered only with payments and an account. The
   VM storefront chart's render test asserts the same of the mediation-check test
-  pod, which runs `market-storefront check-mediation --origin` with the CA mount
-  and the Secret overlay present and renders only when `tests.mediationOrigin`
+  pod, which runs `market-storefront check-mediation --origin` with the CA mount,
+  the Secret overlay, the identity credential and the pinned registries its
+  configuration names present, and renders only when `tests.mediationOrigin`
   names an origin; in the local release Bob's names the mediation double's.
   `helm/charts/payments-lane-double/tests/test_render.py` and
   `helm/charts/mediation-lane-double/tests/test_render.py` assert each double is

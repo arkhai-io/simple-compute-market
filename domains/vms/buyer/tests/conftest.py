@@ -13,6 +13,7 @@ import pytest
 
 from market_policy.negotiation_middleware import register_negotiation_middleware
 from arkhai_vms_negotiation.policies import bisection_middleware
+from identity_helpers import reaching
 
 register_negotiation_middleware("rl")(bisection_middleware)
 
@@ -21,3 +22,13 @@ register_negotiation_middleware("rl")(bisection_middleware)
 def evidence_root(tmp_path, monkeypatch):
     monkeypatch.setenv("ARKHAI_BUYER_PROFILE_STORE", str(tmp_path / "profiles.json"))
 
+
+@pytest.fixture
+def seller():
+    """The storefront every client the buyer builds reaches. A test sets its ``answer``."""
+
+    def unanswered(request):
+        raise AssertionError(f"unexpected request: {request.method} {request.url}")
+
+    with reaching(unanswered) as reached:
+        yield reached

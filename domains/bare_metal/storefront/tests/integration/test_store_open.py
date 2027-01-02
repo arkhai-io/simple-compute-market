@@ -18,16 +18,16 @@ from __future__ import annotations
 
 import sqlite3
 
-import httpx
 import pytest
 from market_schema_migrations import schema_snapshot
-from storefront_client import StorefrontClient
 from test_app_composition import _started_app
 
 from arkhai_bare_metal_storefront.migrations import (
     IncompatibleStorefrontDatabase,
     migrate_storefront_database,
 )
+from bare_metal_storefront_client import unsigned_client
+from served_storefront import served
 
 
 def _snapshot(path) -> dict:
@@ -48,9 +48,7 @@ async def test_starting_the_storefront_and_opening_its_stores_changes_no_schema(
 
     app, composed = _started_app(monkeypatch, tmp_path)
     async with app.router.lifespan_context(app):
-        async with StorefrontClient(
-            "http://seller", transport=httpx.ASGITransport(app=app)
-        ) as public:
+        async with unsigned_client("http://seller", transport=served(app)) as public:
             health = await public.get_health()
 
     assert health.checks["database"] == "ok"

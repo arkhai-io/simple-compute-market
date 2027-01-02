@@ -1,4 +1,4 @@
-"""Exact retries of the API-credit storefront's routes, through the canonical client.
+"""Exact retries of the API-credit storefront's routes, through its client.
 
 A recorded route's exact retry is answered with its recorded outcome and never
 dispatched again; a re-run route's runs again, and each re-run mutation is
@@ -20,22 +20,21 @@ import sqlite3
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager, closing, contextmanager
 
-import httpx
 import injected_time
 import pytest
+from apicredits_storefront_client import RefusalError, request_identity
 from core_storefront.sqlite_client import ListingWriteNotCommitted
 from injected_time import InjectedTime
 from market_authenticated_requests.core import ROUTE_FAILURE_DETAIL
-from market_identity import ExactRetry, TrustedIdentitySet
+from market_identity import ExactRetry
 from request_replay.harness import DoubleDispatchCase, assert_complete, run_double_dispatch, sqlite_snapshot
-from storefront_client import StorefrontClient, StorefrontClientError
 
 import apicredits_storefront.container as container
 import apicredits_storefront.server as server
-from apicredits_storefront.admission import ROUTES
-from apicredits_storefront.listing_publication import ApiCreditListingClient
+from apicredits_storefront.routes import SPECIFICATION
 from apicredits_storefront.utils import config as storefront_config
 from apicredits_storefront.utils.migrations import migrate_storefront_database
+from tests.admission import client_of, served
 from tests.integration.test_alkahest_release_conditions import (
     ADMIN_SIGNER,
     SELLER_SIGNER,
@@ -60,10 +59,8 @@ _NOT_MUTATIONS = {
 }
 
 T = 1794822300
-
-#: Reserved names that resolve nowhere: the registries are the test's double.
-_A = "https://registry-a.invalid"
-_B = "https://registry-b.invalid"
+_A = "http://registry-a.invalid"
+_B = "http://registry-b.invalid"
 
 
 def _snapshot(path: str) -> Callable[[], object]:
@@ -85,8 +82,13 @@ async def _status(call: Callable[[], Awaitable[object]]) -> object:
     """A call's answer, or the status code of the signed refusal it raised."""
     try:
         return await call()
-    except StorefrontClientError as exc:
-        return exc.status_code
+    except RefusalError as exc:
+        return exc.status
+
+
+def _repeating(request_id: str) -> dict[str, dict[str, str]]:
+    """The keyword arguments of a call that is one request, sent once or again."""
+    return {"_headers": request_identity(request_id=request_id, origin=injected_time.now())}
 
 
 @asynccontextmanager
@@ -96,19 +98,16 @@ async def _composed(*, source=None, seams=None):
         injected_time.install(source)
     migrate_storefront_database(storefront_config.settings.get("db_path"))
     app = _app(seams)
-    transport = httpx.ASGITransport(app=app)
-    publishers = TrustedIdentitySet(identities=(SELLER_SIGNER.identity,))
+    transport = served(app)
+    publisher = SELLER_SIGNER.identity
     with _replaced(settlement=_settlement()):
         async with app.router.lifespan_context(app):
             # Reach the chain once, so a listing may advertise Alkahest.
             await container.resolved_alkahest_chain_probe.step()
-            async with StorefrontClient(
-                "http://seller", signer=SELLER_SIGNER, caller_role="seller",
-                expected_publishers=publishers, transport=transport,
-            ) as seller, StorefrontClient(
-                "http://seller", signer=ADMIN_SIGNER, caller_role="admin",
-                expected_publishers=publishers, transport=transport,
-            ) as admin:
+            async with (
+                client_of(app, SELLER_SIGNER, "seller", publisher=publisher, transport=transport) as seller,
+                client_of(app, ADMIN_SIGNER, "admin", publisher=publisher, transport=transport) as admin,
+            ):
                 yield seller, admin
 
 
@@ -125,10 +124,10 @@ def installed_source():
 
 async def test_a_publish_from_quota_retry_is_answered_recorded_and_publishes_once(storefront):
     async with _composed() as (seller, _admin):
-        listings = ApiCreditListingClient(seller)
-        first = await listings.publish_from_quota(_supplied_escrows(), request_id="publish-1")
-        retried = await listings.publish_from_quota(_supplied_escrows(), request_id="publish-1")
-        page = await listings.list_listings()
+        once = _repeating("publish-1")
+        first = await seller.publish_from_quota(_supplied_escrows(), **once)
+        retried = await seller.publish_from_quota(_supplied_escrows(), **once)
+        page = await seller.list_listings()
 
     assert retried == first
     assert [listing.listing_id for listing in page.listings] == [first.listing_id]
@@ -142,10 +141,11 @@ async def test_a_settle_answer_carrying_credentials_is_retried_from_the_settleme
     credentials from the settlement; the replay store keeps no body of it."""
     h = await harness()
     h.serve()
-    first = await h.buyer.settle_agreement(NEGOTIATION, request_id="settle-1")
-    retried = await h.buyer.settle_agreement(NEGOTIATION, request_id="settle-1")
+    once = _repeating("settle-1")
+    first = await h.buyer.settle_agreement(NEGOTIATION, **once)
+    retried = await h.buyer.settle_agreement(NEGOTIATION, **once)
 
-    assert first.status == "ready" and first.extra["tenant_credentials"]
+    assert first.status == "ready" and first.tenant_credentials
     assert retried == first
     assert h.issuer.issued == [NEGOTIATION]
     rows = [row for row in _replay_rows(h.db.db_path) if row[0] == "settle-1"]
@@ -156,7 +156,8 @@ async def test_a_settle_answer_carrying_credentials_is_retried_from_the_settleme
 
 
 def _settle_case(h) -> DoubleDispatchCase:
-    settle = lambda: h.buyer.settle_agreement(NEGOTIATION, request_id="settle-1")  # noqa: E731
+    once = _repeating("settle-1")
+    settle = lambda: h.buyer.settle_agreement(NEGOTIATION, **once)  # noqa: E731
     return DoubleDispatchCase(
         operation="settle_escrow",
         request=settle,
@@ -167,7 +168,8 @@ def _settle_case(h) -> DoubleDispatchCase:
 
 
 def _refund_case(h) -> DoubleDispatchCase:
-    refund = lambda: h.seller.refund_settlement(NEGOTIATION, request_id="refund-1")  # noqa: E731
+    once = _repeating("refund-1")
+    refund = lambda: h.seller.refund_settlement(NEGOTIATION, **once)  # noqa: E731
     return DoubleDispatchCase(
         operation="refund_settlement",
         request=refund,
@@ -178,13 +180,14 @@ def _refund_case(h) -> DoubleDispatchCase:
 
 
 def _time_case(admin) -> DoubleDispatchCase:
-    first = lambda: _status(lambda: admin.set_time(T + 900, request_id="time-1"))  # noqa: E731
+    once = _repeating("time-1")
+    first = lambda: _status(lambda: admin.set_time({"now": T + 900}, **once))  # noqa: E731
     return DoubleDispatchCase(
         operation="admin_time",
         request=first,
-        later_write=lambda: admin.set_time(T + 1800),
+        later_write=lambda: admin.set_time({"now": T + 1800}),
         exact_retry=first,
-        current_answer=lambda: _status(lambda: admin.set_time(T + 900)),
+        current_answer=lambda: _status(lambda: admin.set_time({"now": T + 900})),
     )
 
 
@@ -200,7 +203,7 @@ async def test_a_time_set_retried_after_a_later_set_changes_nothing(storefront, 
         await run_double_dispatch(
             _time_case(admin), snapshot=_snapshot(storefront_config.settings.get("db_path"))
         )
-        assert (await admin.get_system_status()).time == {"source": "injected", "now": T + 1800}
+        assert (await admin.get_system_status()).time.to_dict() == {"source": "injected", "now": T + 1800}
 
 
 def test_every_rerun_mutation_has_a_double_dispatch_case():
@@ -208,9 +211,9 @@ def test_every_rerun_mutation_has_a_double_dispatch_case():
         _settle_case(None), _refund_case(None), _time_case(None),
     ]
     rerun_mutations = {
-        operation
-        for operation, declaration in ROUTES.items()
-        if declaration.exact_retry is ExactRetry.RERUN and operation not in _NOT_MUTATIONS
+        operation.signed_operation
+        for operation in SPECIFICATION.operations
+        if operation.exact_retry is ExactRetry.RERUN and operation.signed_operation not in _NOT_MUTATIONS
     }
     assert_complete(rerun_mutations, cases)
 
@@ -253,7 +256,7 @@ class _Registries:
         return self._results("publish", payloads)
 
     async def update_listing_per_registry(self, *, listing_id, payloads):
-        (status,) = {request.to_dict()["status"] for request in payloads.values()}
+        (status,) = {body["status"] for body in payloads.values()}
         return self._results(status, payloads)
 
 
@@ -299,8 +302,8 @@ def _execute(sql: str, *args: object) -> list[tuple]:
     return rows
 
 
-async def _refusal(call: Callable[[], Awaitable[object]]) -> StorefrontClientError:
-    with pytest.raises(StorefrontClientError) as refused:
+async def _refusal(call: Callable[[], Awaitable[object]]) -> RefusalError:
+    with pytest.raises(RefusalError) as refused:
         await call()
     return refused.value
 
@@ -325,8 +328,9 @@ async def test_a_close_retried_after_a_later_write_is_answered_recorded(
     registries = _Registries()
     with _registries_enabled():
         async with _composed(source=source, seams=_seams(registries)) as (seller, admin):
-            created = await ApiCreditListingClient(seller).publish_from_quota(_supplied_escrows())
-            close = lambda: seller.close_listing(created.listing_id, request_id="close-1")  # noqa: E731
+            created = await seller.publish_from_quota(_supplied_escrows())
+            once = _repeating("close-1")
+            close = lambda: seller.close_listing(created.listing_id, **once)  # noqa: E731
             registries.down = down
             first = await close()
             source.set(T + 60)
@@ -342,7 +346,7 @@ async def test_a_close_retried_after_a_later_write_is_answered_recorded(
             assert registries.calls == calls
 
             registries.down = set()
-            again = await seller.close_listing(created.listing_id, request_id="close-2")
+            again = await seller.close_listing(created.listing_id, **_repeating("close-2"))
 
     assert (first.status, again.status) == (answered, "closed")
     assert registries.calls[len(calls):] == [("closed", url) for url in repaired]
@@ -355,8 +359,9 @@ async def test_a_close_admitted_as_rerun_is_never_dispatched_again(storefront, i
     registries = _Registries()
     with _registries_enabled():
         async with _composed(source=source, seams=_seams(registries)) as (seller, _admin):
-            created = await ApiCreditListingClient(seller).publish_from_quota(_supplied_escrows())
-            close = lambda: seller.close_listing(created.listing_id, request_id="close-1")  # noqa: E731
+            created = await seller.publish_from_quota(_supplied_escrows())
+            once = _repeating("close-1")
+            close = lambda: seller.close_listing(created.listing_id, **once)  # noqa: E731
             registries.down = {_B}
             await close()
             _execute(
@@ -388,8 +393,9 @@ async def test_a_close_whose_response_was_not_recorded_is_outcome_unknown(
     registries = _Registries()
     with _registries_enabled():
         async with _composed(source=source, seams=_seams(registries)) as (seller, _admin):
-            created = await ApiCreditListingClient(seller).publish_from_quota(_supplied_escrows())
-            close = lambda: seller.close_listing(created.listing_id, request_id="close-1")  # noqa: E731
+            created = await seller.publish_from_quota(_supplied_escrows())
+            once = _repeating("close-1")
+            close = lambda: seller.close_listing(created.listing_id, **once)  # noqa: E731
             _execute(
                 "CREATE TRIGGER refuse_outcome BEFORE UPDATE OF outcome_status "
                 "ON authenticated_request_replay "
@@ -408,9 +414,9 @@ async def test_a_close_whose_response_was_not_recorded_is_outcome_unknown(
     assert registries.calls == calls
 
 
-def _incomplete(refused: StorefrontClientError) -> bool:
+def _incomplete(refused: RefusalError) -> bool:
     return (
-        refused.status_code == 503
+        refused.status == 503
         and refused.body["detail"]["error"] == "listing_close_incomplete"
         and "new request ID" in refused.body["detail"]["hint"]
     )
@@ -420,8 +426,9 @@ async def test_a_close_that_cannot_read_its_binding_answers_incomplete(storefron
     registries = _Registries()
     with _registries_enabled():
         async with _composed(seams=_seams(registries)) as (seller, _admin):
-            created = await ApiCreditListingClient(seller).publish_from_quota(_supplied_escrows())
-            close = lambda: seller.close_listing(created.listing_id, request_id="close-1")  # noqa: E731
+            created = await seller.publish_from_quota(_supplied_escrows())
+            once = _repeating("close-1")
+            close = lambda: seller.close_listing(created.listing_id, **once)  # noqa: E731
             _execute("ALTER TABLE storefront_listing_bindings RENAME TO moved_bindings")
             calls = list(registries.calls)
 
@@ -429,7 +436,7 @@ async def test_a_close_that_cannot_read_its_binding_answers_incomplete(storefron
             retried = await _refusal(close)
 
     assert _incomplete(first)
-    assert (retried.status_code, retried.body) == (first.status_code, first.body)
+    assert (retried.status, retried.body) == (first.status, first.body)
     assert registries.calls == calls
     assert _execute(
         "SELECT status FROM listings WHERE listing_id = ?", created.listing_id
@@ -455,8 +462,9 @@ async def test_a_close_whose_registry_client_cannot_open_is_answered_recorded(st
     )
     with _registries_enabled():
         async with _composed(seams=seams) as (seller, _admin):
-            created = await ApiCreditListingClient(seller).publish_from_quota(_supplied_escrows())
-            close = lambda: seller.close_listing(created.listing_id, request_id="close-1")  # noqa: E731
+            created = await seller.publish_from_quota(_supplied_escrows())
+            once = _repeating("close-1")
+            close = lambda: seller.close_listing(created.listing_id, **once)  # noqa: E731
             failing = True
             before = len(opened)
 
@@ -494,15 +502,16 @@ async def test_a_failed_close_is_answered_and_its_retry_replays_it(storefront, e
         raise error
 
     async with _composed(seams=_seams(_Registries(), listing_close=failing_close)) as (seller, _admin):
-        close = lambda: seller.close_listing("listing-1", request_id="close-1")  # noqa: E731
+        once = _repeating("close-1")
+        close = lambda: seller.close_listing("listing-1", **once)  # noqa: E731
         first = await _refusal(close)
         retried = await _refusal(close)
 
-    assert first.status_code == status
+    assert first.status == status
     # A verified signature is what gives a refusal its body.
     if body is None:
         assert _incomplete(first)
     else:
         assert first.body == body
-    assert (retried.status_code, retried.body) == (first.status_code, first.body)
+    assert (retried.status, retried.body) == (first.status, first.body)
     assert closes == [{"listing_id": "listing-1"}]

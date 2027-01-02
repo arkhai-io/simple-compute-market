@@ -43,8 +43,8 @@ decisions and open questions.
     its own schema test;
   - `provisioning/compute/service/tests/integration/test_pool_declaration_startup.py`
     reads `dev-env/bare-metal/resource-pools.yaml`;
-  - `domains/apicredits/service/tests/integration/test_credits_signed_roundtrip.py`
-    reads `dev-env/identities` and checks them against `compose.yml`;
+  - `domains/apicredits/service/tests/unit/test_stack_profiles.py` reads
+    `dev-env/apicredits/`;
   - `e2e-tests/tests/unit/test_domain_stack_configuration.py` reads
     `domains/apicredits/compose.yml` and `compose.apicredits-local.yml`;
   - `scripts/tests` reads `.github/workflows` and compose files.

@@ -8,9 +8,9 @@ seller side is symmetric — a published listing should appear in every
 registry the seller decided to broadcast to, so the union seen by
 buyers stays complete even if one registry is offline.
 
-This module exposes ``MultiRegistryClient`` with the same async
-context-manager operations as ``registry_client.RegistryClient`` and
-keyword-only publication arguments:
+This module exposes ``MultiRegistryClient``, an async context manager over the
+listing operations of ``registry_client.RegistryClient``. It takes and returns
+listings as the JSON objects the registries do:
 
   * **Reads** (``list_listings``, ``get_listing``) fan in across every
     configured registry concurrently. Per-registry failures are swallowed
@@ -37,18 +37,8 @@ from typing import Any, TypedDict
 
 from market_core import RegistryDescriptor
 from market_identity import Identity, Signer, TrustedIdentitySet
-
-
-from registry_client import (
-    RegistryClient,
-    RegistryClientError,
-    ListingRequest,
-    UpdateListingRequest,
-)
-from registry_client.models import (
-    ListingListResponse,
-    ListingSummary,
-)
+from registry_client import RefusalError, RegistryClient, signed_client
+from registry_client.generated.models.listing_update import ListingUpdate
 
 logger = logging.getLogger(__name__)
 
@@ -72,8 +62,7 @@ class PublishResult(TypedDict):
 
     Returned by the per-registry write methods so callers can persist
     a ``publications`` row reflecting the actual shape of the payload
-    sent to each registry. ``payload`` is the exact dict transmitted when
-    the wrapper built it from a uniform request.
+    sent to each registry: ``payload`` is that payload.
     """
     registry_url: str
     success: bool
@@ -94,7 +83,7 @@ class RegistryListings:
     """
 
     registry_url: str
-    listings: tuple[ListingSummary, ...] | None
+    listings: tuple[dict[str, Any], ...] | None
     error: str | None = None
 
     @property
@@ -121,10 +110,9 @@ class MultiRegistryClient:
         client_factory: Callable[..., Any] | None = None,
     ) -> None:
         """``client_factory`` builds each registry's client, called as
-        :class:`RegistryClient` is, with the registry's URL and the keyword
-        arguments this wrapper resolves for it; unset, it is
-        :class:`RegistryClient`. A test supplies another to stand in for the
-        registries."""
+        :func:`registry_client.signed_client` is, with the registry's URL and the
+        keyword arguments this wrapper resolves for it; unset, it is that function.
+        A test supplies another to stand in for the registries."""
         # Preserve order for log readability and deterministic dedupe
         # tiebreaks (first-seen wins).
         self._urls: list[str] = list(urls)
@@ -188,13 +176,12 @@ class MultiRegistryClient:
         )
         for url in self._urls:
             trust = self._expected_registries[normalize_registry_url(url)]
-            client = (self._client_factory or RegistryClient)(
+            client = (self._client_factory or signed_client)(
                 url,
                 api_key=lookup_registry_auth(self._auth, url),
                 signer=self._signer,
-                caller_role=self._caller_role,
-                expected_registries=trust.principals,
-                registry_authority=trust.authority,
+                role=self._caller_role,
+                trusted=trust.principals,
             )
             await client.__aenter__()
             self._clients.append(client)
@@ -261,7 +248,7 @@ class MultiRegistryClient:
             if registries is None or url in registries
         ]
         results = await asyncio.gather(
-            *(self._bound(client.get_registry_descriptor()) for _url, client in selected),
+            *(self._bound(client.read_descriptor()) for _url, client in selected),
             return_exceptions=True,
         )
         descriptors: dict[str, RegistryDescriptor | None] = {}
@@ -321,57 +308,51 @@ class MultiRegistryClient:
                 per_registry.append(RegistryListings(registry_url=url, listings=result))
         return per_registry
 
-    async def list_listings(self, **kwargs: Any) -> ListingListResponse:
+    async def list_listings(self, **search: Any) -> list[dict[str, Any]]:
         """Concurrent ``list_listings`` over every registry; merged and
         deduped by ``listing_id``.
 
-        A registry that errors out is logged and skipped — the merge
-        proceeds with whatever remaining registries returned. Returns
-        an empty response when no registries are configured (matches
-        ``enable_registry_discovery=False`` semantics for the caller).
+        ``search`` is what :meth:`RegistryClient.list_listings` takes. A registry
+        that errors out is logged and skipped — the merge proceeds with whatever
+        remaining registries returned.
         """
-        if not self._clients:
-            return ListingListResponse(listings=[])
         results = await asyncio.gather(
-            *[self._bound(c.list_listings(**kwargs)) for c in self._clients],
+            *[self._bound(c.list_listings(**search)) for c in self._clients],
             return_exceptions=True,
         )
-        merged: dict[str, ListingSummary] = {}
+        merged: dict[str, dict[str, Any]] = {}
         for url, result in zip(self._urls, results):
             if isinstance(result, BaseException):
                 logger.warning(
                     "[MULTI_REGISTRY] %s list_listings failed: %s", url, result,
                 )
                 continue
-            for listing in result.listings:
+            for listing in result.items:
                 # First-seen wins; registries are queried in config
                 # order so the operator's preferred registry can take
                 # precedence implicitly.
-                merged.setdefault(str(listing.id), listing)
-        return ListingListResponse(listings=list(merged.values()))
+                merged.setdefault(listing.listing_id, listing.to_dict())
+        return list(merged.values())
 
-    async def get_listing(self, listing_id: str) -> ListingSummary:
+    async def get_listing(self, listing_id: str) -> dict[str, Any]:
         """Race every registry; return the first hit. Raises 404 only
         when *every* registry returned 404; other transport errors
         bubble up if no registry produced a hit."""
         if not self._clients:
-            raise RegistryClientError(
-                "GET", f"/listings/{listing_id}", 404,
-                "no registries configured",
-            )
+            raise RefusalError("no registries configured", operation_id="get_listing", status=404)
         tasks = [
             asyncio.create_task(self._bound(c.get_listing(listing_id)))
             for c in self._clients
         ]
-        last_404: RegistryClientError | None = None
+        not_found: RefusalError | None = None
         last_other: BaseException | None = None
         try:
             for completed in asyncio.as_completed(tasks):
                 try:
-                    return await completed
-                except RegistryClientError as exc:
-                    if getattr(exc, "status_code", None) == 404:
-                        last_404 = exc
+                    return (await completed).listing.to_dict()
+                except RefusalError as exc:
+                    if exc.status == 404 and exc.unverified is None:
+                        not_found = exc
                     else:
                         last_other = exc
                 except BaseException as exc:
@@ -380,20 +361,15 @@ class MultiRegistryClient:
             for t in tasks:
                 if not t.done():
                     t.cancel()
-        if last_other is not None:
-            raise last_other
-        if last_404 is not None:
-            raise last_404
-        raise RegistryClientError(
-            "GET", f"/listings/{listing_id}", 500,
-            "all registries failed without a response",
-        )
+        failure = last_other or not_found
+        assert failure is not None
+        raise failure
 
     # ------------------------------------------------------------------
     # Writes — fan-out, best-effort
     # ------------------------------------------------------------------
 
-    async def publish_listing(self, *, listing: ListingRequest) -> dict:
+    async def publish_listing(self, *, listing: dict[str, Any]) -> dict:
         """Fan out the same signed-principal listing to every registry."""
         payloads = {url: listing for url in self._urls}
         results = await self.publish_listing_per_registry(payloads=payloads)
@@ -403,7 +379,7 @@ class MultiRegistryClient:
         self,
         *,
         listing_id: str,
-        request: UpdateListingRequest,
+        request: dict[str, Any],
     ) -> dict:
         """Fan out the same ``request`` to every configured registry."""
         payloads = {url: request for url in self._urls}
@@ -427,9 +403,9 @@ class MultiRegistryClient:
     async def publish_listing_per_registry(
         self,
         *,
-        payloads: dict[str, ListingRequest],
+        payloads: dict[str, dict[str, Any]],
     ) -> list[PublishResult]:
-        """Publish a (possibly distinct) ``ListingRequest`` payload to each
+        """Publish a (possibly distinct) listing payload to each
         registry independently. Returns one :class:`PublishResult` per entry
         in ``payloads`` — including failures, so the caller can record a
         ``publications`` row for every attempt.
@@ -441,24 +417,21 @@ class MultiRegistryClient:
         return await self._fanout_per_registry(
             "publish_listing",
             payloads,
-            lambda client, payload: client.publish_listing(listing=payload),
+            lambda client, payload: client.publish_listing(payload),
         )
 
     async def update_listing_per_registry(
         self,
         *,
         listing_id: str,
-        payloads: dict[str, UpdateListingRequest],
+        payloads: dict[str, dict[str, Any]],
     ) -> list[PublishResult]:
         """Update a listing with per-registry request payloads. Same
         semantics as :meth:`publish_listing_per_registry`."""
         return await self._fanout_per_registry(
             "update_listing",
             payloads,
-            lambda client, payload: client.update_listing(
-                listing_id=listing_id,
-                request=payload,
-            ),
+            lambda client, payload: client.update_listing(listing_id, ListingUpdate(**payload)),
         )
 
     async def delete_listing_per_registry(
@@ -472,17 +445,17 @@ class MultiRegistryClient:
         Returns one :class:`PublishResult` per requested URL."""
         # delete has no payload, but the per-registry contract carries one
         # placeholder per URL so callers see the same result shape.
-        synthetic: dict[str, object] = {url: {} for url in registry_urls}
+        synthetic: dict[str, dict[str, Any]] = {url: {} for url in registry_urls}
         return await self._fanout_per_registry(
             "delete_listing",
             synthetic,
-            lambda client, _payload: client.delete_listing(listing_id=listing_id),
+            lambda client, _payload: client.delete_listing(listing_id),
         )
 
     async def _fanout_per_registry(
         self,
         op_name: str,
-        payloads: dict[str, Any],
+        payloads: dict[str, dict[str, Any]],
         call,
     ) -> list[PublishResult]:
         """Shared fan-out machinery for the per-registry write methods.
@@ -499,7 +472,6 @@ class MultiRegistryClient:
         coros: list[Any] = []
 
         for url, payload in payloads.items():
-            payload_dict = _payload_to_dict(payload)
             client = url_to_client.get(url)
             if client is None:
                 results.append(PublishResult(
@@ -507,7 +479,7 @@ class MultiRegistryClient:
                     success=False,
                     response=None,
                     error="registry not configured",
-                    payload=payload_dict,
+                    payload=payload,
                     registry_assigned_id=None,
                 ))
                 continue
@@ -516,7 +488,7 @@ class MultiRegistryClient:
                 success=False,
                 response=None,
                 error=None,
-                payload=payload_dict,
+                payload=payload,
                 registry_assigned_id=None,
             ))
             coro_indices.append(len(results) - 1)
@@ -539,83 +511,46 @@ class MultiRegistryClient:
                         registry_assigned_id=None,
                     )
                 else:
-                    response = outcome if isinstance(outcome, dict) else None
-                    assigned_id = None
-                    if isinstance(response, dict):
-                        for key in ("listing_id", "id", "registry_listing_id"):
-                            val = response.get(key)
-                            if isinstance(val, str) and val:
-                                assigned_id = val
-                                break
+                    # A deletion is answered with nothing.
+                    response = None if outcome is None else outcome.to_dict()
                     results[idx] = PublishResult(
                         registry_url=url,
                         success=True,
                         response=response,
                         error=None,
                         payload=results[idx]["payload"],
-                        registry_assigned_id=assigned_id,
+                        registry_assigned_id=None if outcome is None else outcome.listing_id,
                     )
 
         return results
 
 
 async def _read_every_page(
-    client: Any,
+    client: RegistryClient,
     principal: Identity,
     *,
     status: str,
     page_size: int,
-) -> tuple[ListingSummary, ...]:
+) -> tuple[dict[str, Any], ...]:
     """Every listing one registry returns under ``principal``, page by page.
 
     A page shorter than ``page_size`` is the last. A failure on any page
     propagates, so a caller never mistakes the pages before it for the whole.
     """
-    listings: list[ListingSummary] = []
+    listings: list[dict[str, Any]] = []
     offset = 0
     while True:
-        page = await client.list_listings_for_publisher(
-            principal, status=status, limit=page_size, offset=offset
+        page = await client.list_listings(
+            status=status,
+            publisher_scheme=principal.scheme.value,
+            publisher_identifier=principal.identifier,
+            limit=page_size,
+            offset=offset,
         )
-        listings.extend(page.listings)
-        if len(page.listings) < page_size:
+        listings.extend(listing.to_dict() for listing in page.items)
+        if len(page.items) < page_size:
             return tuple(listings)
-        offset += len(page.listings)
-
-
-def _payload_to_dict(payload: Any) -> dict | None:
-    """Best-effort coerce a request payload to a dict for persistence.
-
-    Recognises Pydantic models (``model_dump``), dataclass-style request
-    objects from ``registry_client`` (``to_dict``), and plain dicts.
-    Returns ``None`` for anything else so the caller can decide whether
-    to record a NULL payload or skip the row entirely."""
-    if payload is None:
-        return None
-    if isinstance(payload, dict):
-        return payload
-    dump = getattr(payload, "model_dump", None)
-    if callable(dump):
-        try:
-            return dump(mode="json")
-        except Exception:
-            try:
-                return dump()
-            except Exception:
-                pass
-    # UpdateListingRequest.to_dict() requires the listing_id it signs over;
-    # for audit we keep the update fields, not the signed envelope.
-    updates = getattr(payload, "updates", None)
-    if isinstance(updates, dict):
-        return dict(updates)
-    to_dict = getattr(payload, "to_dict", None)
-    if callable(to_dict):
-        try:
-            result = to_dict()
-            return result if isinstance(result, dict) else None
-        except Exception:
-            return None
-    return None
+        offset += len(page.items)
 
 
 def _first_ok_response(results: list[PublishResult], *, op: str) -> dict:

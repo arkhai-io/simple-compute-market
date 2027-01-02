@@ -1,14 +1,8 @@
-"""Storefront FastAPI application.
+"""The VM storefront's application.
 
-Mirrors provisioning/compute/service/src/compute_provisioning_service/main.py:
-
-* ``FastAPI(lifespan=lifespan)`` — resolves singletons, starts background tasks.
-* ``app.include_router()`` for every controller router.
-* Every signed route admits through the storefront's admission core
-  (``market_storefront.admission``), which wraps the whole application.
-
-Global pause state is read through the VM hook set injected into the shared
-negotiation runtime.
+The lifespan resolves the services and starts the background tasks. The routes are the
+storefront's specification's, and every signed operation admits through the storefront's
+admission core, which wraps the whole application.
 """
 
 from __future__ import annotations
@@ -20,7 +14,7 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Any
 
-from core_storefront.app_composition import default_storefront_app_config
+from core_storefront.app_composition import StorefrontAppConfig
 from core_storefront.domain_registry import (
     StorefrontDomainBinding,
     StorefrontDomainRegistry,
@@ -35,7 +29,6 @@ from market_capacity_publication import (
     SiteProjectionState,
 )
 from market_core import MarketDomainContract
-from market_deal_servicing import create_lifecycle_router
 from market_capability_admissibility import Declaration
 from market_negotiation_runtime import NegotiationRuntime
 from market_pool_overrides import PoolOverrideService, SQLitePoolOverrideStore
@@ -52,7 +45,7 @@ from market_storefront_kit import (
     AlkahestChain,
     AlkahestClientPolicy,
     StorefrontComposition,
-    StorefrontRouteHooks,
+    StorefrontOperations,
     StorefrontServiceHooks,
     StorefrontTimeRouteService,
     alkahest_client_constructor,
@@ -62,17 +55,19 @@ from market_storefront_kit import (
 )
 
 import market_storefront.container as _container
+# Registers every loop's step, which the lifecycle operations run; startup registers
+# each loop's timer over the same step and starts it.
+import market_storefront.lifecycle_steps  # noqa: F401
 from market_storefront.contact_exchange import (
     build_vm_contact_exchange,
     build_vm_introduction_delivery,
 )
-from market_storefront.controllers.lease_reports import router as lease_reports_router
 from market_storefront.deal_lifecycle import pool_bound_reader
 from market_storefront.domain_runtime import validate_vm_storefront_domain
-from market_storefront.admission import PUBLIC_PATHS
 from market_storefront.admission import core as admission_core
 from market_storefront.admission import initialize_administrator_identities
 from market_storefront.negotiation_runtime import build_vm_negotiation_runtime
+from market_storefront.routes import SPECIFICATION, storefront_routes
 from market_storefront.utils.config import (
     AGENT_ID,
     CHAINS,
@@ -83,6 +78,7 @@ from market_storefront.utils.config import (
     get_evm_wallet_private_key,
     get_service_peer_configs,
     negotiation_multiplier_floor,
+    negotiation_rl_settings,
     resolve_marketplace_signer,
     settings,
     settlement_config_mapping,
@@ -91,7 +87,7 @@ from market_storefront.utils.config import (
 from market_storefront.utils.migrations import require_compatible_storefront_database
 from market_storefront.utils.sqlite_client import get_sqlite_client
 
-from market_storefront.services.capacity_client import site_pool_projection
+from market_storefront.services.capacity_client import close_site_clients, site_pool_projection
 from market_storefront.services.vm_pool_override_contribution import (
     VmPoolOverrideContribution,
 )
@@ -372,10 +368,12 @@ def _build_vm_services(
     # Alkahest unready instead. A retired address-book key is refused before
     # the release model resolves the section, which would refuse it only as
     # an unknown key. A multiplier floor above the advertised rates is refused
-    # here too, rather than at the first shape-priced negotiation, and so is a
-    # default penalty multiple that is not a positive integer.
+    # here too, rather than at the first shape-priced negotiation, and so are a
+    # default penalty multiple that is not a positive integer and an unusable
+    # RL policy setting, whether or not a configured policy names `rl`.
     admissibility_default = parse_configured_admissibility_default()
     negotiation_multiplier_floor()
+    negotiation_rl_settings()
     default_premature_stop_penalty_periods()
     refuse_retired_address_book_keys()
     require_coherent_release_model()
@@ -581,6 +579,7 @@ async def _stop_vm_services(services: VmStorefrontServices) -> None:
         await services.settlement_composition.payments_coordinator.stop()
     if services.contact_exchange.custody is not None:
         services.contact_exchange.custody.dispose()
+    await close_site_clients()
     _container.clear_lifespan_state(registry=services.registry)
     logger.info("[SHUTDOWN] Storefront shutting down")
 
@@ -595,55 +594,9 @@ async def _run_startup_tasks(
     await _startup_tasks(registry=registry, domain=domain)
 
 
-
-
-
 # ---------------------------------------------------------------------------
 # Application
 # ---------------------------------------------------------------------------
-
-# Controller imports after lifespan exists, before app construction.
-from market_storefront.controllers.admin_controller import (  # noqa: E402
-    pool_overrides_router,
-)
-from market_storefront.controllers.admin_controller import (  # noqa: E402
-    router as admin_router,
-)
-from market_storefront.controllers.admin_controller import (  # noqa: E402
-    time_router,
-)
-from market_storefront.controllers.deals_controller import (  # noqa: E402
-    router as deals_router,
-)
-from market_storefront.controllers.introductions_controller import (  # noqa: E402
-    router as introductions_router,
-)
-from market_storefront.controllers.listings_controller import (  # noqa: E402
-    admin_router as admin_listings_router,
-)
-from market_storefront.controllers.listings_controller import (  # noqa: E402
-    router as listings_router,
-)
-from market_storefront.controllers.negotiate_controller import (  # noqa: E402
-    router as negotiate_router,
-)
-from market_storefront.controllers.negotiations_controller import (  # noqa: E402
-    router as negotiations_router,
-)
-from market_storefront.controllers.settle_controller import (  # noqa: E402
-    admin_settle_router,
-    settlements_router,
-)
-from market_storefront.controllers.settle_controller import (  # noqa: E402
-    router as settle_router,
-)
-from market_storefront.controllers.system_controller import (  # noqa: E402
-    router as system_router,
-)
-
-# Registers every loop's step, which the lifecycle routes run; startup registers
-# each loop's timer over the same step and starts it.
-import market_storefront.lifecycle_steps  # noqa: E402,F401
 
 
 def build_vm_storefront_app(
@@ -654,7 +607,7 @@ def build_vm_storefront_app(
     """Build the VM HTTP application from one explicit frozen registry.
 
     ``seams`` defaults to production's service-peer trust and startup refusal.
-    The time-setting route is mounted only when the process's installed source
+    The time-setting operation is served only when the process's installed source
     is injected time.
     """
 
@@ -679,37 +632,21 @@ def build_vm_storefront_app(
             registry=registry,
             binding=selected_binding,
             domain=selected_domain,
-            app=default_storefront_app_config(
+            app=StorefrontAppConfig(
+                title=SPECIFICATION.document["info"]["title"],
+                description=SPECIFICATION.document["info"]["description"],
+                version=SPECIFICATION.document["info"]["version"],
                 root_path=settings.gateway.root_path,
+                swagger_ui_parameters={"persistAuthorization": True},
             ),
             services=StorefrontServiceHooks(
                 build=build_services,
                 start=_start_vm_services,
                 stop=_stop_vm_services,
             ),
-            routes=StorefrontRouteHooks(
-                routers=(
-                    system_router,
-                    admin_router,
-                    pool_overrides_router,
-                    listings_router,
-                    admin_listings_router,
-                    negotiations_router,
-                    negotiate_router,
-                    settle_router,
-                    settlements_router,
-                    deals_router,
-                    admin_settle_router,
-                    introductions_router,
-                    lease_reports_router,
-                    *((time_router,) if StorefrontTimeRouteService().mounted else ()),
-                    create_lifecycle_router(
-                        lambda: _container.resolved_settlement_composition.lifecycle.routes(),
-                        core=admission_core,
-                    ),
-                ),
+            routes=StorefrontOperations(
+                routes=storefront_routes(injected_time=StorefrontTimeRouteService().mounted),
                 admission=admission_core,
-                unauthenticated=PUBLIC_PATHS,
             ),
         )
     )
@@ -717,7 +654,7 @@ def build_vm_storefront_app(
 
 # The process's time source is installed here, before the application is built
 # and before anything reads the time: `[Time] source` decides whether the
-# time-setting route is mounted, and a value other than "wall" or "injected"
+# time-setting operation is served, and a value other than "wall" or "injected"
 # refuses startup naming it.
 install_time_source(configured_time_source())
 app = build_vm_storefront_app(registry=storefront_domain_registry())

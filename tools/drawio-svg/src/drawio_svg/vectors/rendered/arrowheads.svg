@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200" viewBox="0 0 320 200" role="img" aria-label="Arrowheads on slanted segments and at either end">
+<rect width="320" height="200" fill="#ffffff"/>
+<polyline points="20.0,20.0 92.8,74.6" fill="none" stroke="#2f3350" stroke-width="1.6"/><polygon points="100.0,80.0 89.8,78.6 95.8,70.6" fill="#2f3350"/>
+<polyline points="300.0,20.0 227.2,74.6" fill="none" stroke="#2f3350" stroke-width="1.6" stroke-dasharray="6 3"/><polygon points="220.0,80.0 224.2,70.6 230.2,78.6" fill="#2f3350"/>
+<polyline points="29.0,120.0 131.0,120.0" fill="none" stroke="#2f3350" stroke-width="1.6"/><polygon points="140.0,120.0 131.0,125.0 131.0,115.0" fill="#2f3350"/><polygon points="20.0,120.0 29.0,115.0 29.0,125.0" fill="#2f3350"/>
+<polyline points="180.0,109.0 180.0,180.0 291.5,142.8" fill="none" stroke="#2f3350" stroke-width="1.6"/><polygon points="300.0,140.0 293.0,147.6 289.9,138.1" fill="#2f3350"/><polygon points="180.0,100.0 185.0,109.0 175.0,109.0" fill="#2f3350"/>
+<polyline points="28.7,177.8 140.0,150.0" fill="none" stroke="#2f3350" stroke-width="1.6"/><polygon points="20.0,180.0 27.5,173.0 29.9,182.7" fill="#2f3350"/>
+<polyline points="160.0,20.0 160.0,51.0" fill="none" stroke="#2f3350" stroke-width="1.6"/><polygon points="160.0,60.0 155.0,51.0 165.0,51.0" fill="#2f3350"/>
+</svg>

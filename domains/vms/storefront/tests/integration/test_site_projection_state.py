@@ -15,9 +15,12 @@ import sqlite3
 
 import pytest
 from market_authenticated_requests import REPLAY_TABLE
+from vm_storefront_client import request_identity
 
 from market_storefront import lifecycle, lifecycle_steps
 from market_storefront.utils.config import site_projection_poll_interval
+from tests.admission import run_cycle
+from tests.introduction_deals import listing_row
 from tests.publication_app import SITE, SITE_B, pool, publication_app
 
 pytestmark = pytest.mark.asyncio
@@ -46,7 +49,7 @@ async def world(tmp_path, lifecycle_registry):
 async def _open_listing_sites(world) -> dict[str, str]:
     """Each open listing's pool, by listing ID."""
     page = await world.client.list_listings(status="open", limit=200)
-    return {listing.listing_id: listing.listing_resource["pool_id"] for listing in page.listings}
+    return {listing.listing_id: listing_row(listing)["listing_resource"]["pool_id"] for listing in page.listings}
 
 
 def _start_the_loops() -> None:
@@ -68,15 +71,15 @@ async def _hold_the_loops(world) -> dict[str, str]:
     """Hold the loops before the poller's timer starts, so it runs no cycle."""
     await world.client.admin_pause_lifecycle_loops()
     _start_the_loops()
-    return (await world.client.admin_pause_lifecycle_loops())["loops"]
+    return (await world.client.admin_pause_lifecycle_loops()).loops
 
 
 @pytest.mark.parametrize("held", [False, True], ids=["running", "held"])
 async def test_an_operator_refreshes_every_site_during_an_outage(world, held):
     world.pools.append(pool("pool-a", backing="unbacked"))
     world.pools_b.append(pool("pool-b", backing="unbacked"))
-    await world.client.admin_refresh_site_projections()
-    await world.client.admin_run_lifecycle_cycle("publication")
+    await world.client.refresh_site_projections()
+    await run_cycle(world.client, "publication")
     assert sorted((await _open_listing_sites(world)).values()) == ["pool-a", "pool-b"]
     if held:
         assert (await _hold_the_loops(world))[lifecycle.SITE_PROJECTION_POLLER] == "paused"
@@ -85,17 +88,17 @@ async def test_an_operator_refreshes_every_site_during_an_outage(world, held):
     world.projection.failing = True
     world.pools_b.append(pool("pool-b2", backing="unbacked"))
     woken = len(world.wakes)
-    refreshed = await world.client.admin_refresh_site_projections()
+    refreshed = await world.client.refresh_site_projections()
 
-    site_a = refreshed["sites"][SITE]["resource_pool"]
-    assert site_a["state"] == "stale" and site_a["last_error"]
-    assert refreshed["sites"][SITE_B]["resource_pool"]["state"] == "loaded"
+    site_a = refreshed.sites[SITE]["resource_pool"]
+    assert site_a.state == "stale" and site_a.last_error
+    assert refreshed.sites[SITE_B]["resource_pool"].state == "loaded"
     # Site-b's change woke publication; site-a's failure changed nothing.
     assert len(world.wakes) == woken + 1
 
     # Site-a's listing keeps deriving from its last generation rather than
     # becoming unknown, and site-b's new pool publishes.
-    report = await world.client.admin_run_lifecycle_cycle("publication")
+    report = await run_cycle(world.client, "publication")
     assert not [
         action
         for action in report["actions"]
@@ -107,7 +110,7 @@ async def test_an_operator_refreshes_every_site_during_an_outage(world, held):
         "pool-b2",
     ]
     if held:
-        assert (await world.client.admin_pause_lifecycle_loops())["loops"][
+        assert (await world.client.admin_pause_lifecycle_loops()).loops[
             lifecycle.SITE_PROJECTION_POLLER
         ] == "paused"
 
@@ -119,7 +122,7 @@ async def test_the_projection_step_is_run_while_held(world):
     woken = len(world.wakes)
 
     world.pools.append(pool("pool-a", backing="unbacked"))
-    stepped = await world.client.admin_run_lifecycle_cycle("site-projections")
+    stepped = await run_cycle(world.client, "site-projections")
 
     # Exactly the poller's cycle: each site's version checked, the changed one
     # fetched, and publication woken for the change.
@@ -130,12 +133,12 @@ async def test_the_projection_step_is_run_while_held(world):
     assert len(world.wakes) == woken + 1
     # A wake never advances a held loop: nothing published, and the loops stay held.
     assert await _open_listing_sites(world) == {}
-    assert (await world.client.admin_pause_lifecycle_loops())["loops"][
+    assert (await world.client.admin_pause_lifecycle_loops()).loops[
         lifecycle.SITE_PROJECTION_POLLER
     ] == "paused"
 
     # A cycle with no change confirms and wakes nothing.
-    await world.client.admin_run_lifecycle_cycle("site-projections")
+    await run_cycle(world.client, "site-projections")
     assert len(world.wakes) == woken + 1
 
 
@@ -174,7 +177,9 @@ async def test_the_admin_refresh_waits_for_a_running_timer_cycle_and_polls_after
 
     world.pools.append(pool("pool-new", backing="unbacked"))
     refresh = asyncio.create_task(
-        world.client.admin_refresh_site_projections(request_id="refresh-during-timer")
+        world.client.refresh_site_projections(
+            _headers=request_identity(request_id="refresh-during-timer")
+        )
     )
     await asyncio.wait_for(_authenticated(world, "refresh-during-timer"), timeout=5)
     assert not refresh.done(), "the refresh ran beside the timer's cycle"
@@ -183,7 +188,7 @@ async def test_the_admin_refresh_waits_for_a_running_timer_cycle_and_polls_after
     refreshed = await asyncio.wait_for(refresh, timeout=5)
 
     held = world.site_projections.view(SITE, "resource_pool")
-    assert refreshed["sites"][SITE]["resource_pool"]["digest"] == held.identity.digest
+    assert refreshed.sites[SITE]["resource_pool"].digest == held.identity.digest
     assert "pool-new" in {row["pool_id"] for row in held.value}
     # The refresh checked site-a again after the timer's cycle released it.
     assert "resource_pool.version" in world.projection.calls[checked:]

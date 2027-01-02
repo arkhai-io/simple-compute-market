@@ -36,6 +36,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from api_specifications import class_mappings, without_generated  # noqa: E402
 from check_project_layout import wheel_package  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -425,6 +426,18 @@ class Model:
     literals: dict[str, list[tuple[str, Site]]]   # project -> (string literal, site)
 
 
+def _mapped_classes(mapping: Path) -> list[tuple[str, int]]:
+    """Each class a service's mapping names, with its line. The classes the build
+    generates import them, and no module the check reads does."""
+
+    text = mapping.read_text("utf-8")
+    lines = text.splitlines()
+    return [
+        (name, next((number for number, line in enumerate(lines, 1) if f'"{name}"' in line), 1))
+        for name in tomllib.loads(text).get("classes", {}).values()
+    ]
+
+
 def build(root: Path = ROOT) -> Model:
     rules = load_rules(root)
     projects = discover(root, rules)
@@ -432,6 +445,7 @@ def build(root: Path = ROOT) -> Model:
     edges: list[Edge] = []
     externals: dict[str, list[tuple[str, Site]]] = defaultdict(list)
     literals: dict[str, list[tuple[str, Site]]] = defaultdict(list)
+    mappings = class_mappings(root)
     for project in projects.values():
         for dist, (extra, line) in project.declared.items():
             context = f"declaration [{extra}]" if extra else "declaration"
@@ -439,18 +453,24 @@ def build(root: Path = ROOT) -> Model:
         if project.malformed:
             continue
         source_root = root / project.path / "src" / project.package
-        for module in sorted(source_root.rglob("*.py")):
+
+        def imported(name: str, site: Site) -> None:
+            top = name.split(".", 1)[0]
+            if owner.get(top) == project.name or top in _STDLIB:
+                return
+            externals[project.name].append((top, site))
+            if top in owner:
+                edges.append(Edge(project.name, owner[top], site, False))
+
+        for mapping in (each for each in mappings if each.is_relative_to(source_root)):
+            for name, line in _mapped_classes(mapping):
+                imported(name, Site(mapping.relative_to(root).as_posix(), line, "class mapping"))
+        for module in without_generated(root, sorted(source_root.rglob("*.py"))):
             relative = module.relative_to(root).as_posix()
             visitor = _Imports()
             visitor.visit(ast.parse(module.read_text("utf-8"), filename=relative))
             for name, line, context in visitor.found:
-                top = name.split(".", 1)[0]
-                site = Site(relative, line, context)
-                if owner.get(top) == project.name or top in _STDLIB:
-                    continue
-                externals[project.name].append((top, site))
-                if top in owner:
-                    edges.append(Edge(project.name, owner[top], site, False))
+                imported(name, Site(relative, line, context))
             for value, line, context in visitor.literals:
                 literals[project.name].append((value, Site(relative, line, context)))
     _classify(projects, rules, edges)

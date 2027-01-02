@@ -110,6 +110,8 @@ class RelayCreate(BaseModel):
     rather than recording a second relay.
     """
 
+    model_config = ConfigDict(strict=True)
+
     id: str = Field(min_length=1)
     relay_addr: str
     relay_port: int
@@ -129,6 +131,8 @@ class RelayUpdate(BaseModel):
     be distinguishable in an audit trail from one.
     """
 
+    model_config = ConfigDict(strict=True)
+
     label: str | None = None
     relay_addr: str | None = None
     relay_port: int | None = None
@@ -137,6 +141,8 @@ class RelayUpdate(BaseModel):
 
 
 class RelayTokenRotate(BaseModel):
+    model_config = ConfigDict(strict=True)
+
     token: str = Field(min_length=1)
 
 
@@ -164,6 +170,8 @@ class RelayGrantKeyActivate(BaseModel):
     staging never activates a key whose public half the operator has not yet
     added to the relay's plugin.
     """
+
+    model_config = ConfigDict(strict=True)
 
     kid: str = Field(min_length=1)
 

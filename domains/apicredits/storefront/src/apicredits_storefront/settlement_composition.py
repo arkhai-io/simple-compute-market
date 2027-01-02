@@ -10,7 +10,6 @@ from typing import Any
 from market_storefront_kit.dispute_configuration import RegistryDisputePolicy
 from market_arkhai_mediation.contract import INTERFACE as MEDIATION_INTERFACE
 from market_core.schemas import settlement_option_schema
-from arkhai_apicredits.settlement import CreditsServiceClient
 from core_storefront.stage_log import stage_event
 from market_alkahest import (
     ALKAHEST_CONFIG_KEY,
@@ -39,13 +38,14 @@ from market_settlement_runtime import (
     SettlementSQLiteRepository,
     compile_settlement_publication_clause,
 )
+from market_settlement_runtime.rate_publication import DisputeWindowUnstated
 
 from apicredits_storefront.services.issuance_evidence import (
     ApiCreditPrivateResultRepository,
     ApiCreditsIssuanceEvidenceService,
     IssuanceEvidenceRepository,
 )
-from apicredits_storefront.services.credits_service_client import get_credits_service_client
+from apicredits_storefront.services.credits_service_client import CreditsService
 from apicredits_storefront.services.payment_settlement_service import (
     ApiCreditPaymentSettlementService,
 )
@@ -90,7 +90,7 @@ class ApiCreditsSettlementComposition:
     configuration_registry: SettlementConfigurationRegistry
     # Carries the seller wallet's key, so it is never part of the repr.
     mechanism_resources: Mapping[str, Any] = field(repr=False)
-    credits_client: CreditsServiceClient
+    credits_client: CreditsService
     evidence_service: ApiCreditsIssuanceEvidenceService
     private_results: ApiCreditPrivateResultRepository
     failure_policy: Any
@@ -199,13 +199,15 @@ class ApiCreditsSettlementComposition:
         resources: Mapping[str, Any],
         clauses: list[SettlementPublicationClause | Mapping[str, Any]] | None = None,
     ) -> tuple[
-        list[dict[str, Any]], list[dict[str, Any]], tuple[MechanismReadiness, ...]
+        list[dict[str, Any]], list[dict[str, Any]], tuple[MechanismReadiness, ...], tuple[str, ...]
     ]:
         """Compile each complete ready clause without suppressing ready peers.
 
         A clause whose mechanism is unready compiles nothing, so with none ready
         no artifact is returned; the readiness returned beside them says why,
-        which the caller judges.
+        which the caller judges. A clause whose option has no dispute window,
+        its own or its authority's entry's, is refused alone, and the last value
+        returned says why for each.
 
         This storefront composes a listing's options when the listing is
         created, so a registry whose recommendations could not be read is read
@@ -261,6 +263,7 @@ class ApiCreditsSettlementComposition:
         )
         accepted_escrows: list[dict[str, Any]] = []
         settlement_options: list[dict[str, Any]] = []
+        refusals: list[str] = []
         for status, option_resources in work:
             if status is None:
                 raise RuntimeError("settlement clause has no registered mechanism")
@@ -280,12 +283,17 @@ class ApiCreditsSettlementComposition:
             if status.mechanism not in SELLER_STAGES:
                 continue
             SELLER_STAGES[status.mechanism].validate_publication(option_resources)
-            envelope = self.configuration_registry.build_option(
-                status,
-                self.settlement_config,
-                role="seller",
-                resources=option_resources,
-            )
+            try:
+                envelope = self.configuration_registry.build_option(
+                    status,
+                    self.settlement_config,
+                    role="seller",
+                    resources=option_resources,
+                )
+            except DisputeWindowUnstated as exc:
+                logger.warning("[SETTLEMENT] option refused mechanism=%s: %s", status.mechanism, exc)
+                refusals.append(str(exc))
+                continue
             if not isinstance(envelope, Mapping):
                 raise RuntimeError("settlement option builder returned no envelope")
             accepted_escrows.extend(
@@ -294,7 +302,7 @@ class ApiCreditsSettlementComposition:
             settlement_options.extend(
                 dict(item) for item in envelope.get("settlement_options", ())
             )
-        return accepted_escrows, settlement_options, readiness
+        return accepted_escrows, settlement_options, readiness, tuple(refusals)
 
 
 def alkahest_ready(readiness: Sequence[MechanismReadiness]) -> bool:
@@ -326,6 +334,7 @@ def record_servicing_event(event: str, fields: dict[str, Any]) -> None:
 
 def build_api_credit_settlement_composition(
     *,
+    credits_client: CreditsService,
     domain: MarketDomainContract,
     sqlite_client: Any,
     alkahest_clients: Mapping[str, Any],
@@ -383,9 +392,6 @@ def build_api_credit_settlement_composition(
                 mechanism_clients[registration.mechanism_id] = client
 
     runtime = SettlementRuntime(repository, mechanism_clients)
-    # The process-wide client carries the storefront's signed authority
-    # configuration; every issuance and rollback goes through it.
-    credits_client = get_credits_service_client()
     evidence_service = ApiCreditsIssuanceEvidenceService(
         IssuanceEvidenceRepository(sqlite_client.db_path),
         signer=marketplace_signer,

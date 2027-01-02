@@ -1,14 +1,11 @@
 """Serve the in-process storefront app on a loopback port.
 
-Some typed clients this storefront's routes answer to cannot take an injected
-ASGI transport: the production buyer's fulfillment client, which sends through
-``urllib``, and the sync storefront client the buyer's introduction commands
-sign with, since httpx's ASGI transport serves only its async client. To drive
-those routes through those clients, the real app runs under uvicorn in a
-background thread on ``127.0.0.1`` with its lifespan, and the client is
-pointed at it. Where the app's routes start tasks a test's composition must
-await at teardown, the app runs on the test's own event loop instead
-(:func:`served`).
+A command under test that opens its own storefront client, on an event loop of
+its own, reaches the storefront as a user's does: at a URL. To drive the routes
+through such a command, the real app runs under uvicorn in a background thread
+on ``127.0.0.1`` with its lifespan, and the command is pointed at it. Where the
+app's routes start tasks a test's composition must await at teardown, the app
+runs on the test's own event loop instead (:func:`served`).
 """
 
 from __future__ import annotations

@@ -35,6 +35,7 @@ from core_buyer.action_policy import (
     ACTION_REQUIRED_EXIT_CODE,
     BuyerActionRequired,
 )
+from core_buyer.storefront_calls import STOREFRONT_FAILURES, failure_text
 from market_alkahest.schemas import EscrowProposal
 from market_alkahest.token import TokenResolutionError, resolve_token
 from market_core.schemas import SettlementSelection
@@ -103,6 +104,7 @@ from .settlement_composition import (
     buyer_lifecycle_disclosure,
     resolve_buyer_settlement_policy,
 )
+from .storefront_calls import vm_storefront_calls
 
 
 def _attempt_digest(attempts: list[dict[str, Any]]) -> list[dict[str, str]]:
@@ -359,7 +361,7 @@ def _run_resume_from(
             outcome = negotiate_with_seller(
                 seller_url=resume_point.seller_url,
                 principal=resume_point.buyer_principal,
-                signer=signer,
+                storefront_calls=vm_storefront_calls(signer, capture=evidence_store().capture),
                 listing_id=resume_point.listing_id,
                 listing=resume_point.listing_record,
                 initial_price=resumed_initial_price,
@@ -378,14 +380,14 @@ def _run_resume_from(
                     settlement_plan=resume_point.settlement_plan,
                 ),
                 resolve_seller_principals=resolve_seller_principals,
-                capture=evidence_store().capture,
                 waivers=resumed_waivers,
             )
-        except RuntimeError as exc:
-            run_log.event("negotiation_failed", error=str(exc))
-            run_log.end("error", error=str(exc))
+        except STOREFRONT_FAILURES as exc:
+            error = failure_text(exc)
+            run_log.event("negotiation_failed", error=error)
+            run_log.end("error", error=error)
             typer.secho(
-                f"Resumed negotiation failed: {exc}", err=True, fg=typer.colors.RED
+                f"Resumed negotiation failed: {error}", err=True, fg=typer.colors.RED
             )
             raise typer.Exit(3) from exc
         from core_buyer.deal_helpers import settlement_acceptance_fields
@@ -1059,9 +1061,10 @@ def register(app: typer.Typer) -> None:
         except BuyerActionRequired as exc:
             typer.secho(str(exc), err=True, fg=typer.colors.YELLOW)
             raise typer.Exit(ACTION_REQUIRED_EXIT_CODE) from exc
-        except RuntimeError as exc:
-            run_log.end("error", error=str(exc))
-            typer.secho(f"Buy failed: {exc}", err=True, fg=typer.colors.RED)
+        except STOREFRONT_FAILURES as exc:
+            error = failure_text(exc)
+            run_log.end("error", error=error)
+            typer.secho(f"Buy failed: {error}", err=True, fg=typer.colors.RED)
             raise typer.Exit(3) from exc
 
         attempt_digest = _attempt_digest(result.attempts)

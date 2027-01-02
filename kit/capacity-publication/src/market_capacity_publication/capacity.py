@@ -20,7 +20,6 @@ from market_resource_pools_contracts.backing import (
     UnknownCapacityBackingError,
     capacity_backing as resolve_capacity_backing,
 )
-from market_site_client import SiteCapacityClient
 
 from .capacity_remote import (
     SiteEventCycle,
@@ -30,6 +29,7 @@ from .capacity_remote import (
     site_event_cursor,
     site_events_poller,
 )
+from .site_calls import SiteCapacityCalls
 
 
 class CapacityConfigurationError(ValueError):
@@ -145,15 +145,9 @@ class CapacityReconciler(Protocol):
     async def __call__(self, context: CapacityReconcileContext) -> None: ...
 
 
-SiteClientFactory = Callable[[CapacitySite, Any], Any]
+#: Builds a configured site's client, signing with the runtime's signer.
+SiteClientFactory = Callable[[CapacitySite, Any], SiteCapacityCalls]
 
-
-def _default_site_client(site: CapacitySite, signer: Any) -> SiteCapacityClient:
-    return SiteCapacityClient(
-        site.url,
-        signer=signer,
-        expected_authorities=site.expected_authorities,
-    )
 
 def remote_site_clients(client: Any) -> dict[str, Any]:
     """Return explicitly named aggregate members; never invent a default site."""
@@ -344,7 +338,7 @@ class CapacityRuntime:
         signer: Any,
         placement: PlacementPolicy,
         reconcile: CapacityReconciler,
-        site_client_factory: SiteClientFactory = _default_site_client,
+        site_client_factory: SiteClientFactory,
     ) -> None:
         if signer is None:
             raise CapacityConfigurationError("capacity signer is required")

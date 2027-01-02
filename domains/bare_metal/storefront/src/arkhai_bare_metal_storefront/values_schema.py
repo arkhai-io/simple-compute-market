@@ -65,8 +65,7 @@ def storefront_config_definition(role: str = ROLE) -> dict[str, Any]:
     credential paths the models accept are refused, since a storefront's
     credentials reach it only through its secret overlay, never through a
     variable its configuration names; the chart sets no variable but the
-    configuration directory and the signing credential, so such a name could
-    reach no key:
+    configuration directory, so such a name could reach no key:
 
     * ``[Settlement.arkhai_payments].api_key_env``. It stays a field of the
       shared payments model, the form a buyer's provider reads, so it is

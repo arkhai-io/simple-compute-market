@@ -1,9 +1,5 @@
-"""Admin controller — global pause/resume, status, and resource maintenance.
-
-Each route admits its request through the storefront's admission core under its
-own declaration, taken as one of the route's parameters; the capacity-released
-callback admits the site's service peer, every other route an administrator.
-"""
+"""The administrator's handlers of the storefront's identities, deals and capacity, and the
+site's report of capacity it returned."""
 
 from __future__ import annotations
 
@@ -13,7 +9,6 @@ import hashlib
 import json
 import logging
 from collections.abc import Mapping
-from urllib.parse import parse_qsl
 from datetime import datetime, timezone
 from typing import Any
 
@@ -23,53 +18,38 @@ from arkhai_vms_listings.reconciler import (
     closed_available_listing_ids,
     stale_open_listing_ids,
 )
-from core_storefront.admission import ADMIN_TIME_OPERATION
+from compute_delivery import site_reason
+from compute_provisioning_client import RefusalError
+from core_storefront import identity_lifecycle
 from core_storefront.identity_authority import (
     IdentityAuthorityError,
     StorefrontIdentityAuthority,
 )
-from core_storefront.identity_lifecycle import (
-    identity_subject_resource,
-    inspect_identity,
-    retire_rotated_identity,
-    rotate_identity,
-)
-from core_storefront.models.system_models import (
-    AdminPauseResponse,
-    IdentityRetirementRequest,
-    IdentityStatusResponse,
-)
+from core_storefront.models.system_models import IdentityRetirementRequest, IdentityStatusResponse
 from core_storefront.stage_log import stage_event
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import JSONResponse
-from fastapi_utils.cbv import cbv
-from market_authenticated_requests import (
-    Admitted,
-    BoundRequest,
-    ResourceUnbound,
-    RouteBinding,
+from fastapi import Depends, HTTPException, Query, Request
+from market_authenticated_requests import body_as
+from market_capacity_publication import (
+    CapacityAdminRouteError,
+    CapacityAdminRouteService,
+    CapacityBindingError,
+    PublicationBinding,
+    SiteProjectionState,
+    remote_site_clients,
 )
-from market_contact_exchange import DELETE_INTRODUCTION_PAYLOADS_OPERATION, ObligationRef
-from market_contact_exchange_storefront import INTRODUCTION_ROUTES
 from market_deal_lifecycle_contracts.models import EvidenceItem
 from market_deal_servicing.evidence import EvidenceSession, in_transaction
-from market_identity import ExactRetry, RotationRequest, canonical_json
+from market_identity import Identity, RotationRequest, canonical_json
+from market_resource_pools_contracts.backing import (
+    CapacityNotAdmittedError,
+    admitted_backing,
+)
+from market_storefront_kit import LifecycleRouteError, StorefrontLifecycleRouteService
 
 import market_storefront.container as _container
-from market_storefront.services.capacity_client import (
-    site_capacity_buckets,
-    site_pool_projection,
-)
-from market_storefront.services.shape_feasibility import vm_shape_feasibility
-from market_storefront.admission import (
-    ADMIN_ROLE,
-    SERVICE_ROLE,
-    admission,
-    body_resource,
-    contract_admission,
-    path_resource,
-    site_peer_principals,
-)
+from market_storefront import lifecycle as _lifecycle
+from market_storefront.admission import admitted_request, site_peer_principals
+from market_storefront.generated import models as generated
 from market_storefront.models.capacity_admin_models import (
     CapacityReleasedEventRequest,
     FulfillmentEventResponse,
@@ -79,126 +59,21 @@ from market_storefront.models.capacity_admin_models import (
     ReserveCapacityRequest,
     ReserveCapacityResponse,
 )
-from market_storefront import lifecycle as _lifecycle
-from market_storefront import lifecycle_steps as _lifecycle_steps  # noqa: F401 - registers the steps
-from market_storefront_kit import (
-    LifecycleRouteError,
-    StorefrontLifecycleRouteService,
-    StorefrontTimeRouteService,
-    TimeRouteError,
-    TradingPauseRouteService,
-    time_refusal_body,
+from market_storefront.services.capacity_client import (
+    site_capacity_buckets,
+    site_pool_projection,
 )
-from market_pool_overrides import (
-    POOL_OVERRIDES_PATH,
-    PoolOverrideContractError,
-    PoolOverrideDeleteResponse,
-    PoolOverrideListResponse,
-    PoolOverrideRecord,
-    PoolOverrideResponse,
-    PoolOverrideRouteError,
-    PoolOverrideRouteService,
-    PoolOverrideWriteResponse,
-    pool_override_contract,
-)
-from market_capacity_publication import (
-    CapacityAdminRouteError,
-    CapacityAdminRouteService,
-    CapacityBindingError,
-    PublicationBinding,
-    SiteProjectionState,
-    remote_site_clients,
-)
-from market_resource_pools_contracts.backing import (
-    CapacityNotAdmittedError,
-    admitted_backing,
-)
+from market_storefront.services.shape_feasibility import vm_shape_feasibility
 
 logger = logging.getLogger(__name__)
-
 # Site-ledger reservation states that still hold capacity.
 _INTERRUPTIBLE_HELD_STATES = frozenset({"reserved", "leased", "releasing"})
-
-router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
-
-# Unprefixed: its routes are declared at the pool-override kit's
-# `POOL_OVERRIDES_PATH`, the path the kit's client signs and the storefront's
-# `contract_admission` binds through `pool_override_contract`, so the three name
-# one path by construction.
-pool_overrides_router = APIRouter(tags=["admin"])
-
-# The time-setting route, a router of its own because the application mounts it
-# only while the process's source is injected; the admission core admits it as
-# `admin_time` without its freshness bounds there.
-time_router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
-
-
-def _admin(operation: str, exact_retry: ExactRetry, resource=None):  # type: ignore[no-untyped-def]
-    return admission(operation, roles=(ADMIN_ROLE,), exact_retry=exact_retry, resource=resource)
-
-
-def _identity_subject(carrier: str | None):  # type: ignore[no-untyped-def]
-    """The identity subject an identity change names in its body, ``intent`` or
-    the body itself, as the resource of its operation."""
-
-    def resource(path_params: dict[str, str], body: bytes) -> str:
-        try:
-            value = json.loads(body) if body else None
-            if carrier is not None and isinstance(value, dict):
-                value = value.get(carrier)
-            if not isinstance(value, dict):
-                raise ValueError("identity lifecycle subject is missing")
-            return identity_subject_resource(value.get("authority"), value.get("subject"))
-        except (TypeError, ValueError) as exc:
-            raise ResourceUnbound(str(exc)) from exc
-
-    return resource
-
-
-def _pool_override_binding(request: BoundRequest) -> RouteBinding:
-    """Bind an override request through the pool-override kit's contract, which
-    the kit's client binds its requests with too."""
-    try:
-        body = json.loads(request.body) if request.body else None
-        contract = pool_override_contract(
-            request.method,
-            parse_qsl(request.query.removeprefix("?"), keep_blank_values=True),
-            body,
-        )
-    except (ValueError, PoolOverrideContractError) as exc:
-        raise ResourceUnbound(str(exc)) from exc
-    route = contract.route
-    return RouteBinding(contract.operation, contract.resource, route.roles, route.exact_retry)
-
-
-_DELETE_PAYLOADS = INTRODUCTION_ROUTES[DELETE_INTRODUCTION_PAYLOADS_OPERATION]
 
 #: The evidence ID prefix of a splitter interruption's record, its operation key
 #: after it.
 _SPLITTER_INTERRUPT = "splitter-interrupt:"
 
 
-@time_router.post("/time")
-async def set_time(
-    request: Request,
-    _admitted: Admitted = _admin(ADMIN_TIME_OPERATION, ExactRetry.RERUN),
-) -> JSONResponse:
-    """Set the storefront's injected time to the instant the body carries."""
-    try:
-        answer = StorefrontTimeRouteService().set_time(await request.body())
-    except TimeRouteError as error:
-        return JSONResponse(
-            status_code=error.status_code, content=time_refusal_body(error)
-        )
-    return JSONResponse(content=answer)
-
-
-#: Route alias -> the loop's registered name. Aliases are hyphenated where loop
-#: names are underscored, and `site-projections` does not transform into
-#: `site_projection_poller` by any rule -- so the mapping is declared rather
-#: than inferred. Declaring it makes the route's spelling and the registry's
-#: agree by construction, which is the drift that let `claims` outlive the
-#: claims engine.
 #: Fields `ReserveCapacityResponse` cannot be built without.
 #:
 #: Deliberately not `resource_id`: `kit/site`'s reserve route strips physical
@@ -211,12 +86,6 @@ def require_reservation_fields(
     reserved: Mapping[str, Any], *, site_id: str
 ) -> None:
     """Refuse a reservation payload this response cannot be built from.
-
-    These fields were subscripted directly, two lines after the sibling stage
-    event read the same payload with `.get`. When one was absent the `KeyError`
-    reached the caller as `500 Storefront administrator request failed`, naming
-    neither the field nor the authority that returned it -- a message that cost
-    several rounds to trace back to one subscript.
 
     A `502`, not a `500`: the site authority returned something this storefront
     cannot use, which is a bad gateway rather than this service faulting. The
@@ -239,12 +108,10 @@ def require_reservation_fields(
     )
 
 
-def _lifecycle_routes() -> StorefrontLifecycleRouteService:
-    return StorefrontLifecycleRouteService(_lifecycle.controller())
-
-
-@cbv(router)
 class AdminController:
+    """What the administrator's operations on deals and capacity act through, each
+    collaborator read from the container per request."""
+
     def __init__(
         self,
         db=Depends(lambda: _container.resolved_sqlite_client),  # noqa: B008
@@ -254,128 +121,16 @@ class AdminController:
         site_projections=Depends(  # noqa: B008
             lambda: _container.resolved_site_projections
         ),
-        service_peer_trust=Depends(  # noqa: B008
-            lambda: _container.resolved_service_peer_trust
-        ),
     ) -> None:
         self._db = db
         self._capacity_runtime = capacity_runtime
         self._site_projections = site_projections
-        self._service_peer_trust = service_peer_trust
 
-    def _changing_identity_authority(self) -> StorefrontIdentityAuthority:
-        """The identity authority a rotation or retirement commits through.
-
-        It is the service-peer trust's, so a change to a site's peer reaches
-        the principals that site's responses and callbacks are verified
-        against as soon as it commits.
-        """
-        if self._service_peer_trust is None:
-            raise HTTPException(
-                status_code=503, detail="service-peer trust is not composed"
-            )
-        return self._service_peer_trust.identity_authority()
-
-    @router.post(
-        "/identity/rotations",
-        response_model=IdentityStatusResponse,
-        summary="Apply a two-proof marketplace identity rotation",
-    )
-    async def rotate_marketplace_identity(
-        self,
-        body: RotationRequest,
-        admitted: Admitted = _admin(
-            "admin_rotate_identity", ExactRetry.RERUN, _identity_subject("intent")
-        ),
-    ) -> IdentityStatusResponse:
-        try:
-            return await asyncio.to_thread(
-                rotate_identity,
-                self._changing_identity_authority(),
-                request=body,
-                operator=admitted.request.principal,
-                now=injected_time.now(),
-            )
-        except IdentityAuthorityError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-
-    @router.get(
-        "/identity/status",
-        response_model=IdentityStatusResponse,
-        summary="Inspect one marketplace identity subject",
-    )
-    async def marketplace_identity_status(
-        self,
-        authority: str = Query(min_length=1, max_length=256),
-        subject: str = Query(min_length=1, max_length=256),
-        _admitted: Admitted = _admin("admin_identity_status", ExactRetry.RERUN),
-    ) -> IdentityStatusResponse:
-        try:
-            return await asyncio.to_thread(
-                inspect_identity,
-                StorefrontIdentityAuthority(self._db.db_path),
-                authority=authority,
-                subject=subject,
-                now=injected_time.now(),
-            )
-        except IdentityAuthorityError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-
-    @router.post(
-        "/identity/retirements",
-        response_model=IdentityStatusResponse,
-        summary="Retire the old principal from an applied rotation",
-    )
-    async def retire_marketplace_identity(
-        self,
-        body: IdentityRetirementRequest,
-        admitted: Admitted = _admin(
-            "admin_retire_identity", ExactRetry.RERUN, _identity_subject(None)
-        ),
-    ) -> IdentityStatusResponse:
-        try:
-            return await asyncio.to_thread(
-                retire_rotated_identity,
-                self._changing_identity_authority(),
-                request=body,
-                operator=admitted.request.principal,
-                now=injected_time.now(),
-            )
-        except IdentityAuthorityError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-
-    @router.post(
-        "/pause",
-        response_model=AdminPauseResponse,
-        summary="Pause new negotiations globally (admin)",
-    )
-    async def pause(
-        self, _admitted: Admitted = _admin("admin_pause", ExactRetry.RECORDED)
-    ) -> AdminPauseResponse:
-        return TradingPauseRouteService(_lifecycle.trading_pause()).pause()
-
-    @router.post(
-        "/resume",
-        response_model=AdminPauseResponse,
-        summary="Resume new negotiations globally (admin)",
-    )
-    async def resume(
-        self, _admitted: Admitted = _admin("admin_resume", ExactRetry.RECORDED)
-    ) -> AdminPauseResponse:
-        return TradingPauseRouteService(_lifecycle.trading_pause()).resume()
-
-    @router.post(
-        "/deals/{escrow_uid}/interrupt",
-        response_model=InterruptDealResponse,
-        summary="Interrupt a hosted negotiation or splitter-backed escrow (admin)",
-    )
     async def interrupt_deal(
         self,
         escrow_uid: str,
         body: InterruptDealRequest,
-        admitted: Admitted = _admin(
-            "admin_interrupt_deal", ExactRetry.RERUN, path_resource("escrow_uid")
-        ),
+        actor: Identity,
     ) -> InterruptDealResponse:
         """Interrupt a hosted negotiation or a splitter-backed escrow.
 
@@ -393,7 +148,7 @@ class AdminController:
                         raise HTTPException(status_code=400, detail="Hosted interruption accepts no at or payout amounts")
                     try:
                         result = await lifecycle.interrupt(
-                            escrow_uid, actor=admitted.request.principal, operation_key=body.operation_key,
+                            escrow_uid, actor=actor, operation_key=body.operation_key,
                             reason=body.reason, interruption_kind=body.interruption_kind, dry_run=body.dry_run,
                         )
                     except (KeyError, ValueError) as exc:
@@ -418,7 +173,7 @@ class AdminController:
         # later write truncates nothing again.
         request_facts = {
             "escrow_uid": escrow_uid,
-            "administrator": admitted.request.principal.model_dump(mode="json"),
+            "administrator": actor.model_dump(mode="json"),
             **body.model_dump(mode="json", exclude={"dry_run", "operation_key"}),
         }
         interrupt_key = body.operation_key or hashlib.sha256(canonical_json(request_facts)).hexdigest()
@@ -545,154 +300,6 @@ class AdminController:
             self._db.db_path, lambda conn: EvidenceSession(conn).put(negotiation_id, item)
         )
 
-    # ------------------------------------------------------------------
-    # Holding the timer loops, and one cycle of one loop while they are held.
-    #
-    # Each step is the operation the loop's timer invokes, registered with the
-    # loop controller beside the loop (`market_storefront.lifecycle_steps`), and
-    # returns what that operation returns. Running while held is the purpose.
-    # ------------------------------------------------------------------
-
-    @router.delete(
-        "/introductions/{obligation_ref}/payloads",
-        summary="Delete one introduction's contact payloads now (admin)",
-    )
-    async def delete_introduction_payloads(
-        self,
-        obligation_ref: ObligationRef,
-        _admitted: Admitted = admission(
-            _DELETE_PAYLOADS.operation,
-            roles=_DELETE_PAYLOADS.roles,
-            exact_retry=_DELETE_PAYLOADS.exact_retry,
-            resource=path_resource(_DELETE_PAYLOADS.resource_field),
-        ),
-    ) -> dict:
-        """Delete one introduction's contact payloads, whatever the window says.
-
-        The same deletion the retention sweep runs. The deal and its obligation
-        record remain; repeating the request converges.
-        """
-        composition = _container.resolved_contact_exchange
-        deleted = (
-            await composition.delete_introduction(obligation_ref)
-            if composition is not None
-            else None
-        )
-        if deleted is None:
-            raise HTTPException(status_code=404, detail="contact exchange is disabled")
-        return deleted
-
-    @router.post(
-        "/lifecycle/pause",
-        summary="Hold every timer-driven loop idle (admin)",
-    )
-    async def pause_lifecycle_loops(
-        self, _admitted: Admitted = _admin("admin_pause_lifecycle_loops", ExactRetry.RECORDED)
-    ) -> dict:
-        """Hold the timer loops idle. Trading is unaffected.
-
-        Two controls, deliberately separate. `/admin/pause` stops the
-        storefront accepting new negotiations; this stops the loops
-        reconciling behind a caller's back. A scenario needs deterministic
-        reconciliation *and* a deal to agree, so a control that did both would
-        make the second impossible.
-
-        Loops are held rather than stopped: nothing is torn down, no cycle is
-        cut part-way, and a poller keeps its feed position. Each loop's work
-        stays reachable through its own run-cycle route while held.
-        """
-        result = await _lifecycle_routes().pause()
-        logger.info("[ADMIN] Timer loops paused: %s", result["loops"])
-        return result
-
-    @router.post(
-        "/lifecycle/resume",
-        summary="Return every timer-driven loop to work (admin)",
-    )
-    async def resume_lifecycle_loops(
-        self, _admitted: Admitted = _admin("admin_resume_lifecycle_loops", ExactRetry.RECORDED)
-    ) -> dict:
-        """Return the loops to work; each performs its next cycle."""
-        result = await _lifecycle_routes().resume()
-        logger.info("[ADMIN] Timer loops resumed: %s", result["loops"])
-        return result
-
-    @router.post(
-        "/lifecycle/{loop}/run-cycle",
-        summary="Run one cycle of one lifecycle loop now (admin)",
-    )
-    async def run_lifecycle_cycle(
-        self,
-        loop: str,
-        _admitted: Admitted = _admin(
-            "admin_run_lifecycle_cycle", ExactRetry.RECORDED, path_resource("loop")
-        ),
-    ) -> dict:
-        """Run exactly the cycle the loop's timer runs, whether or not loops are held."""
-        try:
-            return dict(await _lifecycle_routes().run_cycle(loop))
-        except LifecycleRouteError as exc:
-            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-
-    @router.post(
-        "/lifecycle/{loop}/dry-run",
-        summary="Report what one cycle of one lifecycle loop would do (admin)",
-    )
-    async def dry_run_lifecycle_cycle(
-        self,
-        loop: str,
-        _admitted: Admitted = _admin(
-            "admin_dry_run_lifecycle_cycle", ExactRetry.RERUN, path_resource("loop")
-        ),
-    ) -> dict:
-        """Report the loop's next cycle without applying it, where it offers a preview."""
-        try:
-            return dict(await _lifecycle_routes().dry_run(loop))
-        except LifecycleRouteError as exc:
-            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-
-    @router.post(
-        "/capacity/projections/refresh",
-        summary="Pull site-authority projections now (admin)",
-    )
-    async def refresh_site_projections(
-        self, _admitted: Admitted = _admin("admin_refresh_site_projections", ExactRetry.RECORDED)
-    ) -> dict[str, Any]:
-        """Run the projection poller's cycle now and report what each site holds.
-
-        Projections are pull-synchronized on a poller interval. A caller that
-        has just declared capacity at the site authority would otherwise wait
-        that interval out, and a caller holding the lifecycle loops paused
-        would wait forever: the poller that would pull it is one of the loops
-        being held. Neither is a wait a test may take. So this runs the
-        poller's cycle through the loop controller, held or not, as the
-        `site-projections` step does: a timer cycle already polling finishes
-        first and this one polls after it, so the answer reflects a change the
-        caller made before asking. Every site's families are polled in place, a
-        site that cannot be reached keeps its last generation as `stale`, and a
-        resource-pool change wakes publication.
-
-        Returns the per-site load state so a caller asserts the pull happened
-        rather than assuming it. A site reporting `not_loaded`, `unavailable`,
-        or `invalid` has not confirmed its projection and must not be read as
-        an authoritative empty -- an unconfirmed projection and an empty one
-        are indistinguishable downstream, which is how an inventory failure
-        becomes a negotiation failure several stages away.
-        """
-        try:
-            cycle = await _lifecycle_routes().run_cycle("site-projections")
-        except LifecycleRouteError as exc:
-            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-        summary = cycle["sites"]
-        logger.info(
-            "[ADMIN] Site projections polled on demand: %s",
-            {
-                site: {family: view.get("state") for family, view in families.items()}
-                for site, families in summary.items()
-            },
-        )
-        return {"sites": summary}
-
     @staticmethod
     def _json_object(value: Any) -> dict[str, Any]:
         if isinstance(value, dict):
@@ -783,7 +390,6 @@ class AdminController:
     ) -> PublicationBinding:
         """Resolve one reservation's binding through its supplied authority and
         durable listing."""
-        from market_site_client import SiteCapacityClientError
         from market_storefront.services.capacity_client import (
             capacity_binding_for_listing,
         )
@@ -792,8 +398,8 @@ class AdminController:
             reservation = await self._runtime().site_client(site_id).get_reservation(
                 capacity_reservation_id
             )
-        except SiteCapacityClientError as exc:
-            if exc.status_code != 404:
+        except RefusalError as exc:
+            if exc.unverified is not None or exc.status != 404:
                 raise
             reservation = None
         deal_ref = (reservation or {}).get("deal_ref") or {}
@@ -807,7 +413,7 @@ class AdminController:
             return binding
         # A reservation with no listing exists only because the site admitted
         # it, so its binding takes the backing an admitted reservation implies.
-        source_id = str((reservation or {}).get("resource_id") or capacity_reservation_id)
+        source_id = str((reservation or {}).get("settlement_resource_id") or capacity_reservation_id)
         return PublicationBinding(site_id, "vm", source_id, admitted_backing())
 
     async def _apply_fulfillment_event(
@@ -830,8 +436,11 @@ class AdminController:
                 binding, capacity_reservation_id=capacity_reservation_id
             )
             if released is not None:
-                result = released
-                result.setdefault("gpu_count", released.get("allocated_gpu_count"))
+                result = {
+                    **released,
+                    "resource_id": released.get("settlement_resource_id"),
+                    "gpu_count": released.get("allocated_gpu_count"),
+                }
         except CapacityNotAdmittedError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except CapacityBindingError as exc:
@@ -840,7 +449,7 @@ class AdminController:
             raise HTTPException(
                 status_code=502,
                 detail=f"Could not reach site {site_id!r} for reservation "
-                f"{capacity_reservation_id!r}: {exc}",
+                f"{capacity_reservation_id!r}: {site_reason(exc)}",
             ) from exc
         reopened_listing_ids = await self._reopen_available_compute_listings(site_id)
         stage_event(
@@ -857,7 +466,7 @@ class AdminController:
             state="released",
             resource_id=result.get("resource_id"),
             gpu_count=result.get("gpu_count"),
-            resource_state=result.get("resource_state"),
+            resource_state=result.get("state"),
             closed_listing_ids=[],
             reopened_listing_ids=reopened_listing_ids,
         )
@@ -942,24 +551,14 @@ class AdminController:
             )
         return reopened_listing_ids
 
-    @router.post(
-        "/fulfillment/events/capacity-released",
-        response_model=FulfillmentEventResponse,
-        summary="Record compute capacity release (admin)",
-    )
     async def capacity_released(
         self,
         body: CapacityReleasedEventRequest,
-        admitted: Admitted = admission(
-            "fulfillment_capacity_released",
-            roles=(SERVICE_ROLE,),
-            exact_retry=ExactRetry.RERUN,
-            resource=body_resource("capacity_reservation_id"),
-        ),
+        reporter: Identity,
     ) -> FulfillmentEventResponse:
         # Any configured site's peer is admitted; only the releasing site's
         # own peer may report its capacity returned.
-        if admitted.request.principal not in site_peer_principals((body.site_id,)):
+        if reporter not in site_peer_principals((body.site_id,)):
             raise HTTPException(
                 status_code=403, detail="caller is not the releasing site's service peer"
             )
@@ -1003,17 +602,14 @@ class AdminController:
                 closed.add(listing_id)
         return closed
 
-    @router.post(
-        "/portfolio/reservations",
-        response_model=ReserveCapacityResponse,
-        summary="Reserve compute capacity without negotiation (admin)",
-    )
     async def reserve_capacity(
         self,
         body: ReserveCapacityRequest,
-        admitted: Admitted = _admin("admin_reserve_capacity", ExactRetry.RECORDED),
+        *,
+        placement_key: str,
     ) -> ReserveCapacityResponse:
-        """Force-reserve compute capacity using the reservation model.
+        """Force-reserve compute capacity using the reservation model, under
+        ``placement_key``.
 
         This is an operator/test hook for manual holds and recovery
         workflows. The hold lands in the site authority's ledger like
@@ -1047,7 +643,7 @@ class AdminController:
                 ) from exc
             except Exception as exc:
                 raise ConnectionError(
-                    f"site {binding.site_id!r}: {exc}"
+                    f"site {binding.site_id!r}: {site_reason(exc)}"
                 ) from exc
             if not reserved:
                 return None
@@ -1069,7 +665,6 @@ class AdminController:
                 capacity_reservation_id=reserved.get("capacity_reservation_id"),
                 pool_id=reserved.get("pool_id"),
                 member_id=reserved.get("member_id"),
-                resource_id=reserved.get("resource_id"),
                 gpu_count=reserved.get("allocated_gpu_count"),
                 resource_state=reserved.get("state"),
                 listing_id=listing_id,
@@ -1103,9 +698,6 @@ class AdminController:
                 "closed_listing_ids": closed_listing_ids,
             }
 
-        # The hold is this administrator request's own placement, so a repeat
-        # of the request is answered with the hold it made.
-        placement_key = f"admin:{admitted.record.request_id}"
         try:
             result = await CapacityAdminRouteService(
                 reserve=reserve, released=self._record_capacity_released
@@ -1114,14 +706,7 @@ class AdminController:
             raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
         return ReserveCapacityResponse(**result)
 
-    @router.post(
-        "/portfolio/release-reservations",
-        response_model=ReleaseReservationsResponse,
-        summary="Release every held site reservation (admin)",
-    )
-    async def release_reservations(
-        self, _admitted: Admitted = _admin("admin_release_reservations", ExactRetry.RECORDED)
-    ) -> ReleaseReservationsResponse:
+    async def release_reservations(self) -> ReleaseReservationsResponse:
         """Release every held reservation at every configured site.
 
         Releases each ``reserved``, ``provisioning``, ``leased``, or
@@ -1172,82 +757,127 @@ class AdminController:
         return released
 
 
-# -- storefront pool overrides ------------------------------------------------
-# Site and pool IDs are operator-chosen strings with no character restriction,
-# so they travel in the body or query, never the path.
+def _changing_identity_authority() -> StorefrontIdentityAuthority:
+    """The identity authority a rotation or retirement commits through.
+
+    It is the service-peer trust's, so a change to a site's peer reaches the principals
+    that site's responses and callbacks are verified against as soon as it commits.
+    """
+    trust = _container.resolved_service_peer_trust
+    if trust is None:
+        raise HTTPException(status_code=503, detail="service-peer trust is not composed")
+    return trust.identity_authority()
 
 
-@cbv(pool_overrides_router)
-class PoolOverrideController:
-    """The override routes, one path serving four operations told apart by
-    method and query, each admitted under the kit contract's declaration."""
+async def rotate_identity(body: generated.RotationRequest, request: Request) -> IdentityStatusResponse:
+    rotation = body_as(RotationRequest, body)
+    try:
+        return await asyncio.to_thread(
+            identity_lifecycle.rotate_identity,
+            _changing_identity_authority(),
+            request=rotation,
+            operator=admitted_request(request).request.principal,
+            now=injected_time.now(),
+        )
+    except IdentityAuthorityError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
-    @staticmethod
-    def _pool_overrides() -> PoolOverrideRouteService:
-        return PoolOverrideRouteService(_container.resolved_pool_override_service)
 
-    @staticmethod
-    def _http(exc: PoolOverrideRouteError) -> HTTPException:
-        return HTTPException(status_code=exc.status_code, detail=exc.detail)
+async def retire_identity(body: generated.IdentityRetirement, request: Request) -> IdentityStatusResponse:
+    retirement = body_as(IdentityRetirementRequest, body)
+    try:
+        return await asyncio.to_thread(
+            identity_lifecycle.retire_rotated_identity,
+            _changing_identity_authority(),
+            request=retirement,
+            operator=admitted_request(request).request.principal,
+            now=injected_time.now(),
+        )
+    except IdentityAuthorityError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
-    @pool_overrides_router.put(
-        POOL_OVERRIDES_PATH,
-        response_model=PoolOverrideWriteResponse,
-        summary="Replace one pool override, checked against the live site (admin)",
+
+async def get_identity_status(
+    authority: str = Query(min_length=1, max_length=256),
+    subject: str = Query(min_length=1, max_length=256),
+) -> IdentityStatusResponse:
+    try:
+        return await asyncio.to_thread(
+            identity_lifecycle.inspect_identity,
+            StorefrontIdentityAuthority(_container.resolved_sqlite_client.db_path),
+            authority=authority,
+            subject=subject,
+            now=injected_time.now(),
+        )
+    except IdentityAuthorityError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+async def interrupt_deal(
+    escrow_uid: str,
+    body: generated.DealInterruption,
+    request: Request,
+    administration: AdminController = Depends(AdminController),  # noqa: B008
+) -> InterruptDealResponse:
+    return await administration.interrupt_deal(
+        escrow_uid,
+        body_as(InterruptDealRequest, body),
+        actor=admitted_request(request).request.principal,
     )
-    async def put_pool_override(
-        self,
-        record: PoolOverrideRecord,
-        _admitted: Admitted = contract_admission("pool-override write", _pool_override_binding),
-    ) -> PoolOverrideWriteResponse:
-        """Replace the whole override at the record's site, pool, and offering mode.
 
-        Refused with 422 for an unconfigured site, a mode no market serves, or
-        vocabulary or clauses that do not validate; 503 (retryable) when the site
-        cannot answer usably; and 404 when its live projection lacks the pool. A
-        shape no member is feasible for is reported, not refused.
-        """
-        try:
-            return await self._pool_overrides().replace(record)
-        except PoolOverrideRouteError as exc:
-            raise self._http(exc) from exc
 
-    @pool_overrides_router.get(
-        POOL_OVERRIDES_PATH,
-        response_model=PoolOverrideResponse | PoolOverrideListResponse,
-        summary="Read one pool override, or list them (admin)",
+async def refresh_site_projections() -> dict[str, Any]:
+    """Run the projection poller's cycle now and report what each site holds.
+
+    A caller that has just declared capacity at the site authority, or holds the lifecycle
+    loops paused, cannot wait for the poller's timer, so its cycle runs through the loop
+    controller, held or not: a timer cycle already polling finishes first and this one polls
+    after it, and the answer reflects a change the caller made before asking. A site that
+    cannot be reached keeps its last generation as ``stale``.
+
+    A site reporting ``not_loaded``, ``unavailable`` or ``invalid`` has not confirmed its
+    projection, which must not be read as an authoritative empty one.
+    """
+    try:
+        cycle = await StorefrontLifecycleRouteService(_lifecycle.controller()).run_cycle("site-projections")
+    except LifecycleRouteError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    summary = cycle["sites"]
+    logger.info(
+        "[ADMIN] Site projections polled on demand: %s",
+        {
+            site: {family: view.get("state") for family, view in families.items()}
+            for site, families in summary.items()
+        },
     )
-    async def get_pool_overrides(
-        self,
-        site_id: str | None = Query(default=None),  # noqa: B008
-        pool_id: str | None = Query(default=None),  # noqa: B008
-        offering_mode: str | None = Query(default=None),  # noqa: B008
-        _admitted: Admitted = contract_admission("pool-override read", _pool_override_binding),
-    ) -> PoolOverrideResponse | PoolOverrideListResponse:
-        """With a site, pool, and offering mode, one override; otherwise a list,
-        optionally narrowed to a site or to one site's pool."""
-        try:
-            return await self._pool_overrides().read(
-                site_id=site_id, pool_id=pool_id, offering_mode=offering_mode
-            )
-        except PoolOverrideRouteError as exc:
-            raise self._http(exc) from exc
+    return {"sites": summary}
 
-    @pool_overrides_router.delete(
-        POOL_OVERRIDES_PATH,
-        response_model=PoolOverrideDeleteResponse,
-        summary="Delete one pool override; idempotent (admin)",
+
+async def report_capacity_released(
+    body: generated.CapacityReleased,
+    request: Request,
+    administration: AdminController = Depends(AdminController),  # noqa: B008
+) -> FulfillmentEventResponse:
+    return await administration.capacity_released(
+        body_as(CapacityReleasedEventRequest, body),
+        reporter=admitted_request(request).request.principal,
     )
-    async def delete_pool_override(
-        self,
-        site_id: str = Query(),  # noqa: B008
-        pool_id: str = Query(),  # noqa: B008
-        offering_mode: str = Query(),  # noqa: B008
-        _admitted: Admitted = contract_admission("pool-override delete", _pool_override_binding),
-    ) -> PoolOverrideDeleteResponse:
-        try:
-            return await self._pool_overrides().delete(
-                site_id=site_id, pool_id=pool_id, offering_mode=offering_mode
-            )
-        except PoolOverrideRouteError as exc:
-            raise self._http(exc) from exc
+
+
+async def reserve_capacity(
+    body: generated.CapacityHold,
+    request: Request,
+    administration: AdminController = Depends(AdminController),  # noqa: B008
+) -> ReserveCapacityResponse:
+    # The hold is this administrator request's own placement, so a repeat of the request is
+    # answered with the hold it made.
+    return await administration.reserve_capacity(
+        body_as(ReserveCapacityRequest, body),
+        placement_key=f"admin:{admitted_request(request).record.request_id}",
+    )
+
+
+async def release_reservations(
+    administration: AdminController = Depends(AdminController),  # noqa: B008
+) -> ReleaseReservationsResponse:
+    return await administration.release_reservations()

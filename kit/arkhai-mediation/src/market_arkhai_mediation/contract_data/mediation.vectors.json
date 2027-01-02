@@ -53,6 +53,558 @@
       }
     }
   ],
+  "invalid_delivery_end_claims": [
+    {
+      "name": "ed25519-agreement-changed",
+      "valid": "ed25519",
+      "reason": "The Agreement is signed.",
+      "signed": {
+        "agreement": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "claim": {
+          "kind": "delivery_end",
+          "ended_at": 1800001800,
+          "delivered": true,
+          "cause": "payee"
+        },
+        "signer": {
+          "scheme": "ed25519",
+          "identifier": "6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw"
+        },
+        "proof": {
+          "scheme": "ed25519",
+          "value": "v76VysnhaDRp7DBgnbL2b__vVq7kxsevIXZBQvq2aVpazzqpec3KSY5edNg1zEkfhzTAHbIJrnSUWMgAAZDtCA"
+        }
+      }
+    },
+    {
+      "name": "ed25519-claim-kind-not-delivery-end",
+      "valid": "ed25519",
+      "reason": "A claim of any kind but delivery_end is not a delivery-end claim.",
+      "signed": {
+        "agreement": "dcded4ec8138615e43086c55a5810749670d83dffd81625389f937130c9e58b2",
+        "claim": {
+          "kind": "effects",
+          "ended_at": 1800001800,
+          "delivered": true,
+          "cause": "payee"
+        },
+        "signer": {
+          "scheme": "ed25519",
+          "identifier": "6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw"
+        },
+        "proof": {
+          "scheme": "ed25519",
+          "value": "v76VysnhaDRp7DBgnbL2b__vVq7kxsevIXZBQvq2aVpazzqpec3KSY5edNg1zEkfhzTAHbIJrnSUWMgAAZDtCA"
+        }
+      }
+    },
+    {
+      "name": "ed25519-ended-at-changed",
+      "valid": "ed25519",
+      "reason": "The end time is signed.",
+      "signed": {
+        "agreement": "dcded4ec8138615e43086c55a5810749670d83dffd81625389f937130c9e58b2",
+        "claim": {
+          "kind": "delivery_end",
+          "ended_at": 1800001801,
+          "delivered": true,
+          "cause": "payee"
+        },
+        "signer": {
+          "scheme": "ed25519",
+          "identifier": "6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw"
+        },
+        "proof": {
+          "scheme": "ed25519",
+          "value": "v76VysnhaDRp7DBgnbL2b__vVq7kxsevIXZBQvq2aVpazzqpec3KSY5edNg1zEkfhzTAHbIJrnSUWMgAAZDtCA"
+        }
+      }
+    },
+    {
+      "name": "ed25519-delivered-changed",
+      "valid": "ed25519",
+      "reason": "Whether delivery happened is signed.",
+      "signed": {
+        "agreement": "dcded4ec8138615e43086c55a5810749670d83dffd81625389f937130c9e58b2",
+        "claim": {
+          "kind": "delivery_end",
+          "ended_at": 1800001800,
+          "delivered": false,
+          "cause": "payee"
+        },
+        "signer": {
+          "scheme": "ed25519",
+          "identifier": "6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw"
+        },
+        "proof": {
+          "scheme": "ed25519",
+          "value": "v76VysnhaDRp7DBgnbL2b__vVq7kxsevIXZBQvq2aVpazzqpec3KSY5edNg1zEkfhzTAHbIJrnSUWMgAAZDtCA"
+        }
+      }
+    },
+    {
+      "name": "ed25519-cause-changed",
+      "valid": "ed25519",
+      "reason": "The cause is signed.",
+      "signed": {
+        "agreement": "dcded4ec8138615e43086c55a5810749670d83dffd81625389f937130c9e58b2",
+        "claim": {
+          "kind": "delivery_end",
+          "ended_at": 1800001800,
+          "delivered": true,
+          "cause": "payer"
+        },
+        "signer": {
+          "scheme": "ed25519",
+          "identifier": "6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw"
+        },
+        "proof": {
+          "scheme": "ed25519",
+          "value": "v76VysnhaDRp7DBgnbL2b__vVq7kxsevIXZBQvq2aVpazzqpec3KSY5edNg1zEkfhzTAHbIJrnSUWMgAAZDtCA"
+        }
+      }
+    },
+    {
+      "name": "ed25519-signer-changed",
+      "valid": "ed25519",
+      "reason": "The proof is another signer's than the one named, and the signer is signed.",
+      "signed": {
+        "agreement": "dcded4ec8138615e43086c55a5810749670d83dffd81625389f937130c9e58b2",
+        "claim": {
+          "kind": "delivery_end",
+          "ended_at": 1800001800,
+          "delivered": true,
+          "cause": "payee"
+        },
+        "signer": {
+          "scheme": "ed25519",
+          "identifier": "_RckOFqgx1tk-3jNYC-h2ZH96_drE8WO1wLqyDXp9hg"
+        },
+        "proof": {
+          "scheme": "ed25519",
+          "value": "v76VysnhaDRp7DBgnbL2b__vVq7kxsevIXZBQvq2aVpazzqpec3KSY5edNg1zEkfhzTAHbIJrnSUWMgAAZDtCA"
+        }
+      }
+    },
+    {
+      "name": "ed25519-proof-of-other-scheme",
+      "valid": "ed25519",
+      "reason": "A proof well formed for another scheme than the signer's proves nothing.",
+      "signed": {
+        "agreement": "dcded4ec8138615e43086c55a5810749670d83dffd81625389f937130c9e58b2",
+        "claim": {
+          "kind": "delivery_end",
+          "ended_at": 1800001800,
+          "delivered": true,
+          "cause": "payee"
+        },
+        "signer": {
+          "scheme": "ed25519",
+          "identifier": "6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw"
+        },
+        "proof": {
+          "scheme": "eip191",
+          "value": "0x6f0fc9af857a94727b1579348bc5279ff7790ba91dc5fa35b8aadf234b318d126d7c8fb5b5857b0094c06161edd2745014aff36295a40afd1942c3d88e436cc51b"
+        }
+      }
+    },
+    {
+      "name": "ed25519-proof-scheme-relabelled",
+      "valid": "ed25519",
+      "reason": "A proof names the scheme its value is encoded for.",
+      "signed": {
+        "agreement": "dcded4ec8138615e43086c55a5810749670d83dffd81625389f937130c9e58b2",
+        "claim": {
+          "kind": "delivery_end",
+          "ended_at": 1800001800,
+          "delivered": true,
+          "cause": "payee"
+        },
+        "signer": {
+          "scheme": "ed25519",
+          "identifier": "6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw"
+        },
+        "proof": {
+          "scheme": "eip191",
+          "value": "v76VysnhaDRp7DBgnbL2b__vVq7kxsevIXZBQvq2aVpazzqpec3KSY5edNg1zEkfhzTAHbIJrnSUWMgAAZDtCA"
+        }
+      }
+    },
+    {
+      "name": "ed25519-proof-not-a-signature",
+      "valid": "ed25519",
+      "reason": "A well-formed value that is no signature of the claim.",
+      "signed": {
+        "agreement": "dcded4ec8138615e43086c55a5810749670d83dffd81625389f937130c9e58b2",
+        "claim": {
+          "kind": "delivery_end",
+          "ended_at": 1800001800,
+          "delivered": true,
+          "cause": "payee"
+        },
+        "signer": {
+          "scheme": "ed25519",
+          "identifier": "6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw"
+        },
+        "proof": {
+          "scheme": "ed25519",
+          "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        }
+      }
+    },
+    {
+      "name": "ed25519-signer-not-canonical",
+      "valid": "ed25519",
+      "reason": "An Ed25519 identifier is unpadded base64url.",
+      "signed": {
+        "agreement": "dcded4ec8138615e43086c55a5810749670d83dffd81625389f937130c9e58b2",
+        "claim": {
+          "kind": "delivery_end",
+          "ended_at": 1800001800,
+          "delivered": true,
+          "cause": "payee"
+        },
+        "signer": {
+          "scheme": "ed25519",
+          "identifier": "6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw="
+        },
+        "proof": {
+          "scheme": "ed25519",
+          "value": "v76VysnhaDRp7DBgnbL2b__vVq7kxsevIXZBQvq2aVpazzqpec3KSY5edNg1zEkfhzTAHbIJrnSUWMgAAZDtCA"
+        }
+      }
+    },
+    {
+      "name": "ed25519-proof-not-canonical",
+      "valid": "ed25519",
+      "reason": "An Ed25519 proof is unpadded base64url.",
+      "signed": {
+        "agreement": "dcded4ec8138615e43086c55a5810749670d83dffd81625389f937130c9e58b2",
+        "claim": {
+          "kind": "delivery_end",
+          "ended_at": 1800001800,
+          "delivered": true,
+          "cause": "payee"
+        },
+        "signer": {
+          "scheme": "ed25519",
+          "identifier": "6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw"
+        },
+        "proof": {
+          "scheme": "ed25519",
+          "value": "v76VysnhaDRp7DBgnbL2b__vVq7kxsevIXZBQvq2aVpazzqpec3KSY5edNg1zEkfhzTAHbIJrnSUWMgAAZDtCA="
+        }
+      }
+    },
+    {
+      "name": "ed25519-proof-truncated",
+      "valid": "ed25519",
+      "reason": "An Ed25519 proof is 64 bytes.",
+      "signed": {
+        "agreement": "dcded4ec8138615e43086c55a5810749670d83dffd81625389f937130c9e58b2",
+        "claim": {
+          "kind": "delivery_end",
+          "ended_at": 1800001800,
+          "delivered": true,
+          "cause": "payee"
+        },
+        "signer": {
+          "scheme": "ed25519",
+          "identifier": "6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw"
+        },
+        "proof": {
+          "scheme": "ed25519",
+          "value": "v76VysnhaDRp7DBgnbL2b__vVq7kxsevIXZBQvq2aVpazzqpec3KSY5edNg1zEkfhzTAHbIJrnSUWMgAAZDtC"
+        }
+      }
+    },
+    {
+      "name": "eip191-agreement-changed",
+      "valid": "eip191",
+      "reason": "The Agreement is signed.",
+      "signed": {
+        "agreement": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "claim": {
+          "kind": "delivery_end",
+          "ended_at": 1800001800,
+          "delivered": true,
+          "cause": "payee"
+        },
+        "signer": {
+          "scheme": "eip191",
+          "identifier": "0x99c851eaa3c3976914d63b822c67e201ec0bfbb8"
+        },
+        "proof": {
+          "scheme": "eip191",
+          "value": "0x6f0fc9af857a94727b1579348bc5279ff7790ba91dc5fa35b8aadf234b318d126d7c8fb5b5857b0094c06161edd2745014aff36295a40afd1942c3d88e436cc51b"
+        }
+      }
+    },
+    {
+      "name": "eip191-claim-kind-not-delivery-end",
+      "valid": "eip191",
+      "reason": "A claim of any kind but delivery_end is not a delivery-end claim.",
+      "signed": {
+        "agreement": "dcded4ec8138615e43086c55a5810749670d83dffd81625389f937130c9e58b2",
+        "claim": {
+          "kind": "effects",
+          "ended_at": 1800001800,
+          "delivered": true,
+          "cause": "payee"
+        },
+        "signer": {
+          "scheme": "eip191",
+          "identifier": "0x99c851eaa3c3976914d63b822c67e201ec0bfbb8"
+        },
+        "proof": {
+          "scheme": "eip191",
+          "value": "0x6f0fc9af857a94727b1579348bc5279ff7790ba91dc5fa35b8aadf234b318d126d7c8fb5b5857b0094c06161edd2745014aff36295a40afd1942c3d88e436cc51b"
+        }
+      }
+    },
+    {
+      "name": "eip191-ended-at-changed",
+      "valid": "eip191",
+      "reason": "The end time is signed.",
+      "signed": {
+        "agreement": "dcded4ec8138615e43086c55a5810749670d83dffd81625389f937130c9e58b2",
+        "claim": {
+          "kind": "delivery_end",
+          "ended_at": 1800001801,
+          "delivered": true,
+          "cause": "payee"
+        },
+        "signer": {
+          "scheme": "eip191",
+          "identifier": "0x99c851eaa3c3976914d63b822c67e201ec0bfbb8"
+        },
+        "proof": {
+          "scheme": "eip191",
+          "value": "0x6f0fc9af857a94727b1579348bc5279ff7790ba91dc5fa35b8aadf234b318d126d7c8fb5b5857b0094c06161edd2745014aff36295a40afd1942c3d88e436cc51b"
+        }
+      }
+    },
+    {
+      "name": "eip191-delivered-changed",
+      "valid": "eip191",
+      "reason": "Whether delivery happened is signed.",
+      "signed": {
+        "agreement": "dcded4ec8138615e43086c55a5810749670d83dffd81625389f937130c9e58b2",
+        "claim": {
+          "kind": "delivery_end",
+          "ended_at": 1800001800,
+          "delivered": false,
+          "cause": "payee"
+        },
+        "signer": {
+          "scheme": "eip191",
+          "identifier": "0x99c851eaa3c3976914d63b822c67e201ec0bfbb8"
+        },
+        "proof": {
+          "scheme": "eip191",
+          "value": "0x6f0fc9af857a94727b1579348bc5279ff7790ba91dc5fa35b8aadf234b318d126d7c8fb5b5857b0094c06161edd2745014aff36295a40afd1942c3d88e436cc51b"
+        }
+      }
+    },
+    {
+      "name": "eip191-cause-changed",
+      "valid": "eip191",
+      "reason": "The cause is signed.",
+      "signed": {
+        "agreement": "dcded4ec8138615e43086c55a5810749670d83dffd81625389f937130c9e58b2",
+        "claim": {
+          "kind": "delivery_end",
+          "ended_at": 1800001800,
+          "delivered": true,
+          "cause": "payer"
+        },
+        "signer": {
+          "scheme": "eip191",
+          "identifier": "0x99c851eaa3c3976914d63b822c67e201ec0bfbb8"
+        },
+        "proof": {
+          "scheme": "eip191",
+          "value": "0x6f0fc9af857a94727b1579348bc5279ff7790ba91dc5fa35b8aadf234b318d126d7c8fb5b5857b0094c06161edd2745014aff36295a40afd1942c3d88e436cc51b"
+        }
+      }
+    },
+    {
+      "name": "eip191-signer-changed",
+      "valid": "eip191",
+      "reason": "The proof is another signer's than the one named, and the signer is signed.",
+      "signed": {
+        "agreement": "dcded4ec8138615e43086c55a5810749670d83dffd81625389f937130c9e58b2",
+        "claim": {
+          "kind": "delivery_end",
+          "ended_at": 1800001800,
+          "delivered": true,
+          "cause": "payee"
+        },
+        "signer": {
+          "scheme": "eip191",
+          "identifier": "0x0000000000000000000000000000000000000000"
+        },
+        "proof": {
+          "scheme": "eip191",
+          "value": "0x6f0fc9af857a94727b1579348bc5279ff7790ba91dc5fa35b8aadf234b318d126d7c8fb5b5857b0094c06161edd2745014aff36295a40afd1942c3d88e436cc51b"
+        }
+      }
+    },
+    {
+      "name": "eip191-proof-of-other-scheme",
+      "valid": "eip191",
+      "reason": "A proof well formed for another scheme than the signer's proves nothing.",
+      "signed": {
+        "agreement": "dcded4ec8138615e43086c55a5810749670d83dffd81625389f937130c9e58b2",
+        "claim": {
+          "kind": "delivery_end",
+          "ended_at": 1800001800,
+          "delivered": true,
+          "cause": "payee"
+        },
+        "signer": {
+          "scheme": "eip191",
+          "identifier": "0x99c851eaa3c3976914d63b822c67e201ec0bfbb8"
+        },
+        "proof": {
+          "scheme": "ed25519",
+          "value": "v76VysnhaDRp7DBgnbL2b__vVq7kxsevIXZBQvq2aVpazzqpec3KSY5edNg1zEkfhzTAHbIJrnSUWMgAAZDtCA"
+        }
+      }
+    },
+    {
+      "name": "eip191-proof-scheme-relabelled",
+      "valid": "eip191",
+      "reason": "A proof names the scheme its value is encoded for.",
+      "signed": {
+        "agreement": "dcded4ec8138615e43086c55a5810749670d83dffd81625389f937130c9e58b2",
+        "claim": {
+          "kind": "delivery_end",
+          "ended_at": 1800001800,
+          "delivered": true,
+          "cause": "payee"
+        },
+        "signer": {
+          "scheme": "eip191",
+          "identifier": "0x99c851eaa3c3976914d63b822c67e201ec0bfbb8"
+        },
+        "proof": {
+          "scheme": "ed25519",
+          "value": "0x6f0fc9af857a94727b1579348bc5279ff7790ba91dc5fa35b8aadf234b318d126d7c8fb5b5857b0094c06161edd2745014aff36295a40afd1942c3d88e436cc51b"
+        }
+      }
+    },
+    {
+      "name": "eip191-proof-not-a-signature",
+      "valid": "eip191",
+      "reason": "A well-formed value that is no signature of the claim.",
+      "signed": {
+        "agreement": "dcded4ec8138615e43086c55a5810749670d83dffd81625389f937130c9e58b2",
+        "claim": {
+          "kind": "delivery_end",
+          "ended_at": 1800001800,
+          "delivered": true,
+          "cause": "payee"
+        },
+        "signer": {
+          "scheme": "eip191",
+          "identifier": "0x99c851eaa3c3976914d63b822c67e201ec0bfbb8"
+        },
+        "proof": {
+          "scheme": "eip191",
+          "value": "0x0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      }
+    },
+    {
+      "name": "eip191-signer-not-canonical",
+      "valid": "eip191",
+      "reason": "An EIP-191 identifier is a lowercase address.",
+      "signed": {
+        "agreement": "dcded4ec8138615e43086c55a5810749670d83dffd81625389f937130c9e58b2",
+        "claim": {
+          "kind": "delivery_end",
+          "ended_at": 1800001800,
+          "delivered": true,
+          "cause": "payee"
+        },
+        "signer": {
+          "scheme": "eip191",
+          "identifier": "0X99C851EAA3C3976914D63B822C67E201EC0BFBB8"
+        },
+        "proof": {
+          "scheme": "eip191",
+          "value": "0x6f0fc9af857a94727b1579348bc5279ff7790ba91dc5fa35b8aadf234b318d126d7c8fb5b5857b0094c06161edd2745014aff36295a40afd1942c3d88e436cc51b"
+        }
+      }
+    },
+    {
+      "name": "eip191-proof-not-canonical",
+      "valid": "eip191",
+      "reason": "An EIP-191 proof is lowercase hex.",
+      "signed": {
+        "agreement": "dcded4ec8138615e43086c55a5810749670d83dffd81625389f937130c9e58b2",
+        "claim": {
+          "kind": "delivery_end",
+          "ended_at": 1800001800,
+          "delivered": true,
+          "cause": "payee"
+        },
+        "signer": {
+          "scheme": "eip191",
+          "identifier": "0x99c851eaa3c3976914d63b822c67e201ec0bfbb8"
+        },
+        "proof": {
+          "scheme": "eip191",
+          "value": "0X6F0FC9AF857A94727B1579348BC5279FF7790BA91DC5FA35B8AADF234B318D126D7C8FB5B5857B0094C06161EDD2745014AFF36295A40AFD1942C3D88E436CC51B"
+        }
+      }
+    },
+    {
+      "name": "eip191-proof-truncated",
+      "valid": "eip191",
+      "reason": "An EIP-191 proof is 65 bytes.",
+      "signed": {
+        "agreement": "dcded4ec8138615e43086c55a5810749670d83dffd81625389f937130c9e58b2",
+        "claim": {
+          "kind": "delivery_end",
+          "ended_at": 1800001800,
+          "delivered": true,
+          "cause": "payee"
+        },
+        "signer": {
+          "scheme": "eip191",
+          "identifier": "0x99c851eaa3c3976914d63b822c67e201ec0bfbb8"
+        },
+        "proof": {
+          "scheme": "eip191",
+          "value": "0x6f0fc9af857a94727b1579348bc5279ff7790ba91dc5fa35b8aadf234b318d126d7c8fb5b5857b0094c06161edd2745014aff36295a40afd1942c3d88e436cc51"
+        }
+      }
+    },
+    {
+      "name": "eip191-recovery-value-out-of-range",
+      "valid": "eip191",
+      "reason": "An EIP-191 proof's last byte is 0, 1, 27 or 28.",
+      "signed": {
+        "agreement": "dcded4ec8138615e43086c55a5810749670d83dffd81625389f937130c9e58b2",
+        "claim": {
+          "kind": "delivery_end",
+          "ended_at": 1800001800,
+          "delivered": true,
+          "cause": "payee"
+        },
+        "signer": {
+          "scheme": "eip191",
+          "identifier": "0x99c851eaa3c3976914d63b822c67e201ec0bfbb8"
+        },
+        "proof": {
+          "scheme": "eip191",
+          "value": "0x6f0fc9af857a94727b1579348bc5279ff7790ba91dc5fa35b8aadf234b318d126d7c8fb5b5857b0094c06161edd2745014aff36295a40afd1942c3d88e436cc5ff"
+        }
+      }
+    }
+  ],
   "ruling_traces": [
     {
       "name": "payee-filed-undelivered-capped-penalty",
@@ -62899,7 +63451,7 @@
           "response": [
             {
               "case_ref": "mechanical-lost-stop-response:1",
-              "error": "trace response lost"
+              "error": "Application uncertain"
             }
           ],
           "calls_after": 8
@@ -90706,18 +91258,41 @@
       "origin": "reachable",
       "through": "deal_lifetime_and_dispute_window_and_any_open_case"
     },
-    "automatic_rulings": {
-      "delivery_end": {
-        "endorsement": "payee",
-        "first_claim": "mechanical",
-        "revisions": {
-          "cause": "payee",
-          "ended_at": "no_later_than_latest_earlier_claim",
-          "ruled_after": "earlier_cases_closed_or_applied"
-        },
-        "premature_stop_penalty": "once_per_agreement"
+    "default_rule_system": "mechanical-only",
+    "rule_systems": [
+      {
+        "id": "default",
+        "accepted_dispute_types": [
+          "delivery_end",
+          "effects"
+        ],
+        "chain": []
+      },
+      {
+        "id": "mechanical-only",
+        "accepted_dispute_types": [
+          "delivery_end",
+          "effects"
+        ],
+        "chain": [
+          {
+            "id": "mechanical",
+            "rules": {
+              "delivery_end": {
+                "endorsement": "payee",
+                "first_claim": "mechanical",
+                "revisions": {
+                  "cause": "payee",
+                  "ended_at": "no_later_than_latest_earlier_claim",
+                  "ruled_after": "earlier_cases_closed_or_applied"
+                },
+                "premature_stop_penalty": "once_per_agreement"
+              }
+            }
+          }
+        ]
       }
-    },
+    ],
     "default_outcome": null,
     "agreement_projection": "AgreementProjection"
   },

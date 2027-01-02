@@ -1,5 +1,5 @@
-"""Resource-pool wire models, declaration vocabulary, backing, and route declarations,
-and the readers of a site's projected pool declarations and asking rates."""
+"""Resource-pool wire models, declaration vocabulary and backing, and the readers of a
+site's projected pool declarations and asking rates."""
 
 from .asking_rates import (
     ACCEPTED_ASKING_RATE_PERIODS,
@@ -87,7 +87,6 @@ from .pools import (
     PoolValidateResponse,
     PoolValidationProblem,
 )
-from .routes import RESOURCE_POOL_ROUTES, pool_route
 from .site_declarations import (
     DELIVERY_DEADLINE_FIELD,
     POOL_DELIVERY_DEADLINE_UNREADABLE,
@@ -175,8 +174,6 @@ __all__ = [
     "PoolUpdate",
     "PoolValidateResponse",
     "PoolValidationProblem",
-    "RESOURCE_POOL_ROUTES",
-    "pool_route",
     "POOL_ENABLEMENT_UNDECLARED",
     "ResolvedPool",
     "SiteDeclarations",

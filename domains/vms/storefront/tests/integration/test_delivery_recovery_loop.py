@@ -25,6 +25,7 @@ from arkhai_vms import make_vm_provision_terms
 from market_arkhai_payments import PaymentSellerStage, PaymentSettlementData
 
 import market_storefront.container as container
+from tests.admission import open_negotiation, run_cycle
 from tests.integration.test_payment_settlement import IMPOSTOR
 from tests.integration.test_rate_delivery import PAYER, _on_demand, _published, approve
 from tests.recurring_world import MECHANISM, recurring_world, settlement
@@ -81,7 +82,8 @@ async def _waiting_deal(world, settled, offset: list[int]) -> tuple[str, list[st
     start is never after it.
     """
     listing = await _published(world)
-    reply = await world.app.buyer.negotiate_new(
+    reply = await open_negotiation(
+        world.app.buyer,
         listing_id=listing["listing_id"],
         # One period at the clause's 2.5 an hour, in base units.
         initial_amount=625_000,
@@ -92,7 +94,6 @@ async def _waiting_deal(world, settled, offset: list[int]) -> tuple[str, list[st
             "option_id": _on_demand(listing)["option_id"], "expiration_unix": 2_147_483_647,
             "settlement": {"schema": MECHANISM, "payer_account": PAYER},
         },
-        selection_only=True,
     )
     assert reply["action"] == "accept", reply
     negotiation_id = reply["agreement"]["negotiation_id"]
@@ -134,7 +135,7 @@ async def test_a_deal_waiting_for_its_start_is_claimed_re_checked_and_driven_at_
 
         settled.provisioning.begin_fulfillment = observed_begin
 
-        report = await world.app.client.admin_run_lifecycle_cycle("delivery-recovery")
+        report = await run_cycle(world.app.client, "delivery-recovery")
         row = _row(world.app.db, negotiation_id)
         activated_at = settled.site.rows[row["capacity_reservation_id"]]["activated_at_utc"]
 
@@ -158,7 +159,7 @@ async def test_a_deal_another_worker_holds_is_skipped(tmp_path):
             lease_until=(datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat(),
         )
 
-        report = await world.app.client.admin_run_lifecycle_cycle("delivery-recovery")
+        report = await run_cycle(world.app.client, "delivery-recovery")
         row = _row(world.app.db, negotiation_id)
 
     assert report["redriven"] == 0
@@ -185,7 +186,7 @@ async def test_a_deal_whose_evidence_fails_its_re_check_is_not_driven(tmp_path, 
         )
 
         with caplog.at_level(logging.WARNING):
-            report = await world.app.client.admin_run_lifecycle_cycle("delivery-recovery")
+            report = await run_cycle(world.app.client, "delivery-recovery")
         row = _row(world.app.db, negotiation_id)
 
     assert report["redriven"] == 0

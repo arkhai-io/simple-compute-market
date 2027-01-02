@@ -24,8 +24,8 @@ class ProvisioningRouteError(RuntimeError):
 def require_composed(accessor: Callable[[], T | None], what: str) -> T:
     """The collaborator ``accessor`` resolves, or a 503 refusal while there is none.
 
-    A binding is mounted when the app is built and its collaborators are
-    composed later, at startup, so it reaches them through an accessor. A
+    A service's routes are built with its application and their collaborators are
+    composed later, at startup, so a handler reaches them through an accessor. A
     request that finds nothing composed is refused as unavailable rather than
     failing inside the route.
     """

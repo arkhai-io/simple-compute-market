@@ -150,6 +150,25 @@ sources, each with its re-pin:
 Each adopter has its own fill today. This change gives it a home of its own beside the
 wheel.
 
+#### R17. An operator handbook for the tool
+
+The tool has an operator handbook of its own, which names no repository. It gives the
+procedures an operator runs with the wheel's operations:
+- loading a build, and resuming a load that failed part-way;
+- restoring an overwritten chart version;
+- checking a release's record, and cutting the release;
+- diagnosing each refusal.
+
+Each adopter's release procedure, this repository's included, refers to that handbook. It
+states only what is the adopter's own: its profile, its parameters' defaults, and where it
+departs.
+
+Today these procedures are written in this repository's `docs/release-handbook.md`, among
+what is this repository's own. An adopter either reads that handbook and filters out what
+does not apply to it, or writes the same procedures again. The owner decided on 2026-12-26
+that the tool has a handbook of its own, which each repository's release procedures refer
+to.
+
 ### This repository
 
 #### R15. This repository uses each operation it shares
@@ -166,8 +185,8 @@ so a name beginning with `:` is not read as pathspec magic. No adopter pins 0.1.
 
 ### Modified Capabilities
 
-- `build-inventory`: the operations R1 to R13, with their vectors, and the wheel's release
-  (R16).
+- `build-inventory`: the operations R1 to R13, with their vectors, the wheel's release
+  (R16), and the tool's operator handbook (R17).
 - `deployment-state`: this repository's load, record checks and version check, each now
   through the wheel (R15).
 
@@ -194,6 +213,8 @@ so a name beginning with `:` is not read as pathspec magic. No adopter pins 0.1.
   release tooling in Python, which bears on whether one is still wanted.
 - **Where the wheelhouse fill lives (R14):** a component of its own under `tools/`, or
   elsewhere.
+- **Where the tool's handbook is written (R17),** and whether the wheel ships it, for an
+  adopter that reads it from the installed wheel.
 - **The wheel's floor.** The wheel requires Python 3.10 or later. The release tooling of
   every repository using it now runs on 3.13.
 - **This repository's chart push (R11):** whether it moves to keeping an unchanged version
@@ -219,6 +240,7 @@ so a name beginning with `:` is not read as pathspec magic. No adopter pins 0.1.
   - the new operations;
   - the vectors and tests;
   - the README;
+  - its operator handbook;
   - its version.
 - **`scripts/`:**
   - `load.py`

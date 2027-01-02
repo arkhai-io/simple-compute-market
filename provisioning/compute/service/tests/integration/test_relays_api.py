@@ -17,38 +17,26 @@ import logging
 from datetime import datetime, timezone
 
 import pytest
-from httpx import ASGITransport
 
 from compute_provisioning.relays import GrantKey, RelayPortLease
-from compute_provisioning_client import (
-    ComputeProvisioningAuthenticationError,
-    ComputeProvisioningClient,
-    ComputeProvisioningError,
-)
+from compute_provisioning_client import RefusalError
 from compute_provisioning_contracts import (
     RelayCreate,
     RelayGrantKeyActivate,
-    RelayGrantKeyStage,
     RelayTokenRotate,
     RelayUpdate,
 )
 
 from compute_provisioning_service import container as _container_module
-from compute_provisioning_service.main import app
-from .conftest import ADMIN_SIGNER, SERVICE_AUTHORITIES, STOREFRONT_SIGNER
+from market_signed_http.fixtures.answer_check import rejection_test
+from .conftest import operator_client, seller_client, served, stated
 
 pytestmark = pytest.mark.anyio
 
 
 def _client(transport):
     """The operator's client: relay administration is the administrator's alone."""
-    return ComputeProvisioningClient(
-        "http://testserver",
-        signer=ADMIN_SIGNER,
-        caller_role="admin",
-        expected_authorities=SERVICE_AUTHORITIES,
-        transport=transport,
-    )
+    return operator_client(transport)
 
 
 def _names_the_relays_drain(message: str) -> None:
@@ -75,13 +63,13 @@ def _relay(**overrides) -> RelayCreate:
 async def relays(client_and_queue):
     """A client over the real app. `client_and_queue` builds the application
     and its container; this borrows that setup rather than rebuilding it."""
-    async with _client(ASGITransport(app=app)) as client:
+    async with _client(served()) as client:
         yield client
 
 
 class TestRelayAdministrationOverTheApi:
     async def test_a_relay_is_created_and_read_back(self, relays):
-        created = await relays.create_relay(_relay(label="Site A"))
+        created = await relays.create_relay(stated(_relay(label="Site A")))
         assert created.id == "site-a"
 
         fetched = await relays.get_relay("site-a")
@@ -90,16 +78,16 @@ class TestRelayAdministrationOverTheApi:
         assert fetched.enabled is True
 
     async def test_a_relay_appears_in_the_listing(self, relays):
-        await relays.create_relay(_relay())
+        await relays.create_relay(stated(_relay()))
         listing = await relays.list_relays()
         assert [r.id for r in listing.relays] == ["site-a"]
 
     async def test_no_response_carries_a_token(self, relays):
         """Asserted across create, get, list, and rotate, because each is a
         separate serialization."""
-        await relays.create_relay(_relay(token="admission-token"))
+        await relays.create_relay(stated(_relay(token="admission-token")))
         rotated = await relays.rotate_relay_token(
-            "site-a", RelayTokenRotate(token="rotated-token")
+            "site-a", stated(RelayTokenRotate(token="rotated-token"))
         )
         listing = await relays.list_relays()
         fetched = await relays.get_relay("site-a")
@@ -111,34 +99,34 @@ class TestRelayAdministrationOverTheApi:
             assert response.token_configured is True
 
     async def test_a_relay_without_a_token_says_so(self, relays):
-        created = await relays.create_relay(_relay())
+        created = await relays.create_relay(stated(_relay()))
         assert created.token_configured is False
 
     async def test_a_relay_is_updated_in_place(self, relays):
-        await relays.create_relay(_relay(label="original"))
+        await relays.create_relay(stated(_relay(label="original")))
         updated = await relays.update_relay(
-            "site-a", RelayUpdate(vm_port_range_count=50)
+            "site-a", stated(RelayUpdate(vm_port_range_count=50))
         )
         assert updated.vm_port_range_count == 50
         assert updated.label == "original"
 
     async def test_a_relay_is_disabled_and_enabled(self, relays):
-        await relays.create_relay(_relay())
-        assert (await relays.set_relay_enabled("site-a", False)).enabled is False
-        assert (await relays.set_relay_enabled("site-a", True)).enabled is True
+        await relays.create_relay(stated(_relay()))
+        assert (await relays.disable_relay("site-a")).enabled is False
+        assert (await relays.enable_relay("site-a")).enabled is True
 
     async def test_a_duplicate_rendezvous_is_refused(self, relays):
-        await relays.create_relay(_relay(id="first"))
-        with pytest.raises(ComputeProvisioningError):
-            await relays.create_relay(_relay(id="second"))
+        await relays.create_relay(stated(_relay(id="first")))
+        with pytest.raises(RefusalError):
+            await relays.create_relay(stated(_relay(id="second")))
 
     async def test_an_unknown_relay_is_not_found(self, relays):
-        with pytest.raises(ComputeProvisioningError):
+        with pytest.raises(RefusalError):
             await relays.get_relay("never-created")
 
     async def test_an_unusable_window_is_refused(self, relays):
-        with pytest.raises(ComputeProvisioningError):
-            await relays.create_relay(_relay(vm_port_range_count=0))
+        with pytest.raises(RefusalError):
+            await relays.create_relay(stated(_relay(vm_port_range_count=0)))
 
 
 class TestTheDrainReportOverTheApi:
@@ -162,20 +150,20 @@ class TestTheDrainReportOverTheApi:
 
     async def test_every_relay_route_reports_the_drain(self, relays):
         reported = {
-            "create": await relays.create_relay(_relay(token="admission-token")),
-            "update": await relays.update_relay("site-a", RelayUpdate(label="renamed")),
+            "create": await relays.create_relay(stated(_relay(token="admission-token"))),
+            "update": await relays.update_relay("site-a", stated(RelayUpdate(label="renamed"))),
             "rotate": await relays.rotate_relay_token(
-                "site-a", RelayTokenRotate(token="rotated")
+                "site-a", stated(RelayTokenRotate(token="rotated"))
             ),
         }
         staged = await relays.stage_relay_grant_key("site-a")
         reported["activate"] = await relays.activate_relay_grant_key(
-            "site-a", RelayGrantKeyActivate(kid=staged.kid)
+            "site-a", stated(RelayGrantKeyActivate(kid=staged.kid))
         )
-        reported["disable"] = await relays.set_relay_enabled("site-a", False)
+        reported["disable"] = await relays.disable_relay("site-a")
         reported["read"] = await relays.get_relay("site-a")
         (reported["list"],) = (await relays.list_relays()).relays
-        reported["enable"] = await relays.set_relay_enabled("site-a", True)
+        reported["enable"] = await relays.enable_relay("site-a")
 
         assert {route: (r.active_lease_count, r.drained) for route, r in reported.items()} == {
             "create": (0, False),
@@ -189,10 +177,10 @@ class TestTheDrainReportOverTheApi:
         }
 
     async def test_a_disabled_relay_holding_a_lease_is_not_drained(self, relays):
-        await relays.create_relay(_relay())
+        await relays.create_relay(stated(_relay()))
         self._lease()
 
-        disabled = await relays.set_relay_enabled("site-a", False)
+        disabled = await relays.disable_relay("site-a")
         fetched = await relays.get_relay("site-a")
         (listed,) = (await relays.list_relays()).relays
 
@@ -205,7 +193,7 @@ class TestGrantKeysOverTheApi:
     steps; a private key never comes back."""
 
     async def test_a_relay_created_with_no_key_reads_an_active_key(self, relays):
-        created = await relays.create_relay(_relay())
+        created = await relays.create_relay(stated(_relay()))
         active = created.grant_keys.active
         assert active is not None
         assert (await relays.get_relay("site-a")).grant_keys.active == active
@@ -215,13 +203,13 @@ class TestGrantKeysOverTheApi:
     async def test_staging_a_supplied_key_returns_its_public_half_and_thumbprint(
         self, relays, caplog
     ):
-        await relays.create_relay(_relay())
+        await relays.create_relay(stated(_relay()))
         supplied = GrantKey.generate()
         private = supplied.profile_form()
 
         with caplog.at_level(logging.DEBUG):
             staged = await relays.stage_relay_grant_key(
-                "site-a", RelayGrantKeyStage(private_key=private)
+                "site-a", {"private_key": private}
             )
             fetched = await relays.get_relay("site-a")
             listing = await relays.list_relays()
@@ -233,13 +221,13 @@ class TestGrantKeysOverTheApi:
         assert private not in caplog.text
 
     async def test_staging_leaves_the_active_key_until_activation(self, relays):
-        created = await relays.create_relay(_relay())
+        created = await relays.create_relay(stated(_relay()))
         staged = await relays.stage_relay_grant_key("site-a")
 
         assert (await relays.get_relay("site-a")).grant_keys.active == created.grant_keys.active
 
         activated = await relays.activate_relay_grant_key(
-            "site-a", RelayGrantKeyActivate(kid=staged.kid)
+            "site-a", stated(RelayGrantKeyActivate(kid=staged.kid))
         )
         assert activated.grant_keys.active.kid == staged.kid
         assert activated.grant_keys.staged is None
@@ -250,18 +238,18 @@ class TestGrantKeysOverTheApi:
     async def test_a_malformed_supplied_key_is_refused_without_the_value(
         self, relays, caplog
     ):
-        await relays.create_relay(_relay())
+        await relays.create_relay(stated(_relay()))
         value = GrantKey.generate().profile_form()[:-8]
 
         with caplog.at_level(logging.DEBUG):
-            with pytest.raises(ComputeProvisioningError) as refused:
+            with pytest.raises(RefusalError) as refused:
                 await relays.stage_relay_grant_key(
-                    "site-a", RelayGrantKeyStage(private_key=value)
+                    "site-a", {"private_key": value}
                 )
 
-        assert refused.value.status_code == 422
-        assert "PKCS#8" in str(refused.value)
-        assert value not in str(refused.value)
+        assert refused.value.status == 422
+        assert "PKCS#8" in str(refused.value.body)
+        assert value not in str(refused.value.body)
         assert value not in caplog.text
         assert (await relays.get_relay("site-a")).grant_keys.staged is None
 
@@ -270,12 +258,11 @@ class TestGrantKeysOverTheApi:
         ["bare", "listed", "misspelled"],
     )
     async def test_a_malformed_stage_body_is_refused_without_the_key(
-        self, relays, shape
+        self, relays, raw, shape
     ):
-        """Rejection-path test: bodies the typed client never sends, sent
-        signed through its transport. The framework's own validation answer
+        """Rejection-path test: bodies the typed client never sends, sent raw. The framework's own validation answer
         quotes what it refuses; this route's answers say where, never what."""
-        await relays.create_relay(_relay())
+        await relays.create_relay(stated(_relay()))
         key = GrantKey.generate().profile_form()
         body = {
             "bare": key,
@@ -283,22 +270,21 @@ class TestGrantKeysOverTheApi:
             "misspelled": {"privat_key": key},
         }[shape]
 
-        with pytest.raises(ComputeProvisioningError) as refused:
-            await relays.authenticated_request(
-                "POST", "/api/v1/relays/site-a/grant-keys/stage", body
-            )
+        refused = await raw.post(
+            "/api/v1/relays/site-a/grant-keys/stage", json=body, extensions=rejection_test(422)
+        )
 
-        assert refused.value.status_code == 422
-        assert key not in str(refused.value)
+        assert refused.status_code == 422
+        assert key not in refused.text
         assert (await relays.get_relay("site-a")).grant_keys.staged is None
 
     async def test_activating_with_nothing_staged_is_a_conflict(self, relays):
-        created = await relays.create_relay(_relay())
-        with pytest.raises(ComputeProvisioningError) as refused:
+        created = await relays.create_relay(stated(_relay()))
+        with pytest.raises(RefusalError) as refused:
             await relays.activate_relay_grant_key(
-                "site-a", RelayGrantKeyActivate(kid=created.grant_keys.active.kid)
+                "site-a", stated(RelayGrantKeyActivate(kid=created.grant_keys.active.kid))
             )
-        assert refused.value.status_code == 409
+        assert refused.value.status == 409
 
 
 class TestHoldingsOverTheApi:
@@ -320,7 +306,7 @@ class TestHoldingsOverTheApi:
             )
 
     async def test_held_and_released_leases_are_read_by_port(self, relays):
-        await relays.create_relay(_relay())
+        await relays.create_relay(stated(_relay()))
         self._lease(6101, "cr-held")
         self._lease(6100, "cr-done", released=True)
 
@@ -336,26 +322,18 @@ class TestHoldingsOverTheApi:
         assert (holdings.leases[1].host_id, holdings.leases[1].pool_id) == ("kvm1", "gpu-pool")
 
     async def test_an_unknown_relay_has_no_holdings(self, relays):
-        with pytest.raises(ComputeProvisioningError) as refused:
+        with pytest.raises(RefusalError) as refused:
             await relays.list_relay_leases("never-created")
-        assert refused.value.status_code == 404
+        assert refused.value.status == 404
 
     async def test_a_seller_may_not_read_holdings(self, relays):
-        """The route admits only the administrator, so the canonical client
-        refuses to sign it as the seller."""
-        await relays.create_relay(_relay())
-        async with ComputeProvisioningClient(
-            "http://testserver",
-            signer=STOREFRONT_SIGNER,
-            caller_role="seller",
-            expected_authorities=SERVICE_AUTHORITIES,
-            transport=ASGITransport(app=app),
-        ) as seller:
-            with pytest.raises(
-                ComputeProvisioningAuthenticationError, match="permits caller roles"
-            ) as refused:
+        """The route admits only the administrator, so the service refuses the
+        storefront's request by its role."""
+        await relays.create_relay(stated(_relay()))
+        async with seller_client(served()) as seller:
+            with pytest.raises(RefusalError) as refused:
                 await seller.list_relay_leases("site-a")
-            assert refused.value.status_code is None
+            assert (refused.value.status, refused.value.unverified) == (403, None)
 
 
 class TestRebindingOverTheApi:
@@ -389,26 +367,26 @@ class TestRebindingOverTheApi:
                 lease.released_at = datetime.now(timezone.utc)
 
     async def test_a_carrying_relay_cannot_be_repointed(self, relays):
-        await relays.create_relay(_relay())
+        await relays.create_relay(stated(_relay()))
         self._lease_on("site-a")
 
-        with pytest.raises(ComputeProvisioningError) as excinfo:
+        with pytest.raises(RefusalError) as excinfo:
             await relays.update_relay(
-                "site-a", RelayUpdate(relay_addr="203.0.113.20")
+                "site-a", stated(RelayUpdate(relay_addr="203.0.113.20"))
             )
 
-        assert excinfo.value.status_code == 409
-        message = str(excinfo.value)
+        assert excinfo.value.status == 409
+        message = str(excinfo.value.body)
         assert "kvm1:6100" in message
         _names_the_relays_drain(message)
 
     async def test_the_same_relay_moves_once_drained(self, relays):
-        await relays.create_relay(_relay())
+        await relays.create_relay(stated(_relay()))
         self._lease_on("site-a")
         self._release_all()
 
         moved = await relays.update_relay(
-            "site-a", RelayUpdate(relay_addr="203.0.113.20")
+            "site-a", stated(RelayUpdate(relay_addr="203.0.113.20"))
         )
 
         assert moved.relay_addr == "203.0.113.20"
@@ -416,11 +394,11 @@ class TestRebindingOverTheApi:
     async def test_a_carrying_relay_still_accepts_unrelated_edits(self, relays):
         """Only the endpoint is protected. A window change touches nothing a
         buyer holds, so refusing it would be an obstacle without a reason."""
-        await relays.create_relay(_relay())
+        await relays.create_relay(stated(_relay()))
         self._lease_on("site-a")
 
         updated = await relays.update_relay(
-            "site-a", RelayUpdate(label="renamed", vm_port_range_count=50)
+            "site-a", stated(RelayUpdate(label="renamed", vm_port_range_count=50))
         )
 
         assert updated.label == "renamed"
@@ -429,23 +407,23 @@ class TestRebindingOverTheApi:
     async def test_a_carrying_relay_can_still_be_disabled(self, relays):
         """Disabling is how an operator drains toward a rebinding, so it must
         not be blocked by the rule the drain exists to satisfy."""
-        await relays.create_relay(_relay())
+        await relays.create_relay(stated(_relay()))
         self._lease_on("site-a")
 
-        assert (await relays.set_relay_enabled("site-a", False)).enabled is False
+        assert (await relays.disable_relay("site-a")).enabled is False
 
     async def test_a_carrying_relay_refuses_a_token_rotation_with_the_drain_hint(
         self, relays
     ):
         """Rotation joins the drain rule; its refusal reaches the operator as a
         conflict naming what holds the relay, not as a server error."""
-        await relays.create_relay(_relay(token="admission-token"))
+        await relays.create_relay(stated(_relay(token="admission-token")))
         self._lease_on("site-a")
 
-        with pytest.raises(ComputeProvisioningError) as excinfo:
-            await relays.rotate_relay_token("site-a", RelayTokenRotate(token="rotated"))
+        with pytest.raises(RefusalError) as excinfo:
+            await relays.rotate_relay_token("site-a", stated(RelayTokenRotate(token="rotated")))
 
-        assert excinfo.value.status_code == 409
-        assert "kvm1:6100" in str(excinfo.value)
-        _names_the_relays_drain(str(excinfo.value))
+        assert excinfo.value.status == 409
+        assert "kvm1:6100" in str(excinfo.value.body)
+        _names_the_relays_drain(str(excinfo.value.body))
 

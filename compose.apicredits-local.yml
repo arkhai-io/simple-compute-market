@@ -11,9 +11,7 @@
 #       -f compose.apicredits.yml -f compose.apicredits-local.yml \
 #       -f compose.payments-double.yml -f compose.apicredits-lane.yml up -d
 #
-# `make -C e2e-tests test-e2e-apicredits` does exactly this. The full local stack
-# layers this file and compose.vms-local.yml over docker-compose.yml instead; see
-# that file.
+# `make -C e2e-tests test-e2e-apicredits` does exactly this.
 #
 # An overlay, applied with `-f`, for the reason compose.vms-local.yml gives.
 # Every path is relative to the repository root, the project directory of every
@@ -31,6 +29,9 @@ services:
       - ./dev-env/identities/api-credits-registry.ed25519:/run/secrets/arkhai/registry-identity/credential:ro
   credits-service:
     volumes:
+      # Its profiles, of which the base file loads `stack` and the lane's overlay
+      # `lane-time` after it.
+      - ./dev-env/apicredits:/app/config:ro
       - ./dev-env/identities/api-credits-admin-key:/run/secrets/arkhai/api-credits-admin-key:ro
       - ./dev-env/identities/api-credits-service.ed25519:/run/secrets/arkhai/api-credits-service/credential:ro
   sample-app:
@@ -48,7 +49,6 @@ services:
       # The dev chain's deployed Alkahest contract addresses, shipped with the
       # Alkahest kit. A non-Anvil deployment supplies its own address book here.
       - ./kit/alkahest/src/market_alkahest/data/alkahest_anvil_addresses.json:/app/alkahest_anvil_addresses.json:ro
-      - ./dev-env/identities/api-credits-admin-key:/run/secrets/arkhai/api-credits-admin-key:ro
   # A one-shot buyer, run by hand, as compose.vms-local.yml's buyer-cli is: its
   # Git-ignored profile and run-state directories must exist, writable by uid
   # and gid 1000, before it runs.

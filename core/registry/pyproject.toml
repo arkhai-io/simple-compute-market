@@ -1,6 +1,6 @@
 [project]
 name = "arkhai-core-registry"
-version = "0.11.0"
+version = "0.13.0"
 license = "MIT"
 description = "Listing discovery/index service (registry role)"
 requires-python = ">=3.12"
@@ -10,20 +10,23 @@ dependencies = [
     "sqlalchemy>=2.0.0",
     "alembic>=1.12.0",
     "psycopg2-binary>=2.9.9",
-    "pydantic>=2.0.0",
+    # The classes generated from the specification read an omitted member as its `MISSING`.
+    "pydantic>=2.14",
     "pydantic-settings>=2.0.0",
     "python-dotenv>=1.0.0",
+    # Imported by the classes generated from the specification.
+    "typing-extensions>=4.7.1",
     "aiohttp>=3.9.0",
     "pyyaml>=6.0",
     "jsonschema>=4.20",
     "jsonpath-ng>=1.6",
     "arkhai-core==0.8.0",
     "arkhai-injected-time>=0.1.0",
-    "arkhai-kit-authenticated-requests[sqlalchemy]>=0.2.0",
-    "arkhai-kit-identity==0.9.0",
+    "arkhai-kit-authenticated-requests[sqlalchemy]>=0.3.0",
+    "arkhai-kit-identity==0.10.0",
     "arkhai-kit-introduction-custody>=0.2.0",
     "arkhai-kit-introduction-custody-contracts>=0.1.0",
-    "arkhai-kit-deal-lifecycle>=0.1.0",
+    "arkhai-kit-deal-lifecycle>=0.7.0",
     "arkhai-kit-schema-migrations>=0.2.0",
     "arkhai-request-replay>=0.1.0",
 ]
@@ -39,8 +42,11 @@ build-backend = "hatchling.build"
 dev = [
     "pytest>=7.4.0",
     "pytest-asyncio>=0.21.0",
+    "pytest-xdist>=3.5",
     "httpx>=0.27.0",
-    "arkhai-core-registry-client>=0.16.0",
+    "arkhai-core-registry-client>=0.17.0",
+    "arkhai-kit-authenticated-requests[class-agreement]>=0.3.0",
+    "arkhai-kit-signed-http[answer-check]>=0.1.0",
     # Tests build introduction custody keysets with Tink's own keyset builder,
     # as an operator does with Tinkey.
     "tink>=1.16.1",
@@ -49,6 +55,7 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
+tmp_path_retention_policy = "failed"
 testpaths = ["tests"]
 asyncio_mode = "auto"
 addopts = ["--tb=short", "-v"]
@@ -60,3 +67,4 @@ markers = [
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/core_registry"]
+artifacts = ["src/core_registry/generated/"]

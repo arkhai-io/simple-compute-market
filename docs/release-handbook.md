@@ -196,7 +196,8 @@ The wheels, the images and the binary are built from a snapshot of the tree, so 
 file Git ignores reaches one, whatever a package's build backend or an image's own
 ignore file admits: the snapshot is the tree `git add -A` would stage, taken through
 a copy of the index, so the checkout's own index is untouched, and a committed tree's
-snapshot is HEAD's tree. Tracked edits and files Git neither tracks nor ignores are
+snapshot is the tree of the commit the build is named for, HEAD as the load first read it:
+a commit landing while the load reads the tree is refused, not built under the earlier name. Tracked edits and files Git neither tracks nor ignores are
 in it, as the dirty rule counts them. It is extracted into a directory of its own
 under `.dist/`, removed when the build ends, and its builds find no Git repository
 above it. Its `.dist/` starts empty: `make dist` builds the wheelhouse there and
@@ -331,7 +332,7 @@ make -C e2e-tests test-e2e-apicredits RELEASE_IMAGES=1 IMAGE_SUFFIX=-<rev9>
 the name the lanes' Compose files run. The registry is passed in and never committed.
 A lane in this mode builds no release image, checks that each release image its Compose
 files run is present under the suffix before it tears down or builds anything, and,
-once its stack is up, writes and prints `.snapshot/e2e-release-images-<lane>.json`:
+once its stack is up, writes and prints `.artifacts/e2e-release-images-<lane>.json`:
 
 ```json
 {"lane": "bare-metal", "image_suffix": "-<rev9>",
@@ -414,6 +415,8 @@ released in` for every row it is the first to carry.
 | Removal of the per-port guest rules hosts were prepared with before the guest policy | 0.4.0 | 0.3.3, or the second release after the one first carrying it, whichever is later | Host preparation's step deleting the old guest port-22 drops and logs, `ufw allow in on virbr0 from 192.168.122.0/24`, and `vm-network-isolation.service` with its script, and that step's tests | The old rules stay on the host, behind the guest policy's first-position jumps, which decide every guest packet first; an operator may delete them by hand |
 | Migration of a buyer profile store from version 1 | 0.5.0 | The second release after the one first carrying it | The version 1 reader and `ProfileRepository.migrate()` in `market_identity.profiles`, their tests and fixtures, and the documents describing them | `market` refuses the version 1 store, naming its version and that a `market` of a release carrying the migration upgrades it |
 | The mediation adapter's reading of the per-Agreement `delivery_end` writer reservation marketplace 0.4.0's adapter recorded, which names no claim | 0.5.0 | The second release after the one first carrying `arkhai-kit-arkhai-mediation` 0.4.0 | In `kit/arkhai-mediation`'s adapter, `_earlier_claim_unresolved`'s reading of `mediation-delivery-end:<identity>`: the `slotted` marker written there and the wait of every claim but that writer's own until a `delivery_end` is on the record; the adapter's two tests of an original so reserved, and `kit/deal-servicing`'s test of one filed before a changed claim; the comments naming the path in the adapter and in the dispatcher, `SellerServicing.dispatch_filings`. The dispatcher's journal-order hold, which the path relies on, stays | The reservation is not read, and an original it names that is still unanswered takes an order slot as any claim does. The storefront's dispatcher still sends a deal's filings in journal order, a later one only once every earlier one is accepted or rejected, so the storefront's own changed claim still follows that original. Before then, the seller's list names such a deal `filing_unanswered` |
+| The VM storefront's refusal of `[negotiation].seller_model_path`, renamed `[negotiation.rl].seller_model_path` | — | The second release after the one first carrying it | `negotiation.seller_model_path` in `market_storefront.retired_settings`, its refusal tests, the regenerated schemas of the VM storefront's chart and the umbrella, and the sentence naming it in `DEPLOYMENT_AND_CONFIG.md`'s description of the retired keys | The key is ignored, and the packaged checkpoint runs whatever it names. Before then, startup, `config set` and the chart refuse it, naming the replacement |
+| The buyer's reading of a run log whose messages hold the settlement selection inside the proposal, as buyers up to marketplace 0.5.0 sent it, and not beside it | — | The second release after the one first carrying it | In `load_negotiation_resume_point`, `core_buyer.deal_helpers`, the reading of `settlement_selection` from `our_message.proposal`, and the comment naming it | Resuming a negotiation begun by such a buyer recovers no selection from its messages, so the buyer starts that negotiation again |
 
 ## Import package renames
 

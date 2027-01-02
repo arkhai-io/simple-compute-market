@@ -13,13 +13,17 @@ from market_deal_lifecycle_contracts.models import (
     LifecycleRead, OpenExtension, PartHold, Pending, SubmitResponse, Unknown,
 )
 from market_deal_lifecycle_buyer import BuyerDeal, BuyerLifecycle, FileEvidenceStore
+from market_identity import Ed25519Signer
+
+# A public deterministic development seed; never use on a public network.
+BUYER = Ed25519Signer(bytes([1]) * 32).identity
 
 
 async def main():
     authority = DisputeAuthority(interface="example.dispute.v1", origin="https://dispute.example",
                                  account="example-authority", record_key="example-key", params={})
     binding = DisputeBinding("example", "example-commitment", authority)
-    deal = BuyerDeal("example", "example-commitment", PaymentBinding("example", PaymentSelector("example.payment.v1")), binding)
+    deal = BuyerDeal("example", "example-commitment", PaymentBinding("example", PaymentSelector("example.payment.v1")), binding, BUYER)
     sent = []
     hints = []
 
@@ -49,8 +53,8 @@ async def main():
         def validate_request(self, request):
             return None
 
-        def build_append(self, case_ref, items):
-            return {"case_ref": case_ref, "items": []}
+        def build_append(self, case_ref, items, *, producer):
+            return {"case_ref": case_ref, "producer": producer.identifier, "items": []}
 
         async def submit(self, command, request, keys):
             sent.append(("dispute", command, keys))
@@ -117,7 +121,7 @@ async def main():
         assert (await half().submit(late)) is answer
         assert notices[-1].status == "unknown"
         assert (await half().append("example", operation_key="append-example", case_ref="case-example", items=[])) is answer
-        assert sent[-1][1].payload == {"case_ref": "case-example", "items": []}
+        assert sent[-1][1].payload == {"case_ref": "case-example", "producer": BUYER.identifier, "items": []}
         assert (await half().submit(LifecycleCommand(negotiation_id="example", kind="stop", operation_key="stop-example"))).status == "accepted"
         assert sent[-1][0] == "payment"
         no_adapter = await half(PaymentAdapterTable([])).read("example")

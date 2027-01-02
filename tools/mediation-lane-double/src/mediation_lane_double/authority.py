@@ -1,4 +1,4 @@
-"""The double's identity and callers, read from its committed fixture file.
+"""The double's identity, description and callers, read from its committed fixture file.
 
 The fixture's values are public development values. The record key the fixture
 states is checked against its seed, since lanes pin the stated key: a seed edited
@@ -32,7 +32,8 @@ class AuthorityFixture:
     params: dict[str, Any]
     record_seed: bytes
     record_key: str
-    advertisement: dict[str, Any]
+    #: The contract's public ``Description``, its rule systems and default included.
+    description: dict[str, Any]
     #: The authority account's bearer token at the payments double.
     payments_token: str
     #: The bearer token of the control routes.
@@ -77,6 +78,7 @@ def parse_authority(document: Mapping[str, Any]) -> AuthorityFixture:
                      "account": _text(document, "account"), "record_key": record_key,
                      "params": dict(document["params"])}
         validate("DisputeAuthority", authority)
+        description = _description(document, authority)
         payments_token = _token(document, "payments_token")
         control_token = _token(document, "control_token")
         tokens: dict[str, str] = {}
@@ -99,9 +101,54 @@ def parse_authority(document: Mapping[str, Any]) -> AuthorityFixture:
     return AuthorityFixture(
         interface=interface, origin=authority["origin"], account=authority["account"],
         params=authority["params"], record_seed=seed, record_key=record_key,
-        advertisement=dict(document["advertisement"]), payments_token=payments_token,
+        description=description, payments_token=payments_token,
         control_token=control_token, tokens=tokens,
     )
+
+
+def _description(document: Mapping[str, Any], authority: dict[str, Any]) -> dict[str, Any]:
+    """The authority's public description: the fixture's values, then the contract's.
+
+    The fixture states what an authority chooses. Every other field has one value
+    the contract admits, so it is written here.
+    """
+
+    advertisement = document["advertisement"]
+    description = {
+        "dispute": authority,
+        "contact": _text(document, "contact"),
+        "payment_mechanisms": list(advertisement["mechanisms"]),
+        "minimum_dispute_window_seconds": advertisement["minimum_dispute_window_seconds"],
+        "default_rule_system": _text(document, "default_rule_system"),
+        "rule_systems": [dict(entry) for entry in document["rule_systems"]],
+        "minimum_case_hold_max_seconds": None,
+        "filing_fee": "0",
+        "filing_deposit": "0",
+        "case_concurrency": {
+            "repeated_cases": "allowed", "concurrent_cases": "independent",
+            "extensions": "per_case",
+            "case_hold_release": "after_all_case_extensions_lifted",
+            "rulings": "net_prior_effects",
+        },
+        "case_dismissal": {
+            "automatic": "all_parts_definitively_not_held_at_filing",
+            "ungrounded": "operator_may_dismiss",
+            "inactivity_timeout_seconds": None, "operator_response_max_seconds": None,
+        },
+        "record_retention": {
+            "record_key": "valid", "origin": "reachable",
+            "through": "deal_lifetime_and_dispute_window_and_any_open_case",
+        },
+        "default_outcome": None,
+        "agreement_projection": "AgreementProjection",
+    }
+    validate("Description", description)
+    # The schema cannot say the default is one of the listed systems, and a
+    # client refuses a description whose default is not.
+    if description["default_rule_system"] not in {
+            entry["id"] for entry in description["rule_systems"]}:
+        raise FixtureError("default_rule_system is not one of the fixture's rule systems")
+    return description
 
 
 def _seed(document: Mapping[str, Any], key: str) -> bytes:

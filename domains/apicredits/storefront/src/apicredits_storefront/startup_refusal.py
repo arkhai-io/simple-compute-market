@@ -8,7 +8,8 @@ database, or starts a loop, reported under its own heading with every problem of
 that kind named by its key:
 
 - a renamed or removed setting it still states (`retired_settings`);
-- no credits service to sell for: an unset `[credits].service_url`;
+- no credits service to sell for: an unset `[credits].service_url`, or no
+  `[credits.expected_authorities]` to verify its answers against;
 - a capacity configuration it cannot read: no site, a site missing its URL or
   trusted authorities, authorities that are not valid principals, or a
   `[capacity].poll_interval` that is not a positive, finite number of seconds.
@@ -37,7 +38,7 @@ from apicredits_storefront.services.capacity_client import (
     capacity_poll_interval,
     configured_site_ids,
 )
-from apicredits_storefront.utils.config import credits_service_url
+from apicredits_storefront.utils.config import credits_expected_authorities, credits_service_url
 
 CREDITS_HEADING = "the storefront has no credits service to sell for"
 CAPACITY_HEADING = "the storefront cannot read its capacity configuration"
@@ -45,9 +46,14 @@ CAPACITY_HEADING = "the storefront cannot read its capacity configuration"
 
 def credits_configuration_problems() -> list[str]:
     """Why the storefront has no credits service to sell for, if it has none."""
+    problems: list[str] = []
     if not credits_service_url():
-        return ["[credits].service_url is not configured"]
-    return []
+        problems.append("[credits].service_url is not configured")
+    try:
+        credits_expected_authorities()
+    except RuntimeError as exc:
+        problems.append(str(exc))
+    return problems
 
 
 class StorefrontStartupError(RuntimeError):

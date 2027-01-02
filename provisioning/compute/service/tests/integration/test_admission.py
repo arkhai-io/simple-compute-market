@@ -17,36 +17,25 @@ import json
 import httpx
 import injected_time
 import pytest
-import pytest_asyncio
-from httpx import ASGITransport
 from injected_time import InjectedTime
 from market_identity import Ed25519Signer, MarketRequest, TrustedIdentitySet, sign_market_request
 
-from compute_provisioning_client import ComputeProvisioningClient
+from compute_provisioning_client import RefusalError, request_identity
 from compute_provisioning_contracts import RelayCreate, RelayUpdate
-from compute_provisioning_service.controllers.system_controller import make_time_router
-from compute_provisioning_service.main import api, app, provisioning_route_table
-from market_site_client import SiteCapacityClient
 
 from .conftest import (
     ADMIN_SIGNER,
-    SERVICE_AUTHORITIES,
-    STOREFRONT_SIGNER,
-    UNSIGNED_MARKER,
-    mount_unless_served,
+    operation_of,
     sign_raw,
     signed_by_the_service,
+    stated,
+    STOREFRONT_SIGNER,
+    UNSIGNED_MARKER,
 )
 
 pytestmark = pytest.mark.asyncio
 
 _STRANGER = Ed25519Signer(b"\x31" * 32)
-
-
-@pytest_asyncio.fixture
-async def raw(client_and_queue):
-    async with httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
-        yield http
 
 
 def _body(document: dict | None) -> bytes:
@@ -65,10 +54,10 @@ async def _send(
     """Send ``document`` signed as ``signing`` states, with the operation and
     target its route binds; ``sent`` replaces the body after signing."""
 
-    contract, resource = provisioning_route_table.resolve(method, path, document)
-    signing.setdefault("operation", contract.operation)
-    signing.setdefault("resource", resource)
     body = _body(document)
+    operation, resource, _ = operation_of(httpx.Request(method, f"http://test{path}", content=body))
+    signing.setdefault("operation", operation)
+    signing.setdefault("resource", resource)
     headers, binding = sign_raw(method, path, body=body, **signing)
     content = body if sent is None else _body(sent)
     response = await raw.request(method, path, content=content, headers=headers)
@@ -80,7 +69,7 @@ _ADMINISTRATOR_ROUTES = [
     ("POST", "/api/v1/contract/leases/reservation-1/force-release", {}),
     ("GET", "/api/v1/hosts/definitions/export", None),
     ("POST", "/api/v1/hosts/definitions/import", {"yaml_text": "hosts: []\n"}),
-    ("POST", "/api/v1/relays/", {"id": "site-a", "relay_addr": "203.0.113.9", "relay_port": 7000,
+    ("POST", "/api/v1/relays", {"id": "site-a", "relay_addr": "203.0.113.9", "relay_port": 7000,
                                  "vm_port_range_start": 6100, "vm_port_range_count": 100}),
     ("POST", "/api/v1/relays/site-a/token", {"token": "t"}),
     ("POST", "/api/v1/relays/site-a/disable", {}),
@@ -108,7 +97,7 @@ async def test_a_relay_create_refused_to_the_seller_creates_no_relay(raw, client
     response, _ = await _send(raw, method, path, document, role="seller", signer=STOREFRONT_SIGNER)
 
     assert response.status_code == 403
-    assert (await clients.family.list_relays()).relays == []
+    assert (await clients.operator.list_relays()).relays == []
 
 
 @pytest.mark.parametrize(
@@ -136,11 +125,10 @@ async def test_a_role_no_route_admits_is_refused(raw):
 
 async def test_the_capacity_reads_admit_the_storefront_and_the_administrator(client_and_queue):
     clients, _ = client_and_queue
-    storefront = SiteCapacityClient(
-        "http://test", STOREFRONT_SIGNER, SERVICE_AUTHORITIES, transport=ASGITransport(app=app)
-    )
 
-    assert await storefront.snapshot() == await clients.site.snapshot()
+    held = (await clients.operator.snapshot()).to_dict()["resources"]
+
+    assert await clients.storefront.snapshot() == held
 
 
 async def test_a_body_changed_after_signing_is_refused_and_nothing_written(raw, client_and_queue):
@@ -153,7 +141,7 @@ async def test_a_body_changed_after_signing_is_refused_and_nothing_written(raw, 
 
     assert response.status_code == 401
     assert signed_by_the_service(response, binding)
-    assert (await clients.family.list_relays()).relays == []
+    assert (await clients.operator.list_relays()).relays == []
 
 
 async def test_a_request_stating_another_operation_than_its_route_is_refused(raw):
@@ -171,11 +159,10 @@ async def test_a_request_stating_another_operation_than_its_route_is_refused(raw
 async def test_a_request_addressed_to_another_authority_is_refused(raw):
     """Rejection path: signed by hand, naming another authority as its audience."""
     other = TrustedIdentitySet(identities=(_STRANGER.identity,))
-    contract, _ = provisioning_route_table.resolve("POST", "/api/v1/system/check-leases", {})
 
     now = injected_time.now()
     request = MarketRequest(
-        method="POST", role="admin", operation=contract.operation, resource=None,
+        method="POST", role="admin", operation="provisioning_check_leases", resource=None,
         request_id="addressed-elsewhere", origin=now,
     )
     signed = sign_market_request(
@@ -205,7 +192,7 @@ async def test_a_retired_administrator_key_header_is_refused_unsigned_and_health
 
     assert refused.status_code == 400
     assert "signature" not in refused.headers
-    assert (await clients.family.get_health()).status
+    assert (await clients.operator.get_health()).status
 
 
 class TestRecordedRoutes:
@@ -215,36 +202,41 @@ class TestRecordedRoutes:
         self, client_and_queue
     ):
         clients, _ = client_and_queue
-        family = clients.family
-        await family.create_relay(RelayCreate(
+        operator = clients.operator
+        await operator.create_relay(stated(RelayCreate(
             id="site-a", relay_addr="203.0.113.9", relay_port=7000,
             vm_port_range_start=6100, vm_port_range_count=100,
-        ))
-        first = await family.update_relay("site-a", RelayUpdate(label="first"), request_id="label-1")
-        await family.update_relay("site-a", RelayUpdate(label="later"))
+        )))
+        once = request_identity(request_id="label-1", origin=injected_time.now())
+        first = await operator.update_relay(
+            "site-a", stated(RelayUpdate(label="first")), _headers=once
+        )
+        await operator.update_relay("site-a", stated(RelayUpdate(label="later")))
 
-        retried = await family.update_relay("site-a", RelayUpdate(label="first"), request_id="label-1")
+        retried = await operator.update_relay(
+            "site-a", stated(RelayUpdate(label="first")), _headers=once
+        )
 
         assert retried == first
         assert retried.label == "first"
-        assert (await family.get_relay("site-a")).label == "later"
+        assert (await operator.get_relay("site-a")).label == "later"
 
-    async def test_a_request_id_reused_for_other_content_is_refused(self, raw, client_and_queue):
+    async def test_a_request_id_reused_for_other_content_is_refused(self, client_and_queue):
         clients, _ = client_and_queue
-        await clients.family.create_relay(RelayCreate(
+        await clients.operator.create_relay(stated(RelayCreate(
             id="site-a", relay_addr="203.0.113.9", relay_port=7000,
             vm_port_range_start=6100, vm_port_range_count=100,
-        ))
-        await clients.family.update_relay("site-a", RelayUpdate(label="first"), request_id="reused")
-        # Rejection path: the typed client refuses to reuse a request ID for
-        # other content, so the reuse is signed by hand.
-        changed, binding = await _send(
-            raw, "PATCH", "/api/v1/relays/site-a", {"label": "changed"}, request_id="reused"
+        )))
+        await clients.operator.update_relay(
+            "site-a", stated(RelayUpdate(label="first")), _headers=request_identity(request_id="reused")
         )
+        with pytest.raises(RefusalError) as changed:
+            await clients.operator.update_relay(
+                "site-a", stated(RelayUpdate(label="changed")), _headers=request_identity(request_id="reused")
+            )
 
-        assert changed.status_code == 409
-        assert signed_by_the_service(changed, binding)
-        assert (await clients.family.get_relay("site-a")).label == "first"
+        assert (changed.value.status, changed.value.unverified) == (409, None)
+        assert (await clients.operator.get_relay("site-a")).label == "first"
 
 
 class TestTheTimeSettingOperation:
@@ -260,11 +252,10 @@ class TestTheTimeSettingOperation:
 
     @pytest.mark.parametrize("skew", (900, -900))
     async def test_an_injected_service_admits_a_time_setting_signed_outside_the_skew(
-        self, raw, installed_source, monkeypatch, skew
+        self, raw, installed_source, skew
     ):
         source = InjectedTime(start=1_794_822_300)
         injected_time.install(source)
-        mount_unless_served(api, make_time_router())
         skewed = source.now() + skew
 
         # Rejection path, signed by hand at the skewed instant: any other
@@ -276,23 +267,14 @@ class TestTheTimeSettingOperation:
         assert pause.status_code == 401
         assert signed_by_the_service(pause, pause_binding)
 
-        # The administrator's client, its clock at the skewed instant: the
-        # client reads its signing time from its own clock, the one seam that
-        # sets it apart from the service's in one process. It accepts answers
-        # signed that far from its own instant.
-        monkeypatch.setattr("compute_provisioning_client.base._unix_time", lambda: skewed)
-        async with ComputeProvisioningClient(
-            "http://test",
-            signer=ADMIN_SIGNER,
-            caller_role="admin",
-            expected_authorities=SERVICE_AUTHORITIES,
-            transport=ASGITransport(app=app),
-            max_timestamp_skew=abs(skew) + 60,
-        ) as administrator:
-            target = max(skewed, source.now())
-            setting = await administrator.set_time(target)
+        # By hand too: a client in this process signs at the service's instant.
+        target = max(skewed, source.now())
+        setting, binding = await _send(
+            raw, "POST", "/api/v1/system/time", {"now": target}, created=skewed
+        )
 
-        assert setting.now == target
+        assert setting.status_code == 200
+        assert signed_by_the_service(setting, binding)
         assert source.now() == target
 
     async def test_a_wall_time_service_keeps_the_time_setting_s_freshness(

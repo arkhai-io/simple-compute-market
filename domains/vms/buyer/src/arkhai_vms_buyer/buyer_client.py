@@ -13,16 +13,15 @@ Importing this module also installs the RL middleware registrar so
 
 from __future__ import annotations
 
-from market_identity import EnvelopeCapture
-
 import dataclasses
+import os
 from dataclasses import dataclass
 from functools import partial
+from pathlib import Path
 from typing import Any, Callable, Optional
 
 from core_buyer.negotiation_client import (  # noqa: F401 — re-exports
     DEFAULT_MAX_ROUNDS,
-    DEFAULT_TIMEOUT_SECONDS,
     NegotiationOutcome as CoreNegotiationOutcome,
     ResumeState,
     set_rl_middleware_registrar,
@@ -32,13 +31,21 @@ from core_buyer.negotiation_client import (
     negotiate_with_seller as _core_negotiate_with_seller,
     parse_accepted_terms_from_reply as _core_parse_accepted_terms_from_reply,
 )
+from core_buyer.storefront_calls import StorefrontCallsFactory
 from market_alkahest.schemas import EscrowProposal
 from market_core.schemas import SettlementPlan, SettlementSelection
 from market_policy.negotiation_middleware import NegotiationMiddleware
-from market_identity import Identity, Signer, TrustedIdentitySet
+from market_identity import Identity, TrustedIdentitySet
 from market_settlement_runtime.rate_publication import DefaultRefusal
 
 from arkhai_vms import VmProvisionTerms, normalize_vm_provision_terms
+from arkhai_vms_negotiation.rl.settings import (
+    DEFAULT_BUYER_MODEL_PATH,
+    DEFAULT_NODE_TYPES,
+    RL_DIRECTORY,
+    RlPolicySettings,
+)
+from arkhai_vms_negotiation.rl.torch_arkhai_strategy import register_rl_middleware
 
 from .common import chain_address_books
 from .escrow_client import encode_escrow_proposal
@@ -55,15 +62,28 @@ def _validate_model(model_type, value):
     return model_type.model_validate(value)
 
 
-def _register_rl_middleware() -> None:
-    """Trigger self-registration of the torch RL middleware.
+def _rl_policy_settings() -> RlPolicySettings:
+    """The buyer's RL settings, from ``ARKHAI_NODE_TYPES`` and
+    ``ARKHAI_NEGOTIATOR_BUYER_MODEL_PATH``.
 
-    Imports ``arkhai_vms_negotiation.rl.torch_arkhai_strategy`` so its
-    ``register_negotiation_middleware("rl")`` call fires. Best-effort —
-    if torch / pufferlib aren't installed, the chain loader raises its
-    own actionable KeyError pointing at the [rl] extras.
+    A count that is not an integer is the default and one below 1 is 1; an
+    empty path is the packaged checkpoint and a relative one is under the RL
+    package's directory.
     """
-    import arkhai_vms_negotiation.rl.torch_arkhai_strategy  # noqa: F401
+    try:
+        node_types = max(1, int(os.environ.get("ARKHAI_NODE_TYPES", DEFAULT_NODE_TYPES)))
+    except ValueError:
+        node_types = DEFAULT_NODE_TYPES
+    stated = os.environ.get("ARKHAI_NEGOTIATOR_BUYER_MODEL_PATH", "").strip()
+    return RlPolicySettings(
+        node_types=node_types,
+        buyer_model_path=RL_DIRECTORY / Path(stated) if stated else DEFAULT_BUYER_MODEL_PATH,
+    )
+
+
+def _register_rl_middleware() -> None:
+    """Register the torch RL middleware built from the buyer's settings."""
+    register_rl_middleware(_rl_policy_settings())
 
 
 set_rl_middleware_registrar(_register_rl_middleware)
@@ -115,7 +135,7 @@ def negotiate_with_seller(
     *,
     seller_url: str,
     principal: Identity,
-    signer: Signer,
+    storefront_calls: StorefrontCallsFactory,
     listing_id: str,
     initial_price: float,
     max_price: float,
@@ -131,7 +151,6 @@ def negotiate_with_seller(
     validate_advertised_plan: Callable[[SettlementPlan], None] | None = None,
     validate_acceptance: Callable[[CoreNegotiationOutcome], None]
     | None = validate_buyer_acceptance,
-    capture: EnvelopeCapture | None = None,
     listing: dict[str, Any] | None = None,
     waivers: frozenset[DefaultRefusal] = frozenset(),
 ) -> NegotiationOutcome:
@@ -198,7 +217,7 @@ def negotiate_with_seller(
     core_outcome = _core_negotiate_with_seller(
         seller_url=seller_url,
         principal=principal,
-        signer=signer,
+        storefront_calls=storefront_calls,
         listing_id=listing_id,
         initial_price=initial_price,
         max_price=max_price,
@@ -220,7 +239,6 @@ def negotiate_with_seller(
         validate_acceptance=validate_acceptance,
         amount_codec=codec,
         resolve_seller_principals=resolve_seller_principals,
-        capture=capture,
     )
     values = {
         field.name: getattr(core_outcome, field.name)

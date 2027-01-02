@@ -143,7 +143,7 @@ def buy_to_ready(
         )
 
         step = "the fulfillment id in the buyer's settle status"
-        status = storefront_client.get_settle_status(str(escrow_uid))
+        status = storefront_client.get_settle_status_sync(str(escrow_uid))
         fulfillment_id = status.fulfillment_id
         assert fulfillment_id, f"the settle status names no fulfillment: {status!r}"
 

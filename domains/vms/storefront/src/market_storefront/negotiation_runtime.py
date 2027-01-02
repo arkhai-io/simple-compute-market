@@ -93,6 +93,7 @@ from market_storefront.services.vm_job_spec_service import (
 from market_storefront.utils.config import (
     chain_address_books,
     get_evm_wallet_address,
+    negotiation_rl_settings,
     settings,
 )
 
@@ -214,6 +215,7 @@ def load_storefront_chain() -> Any:
         negotiation_config=_negotiation_settings(),
         chain_config_paths=_chain_config_paths(),
         extra_policy_paths=_extra_policy_paths(),
+        rl_settings=negotiation_rl_settings(),
     )
 
 
@@ -266,6 +268,7 @@ def _default_seller_round_hook(
         extra_policy_paths=_extra_policy_paths(),
         default_min_price=_default_min_price(),
         project_billing=project_billing or build_storefront_settlement_registry().project_billing,
+        rl_settings=negotiation_rl_settings(),
     )
 
 
@@ -986,7 +989,6 @@ async def _place_capacity_hold(
         negotiation_id=acceptance.negotiation_id,
         listing_id=acceptance.listing_id,
         capacity_reservation_id=held.get("capacity_reservation_id"),
-        resource_id=held.get("resource_id"),
         site=held.get("site"),
         hold_expires_at=held.get("hold_expires_at"),
     )

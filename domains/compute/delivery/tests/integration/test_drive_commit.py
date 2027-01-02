@@ -7,11 +7,13 @@ effect.
 
 import json
 
+import httpx
 import pytest
 from market_deal_lifecycle.delivery import DeliveryPhase
 from market_deal_servicing import Classification, EndSession, EvidenceSession, FinalRequest
 from market_identity import Ed25519Signer
-from market_site_client import SiteCapacityClientError, SiteCapacityUnauthenticatedResponseError
+from market_signed_http import Unverified
+from pydantic import TypeAdapter, ValidationError
 
 from compute_delivery import AcceptedHold, HoldPlacement, OutcomeKind, RepairReason
 from compute_delivery.window import utc_seconds, utc_text
@@ -233,12 +235,11 @@ async def test_a_settlement_placement_that_finds_no_capacity_is_a_seller_failure
     assert rig.site.rows == {}
 
 
-@pytest.mark.parametrize("answer", [
-    SiteCapacityUnauthenticatedResponseError("unsigned", status_code=404),
-    SiteCapacityClientError("site error", status_code=500),
+@pytest.mark.parametrize(("status", "unverified"), [
+    (404, Unverified.UNAUTHENTICATED), (409, Unverified.PROOF_FAILED), (500, None),
 ])
-async def test_an_unsigned_or_failed_commit_answer_is_retried_on_the_same_reservation(rig, answer):
-    rig.site.refuse_first["commit"] = answer
+async def test_an_unverified_or_failed_commit_answer_is_retried_on_the_same_reservation(rig, status, unverified):
+    rig.site.refuse_first["commit"] = rig.site.refusal(status, "unusable", unverified)
     unanswered = await rig.drive()
     assert unanswered.kind is OutcomeKind.PENDING and unanswered.capacity_reservation_id == "res-1"
     retried = await rig.drive()
@@ -246,9 +247,26 @@ async def test_an_unsigned_or_failed_commit_answer_is_retried_on_the_same_reserv
     assert [reservation for reservation, _, _ in rig.site.commits] == ["res-1", "res-1"]
 
 
+def _undescribed_answer() -> ValidationError:
+    with pytest.raises(ValidationError) as undescribed:
+        TypeAdapter(int).validate_python("seven")
+    return undescribed.value
+
+
+@pytest.mark.parametrize(
+    "error", [_undescribed_answer(), httpx.DecodingError("not gzip")], ids=["undescribed", "undecodable"],
+)
+async def test_a_commit_answer_that_cannot_be_read_is_retried_on_the_same_reservation(rig, error):
+    rig.site.refuse_first["commit"] = error
+    unanswered = await rig.drive()
+    assert unanswered.kind is OutcomeKind.PENDING and unanswered.capacity_reservation_id == "res-1"
+    retried = await rig.drive()
+    assert retried.fulfillment_id == "ful-1" and len(rig.site.rows) == 1
+
+
 @pytest.mark.parametrize("status", [404, 409])
 async def test_a_refused_settlement_placement_is_a_seller_failure_with_nothing_held(rig, status):
-    rig.site.refuse_first["reserve"] = SiteCapacityClientError("refused", status_code=status)
+    rig.site.refuse_first["reserve"] = rig.site.refusal(status, "refused")
     ended = await rig.drive()
     assert ended.kind is OutcomeKind.ENDED and ended.capacity_reservation_id is None
     assert ended.evidence_ref == "delivery:reserve-refused:deal"

@@ -11,12 +11,11 @@ from core_storefront.domain_registry import (
     StorefrontDomainRegistry,
     StorefrontDomainRegistration,
 )
-from fastapi import APIRouter, Depends
 from market_authenticated_requests import (
     AdmissionCore,
     AuthenticatedApplication,
-    RouteAdmission,
-    RouteInventoryError,
+    ServiceRoutes,
+    read_specification,
 )
 from market_core import (
     DomainCapability,
@@ -31,11 +30,11 @@ from market_core import (
     MarketDomainContract,
 )
 
-from market_identity import Ed25519Signer, ExactRetry, TrustedIdentitySet
+from market_identity import Ed25519Signer, TrustedIdentitySet
 
 from market_storefront_kit import (
     StorefrontComposition,
-    StorefrontRouteHooks,
+    StorefrontOperations,
     StorefrontServiceHooks,
     build_composed_storefront_app,
 )
@@ -65,6 +64,42 @@ def _core(store: object | None = None) -> AdmissionCore:
         trust=lambda role: TrustedIdentitySet(identities=(SIGNER.identity,)),
         store=store if store is not None else SweptStore(),  # type: ignore[arg-type]
     )
+
+
+async def _probe() -> dict[str, bool]:
+    return {"ok": True}
+
+
+def _routes() -> ServiceRoutes:
+    """The routes of a storefront whose specification states one operation."""
+
+    specification = read_specification(
+        {
+            "openapi": "3.1.0",
+            "info": {"title": "Probe", "version": "0.1.0"},
+            "x-scm-service": {
+                "version": "1",
+                "request_profile": "arkhai.market-request-signature.v3",
+                "response_profile": "arkhai.market-response-signature.v3",
+            },
+            "paths": {
+                "/probe": {
+                    "get": {
+                        "operationId": "probe",
+                        "responses": {"200": {"description": "The probe's answer."}},
+                        "x-scm-operation": {
+                            "access": "signed",
+                            "signed_operation": "probe",
+                            "roles": ["admin"],
+                            "resource": None,
+                            "exact_retry": "rerun",
+                        },
+                    }
+                }
+            },
+        }
+    )
+    return ServiceRoutes(specification, {"probe": _probe}, conditions={})
 
 
 class Codecs:
@@ -147,17 +182,8 @@ async def test_composition_carries_exact_contract_through_lifecycle_and_routes()
     registry = _registry(domain)
     service = object()
     events: list[tuple[str, object]] = []
-    router = APIRouter()
     store = SweptStore()
     core = _core(store)
-
-    @router.get("/probe")
-    async def probe(
-        admitted=Depends(
-            RouteAdmission(core, operation="probe", roles={"admin"}, exact_retry=ExactRetry.RERUN)
-        ),
-    ):
-        return {"ok": True}
 
     async def start(container: Container) -> None:
         events.append(("start", container.service))
@@ -176,7 +202,7 @@ async def test_composition_carries_exact_contract_through_lifecycle_and_routes()
                 start=start,
                 stop=stop,
             ),
-            routes=StorefrontRouteHooks(routers=(router,), admission=core),
+            routes=StorefrontOperations(routes=_routes(), admission=core),
         )
     )
 
@@ -208,57 +234,10 @@ async def test_lifespan_rejects_reconstructed_equal_contract_container():
             services=StorefrontServiceHooks(
                 build=lambda _selected: Container(replacement, object()),
             ),
-            routes=StorefrontRouteHooks(routers=(), admission=_core()),
+            routes=StorefrontOperations(routes=_routes(), admission=_core()),
         )
     )
 
     with pytest.raises(RuntimeError, match="contract object"):
         async with app.router.lifespan_context(app):
             pass
-
-
-def test_a_route_admitting_through_no_core_refuses_the_build_naming_it():
-    domain = _domain()
-    registry = _registry(domain)
-    router = APIRouter()
-
-    @router.post("/forgotten")
-    async def forgotten():
-        return {}
-
-    with pytest.raises(RouteInventoryError, match="POST /forgotten"):
-        build_composed_storefront_app(
-            StorefrontComposition(
-                registry=registry,
-                binding=registry.resolve_mode("external").binding,
-                domain=domain,
-                app=StorefrontAppConfig(title="External", description="external"),
-                services=StorefrontServiceHooks(build=lambda selected: Container(selected, object())),
-                routes=StorefrontRouteHooks(routers=(router,), admission=_core()),
-            )
-        )
-
-
-def test_a_path_the_storefront_names_is_served_unauthenticated():
-    domain = _domain()
-    registry = _registry(domain)
-    router = APIRouter()
-
-    @router.get("/api/v1/probe")
-    async def probe():
-        return {}
-
-    app = build_composed_storefront_app(
-        StorefrontComposition(
-            registry=registry,
-            binding=registry.resolve_mode("external").binding,
-            domain=domain,
-            app=StorefrontAppConfig(title="External", description="external"),
-            services=StorefrontServiceHooks(build=lambda selected: Container(selected, object())),
-            routes=StorefrontRouteHooks(
-                routers=(router,), admission=_core(), unauthenticated=("/api/v1/probe",)
-            ),
-        )
-    )
-
-    assert isinstance(app, AuthenticatedApplication)
