@@ -126,6 +126,7 @@ SEQUENCES = {
     "end_by_withdrawn_status_after_the_withdrawal",
     "end_by_withdrawn_status_with_the_withdrawal_repeated",
     "status_contradicting_a_recorded_acknowledgement",
+    "status_contradicting_a_verified_status",
     "report_for_a_connection_issued_no_key",
     "report_while_the_mint_outcome_is_unknown",
     "report_after_an_end_with_delivery_unproven",
@@ -188,6 +189,9 @@ GRANT_CASES = {
     "mint_repeated",
     "key_state_of_an_unrecorded_attempt",
     "paid_call_of_unknown_outcome",
+    "paid_call_refused_by_the_provider",
+    "unknown_paid_call_proven_to_have_issued_nothing",
+    "unknown_paid_call_key_found_and_revoked",
     "another_connection_held_until_the_key_is_acknowledged",
     "another_connection_held_until_the_key_is_confirmed_revoked",
     "minted_key_never_sent_and_closed_to_sending",
@@ -407,6 +411,26 @@ def test_an_unsealed_prerequisite_cleared_by_anything_but_revocation_is_seen() -
     case = named("grant_sequences", "prerequisite_secret_not_held")
     (cleared,) = [step for step in case["steps"] if step.get("event") == "hold_cleared"]
     cleared["evidence"] = "issued_and_held"
+    with pytest.raises(AssertionError):
+        models.check_grant_case(case)
+
+
+def test_a_refused_paid_call_cleared_by_anything_but_the_refusal_is_seen() -> None:
+    case = named("grant_sequences", "paid_call_refused_by_the_provider")
+    (refused,) = [s for s in case["steps"] if s.get("event") == "paid_call_refused"]
+    refused["evidence"] = "elapsed_time"
+    with pytest.raises(AssertionError):
+        models.check_grant_case(case)
+
+
+def test_a_revocation_with_no_key_found_and_no_end_is_seen() -> None:
+    case = named("grant_sequences", "paid_call_of_unknown_outcome")
+    first = case["steps"][0]
+    case["steps"].insert(1, {
+        "at": first["at"], "event": "exact_key_revocation_confirmed",
+        "evidence": "confirmed_revocation",
+        "after": {**first["after"], "account_holds": []},
+    })
     with pytest.raises(AssertionError):
         models.check_grant_case(case)
 

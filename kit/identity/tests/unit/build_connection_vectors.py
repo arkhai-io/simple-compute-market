@@ -615,7 +615,7 @@ def _sequences(x: Exchange) -> list:
     sequence("delivery_overtakes_the_mint_answer", R_DEL, {"attempt": "none"}, [
         step(40, unanswered_grant(), attempt="awaiting"),
         step(41, deliver(41, status("sealed")), attempt="sealed"),
-        step(45, grant_answer(), attempt="sealed", keys=1),
+        step(45, grant_answer(), attempt="sealed", keys=1, account_held=True),
     ])
 
     fenced = fence(60, status("fenced"), request_id="req-fence")
@@ -784,6 +784,12 @@ def _sequences(x: Exchange) -> list:
 
     sequence("status_contradicting_a_recorded_acknowledgement", R_CAUSE,
              sent(attempt="acknowledged", account_held=False, recorded="installed"), [
+        step(700, status_read(700, status("withdrawn")), attempt="acknowledged",
+             standing="active", cause=None, key="minted", account_held=False, revoked=False),
+    ])
+
+    sequence("status_contradicting_a_verified_status", R_CAUSE, sent(attempt="sealed"), [
+        step(260, status_read(260, ACKNOWLEDGED), attempt="acknowledged", account_held=False),
         step(700, status_read(700, status("withdrawn")), attempt="acknowledged",
              standing="active", cause=None, key="minted", account_held=False, revoked=False),
     ])
@@ -1295,6 +1301,43 @@ def _grant_cases(x: Exchange) -> list:
     case("ordinary_end_with_a_retained_key_still_to_revoke",
          prior(prerequisite="held", explicit_end=explicit_end(30), standing=disconnected),
          [elsewhere(40, "minted", issued(["other_attempt"], 1, disconnected))])
+
+    # The paid call's hold, cleared only by its own proof: the provider's refusal of
+    # the call, or an unknown outcome proven either way.
+    case("paid_call_refused_by_the_provider", prior(paid_call="in_flight"), [
+        grant(40, "attempt_pending", flying(mine, 1)),
+        held_elsewhere(41),
+        # Read again so that the event's after-state is this attempt's.
+        read(49, "attempt_pending", flying(mine, 1)),
+        change(50, "paid_call_refused", closed(calls=1), evidence="provider_refusal"),
+        grant(60, "grant_refused", closed(calls=1)),
+        elsewhere(61, "minted", issued(["other_attempt"], 2)),
+    ])
+    case("unknown_paid_call_proven_to_have_issued_nothing", prior(paid_call="unknown"), [
+        grant(40, "attempt_pending", flying(mine, 1)),
+        held_elsewhere(41),
+        read(99, "attempt_pending", flying(mine, 1)),
+        change(100, "paid_call_reconciled", closed(calls=1), evidence="found_not_issued"),
+        read(101, "not_minted", closed(calls=1)),
+        elsewhere(110, "minted", issued(["other_attempt"], 2)),
+    ])
+
+    def found(key):
+        return after("minted", key, ACTIVE, mine if key == "revoking" else (), 1)
+
+    case("unknown_paid_call_key_found_and_revoked", prior(paid_call="unknown"), [
+        grant(40, "attempt_pending", flying(mine, 1)),
+        held_elsewhere(41),
+        read(99, "attempt_pending", flying(mine, 1)),
+        change(100, "paid_call_reconciled", found("revoking"), evidence="found_issued"),
+        read(101, "revoking", found("revoking")),
+        elsewhere(110, "issuance_unresolved", unrecorded(holds=mine, calls=1)),
+        read(119, "revoking", found("revoking")),
+        change(120, "exact_key_revocation_confirmed", found("revoked"),
+               evidence="confirmed_revocation"),
+        read(121, "revoked", found("revoked")),
+        elsewhere(130, "minted", issued(["other_attempt"], 2)),
+    ])
 
     # A passing outage decides nothing and closes nothing.
     unavailable = "paid_connections_unavailable"

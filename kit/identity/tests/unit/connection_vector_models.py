@@ -29,9 +29,12 @@ class Exchanged:
             "standing": None, "cause": None, "revoked": False, "account_held": False,
             "reads_owed": [], "closed_to_grants": False, "paid_calls": 0,
             "replaced": None, "replacement": None, "other_obligations": None,
+            "verified_terminal": None,
             **copy.deepcopy(prior),
         }
         self.called = False
+        if self.state["attempt"] in ("fenced", "acknowledged", "withdrawn"):
+            self.state["verified_terminal"] = self.state["attempt"]
 
     def value(self, member: str):
         return len(self.state["key_ids"]) if member == "keys" else self.state[member]
@@ -70,6 +73,8 @@ class Exchanged:
                 and (response is None or response["status"] == 200)):
             # The connection service records its attempt before it asks.
             state["attempt"] = "awaiting"
+            # The account is held from the attempt's recording until it settles.
+            state["account_held"] = True
         if response is None:
             return
         answer = json.loads(response["body"])
@@ -133,9 +138,14 @@ class Exchanged:
     def custody(self, reported: str) -> None:
         state = self.state
         dead = reported in ("fenced", "withdrawn")
-        # A terminal status against a recorded acknowledgement is evidence of nothing.
-        if dead and state["recorded"] is not None:
-            return
+        # A terminal status against another already verified, or against a recorded
+        # acknowledgement, is evidence of nothing.
+        if dead or reported == "acknowledged":
+            if state["verified_terminal"] not in (None, reported):
+                return
+            if dead and state["recorded"] is not None:
+                return
+            state["verified_terminal"] = reported
         state["attempt"] = reported
         if reported == "acknowledged":
             state["account_held"] = False
@@ -159,14 +169,17 @@ def check_sequence(sequence: dict) -> None:
 
 # --- The order a first grant is judged in, and the account's holds ------------------
 
-#: The one proof each event states where it clears the hold of an issued key's
-#: attempt, besides the account service's own closing of an attempt; then the proofs
+#: The one proof each event states where it clears the hold of an attempt whose paid
+#: call was marked, or of an issued key's attempt, besides the account service's own
+#: closing of an attempt it never called for; then the proofs
 #: each event may state where it clears a prerequisite's hold. A key whose secret is
 #: not held, or one found for an ending connection, clears only on its revocation.
 _ATTEMPT_PROOFS = {
     "acknowledged_status_verified": "verified_acknowledged",
     "exact_key_revocation_confirmed": "confirmed_revocation",
     "closed_to_sending": "no_send_mark",
+    "paid_call_refused": "provider_refusal",
+    "paid_call_reconciled": "found_not_issued",
 }
 _PREREQUISITE_PROOFS = {
     "prerequisite_held": {"issued_and_held"},
@@ -231,10 +244,14 @@ class Account:
             return "grant_window_lapsed"
         return None
 
-    def close(self, attempt: str, body: dict | None, code: str) -> str:
-        if self.attempts.get(attempt, {}).get("record") == "in_flight":
+    def close(self, attempt: str, body: dict | None, code: str | None) -> str | None:
+        recorded = self.attempts.get(attempt, {})
+        if recorded.get("record") == "in_flight":
             del self.holds["this_attempt"]
-        self.attempts[attempt] = {"record": "closed", "answer": code, "body": body}
+        self.attempts[attempt] = {
+            "record": "closed", "answer": code, "body": body,
+            "marked": recorded.get("marked", False),
+        }
         return code
 
     def record(self, attempt: str, body: dict) -> str:
@@ -323,6 +340,8 @@ class Account:
             return "not_minted" if recorded["record"] == "closed" else None
         if recorded.get("revoked"):
             return "revoked"
+        if recorded.get("secret_lost"):
+            return "revoking"
         # A withdrawal revokes every key held for the connection it ends.
         if recorded["body"]["connection"] == "sc_example" and self.explicitly_ended(at):
             return "revoking"
@@ -343,6 +362,12 @@ class Account:
 
     def held(self) -> set[str]:
         return set(self.holds)
+
+    def marked_without_outcome(self) -> list[str]:
+        return [
+            attempt for attempt, recorded in self.attempts.items()
+            if recorded["record"] == "in_flight" and recorded["marked"]
+        ]
 
     def event(self, step: dict) -> None:
         at, name = step["at"], step["event"]
@@ -385,6 +410,20 @@ class Account:
                     self.close(attempt, body, "issuance_unresolved")
                 else:
                     self.mark_and_call(at, attempt)
+        elif name == "paid_call_refused":
+            (attempt,) = self.marked_without_outcome()
+            self.close(attempt, self.attempts[attempt]["body"], "grant_refused")
+        elif name == "paid_call_reconciled":
+            (attempt,) = self.marked_without_outcome()
+            if step["evidence"] == "found_issued":
+                # The reply that carried the secret is lost: never sent, only revoked.
+                self.state["paid_key_minted_under_approval"] = True
+                self.attempts[attempt].update(
+                    record="minted", answer="minted", secret_lost=True)
+            else:
+                assert step["evidence"] == "found_not_issued", "proves nothing"
+                # No answer of a repeated grant is stated after this proof.
+                self.close(attempt, self.attempts[attempt]["body"], None)
         elif name == "send_marked":
             for recorded in self.own_key_attempts():
                 recorded["sent"] = True
@@ -393,8 +432,11 @@ class Account:
             if name == "acknowledged_status_verified":
                 del self.holds["this_attempt"]
         elif name == "exact_key_revocation_confirmed":
-            # A key that may have been sent is revoked only for an ending connection.
-            assert self.explicitly_ended(at), "nothing has ended the connection"
+            # A key that may have been sent is revoked only for an ending connection;
+            # one whose secret is lost is revoked regardless.
+            own = self.own_key_attempts()
+            lost = bool(own) and all(recorded.get("secret_lost") for recorded in own)
+            assert self.explicitly_ended(at) or lost, "nothing has ended the connection"
             for recorded in self.own_key_attempts():
                 recorded["revoked"] = True
             del self.holds["this_attempt"]
@@ -420,7 +462,8 @@ class Account:
         evidence = step.get("evidence")
         if issuance == "this_attempt":
             stated = _ATTEMPT_PROOFS.get(step["event"])
-            return bool(closed_now) or (stated is not None and evidence == stated)
+            uncalled = any(not self.attempts[name]["marked"] for name in closed_now)
+            return uncalled or (stated is not None and evidence == stated)
         if issuance == "prerequisite":
             return evidence in _PREREQUISITE_PROOFS.get(step["event"], ())
         return evidence == "confirmed_revocation"

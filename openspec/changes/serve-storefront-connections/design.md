@@ -310,7 +310,7 @@ as evidence beside the connection.
 
 ```json
 {"connection": "sc_3M7QK2W9DZ5H8RTBXJ4NCVP6YA",
- "approval": {"state": "approved", "expires_at": "2026-12-22T10:08:00Z",
+ "approval": {"state": "expired", "expires_at": "2026-12-22T10:08:00Z",
               "valid_until": "2026-12-22T10:09:30Z"},
  "standing": {"id": "sr_9T4C…", "state": "ended", "cause": "failed"},
  "record": "<the consent record>",
@@ -1403,7 +1403,8 @@ design consumes.
   create-capable gate holds, and never opens another attempt because of it. Once it will not
   send again, it reads the key state, and the set ends as one incomplete at the window's end. The
   same holds for `storefront_connections_off`, for `paid_connections_unavailable`, for
-  `consent_not_approved`, and for
+  `consent_not_approved`, for `consent_mismatch`, which a recorded attempt named under another
+  binding answers while its key may stand, and for
   `grant_in_progress`, `grant_exists` and `grant_closed`, which one attempt per
   connection does not meet in order. Where the cause is a prerequisite the repeat cannot
   succeed, and the seller waits for the window's end: this service cannot tell the cases apart,

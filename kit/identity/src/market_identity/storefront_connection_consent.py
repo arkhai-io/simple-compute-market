@@ -697,7 +697,8 @@ ACCOUNT_OPERATIONS: dict[str, Operation] = {
             ),
             # None of these says what became of the attempt: only its key state does.
             inconclusive=(
-                "connection_not_found", "consent_not_approved", "storefront_connections_off",
+                "connection_not_found", "consent_mismatch", "consent_not_approved",
+                "storefront_connections_off",
                 "paid_connections_unavailable", "grant_in_progress", "issuance_unresolved",
                 "grant_exists", "grant_closed", "attempt_pending",
             ),

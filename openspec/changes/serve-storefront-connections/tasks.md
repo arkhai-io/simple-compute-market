@@ -465,6 +465,38 @@ owes; it claims no implementation. Touches `kit/identity` only.
   failed, 188 passed). The vector tests and the generator are new or replaced with their
   vectors, so have no earlier behaviour to fail against. No end-to-end lane ran.
 
+  Fixes from the triage of the correction round's implementation review (`78-implementation`),
+  beside its passed validation, for sections 1 and 1a:
+  - F1: three grant cases, each hold cleared by its own proof:
+    `paid_call_refused_by_the_provider`, `unknown_paid_call_proven_to_have_issued_nothing` and
+    `unknown_paid_call_key_found_and_revoked`. No case states what a repeated grant answers
+    after a marked paid call is proven to have issued nothing.
+  - F2: the sequence model ignores a terminal status against one already verified and holds the
+    account from the attempt's recording; sequence `status_contradicting_a_verified_status`,
+    and `delivery_overtakes_the_mint_answer` states the hold.
+  - F3: D1's example of a state read past its approval's end reads `expired`.
+  - F4 (section 1, task 1.9): the storefront client's README names no version of its package.
+  - F5 (section 1, task 1.5): `consent_mismatch` proves nothing at a grant, in the kit, its unit
+    table, the connection service delta and D8.
+
+  The vector showing each scenario gains, under "The account's paid hold", the three grant cases
+  of F1, and, under "First cause kept", the sequence of F2.
+
+  Evidence, on the tree committed as these fixes, before this record of it. Unit: the consent
+  form's tests, the vector replay and the generator's reproduction test, inside the identity
+  kit's unit and library integration suites, 1271 passed and none skipped. The consent form's
+  test file run against the commit before failed on the grant's `consent_mismatch` and passed
+  the rest (1 failed, 189 passed). The vector file replayed by the models of the commit before
+  was rejected on `delivery_overtakes_the_mint_answer`, the new sequence and the three new grant
+  cases. `change-workflow run pre-commit serve-storefront-connections --base origin/dev`:
+  `[change-workflow] pre-commit at 4b01c0fd917654aa95dd808e80a9b016afb3dc2b: passed, exit 0`,
+  the packaging check and `make test` among its steps; some suites skipped tests, and a skipped
+  test is no evidence. A fresh-context check found that the revocation step accepted a call of
+  unknown outcome with no key found, that the model set the account's hold at the mint's answer
+  rather than at the recording, that it did not take a prior terminal state as verified, and one
+  comment pointing at a table it did not name. All were fixed, with a test of the first; those
+  fixes were checked by the tests and not reread by a reviewer. No end-to-end lane ran.
+
 ## 1b. The identity kit's version and its exact pins
 
 Delivers the kit's new minor version, which its new public forms owe (`versioning.md`,

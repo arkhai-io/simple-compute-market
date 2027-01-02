@@ -454,7 +454,7 @@ INCONCLUSIVE = {
     "grant": {
         "storefront_connections_off", "paid_connections_unavailable", "consent_not_approved",
         "issuance_unresolved", "grant_in_progress", "grant_exists", "grant_closed",
-        "attempt_pending", "connection_not_found",
+        "attempt_pending", "connection_not_found", "consent_mismatch",
     },
     "grant_state": {"connection_not_found", "attempt_pending"},
     "acknowledge": {"connection_not_found", "delivery_unresolved"},
