@@ -2536,6 +2536,7 @@ class SQLiteClient:
         last_error: str | None = None,
         published_at: int | None = None,
         published_payload: dict[str, Any] | str | None = None,
+        keep_unpublished: bool = False,
     ) -> None:
         """Record (or refresh) a publish attempt for one (listing, registry)
         pair. The row carries the exact payload sent — the registry may have
@@ -2549,6 +2550,11 @@ class SQLiteClient:
         accepted, and replaces the row's last successfully published payload.
         Omitted, that payload is kept as it was, so a failed attempt or a
         status update never loses what the registry last accepted.
+
+        With ``keep_unpublished``, a stored row whose status is ``unpublished``
+        is left whole, for a writer whose outcome may be older than a success
+        recorded since it read the row. The upsert statement itself tests the
+        status, so no other writer comes between the test and the write.
         """
 
         def _upsert() -> None:
@@ -2580,6 +2586,7 @@ class SQLiteClient:
                         excluded.published_payload_json,
                         publications.published_payload_json
                       )
+                    WHERE NOT ? OR publications.status IS NOT 'unpublished'
                     """,
                     (
                         listing_id,
@@ -2590,6 +2597,7 @@ class SQLiteClient:
                         status,
                         last_error,
                         published_str,
+                        keep_unpublished,
                     ),
                 )
                 conn.commit()

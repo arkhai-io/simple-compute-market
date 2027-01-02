@@ -195,13 +195,39 @@ write in `core/storefront` and the repeat in `kit/capacity-publication`. First c
 reopens, publishes and publication passes write as before; their overlaps stay the unowned
 row in `openspec/changes/README.md`.
 
-- [ ] 4b.1 In `core/storefront/src/core_storefront/sqlite_client.py`, give `SQLiteClient.upsert_publication` a keyword `keep_unpublished: bool = False`. When it is true, a stored row whose status is `unpublished` is left whole, `published_at`, payloads and error included; the test is a condition of the `ON CONFLICT … DO UPDATE` statement itself, with no read before it. A missing row is inserted and any other row replaced, as today, and without the option nothing changes. Say so in its docstring (D2, 55 F1). Verify by 4b.2.
-- [ ] 4b.2 Cover the option in `core/storefront/tests/integration/test_published_payloads.py` (library integration, real SQLite, injected time moved between the writes). With it, over an `unpublished` row a `failed` and an `unpublished` write each leave the whole row equal; over a `failed` row either is written; with no row it is inserted. Without it, a `failed` write replaces an `unpublished` row (D2, D4). Verify with `make -C core/storefront test`.
-- [ ] 4b.3 In `kit/capacity-publication/src/market_capacity_publication/publication.py`, add the option to `PublicationRepository.upsert_publication` and have `_repeat_close` alone ask for it, through `_record_closures` and `_record_results`; every other recorder leaves it unset. The selection, which failures are recorded, and the answer, taken from the records the repeat read and the replies it got, stay as they are. State the rule in `_repeat_close`'s docstring (D2, 55 F1). Verify by 4b.4.
-- [ ] 4b.4 Add the overlap to `kit/capacity-publication/tests/integration/test_repeated_close.py` (library integration, the real `SQLiteClient`). One registry's record says `failed`. The registry double holds the first repeat's reply; once it has been asked, a second repeat under the same runtime composition is sent, succeeds and records `unpublished`; injected time moves; then the held reply fails. The first repeat answers `error`, the whole record equals the one the second wrote, `list_publication_divergence` does not list the registry, and a convergence pass sends it nothing. Events alone order the two: no sleep and no scheduler timing ([`test-determinism.md`, "Tests wait on events, never on durations"](../../../docs/guidance/engineering/test-determinism.md#tests-wait-on-events-never-on-durations)). Show that it fails with 4b.3's use of the option removed, and record that result (D4). Verify with `make -C kit test-capacity-publication`, the existing cases passing with no expectation changed.
-- [ ] 4b.5 Move no version: `arkhai-core-storefront` 0.23.0 and `arkhai-kit-capacity-publication` 0.15.0 are this change's one step each, neither is released, and the kit's exact pin on core already names the version that gains the option (D5). Run `make lock`, which changes nothing. Verify with `make check-version-bumps CHANGE_BASE=dev` and `make check-packaging`.
-- [ ] 4b.6 Verification point: `make -C core/storefront test` and `make -C kit test-capacity-publication` (unit and library integration); `make -C domains test-storefront`, `make -C domains test-bare-metal` and `make -C domains/apicredits/storefront test` (unit and application integration), whose storefronts compose this write and close; then the functional checks, with the pinned tools the note under 4.7 names.
+- [x] 4b.1 In `core/storefront/src/core_storefront/sqlite_client.py`, give `SQLiteClient.upsert_publication` a keyword `keep_unpublished: bool = False`. When it is true, a stored row whose status is `unpublished` is left whole, `published_at`, payloads and error included; the test is a condition of the `ON CONFLICT … DO UPDATE` statement itself, with no read before it. A missing row is inserted and any other row replaced, as today, and without the option nothing changes. Say so in its docstring (D2, 55 F1). Verify by 4b.2.
+- [x] 4b.2 Cover the option in `core/storefront/tests/integration/test_published_payloads.py` (library integration, real SQLite, injected time moved between the writes). With it, over an `unpublished` row a `failed` and an `unpublished` write each leave the whole row equal; over a `failed` row either is written; with no row it is inserted. Without it, a `failed` write replaces an `unpublished` row (D2, D4). Verify with `make -C core/storefront test`.
+- [x] 4b.3 In `kit/capacity-publication/src/market_capacity_publication/publication.py`, add the option to `PublicationRepository.upsert_publication` and have `_repeat_close` alone ask for it, through `_record_closures` and `_record_results`; every other recorder leaves it unset. The selection, which failures are recorded, and the answer, taken from the records the repeat read and the replies it got, stay as they are. State the rule in `_repeat_close`'s docstring (D2, 55 F1). Verify by 4b.4.
+- [x] 4b.4 Add the overlap to `kit/capacity-publication/tests/integration/test_repeated_close.py` (library integration, the real `SQLiteClient`). One registry's record says `failed`. The registry double holds the first repeat's reply; once it has been asked, a second repeat under the same runtime composition is sent, succeeds and records `unpublished`; injected time moves; then the held reply fails. The first repeat answers `error`, the whole record equals the one the second wrote, `list_publication_divergence` does not list the registry, and a convergence pass sends it nothing. Events alone order the two: no sleep and no scheduler timing ([`test-determinism.md`, "Tests wait on events, never on durations"](../../../docs/guidance/engineering/test-determinism.md#tests-wait-on-events-never-on-durations)). Show that it fails with 4b.3's use of the option removed, and record that result (D4). Verify with `make -C kit test-capacity-publication`, the existing cases passing with no expectation changed.
+- [x] 4b.5 Move no version: `arkhai-core-storefront` 0.23.0 and `arkhai-kit-capacity-publication` 0.15.0 are this change's one step each, neither is released, and the kit's exact pin on core already names the version that gains the option (D5). Run `make lock`, which changes nothing. Verify with `make check-version-bumps CHANGE_BASE=dev` and `make check-packaging`.
+- [x] 4b.6 Verification point: `make -C core/storefront test` and `make -C kit test-capacity-publication` (unit and library integration); `make -C domains test-storefront`, `make -C domains test-bare-metal` and `make -C domains/apicredits/storefront test` (unit and application integration), whose storefronts compose this write and close; then the functional checks, with the pinned tools the note under 4.7 names.
   End-to-end: `e2e_bare_metal_publication` and `e2e_bare_metal_mock_deal` show a first close, and the former a reopen, still recorded through this write. No scenario overlaps two closes, and none is owed: the library integration orders the two replies exactly, which a deployed lane cannot.
+
+Evidence. `make -C core/storefront test`: 325 passed (unit and library integration), the
+upsert option's cases in `test_published_payloads.py` among them; that file, rerun alone
+after its kept-row case was given an accepted payload to keep, 10 passed. `make -C kit
+test-capacity-publication`: 167 passed (unit and library integration), the existing cases
+with no expectation changed. With `_repeat_close` no longer asking for the option, the
+overlap case failed: the record turned `failed` with the late reply's error and time. `make
+-C domains test-storefront` and `test-bare-metal` and `make -C
+domains/apicredits/storefront test` (336 passed): every suite passed (unit and application
+integration). `make lock` changed nothing; `make check-version-bumps CHANGE_BASE=dev` and
+`make check-packaging` passed. `change-workflow run pre-commit
+preserve-listing-close-retry-state --base dev` passed over tree `7be8c1e2b`, which differs
+from the commit's by these notes and task marks alone.
+
+Correction to 4b.6's end-to-end line: the two scenarios assert the storefront's action
+report and the listing's status at a registry, and read no publication record. They show a
+first close, and the former a reopen, reaching the registry; that the outcome is recorded is
+proven by the library integration. None is added and none is owed.
+
+Handoff. The kit's suite runs against the core wheel in `.dist`, which `make -C kit
+test-capacity-publication` does not rebuild: after a change to `core/storefront`, run `make
+dist-arkhai-core-storefront` first. Run together, the three storefront suites outlast a
+ten-minute timeout, and the functional checks' `make test` took 72 minutes. The
+fresh-context check read the guidance bearing on the diff, not every loaded document, and
+found no break; its one overstatement is the correction above. This session likewise read
+the guidance bearing on the section, not the whole of it.
 
 ## 5. Closeout
 

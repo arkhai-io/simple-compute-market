@@ -8,6 +8,7 @@ rewritten is a record changed.
 
 from __future__ import annotations
 
+import asyncio
 import sqlite3
 from collections.abc import Iterator
 
@@ -54,6 +55,10 @@ class _Registries:
         self.down: set[str] = set()
         self.opened = 0
         self.sent: list[str] = []
+        #: Holds the next send's reply, a failure, until ``release`` is set.
+        self.hold_next_as_failure = False
+        self.held = asyncio.Event()
+        self.release = asyncio.Event()
 
     async def __aenter__(self):
         self.opened += 1
@@ -63,10 +68,17 @@ class _Registries:
         return False
 
     async def update_listing_per_registry(self, *, listing_id, payloads):
+        held = self.hold_next_as_failure
+        if held:
+            self.hold_next_as_failure = False
+            self.sent.extend(payloads)
+            self.held.set()
+            await self.release.wait()
         results = []
         for url in payloads:
-            self.sent.append(url)
-            ok = url not in self.down
+            if not held:
+                self.sent.append(url)
+            ok = not held and url not in self.down
             results.append(
                 {
                     "registry_url": url,
@@ -403,3 +415,31 @@ async def test_a_convergence_pass_repairs_a_missed_close(world):
     assert world.registries.sent == [_B]
     assert result["repaired"] == (_LISTING,)
     assert await world.statuses() == {_A: "unpublished", _B: "unpublished"}
+
+
+async def test_a_repeats_late_failure_leaves_a_recorded_success(world):
+    await world.closed_listing({_B: "failed"})
+    world.registries.hold_next_as_failure = True
+    runtime = world.runtime()
+    listing = BoundListing(_LISTING, _BINDING)
+
+    first = asyncio.create_task(runtime.close(listing, closed_by="seller"))
+    try:
+        await asyncio.wait_for(world.registries.held.wait(), timeout=10)
+        second = await runtime.close(listing, closed_by="seller")
+        recorded = (await world.records())[_B]
+        world.source.set(world.source.now() + 60)
+    finally:
+        world.registries.release.set()
+    answer = await asyncio.wait_for(first, timeout=10)
+
+    assert world.registries.sent == [_B, _B]
+    assert second["status"] == "closed"
+    assert recorded["status"] == "unpublished"
+    assert answer["status"] == "error"
+    assert (await world.records())[_B] == recorded
+    assert await world.client.list_publication_divergence(
+        registry_urls=world.registries.urls
+    ) == []
+    await runtime.converge()
+    assert world.registries.sent == [_B, _B]

@@ -1,15 +1,20 @@
-"""Each registry's last successfully published payload for a listing.
+"""What the publication upsert keeps of a stored record.
 
-A real SQLite database migrated through core's chain: the rule is the upsert's
-own SQL, which keeps the published payload unless a write supplies one.
+A real SQLite database migrated through core's chain: both rules are the upsert's
+own SQL. It keeps each registry's last successfully published payload unless a
+write supplies one, and a writer may ask it to leave a record that says
+``unpublished`` as it is.
 """
 
 from __future__ import annotations
 
 import dataclasses
 import sqlite3
+from collections.abc import Iterator
 
+import injected_time
 import pytest
+from injected_time import InjectedTime
 from market_schema_migrations import SqliteMigrationConnection, migrate
 
 from core_storefront.sqlite_client import SQLiteClient
@@ -68,6 +73,75 @@ async def test_a_registry_that_never_accepted_a_publish_is_absent(client):
         "http://r1": _ACCEPTED
     }
     assert await client.load_published_payloads(listing_id="L2") == {}
+
+
+@pytest.fixture
+def source() -> Iterator[InjectedTime]:
+    before = injected_time.installed()
+    installed = InjectedTime(start=1794821400)
+    injected_time.install(installed)
+    yield installed
+    injected_time.install(before)
+
+
+async def _write(client, status, **fields):
+    await client.upsert_publication(
+        listing_id="L1", registry_url="http://r1",
+        payload={"written": status}, status=status, **fields,
+    )
+
+
+async def _row(client):
+    return await client.load_publication(listing_id="L1", registry_url="http://r1")
+
+
+@pytest.mark.parametrize("status", ["failed", "unpublished"])
+async def test_a_kept_unpublished_row_is_left_whole(client, source, status):
+    await _write(
+        client, "unpublished", registry_assigned_id="a-1",
+        published_payload=_ACCEPTED,
+    )
+    before = await _row(client)
+    source.set(source.now() + 60)
+
+    await _write(
+        client, status, last_error="registry unavailable",
+        registry_assigned_id="a-2", published_payload={"written": status},
+        keep_unpublished=True,
+    )
+
+    assert await _row(client) == before
+    assert await client.load_published_payloads(listing_id="L1") == {
+        "http://r1": _ACCEPTED
+    }
+
+
+@pytest.mark.parametrize("status", ["failed", "unpublished"])
+async def test_keeping_unpublished_rows_still_replaces_any_other(client, source, status):
+    await _write(client, "failed", last_error="registry unavailable")
+    source.set(source.now() + 60)
+
+    await _write(client, status, keep_unpublished=True)
+
+    row = await _row(client)
+    assert (row["status"], row["published_at"]) == (status, source.now())
+    assert row["last_error"] is None
+
+
+async def test_keeping_unpublished_rows_inserts_a_missing_one(client, source):
+    await _write(client, "failed", keep_unpublished=True)
+
+    assert (await _row(client))["status"] == "failed"
+
+
+async def test_an_ordinary_write_replaces_an_unpublished_row(client, source):
+    await _write(client, "unpublished")
+    source.set(source.now() + 60)
+
+    await _write(client, "failed")
+
+    row = await _row(client)
+    assert (row["status"], row["published_at"]) == ("failed", source.now())
 
 
 def test_the_migration_adds_the_column_and_backfills_no_row(tmp_path) -> None:

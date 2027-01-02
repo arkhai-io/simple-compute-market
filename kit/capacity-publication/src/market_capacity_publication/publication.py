@@ -96,7 +96,12 @@ class PublicationRepository(Protocol):
         registry_assigned_id: str | None,
         last_error: str | None,
         published_payload: Any = None,
-    ) -> Any: ...
+        keep_unpublished: bool = False,
+    ) -> Any:
+        """Record one registry's outcome. With ``keep_unpublished``, a record
+        that says ``unpublished`` when the write is made is left as it is."""
+        ...
+
     async def open_listing_ids(self) -> Collection[str]: ...
 
 
@@ -276,6 +281,11 @@ class PublicationRuntime(Generic[PayloadT]):
         would be resent by every publication pass without end; an unreadable
         record may say the registry already took the close.
 
+        An outcome never replaces a record that says ``unpublished`` when it is
+        written: another close may have recorded a success since this one read
+        the records, and a later failure does not undo it. The answer still
+        comes from the records read here and the replies received here.
+
         The answer is ``closed`` where any configured registry's record shows it
         took the close, whatever the others answer now.
         """
@@ -306,7 +316,7 @@ class PublicationRuntime(Generic[PayloadT]):
                     result["registry_url"],
                     result.get("error"),
                 )
-            await self._record_closures(listing, kept)
+            await self._record_closures(listing, kept, keep_unpublished=True)
 
         answer: dict[str, Any] = {"status": "error", "listing_id": listing_id}
         if targets or not self._enabled:
@@ -499,12 +509,17 @@ class PublicationRuntime(Generic[PayloadT]):
         return active if active else list(fallback_urls)
 
     async def _record_closures(
-        self, listing_id: str, results: list[dict[str, Any]]
+        self,
+        listing_id: str,
+        results: list[dict[str, Any]],
+        *,
+        keep_unpublished: bool = False,
     ) -> None:
         await self._record_results(
             listing_id,
             results,
             success_status="unpublished",
+            keep_unpublished=keep_unpublished,
         )
 
     async def publication_divergence(self) -> tuple[RegistryDivergence, ...]:
@@ -704,6 +719,7 @@ class PublicationRuntime(Generic[PayloadT]):
         *,
         success_status: str,
         publishes_payload: bool = False,
+        keep_unpublished: bool = False,
     ) -> None:
         """Record each registry's outcome of one fan-out.
 
@@ -726,6 +742,7 @@ class PublicationRuntime(Generic[PayloadT]):
                     published_payload=(
                         payload if succeeded and publishes_payload else None
                     ),
+                    keep_unpublished=keep_unpublished,
                 )
             except Exception as exc:
                 logger.warning(
