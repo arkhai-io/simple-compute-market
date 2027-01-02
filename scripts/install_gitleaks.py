@@ -19,11 +19,9 @@ Usage: `make install-gitleaks [GITLEAKS_INSTALL_DIR=<dir>]`.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import http.client
 import io
 import os
-import platform
 import re
 import shutil
 import subprocess
@@ -31,27 +29,23 @@ import sys
 import tarfile
 import tempfile
 import tomllib
-import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+# The build tool's verified download, read from its source: this runs before any
+# environment is made.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "openapi-build" / "src"))
+
+from openapi_build.programs import Fetch, InstallError, download, platform_name, verified  # noqa: E402
+
 PINS_PATH = Path(__file__).resolve().with_name("gitleaks-pins.toml")
 DEFAULT_DIR = Path.home() / ".local" / "bin"
 INSTALL_COMMAND = "make install-gitleaks"
-DOWNLOAD_TIMEOUT_SECONDS = 120
-_SYSTEMS = {"Linux": "linux", "Darwin": "darwin"}
-_MACHINES = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64", "arm64": "arm64"}
 _VERSION = re.compile(r"(\d+\.\d+\.\d+)")
 
-# Downloads a URL and returns its bytes.
-Fetch = Callable[[str], bytes]
 # Runs `gitleaks version` and returns what it prints, or None when there is none.
 VersionRun = Callable[[], str | None]
-
-
-class InstallError(Exception):
-    """The pinned gitleaks could not be installed."""
 
 
 @dataclass(frozen=True)
@@ -66,12 +60,6 @@ def read_pins(path: Path = PINS_PATH) -> Pins:
     archives = {name: (entry["url"], entry["sha256"])
                 for name, entry in data.get("archives", {}).items()}
     return Pins(data["version"], archives)
-
-
-def platform_name(system: str | None = None, machine: str | None = None) -> str:
-    """The running platform as gitleaks names its archives, such as `linux_x64`."""
-    system, machine = system or platform.system(), (machine or platform.machine()).lower()
-    return f"{_SYSTEMS.get(system, system.lower())}_{_MACHINES.get(machine, machine)}"
 
 
 def _gitleaks_version() -> str | None:
@@ -100,12 +88,7 @@ def problem(run: VersionRun = _gitleaks_version, pins: Pins | None = None) -> st
             f"the pinned release (scripts/gitleaks-pins.toml)")
 
 
-def _download(url: str) -> bytes:
-    with urllib.request.urlopen(url, timeout=DOWNLOAD_TIMEOUT_SECONDS) as response:
-        return response.read()
-
-
-def install(directory: Path, *, pins: Pins | None = None, fetch: Fetch = _download,
+def install(directory: Path, *, pins: Pins | None = None, fetch: Fetch = download,
             platform_: str | None = None) -> Path:
     """Download, verify and install the pinned binary; the installed path."""
     pins = pins or read_pins()
@@ -115,11 +98,7 @@ def install(directory: Path, *, pins: Pins | None = None, fetch: Fetch = _downlo
             f"scripts/gitleaks-pins.toml pins no gitleaks archive for {name}; it pins "
             f"{', '.join(sorted(pins.archives))}")
     url, sha256 = pins.archives[name]
-    archive = fetch(url)
-    digest = hashlib.sha256(archive).hexdigest()
-    if digest != sha256:
-        raise InstallError(f"{url} has sha256 {digest}, not the pinned {sha256}; "
-                           "nothing was installed")
+    archive = verified(url, sha256, fetch)
     with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
         member = next((m for m in tar.getmembers() if m.name == "gitleaks" and m.isfile()),
                       None)
@@ -139,7 +118,7 @@ def install(directory: Path, *, pins: Pins | None = None, fetch: Fetch = _downlo
 
 
 def main(argv: list[str] | None = None, *, run: VersionRun = _gitleaks_version,
-         fetch: Fetch = _download,
+         fetch: Fetch = download,
          which: Callable[[str], str | None] = shutil.which) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--dir", type=Path, default=DEFAULT_DIR,

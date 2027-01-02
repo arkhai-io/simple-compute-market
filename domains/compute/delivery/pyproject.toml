@@ -1,6 +1,6 @@
 [project]
 name = "arkhai-compute-delivery"
-version = "0.4.0"
+version = "0.5.0"
 license = "MIT"
 description = "The compute family's delivery order: one path from an accepted deal to available compute, behind domain ports."
 requires-python = ">=3.12,<3.14"
@@ -20,12 +20,14 @@ dependencies = [
     "arkhai-kit-deal-servicing>=0.7.0",
     # CapacityEffects and the listing's durable capacity binding.
     "arkhai-kit-capacity-publication>=0.13.0",
-    # The site's refusal and unauthenticated-answer errors the path classifies.
-    "arkhai-kit-site-client>=0.14.0",
+    # The refusal, and the unverified answer, of a site call, which the path classifies.
+    "arkhai-kit-signed-http>=0.1.0",
+    # The transport error a site call that gets no answer raises.
+    "httpx>=0.27",
     # Fulfillment request, acceptance, status and lease wire models.
-    "arkhai-compute-provisioning-contracts>=0.20.0",
+    "arkhai-compute-provisioning-contracts>=0.21.0",
     # Canonical JSON for the evidence bodies the end hand-off retains.
-    "arkhai-kit-identity==0.9.0",
+    "arkhai-kit-identity==0.10.0",
     "pydantic>=2.7",
 ]
 
@@ -52,9 +54,10 @@ dev = [
     # The commit's clock tests (tests/integration/test_commit_clocks.py) run
     # the path against a real site, in process, on a clock of the site's own.
     # None of these is a dependency of the wheel.
-    # The site's capacity router and ledger, the far side of the commit.
-    "arkhai-kit-site>=0.15.0",
-    # The admission core the router is mounted under, and its replay store.
+    # The site's capacity operations and ledger, the far side of the commit: the
+    # first version shipping the fixture application that serves them.
+    "arkhai-kit-site>=0.16.0",
+    # The admission core they are served through, and its replay store.
     "arkhai-kit-authenticated-requests>=0.1.0",
     # Migrates the site ledger's schema and the replay store's table.
     "arkhai-kit-schema-migrations>=0.2.0",
@@ -62,10 +65,8 @@ dev = [
     "arkhai-core-storefront>=0.20.0",
     # The site's process clock, set apart from the storefront's by an offset.
     "arkhai-injected-time>=0.1.0",
-    # The application the router is mounted in.
-    "fastapi>=0.115.0",
-    # ASGITransport: the typed client reaches that application in memory.
-    "httpx>=0.27",
+    # The compute family's client, whose site calls reach that application in memory.
+    "arkhai-compute-provisioning-client>=0.15.0",
     # The site ledger's engine and sessions.
     "sqlalchemy>=2.0",
 ]

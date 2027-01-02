@@ -283,7 +283,7 @@ def _make_relay_port_allocator(session_factory, cfg) -> RelayPortAllocator:
     )
 
 
-def _mock_profile_active() -> bool:
+def mock_profile_active() -> bool:
     profiles = os.environ.get("ACTIVE_PROFILES", "")
     return "mock" in {profile.strip() for profile in profiles.split(",")}
 
@@ -298,7 +298,7 @@ def _make_probe_runner(cfg):
     The real Ansible runner, or under the mock profile the mock, whose every
     registered host is reachable. It probes; it never runs a playbook.
     """
-    if _mock_profile_active():
+    if mock_profile_active():
         return MockAnsibleRunner(default_output=_probe_only)
     return AnsibleRunner(cfg)
 

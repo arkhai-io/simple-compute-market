@@ -98,9 +98,8 @@ restart interrupted is driven again when its buyer reads the settle status
 which names the deal's parties, behind an authenticated read. VM publishes its
 connection details, the endpoint, readiness and resource identities with the
 credential removed, as JSON. API credits publishes the signed issuance evidence itself,
-which names the owner, buyer, claimant and issuer, the key and the quantity, and also
-serves it by digest to an authenticated caller
-(`controllers/issuance_evidence_controller.py`). No buyer in this repository reads a
+which names the owner, buyer, claimant and issuer, the key and the quantity, and serves
+it by no route. No buyer in this repository reads a
 published statement: each shows the fulfillment UID its settle result carries. The
 seller's `arbitrate` command decides from a value its caller supplies
 (`domains/vms/storefront/src/market_storefront/services/listing_service.py`).

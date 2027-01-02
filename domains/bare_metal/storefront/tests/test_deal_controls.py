@@ -11,13 +11,10 @@ import json
 import sqlite3
 from dataclasses import replace
 
-import httpx
 import pytest
 from arkhai_bare_metal_storefront.deal_controls import settlement_admin_routes
 from market_arkhai_payments.fixtures import build_signed_receipt
 from market_identity import Eip191Signer, TrustedIdentitySet
-from storefront_client import StorefrontClient
-from storefront_client.client import StorefrontClientError
 from test_http_settlement import (
     ADMIN_SIGNER,
     BUYER,
@@ -37,15 +34,17 @@ from arkhai_bare_metal.fixtures.listing import LISTING_HARDWARE
 from held_loops import held_loop_controller
 from site_trust import seeded_sites
 from source_sites import SourceSite, source_projections
+from bare_metal_storefront_client import BareMetalStorefrontClient, RefusalError, request_identity, signed_client
+from served_storefront import run_cycle, served
 
 
-def _client(app, signer, role: str, *, seller=SELLER_SIGNER.identity) -> StorefrontClient:
-    return StorefrontClient(
+def _client(app, signer, role: str, *, seller=SELLER_SIGNER.identity) -> BareMetalStorefrontClient:
+    return signed_client(
         "http://seller",
         signer=signer,
-        caller_role=role,
-        expected_publishers=TrustedIdentitySet(identities=(seller,)),
-        transport=httpx.ASGITransport(app=app),
+        role=role,
+        trusted=TrustedIdentitySet(identities=(seller,)),
+        transport=served(app),
     )
 
 
@@ -91,13 +90,13 @@ async def test_verify_reads_the_escrow_against_the_accepted_plan_and_writes_noth
     app = _app(runtime)
     async with app.router.lifespan_context(app):
         async with _client(app, ADMIN_SIGNER, "admin") as admin:
-            valid = await admin.verify_settle(ESCROW_UID, negotiation_id=negotiation_id)
-            with pytest.raises(StorefrontClientError) as missing:
-                await admin.verify_settle(ESCROW_UID, negotiation_id="no-such-negotiation")
+            valid = await admin.verify_escrow(ESCROW_UID, {"negotiation_id": negotiation_id})
+            with pytest.raises(RefusalError) as missing:
+                await admin.verify_escrow(ESCROW_UID, {"negotiation_id": "no-such-negotiation"})
 
     thread = await runtime.db.load_negotiation_thread_row(negotiation_id=negotiation_id)
-    assert valid == {"escrow_uid": ESCROW_UID, "valid": True, "reason": None}
-    assert missing.value.status_code == 404
+    assert (valid.escrow_uid, valid.valid, valid.reason) == (ESCROW_UID, True, None)
+    assert missing.value.status == 404
     (call,) = calls
     assert call["settlement_plan"] == thread["settlement_plan"]
     assert (call["chain_name"], call["escrow_address"]) == ("anvil", ESCROW_ADDRESS)
@@ -128,10 +127,10 @@ async def test_verify_of_a_deal_on_a_chain_with_no_client_is_not_valid(tmp_path)
     app = _app(runtime)
     async with app.router.lifespan_context(app):
         async with _client(app, ADMIN_SIGNER, "admin") as admin:
-            result = await admin.verify_settle(ESCROW_UID, negotiation_id=negotiation_id)
+            result = await admin.verify_escrow(ESCROW_UID, {"negotiation_id": negotiation_id})
 
-    assert result["valid"] is False
-    assert "'mainnet'" in result["reason"]
+    assert result.valid is False
+    assert "'mainnet'" in result.reason
     assert calls == []
 
 
@@ -140,13 +139,13 @@ async def test_evaluate_previews_the_reservation_settlement_would_make(tmp_path)
     app = _app(runtime)
     async with app.router.lifespan_context(app):
         async with _client(app, ADMIN_SIGNER, "admin") as admin:
-            preview = await admin.evaluate_settle(ESCROW_UID, listing_id="listing-1")
+            preview = await admin.evaluate_settlement(ESCROW_UID, {"listing_id": "listing-1"})
 
-    assert preview["would_submit"] is True
-    assert preview["host_id"] == "machine-1"
-    assert preview["site_id"] == "site-a"
-    assert preview["required_attributes"]["resource_id"] == "resource-1"
-    assert preview["required_attributes"]["dimensions"] == {"units": 1}
+    assert preview.would_submit is True
+    assert preview.host_id == "machine-1"
+    assert preview.site_id == "site-a"
+    assert preview.required_attributes["resource_id"] == "resource-1"
+    assert preview.required_attributes["dimensions"] == {"units": 1}
     assert capacity.reserve_calls == []
 
 
@@ -195,17 +194,17 @@ async def test_evaluate_refuses_a_listing_no_authority_stands_behind_and_writes_
     async with app.router.lifespan_context(app):
         async with _client(app, ADMIN_SIGNER, "admin") as admin:
             before = _durable_rows(runtime.db.db_path)
-            refused = await admin.evaluate_settle(ESCROW_UID, listing_id="listing-unbacked")
+            refused = await admin.evaluate_settlement(ESCROW_UID, {"listing_id": "listing-unbacked"})
             after = _durable_rows(runtime.db.db_path)
-            backed = await admin.evaluate_settle(ESCROW_UID, listing_id="listing-1")
+            backed = await admin.evaluate_settlement(ESCROW_UID, {"listing_id": "listing-1"})
 
-    assert refused["would_submit"] is False
-    assert "requires capacity-backed supply" in refused["reason"]
-    assert refused["host_id"] is None
+    assert refused.would_submit is False
+    assert "requires capacity-backed supply" in refused.reason
+    assert refused.host_id is None
     assert after == before
     assert capacity.reserve_calls == []
-    assert backed["would_submit"] is True
-    assert backed["required_attributes"]["resource_id"] == "resource-1"
+    assert backed.would_submit is True
+    assert backed.required_attributes["resource_id"] == "resource-1"
 
 
 async def test_wait_returns_once_the_settled_lease_is_active(tmp_path) -> None:
@@ -238,7 +237,7 @@ async def test_wait_returns_once_the_settled_lease_is_active(tmp_path) -> None:
             )
             assert observed["state"] == "active"
             assert not observed.get("lease_ready_evidence_digest")
-            serviced = await admin.admin_run_lifecycle_cycle("settlement-servicing")
+            serviced = await run_cycle(admin, "settlement-servicing")
 
     assert before.ready is False
     assert pending.ready is False and pending.status == "settlement_verified"
@@ -329,7 +328,7 @@ async def test_wait_resolves_a_payments_deal_by_its_negotiation_and_its_transact
                 await admin.wait_for_settlement(reference, timeout=1.0)
                 for reference in (negotiation_id, transaction_id)
             ]
-            serviced = await admin.admin_run_lifecycle_cycle("settlement-servicing")
+            serviced = await run_cycle(admin, "settlement-servicing")
 
     assert (unpaid["ready"], unpaid["status"]) == (False, "accepted")
     for waited in pending:
@@ -362,12 +361,12 @@ async def test_wait_answers_a_delivery_conflict_as_the_fulfillment_reads_do(
                 )
             delivered = await admin.wait_for_settlement(ESCROW_UID, timeout=1.0)
             provisioning.delivered_user = "tenant-b"
-            with pytest.raises(StorefrontClientError) as refused:
+            with pytest.raises(RefusalError) as refused:
                 await admin.wait_for_settlement(ESCROW_UID, timeout=1.0)
 
     assert delivered.ready is True
-    assert refused.value.status_code == 409
-    assert "delivery_conflict" in str(refused.value)
+    assert refused.value.status == 409
+    assert "delivery_conflict" in refused.value.reason
 
 
 async def test_admin_reserve_takes_the_listings_machine(tmp_path) -> None:
@@ -375,13 +374,13 @@ async def test_admin_reserve_takes_the_listings_machine(tmp_path) -> None:
     app = _app(runtime)
     async with app.router.lifespan_context(app):
         async with _client(app, ADMIN_SIGNER, "admin") as admin:
-            reserved = await admin.admin_reserve_capacity(
-                required_attributes={}, listing_id="listing-1", request_id="admin-reserve-1"
+            reserved = await admin.reserve_capacity(
+                {"required_attributes": {}, "listing_id": "listing-1"},
+                _headers=request_identity(request_id="admin-reserve-1"),
             )
-            with pytest.raises(StorefrontClientError) as refused:
-                await admin.admin_reserve_capacity(
-                    required_attributes={"gpu_model": "a different model"},
-                    listing_id="listing-1",
+            with pytest.raises(RefusalError) as refused:
+                await admin.reserve_capacity(
+                    {"required_attributes": {"gpu_model": "a different model"}, "listing_id": "listing-1"}
                 )
 
     assert reserved.capacity_reservation_id == "reservation-a"
@@ -391,7 +390,7 @@ async def test_admin_reserve_takes_the_listings_machine(tmp_path) -> None:
     assert call["deal_ref"] == {"listing_id": "listing-1", "reserved_by": "admin"}
     # The hold is placed under the administrator request's own identity.
     assert call["placement_key"] == "admin:admin-reserve-1"
-    assert refused.value.status_code == 409
+    assert refused.value.status == 409
 
 
 async def test_admin_reserve_matches_the_claim_the_site_receives(tmp_path) -> None:
@@ -405,26 +404,26 @@ async def test_admin_reserve_matches_the_claim_the_site_receives(tmp_path) -> No
     refused = []
     async with app.router.lifespan_context(app):
         async with _client(app, ADMIN_SIGNER, "admin") as admin:
-            reserved = await admin.admin_reserve_capacity(
-                required_attributes={"resource_id": "resource-1", "dimensions": {"units": 1}},
-                listing_id="listing-1",
+            reserved = await admin.reserve_capacity(
+                {
+                    "required_attributes": {"resource_id": "resource-1", "dimensions": {"units": 1}},
+                    "listing_id": "listing-1",
+                }
             )
             for required in (
                 {"resource_id": "resource-2"},
                 {"dimensions": {"units": 2}},
                 {"dimensions": {"units": True}},
             ):
-                with pytest.raises(StorefrontClientError) as refusal:
-                    await admin.admin_reserve_capacity(
-                        required_attributes=required, listing_id="listing-1"
-                    )
+                with pytest.raises(RefusalError) as refusal:
+                    await admin.reserve_capacity({"required_attributes": required, "listing_id": "listing-1"})
                 refused.append(refusal.value)
 
     assert reserved.capacity_reservation_id == "reservation-a"
     [call] = capacity.reserve_calls
     assert call["claim"]["resource_id"] == "resource-1"
     assert call["claim"]["dimensions"] == {"units": 1}
-    assert [refusal.status_code for refusal in refused] == [409, 409, 409]
+    assert [refusal.status for refusal in refused] == [409, 409, 409]
 
 
 async def test_admin_reserve_refuses_a_listing_no_authority_stands_behind(tmp_path) -> None:
@@ -451,15 +450,13 @@ async def test_admin_reserve_refuses_a_listing_no_authority_stands_behind(tmp_pa
     async with app.router.lifespan_context(app):
         async with _client(app, ADMIN_SIGNER, "admin") as admin:
             for required in ({}, {"gpu_model": "a different model"}):
-                with pytest.raises(StorefrontClientError) as refusal:
-                    await admin.admin_reserve_capacity(
-                        required_attributes=required, listing_id="listing-unbacked"
-                    )
+                with pytest.raises(RefusalError) as refusal:
+                    await admin.reserve_capacity({"required_attributes": required, "listing_id": "listing-unbacked"})
                 refused.append(refusal.value)
 
     for refusal in refused:
-        assert refusal.status_code == 409
-        assert "requires capacity-backed supply" in str(refusal), refusal
+        assert refusal.status == 409
+        assert "requires capacity-backed supply" in refusal.reason, refusal
     assert capacity.reserve_calls == []
 
 
@@ -469,21 +466,21 @@ async def test_only_the_named_sites_authority_may_report_a_release(tmp_path) -> 
     app = _app(runtime)
     async with app.router.lifespan_context(app):
         async with _client(app, impostor, "service") as other:
-            with pytest.raises(StorefrontClientError) as forged:
-                await other.notify_capacity_released("reservation-a", site_id="site-a")
+            with pytest.raises(RefusalError) as forged:
+                await other.report_capacity_released({"capacity_reservation_id": "reservation-a", "site_id": "site-a"})
         async with _client(app, SITE_SIGNER, "service") as site:
-            with pytest.raises(StorefrontClientError) as unknown:
-                await site.notify_capacity_released("reservation-x", site_id="site-a")
-            with pytest.raises(StorefrontClientError) as other_site:
-                await site.notify_capacity_released("reservation-a", site_id="site-b")
+            with pytest.raises(RefusalError) as unknown:
+                await site.report_capacity_released({"capacity_reservation_id": "reservation-x", "site_id": "site-a"})
+            with pytest.raises(RefusalError) as other_site:
+                await site.report_capacity_released({"capacity_reservation_id": "reservation-a", "site_id": "site-b"})
 
     # An impostor fails the site's authentication; the site's own report of a
     # reservation the storefront does not hold is not found; and a report naming
     # an unconfigured site is refused with the trust's reason, before any handler.
-    assert forged.value.status_code == 403
-    assert unknown.value.status_code == 404
-    assert other_site.value.status_code == 403
-    assert "exactly one configured service peer" in str(other_site.value)
+    assert forged.value.status == 403
+    assert unknown.value.status == 404
+    assert other_site.value.status == 403
+    assert "exactly one configured service peer" in other_site.value.reason
 
 
 async def test_one_configured_sites_authority_cannot_report_anothers_release(
@@ -504,17 +501,19 @@ async def test_one_configured_sites_authority_cannot_report_anothers_release(
                 ESCROW_UID, negotiation_id=negotiation_id, buyer_evm_address=BUYER
             )
         async with _client(app, SITE_B_SIGNER, "service") as site_b:
-            with pytest.raises(StorefrontClientError) as as_site_a:
-                await site_b.notify_capacity_released("reservation-a", site_id="site-a")
-            with pytest.raises(StorefrontClientError) as as_itself:
-                await site_b.notify_capacity_released("reservation-a", site_id="site-b")
+            with pytest.raises(RefusalError) as as_site_a:
+                await site_b.report_capacity_released({"capacity_reservation_id": "reservation-a", "site_id": "site-a"})
+            with pytest.raises(RefusalError) as as_itself:
+                await site_b.report_capacity_released({"capacity_reservation_id": "reservation-a", "site_id": "site-b"})
         async with _client(app, SITE_SIGNER, "service") as site_a:
-            released = await site_a.notify_capacity_released("reservation-a", site_id="site-a")
+            released = await site_a.report_capacity_released(
+                {"capacity_reservation_id": "reservation-a", "site_id": "site-a"}
+            )
 
-    assert as_site_a.value.status_code == 403
-    assert as_itself.value.status_code == 404
-    assert "belongs to another site" in str(as_itself.value)
-    assert released == {"capacity_reservation_id": "reservation-a", "state": "released"}
+    assert as_site_a.value.status == 403
+    assert as_itself.value.status == 404
+    assert "belongs to another site" in as_itself.value.reason
+    assert (released.capacity_reservation_id, released.state) == ("reservation-a", "released")
 
 
 async def test_a_recorded_release_is_a_stage_event_and_a_refused_one_is_not(
@@ -528,9 +527,9 @@ async def test_a_recorded_release_is_a_stage_event_and_a_refused_one_is_not(
                 ESCROW_UID, negotiation_id=negotiation_id, buyer_evm_address=BUYER
             )
         async with _client(app, SITE_SIGNER, "service") as site:
-            with pytest.raises(StorefrontClientError):
-                await site.notify_capacity_released("reservation-x", site_id="site-a")
-            await site.notify_capacity_released("reservation-a", site_id="site-a")
+            with pytest.raises(RefusalError):
+                await site.report_capacity_released({"capacity_reservation_id": "reservation-x", "site_id": "site-a"})
+            await site.report_capacity_released({"capacity_reservation_id": "reservation-a", "site_id": "site-a"})
         async with _client(app, ADMIN_SIGNER, "admin") as admin:
             events = await admin.get_events(stage="fulfillment")
 
@@ -557,17 +556,17 @@ async def test_a_reserve_and_a_release_refresh_no_held_projection(tmp_path) -> N
         loaded = site.calls
         confirmed = runtime.site_projections.view("site-a", "resource_pool").fetched_at
         async with _client(app, ADMIN_SIGNER, "admin") as admin:
-            await admin.admin_reserve_capacity(required_attributes={}, listing_id="listing-1")
+            await admin.reserve_capacity({"required_attributes": {}, "listing_id": "listing-1"})
         async with _buyer(app) as buyer:
             await buyer.settle_evm(
                 ESCROW_UID, negotiation_id=negotiation_id, buyer_evm_address=BUYER
             )
         async with _client(app, SITE_SIGNER, "service") as reporting_site:
-            released = await reporting_site.notify_capacity_released(
-                "reservation-a", site_id="site-a"
+            released = await reporting_site.report_capacity_released(
+                {"capacity_reservation_id": "reservation-a", "site_id": "site-a"}
             )
         after = runtime.site_projections.view("site-a", "resource_pool").fetched_at
 
-    assert released["state"] == "released"
+    assert released.state == "released"
     assert site.calls == loaded
     assert after == confirmed

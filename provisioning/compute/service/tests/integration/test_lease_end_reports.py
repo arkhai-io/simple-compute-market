@@ -11,6 +11,7 @@ deterministic development fixtures, never for a public network.
 
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Iterator
 
@@ -18,7 +19,7 @@ import injected_time
 import pytest
 import pytest_asyncio
 from injected_time import InjectedTime
-from market_identity import TrustedIdentitySet, canonical_json
+from market_identity import TrustedIdentitySet
 from market_resource_pools import ResourcePoolFacts
 from market_site.ledger import CapacityLedgerService
 
@@ -45,7 +46,7 @@ from compute_provisioning_service.services.operator_events import (
     event_runner,
 )
 
-from .conftest import ADMIN_SIGNER, SERVICE_AUTHORITIES, SERVICE_SIGNER, STOREFRONT_SIGNER
+from .conftest import ADMIN_SIGNER, SERVICE_AUTHORITIES, SERVICE_SIGNER, stated, STOREFRONT_SIGNER
 from .storefront_peer_double import (
     LEASE_ENDED,
     LOST,
@@ -116,12 +117,12 @@ def _consumer(session_factory, double: StorefrontPeerDouble, url: str = PEER):
     return lease_end_report_consumer(session_factory, peer, runner=event_runner(SITE)), peer
 
 
-def _stored(session_factory, capacity_reservation_id: str) -> bytes:
+def _stored(session_factory, capacity_reservation_id: str) -> dict:
     with session_factory() as db:
         (row,) = db.query(LeaseEndReport).filter_by(
             capacity_reservation_id=capacity_reservation_id
         ).all()
-        return row.report.encode()
+        return json.loads(row.report)
 
 
 # ---------------------------------------------------------------------------
@@ -132,7 +133,8 @@ def _stored(session_factory, capacity_reservation_id: str) -> bytes:
 def test_the_site_crashes_after_recording_an_end(session_factory, source):
     """Recovery delivers the stored event with its original identity, instant
     and cause, as signed when the end was recorded, though the restarted
-    process's time has moved on."""
+    process's time has moved on; the request's origin is the end's instant too,
+    so the storefront takes a repeat after the restart as the same request."""
     ledger = _ledger(session_factory)
     reservation = _leased(ledger, "escrow-crash")
     ended_at = injected_time.now()
@@ -148,7 +150,7 @@ def test_the_site_crashes_after_recording_an_end(session_factory, source):
 
     assert report.delivered == 1
     (sent,) = double.taken(LEASE_ENDED)
-    assert sent.content == stored
+    assert (sent.body, sent.origin) == (stored, ended_at)
     event = verify_lease_end(
         SignedLeaseEndedReport.model_validate_json(sent.content),
         capacity_reservation_id=reservation, site_id=SITE, expected_sites=SERVICE_AUTHORITIES,
@@ -221,7 +223,7 @@ def test_a_pending_report_past_its_retention_is_still_delivered(session_factory,
     peer.close()
 
     assert report.delivered == 1
-    assert [sent.content for sent in double.taken(LEASE_ENDED)] == [stored, stored]
+    assert [sent.body for sent in double.taken(LEASE_ENDED)] == [stored, stored]
 
 
 def test_a_report_no_longer_kept_is_abandoned_and_the_next_follows(
@@ -325,17 +327,17 @@ def _status(deliveries, consumer: str = LEASE_END_REPORT_CONSUMER):
 
 async def test_the_storefront_recovers_by_reading_the_lease(clients, seller, storefront_peer_double):
     """The authenticated lease read returns the original report's payload and
-    site proof, the bytes the peer was sent."""
+    site proof, those the peer was sent."""
     reservation = _committed("fixture-recover")
 
-    await seller.terminate_lease(reservation, LeaseTermination(reason="fixture maintenance"))
-    await seller.terminate_lease(reservation, LeaseTermination(reason="retry must not rewrite"))
+    await seller.terminate_lease(reservation, stated(LeaseTermination(reason="fixture maintenance")))
+    await seller.terminate_lease(reservation, stated(LeaseTermination(reason="retry must not rewrite")))
 
     (sent,) = storefront_peer_double.taken(LEASE_ENDED)
     (pulled,) = (await seller.get_lease(reservation)).end_reports
-    assert canonical_json(pulled) == sent.content
+    assert pulled.to_dict() == sent.body
     event = verify_lease_end(
-        pulled, capacity_reservation_id=reservation, site_id=SITE,
+        SignedLeaseEndedReport.model_validate(pulled.to_dict()), capacity_reservation_id=reservation, site_id=SITE,
         expected_sites=SERVICE_AUTHORITIES,
     )
     assert (event.cause, event.reason) == ("termination", "fixture maintenance")
@@ -348,16 +350,16 @@ async def test_an_acknowledgement_is_lost(clients, seller, source, storefront_pe
     storefront_peer_double.answer(LEASE_ENDED, LOST)
     reservation = _committed("fixture-lost-ack")
 
-    await seller.terminate_lease(reservation, LeaseTermination(reason="fixture maintenance"))
-    status = _status(await clients.family.get_event_deliveries())
+    await seller.terminate_lease(reservation, stated(LeaseTermination(reason="fixture maintenance")))
+    status = _status(await clients.operator.get_event_deliveries())
     assert (status.state, status.pending) == ("active", 1)
 
     source.set(injected_time.now() + 11)
-    await clients.family.run_event_delivery_cycle()
+    await clients.operator.run_event_delivery_cycle()
 
     first, second = storefront_peer_double.taken(LEASE_ENDED)
     assert (first.request_id, first.content) == (second.request_id, second.content)
-    status = _status(await clients.family.get_event_deliveries())
+    status = _status(await clients.operator.get_event_deliveries())
     assert (status.pending, status.delivered) == (0, 1)
 
 
@@ -368,12 +370,12 @@ async def test_an_older_receiver_is_unsupported(clients, seller, storefront_peer
     storefront_peer_double.answer(LEASE_ENDED, answer)
     first, second = _committed("fixture-unsupported-1"), _committed("fixture-unsupported-2")
 
-    await seller.terminate_lease(first, LeaseTermination(reason="fixture"))
-    await seller.terminate_lease(second, LeaseTermination(reason="fixture"))
-    await clients.family.run_event_delivery_cycle()
+    await seller.terminate_lease(first, stated(LeaseTermination(reason="fixture")))
+    await seller.terminate_lease(second, stated(LeaseTermination(reason="fixture")))
+    await clients.operator.run_event_delivery_cycle()
 
     assert len(storefront_peer_double.taken(LEASE_ENDED)) == 1
-    status = _status(await clients.family.get_event_deliveries())
+    status = _status(await clients.operator.get_event_deliveries())
     assert (status.destination, status.state, status.pending) == (
         peer_destination(PEER), "parked", 2,
     )
@@ -387,13 +389,13 @@ async def test_a_transient_failure_retries_rather_than_parking(
     storefront_peer_double.answer(LEASE_ENDED, 503)
     reservation = _committed("fixture-transient")
 
-    await seller.terminate_lease(reservation, LeaseTermination(reason="fixture"))
-    assert _status(await clients.family.get_event_deliveries()).state == "active"
+    await seller.terminate_lease(reservation, stated(LeaseTermination(reason="fixture")))
+    assert _status(await clients.operator.get_event_deliveries()).state == "active"
     source.set(injected_time.now() + 11)
-    await clients.family.run_event_delivery_cycle()
+    await clients.operator.run_event_delivery_cycle()
 
     assert len(storefront_peer_double.taken(LEASE_ENDED)) == 2
-    assert _status(await clients.family.get_event_deliveries()).delivered == 1
+    assert _status(await clients.operator.get_event_deliveries()).delivered == 1
 
 
 async def test_the_owning_storefront_s_peer_is_reconfigured(
@@ -405,7 +407,7 @@ async def test_the_owning_storefront_s_peer_is_reconfigured(
     receives what is recorded after it."""
     storefront_peer_double.answer(LEASE_ENDED, 503)
     before = _committed("fixture-before-move")
-    await seller.terminate_lease(before, LeaseTermination(reason="fixture"))
+    await seller.terminate_lease(before, stated(LeaseTermination(reason="fixture")))
 
     # The service restarts configured with another storefront URL.
     moved = StorefrontPeerDouble(STOREFRONT_SIGNER)
@@ -423,13 +425,13 @@ async def test_the_owning_storefront_s_peer_is_reconfigured(
     )
     monkeypatch.setattr(_container_module, "resolved_event_delivery_worker", restarted)
     with caplog.at_level(logging.WARNING, logger="eventing.finally"):
-        await clients.family.run_event_delivery_cycle()
+        await clients.operator.run_event_delivery_cycle()
 
     assert moved.requests == []
     assert any("delivery abandoned" in record.getMessage() for record in caplog.records)
     states = {
         item.destination: item.state
-        for item in (await clients.family.get_event_deliveries()).destinations
+        for item in (await clients.operator.get_event_deliveries()).destinations
         if item.consumer == LEASE_END_REPORT_CONSUMER
     }
     assert states == {peer_destination(PEER): "retired", peer_destination(new_url): "active"}
@@ -439,7 +441,7 @@ async def test_the_owning_storefront_s_peer_is_reconfigured(
     # worker composed before the restart.
     after = _committed("fixture-after-move")
     _container_module.resolved_capacity_ledger_service.release(capacity_reservation_id=after)
-    await clients.family.run_event_delivery_cycle()
+    await clients.operator.run_event_delivery_cycle()
 
     assert [request.resource for request in moved.taken(LEASE_ENDED)] == [after]
     assert len(storefront_peer_double.taken(LEASE_ENDED)) == 1
@@ -454,23 +456,23 @@ async def test_an_administrator_resumes_a_parked_peer(
     parked stays readable through the lease read."""
     storefront_peer_double.answer(LEASE_ENDED, 404)
     pruned = _committed("fixture-parked-pruned")
-    await seller.terminate_lease(pruned, LeaseTermination(reason="fixture"))
+    await seller.terminate_lease(pruned, stated(LeaseTermination(reason="fixture")))
     source.set(injected_time.now() + 2 * 86400)
-    cycle = await clients.family.run_event_delivery_cycle()
+    cycle = await clients.operator.run_event_delivery_cycle()
     assert cycle.pruned.get("events", 0) >= 1
     retained = [_committed(f"fixture-parked-{index}") for index in (1, 2)]
     for reservation in retained:
-        await seller.terminate_lease(reservation, LeaseTermination(reason="fixture"))
+        await seller.terminate_lease(reservation, stated(LeaseTermination(reason="fixture")))
     assert len(storefront_peer_double.taken(LEASE_ENDED)) == 1
 
-    resumed = await clients.family.resume_event_destination(
-        peer_destination(PEER), consumer=LEASE_END_REPORT_CONSUMER
+    resumed = await clients.operator.resume_event_destination(
+        peer_destination(PEER), {"consumer": LEASE_END_REPORT_CONSUMER}
     )
-    await clients.family.run_event_delivery_cycle()
+    await clients.operator.run_event_delivery_cycle()
 
     assert resumed.state == "active"
     assert [request.resource for request in storefront_peer_double.taken(LEASE_ENDED)] == [
         pruned, *retained,
     ]
-    assert _status(await clients.family.get_event_deliveries()).pending == 0
+    assert _status(await clients.operator.get_event_deliveries()).pending == 0
     assert len((await seller.get_lease(pruned)).end_reports) == 1

@@ -5,10 +5,8 @@ from datetime import datetime, timezone
 from unittest.mock import AsyncMock
 
 import pytest
-from market_deal_lifecycle_client import LifecycleClient
 from market_deal_servicing import Classification, EndSession, FinalRequest
 from market_deal_servicing.evidence import transaction
-from market_identity import TrustedIdentitySet
 
 from market_storefront.delivery_lifecycle import VmPhysicalEnd
 from tests.fake_site import FakeSite, capacity_runtime_over
@@ -18,6 +16,7 @@ from tests.integration.test_payment_settlement import (
     BUYER,
     NEGOTIATION,
     SELLER,
+    _client,
     _restart,
 )
 from tests.integration.test_payment_settlement import make as make
@@ -36,10 +35,9 @@ async def test_final_end_before_dispatch_survives_reconciliation_and_restart(mak
     thread = await h.db.load_negotiation_thread_row(negotiation_id=NEGOTIATION)
     raw = thread["agreement_bytes"]
     await h.coordinator._record_verified(NEGOTIATION, raw, agreement, h.data, checked.receipt)
-    async with LifecycleClient("http://test", BUYER, TrustedIdentitySet(identities=(SELLER.identity,)),
-                               transport=h.transport) as buyer:
+    async with _client(BUYER, "buyer", h.transport) as buyer:
         if cause == "buyer_surrender":
-            ack = await buyer.end_delivery(NEGOTIATION, operation_key="end")
+            ack = await buyer.lifecycle_end_delivery(NEGOTIATION, operation_key="end")
             assert ack.delivery.progress == "released"
             assert ack.signed_delivery_end_claim["claim"]["delivered"] is False
         else:
@@ -74,10 +72,9 @@ async def test_surrender_during_dispatch_adopts_work_but_never_discloses_credent
     await h.settle()
     try:
         await asyncio.wait_for(h.delivery.started.wait(), 5)
-        async with LifecycleClient("http://test", BUYER, TrustedIdentitySet(identities=(SELLER.identity,)),
-                                   transport=h.transport) as buyer:
-            ack = await buyer.end_delivery(NEGOTIATION, operation_key="end")
-            assert ack.selected_end.actor == BUYER.identity
+        async with _client(BUYER, "buyer", h.transport) as buyer:
+            ack = await buyer.lifecycle_end_delivery(NEGOTIATION, operation_key="end")
+            assert ack.selected_end.actor == BUYER.identity.model_dump(mode="json")
     finally:
         h.delivery.release.set()
     await h.delivered()

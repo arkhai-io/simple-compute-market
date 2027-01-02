@@ -41,7 +41,8 @@ The workflow is how this repository is changed, not part of how it is validated,
 builds, tests, and releases on a machine without it (MCW-w7nb). CI installs no
 workflow; no suite `make test` runs and no release target calls `change-workflow`. The
 `Makefile` includes the workflow's fragment, at the path `change-workflow fragment`
-prints, only where the command is on the path, printing nothing where it is not: there
+prints, only where the command is on the path, printing nothing where it is not, or
+where `WITHOUT_CHANGE_WORKFLOW` is set, as the scripts' tests set it: there
 every build, suite, and release target works, and asking for one of the workflow's
 gets make's own "no rule" error. The checks the workflow's steps run here — `make
 check-repository`, the guidance check, the citation check scoped to a change, and
@@ -429,7 +430,8 @@ names no change (`arkhai-change-workflow`'s guidance, "Change references") outsi
 `openspec/`: it fails on a change id, a section or task number, or a change
 document's name in a `.py`, `.yml`, or `.yaml` file, and on a change directory's name
 in those and `.toml` files outside `docs/`, which holds the roadmap, and `.claude/`.
-It exempts nothing. A comment's stable heading is in `openspec/specs` or
+It exempts nothing but the folders of generated code `openapi-build.toml` names, which Git
+ignores. A comment's stable heading is in `openspec/specs` or
 `ARCHITECTURE.md`, as in:
 
 ```python

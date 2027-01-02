@@ -4,21 +4,19 @@ from __future__ import annotations
 
 import pytest
 
-from registry_client import RegistryClient, RegistryClientError
-from registry_client.models import HealthResponse, SystemStatsResponse
+from registry_client import RefusalError
 
 
 class TestHealth:
     async def test_returns_ok_status(self, registry_client):
         health = await registry_client.get_health()
-        assert isinstance(health, HealthResponse)
-        assert health.status in ("ok", "healthy")
+        assert health.status == "ok"
 
     async def test_checks_field_present_and_database_ok(self, registry_client):
         health = await registry_client.get_health()
-        assert health.extra.get("checks", {}).get("database") == "ok"
+        assert health.checks.database == "ok"
 
-    async def test_503_raises_registry_client_error(
+    async def test_503_is_raised_as_a_refusal(
         self,
         registry_client,
         monkeypatch,
@@ -29,16 +27,15 @@ class TestHealth:
             "core_registry.api.system_routes.text",
             lambda _statement: sql_text("SELECT * FROM missing_health_table"),
         )
-        with pytest.raises(RegistryClientError) as exc_info:
+        with pytest.raises(RefusalError) as exc_info:
             await registry_client.get_health()
-        assert exc_info.value.status_code == 503
-        assert "degraded" in exc_info.value.body
+        assert exc_info.value.status == 503
+        assert exc_info.value.body["status"] == "degraded"
 
 
 class TestSystemStats:
     async def test_empty_db_returns_zero_counts(self, registry_client):
         stats = await registry_client.get_system_stats()
-        assert isinstance(stats, SystemStatsResponse)
         assert stats.publisher_count == 0
         assert stats.order_count == 0
 
@@ -53,8 +50,8 @@ class TestSystemStats:
     ):
         stats = await registry_client.get_system_stats()
         assert stats.order_count == 2
-        assert stats.orders_by_status.get("open") == 2
-        assert stats.orders_by_status.get("closed", 0) == 0
+        assert stats.orders_by_status.open == 2
+        assert stats.orders_by_status.closed == 0
 
     async def test_closed_order_counted(self, registry_client, db_session, maker_publisher):
         from core_registry.db.models import Listing, OrderStatusEnum
@@ -68,4 +65,4 @@ class TestSystemStats:
         ))
         db_session.commit()
         stats = await registry_client.get_system_stats()
-        assert stats.orders_by_status.get("closed") == 1
+        assert stats.orders_by_status.closed == 1

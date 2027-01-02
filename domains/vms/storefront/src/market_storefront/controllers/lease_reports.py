@@ -1,38 +1,29 @@
-"""Authenticated site intent reports, separate from capacity-return callbacks."""
+"""The handler of a site's signed report that a lease ended, separate from its report of
+capacity returned."""
+
+from __future__ import annotations
 
 import asyncio
 import logging
 
+from compute_provisioning_contracts import LeaseEndedEvent, SignedLeaseEndedReport
+from fastapi import HTTPException, Request
+from fastapi.responses import JSONResponse
+from market_deal_lifecycle_contracts.models import DeliveryView
 from market_deal_servicing import EndSession
 from market_deal_servicing.evidence import in_transaction
-from compute_provisioning_contracts import LEASE_ENDED_CALLBACK, LeaseEndedEvent, SignedLeaseEndedReport
-from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import JSONResponse
-from market_authenticated_requests import Admitted
-from market_deal_lifecycle_contracts.models import DeliveryView
-from market_identity import ExactRetry
 
 from market_storefront import container
-from market_storefront.admission import SERVICE_ROLE, admission, path_resource, site_peer_principals
+from market_storefront.admission import admitted_request, site_peer_principals
 
 logger = logging.getLogger(__name__)
-router = APIRouter(tags=["lifecycle"])
 
 #: The status answering a report of a reservation outside any committed deal.
 NO_DEAL = "no_deal"
 
 
-@router.post(LEASE_ENDED_CALLBACK["path"], response_model=DeliveryView)
-async def lease_ended(
-    capacity_reservation_id: str,
-    request: Request,
-    admitted: Admitted = admission(
-        LEASE_ENDED_CALLBACK["operation"],
-        roles=(SERVICE_ROLE,),
-        exact_retry=ExactRetry.RERUN,
-        resource=path_resource("capacity_reservation_id"),
-    ),
-) -> DeliveryView:
+async def report_lease_ended(capacity_reservation_id: str, request: Request) -> DeliveryView:
+    # The body is read whole and unparsed: the report the site signed is kept byte for byte.
     lifecycle = getattr(container.resolved_settlement_composition, "lifecycle", None)
     if lifecycle is None:
         raise HTTPException(status_code=503, detail="Delivery lifecycle is unavailable")
@@ -42,7 +33,7 @@ async def lease_ended(
         event = LeaseEndedEvent.model_validate_json(report.payload)
         if event.capacity_reservation_id != capacity_reservation_id:
             raise ValueError("report reservation differs from callback path")
-        if admitted.request.principal not in site_peer_principals((event.site_id,)):
+        if admitted_request(request).request.principal not in site_peer_principals((event.site_id,)):
             # Any configured site's peer is admitted; only the reporting
             # site's own peer may report its leases.
             raise HTTPException(status_code=403, detail="caller is not the reporting site's service peer")

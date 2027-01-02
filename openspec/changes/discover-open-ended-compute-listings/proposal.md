@@ -77,15 +77,18 @@ None.
   projections in a resource query, where the registry filters them.
 - Changing which mechanisms a buyer can purchase with: the bare-metal buyer still buys
   hosted options only.
-- Moving buyers onto the typed storefront client: `buyers-use-the-storefront-client`.
+- Moving buyers onto generated storefront clients: `establish-shared-sdk-contract`.
 
 ## Dependencies and Related Changes
 
 - Nothing gates this change.
 - `filter-listings-by-capacity-bounds` owns the registry's bound filters. The two changes
   share no code.
-- `buyers-use-the-storefront-client` edits the same buyer packages to replace their
-  storefront transports. Whichever lands second reverifies against the other.
+- `establish-shared-sdk-contract` edits the same buyer packages to replace their storefront
+  transports and generates the registry client the discovery commands use. Whichever lands
+  second reverifies against the other.
+- `buyers-use-the-storefront-client` edits the same buyer packages for four behaviours of
+  the compute buyers' commands. Whichever lands second reverifies against the other.
 - `offer-a-seller-chosen-payout-hold` adds a hold term a buyer may filter on beside the
   class predicates.
 

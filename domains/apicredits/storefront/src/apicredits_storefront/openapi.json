@@ -1,0 +1,4837 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "API-credit storefront",
+    "version": "0.1.0",
+    "summary": "Selling prepaid API credits: listing them, negotiating a price, settling a deal and issuing what it bought.",
+    "description": "The storefront lists API credits its seller sells, negotiates each sale with a buyer, and once a deal is settled has the credits service issue the credits.\n\nA buyer opens a negotiation on a listing, continues it until one side accepts or exits, settles the deal, and reads the settlement until its credits are ready. It signs under the `buyer` role, and any principal may be a buyer: each of a buyer's operations admits only the buyer the negotiation names. The seller publishes, closes and refunds under `seller`, and the operator reads and controls the storefront under `admin`.\n\nAn operation's `x-scm-operation` states how its request is signed and admitted, and every answer to a signed request is signed. A request is checked in this order: its signature; the operation and resource it states; its audience; its freshness; its role; its request ID; and last the operation's own inputs.\n\nEvery object may carry fields this document does not name, unless its schema refuses them, and a client keeps them. An absent field and a null one are different values. Integers are unbounded: a client keeps every digit.",
+    "license": {
+      "name": "MIT",
+      "identifier": "MIT"
+    }
+  },
+  "x-scm-service": {
+    "version": "1",
+    "request_profile": "arkhai.market-request-signature.v3",
+    "response_profile": "arkhai.market-response-signature.v3",
+    "conditions": {
+      "injected-time": "The storefront runs on injected time."
+    }
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "operationId": "get_health",
+        "summary": "Read the storefront's health.",
+        "description": "Open to anyone, and unsigned.",
+        "x-scm-operation": {
+          "access": "unsigned"
+        },
+        "responses": {
+          "200": {
+            "description": "The storefront answers.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          }
+        }
+      }
+    },
+    "/api/v1/system/health": {
+      "get": {
+        "operationId": "get_system_health",
+        "summary": "Read the storefront's health at its versioned path.",
+        "description": "Open to anyone, and unsigned.",
+        "x-scm-operation": {
+          "access": "unsigned"
+        },
+        "responses": {
+          "200": {
+            "description": "The storefront answers.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          }
+        }
+      }
+    },
+    "/api/v1/system/status": {
+      "get": {
+        "operationId": "get_system_status",
+        "summary": "Read the storefront's status.",
+        "description": "Its checks, whether it trades, its loops, its settlement mechanisms, its time, and the configured identities that are not active.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "admin_system_status",
+          "roles": [
+            "admin"
+          ],
+          "resource": null,
+          "exact_retry": "rerun"
+        },
+        "responses": {
+          "200": {
+            "description": "The storefront's status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/RequestRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "409": {
+            "$ref": "#/components/responses/RequestConflict"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AdmissionUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/system/events": {
+      "get": {
+        "operationId": "get_events",
+        "summary": "Read the stage events.",
+        "description": "Paged by the last event's `id`. The events are read a page at a time; there is no stream. A reader waiting for an event states `wait_seconds`.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "admin_system_events",
+          "roles": [
+            "admin"
+          ],
+          "resource": null,
+          "exact_retry": "rerun"
+        },
+        "parameters": [
+          {
+            "name": "since_id",
+            "in": "query",
+            "required": false,
+            "description": "Only the events after this one.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "The most events on the page.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 100
+            }
+          },
+          {
+            "name": "stream",
+            "in": "query",
+            "required": false,
+            "description": "`false`, or left out; anything else asks for a stream, and is refused.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "stage",
+            "in": "query",
+            "required": false,
+            "description": "Only the events of this stage.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "listing_id",
+            "in": "query",
+            "required": false,
+            "description": "Only the events of this listing.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "negotiation_id",
+            "in": "query",
+            "required": false,
+            "description": "Only the events of this negotiation.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "wait_seconds",
+            "in": "query",
+            "required": false,
+            "description": "How long to hold a page that would be empty. It is answered as soon as the storefront writes an event the query matches, and empty when the wait ends. A longer wait is several reads.",
+            "schema": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 30,
+              "default": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of events.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StageEventPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`unsupported_protocol`: it is not signed under a supported request profile. `operation_mismatch`: it states another operation or resource than its route's. In words: a stream was asked for.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestRefusal"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "409": {
+            "$ref": "#/components/responses/RequestConflict"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "422": {
+            "$ref": "#/components/responses/InputRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AdmissionUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/listings": {
+      "get": {
+        "operationId": "list_listings",
+        "summary": "List the storefront's listings.",
+        "description": "Open to anyone, and unsigned.",
+        "x-scm-operation": {
+          "access": "unsigned"
+        },
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "The most listings on the page.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "description": "How many listings to pass over.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "Only the listings with this status.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "paused",
+            "in": "query",
+            "required": false,
+            "description": "Only the listings paused, or only those not.",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of listings.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListingPage"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/InputRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          }
+        }
+      }
+    },
+    "/api/v1/listings/publish-from-quota": {
+      "post": {
+        "operationId": "publish_from_quota",
+        "summary": "Make and publish a listing backed by a quota resource.",
+        "description": "The seller sells the credits a quota resource of its credits service holds.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "create_listing",
+          "roles": [
+            "seller"
+          ],
+          "resource": null,
+          "exact_retry": "recorded"
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListingPublication"
+              },
+              "examples": {
+                "ListingPublication": {
+                  "$ref": "#/components/examples/ListingPublication"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The listing made.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListingPublished"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`unsupported_protocol`: it is not signed under a supported request profile. `operation_mismatch`: it states another operation or resource than its route's. In words: the resource is unknown or holds nothing to sell, or no settlement it may offer is ready, for a reason its configuration causes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestRefusal"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordedConflict"
+          },
+          "410": {
+            "$ref": "#/components/responses/RecordedOutcomeExpired"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "422": {
+            "$ref": "#/components/responses/InputRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "description": "`admission_unavailable`: the storefront could not admit the request, and concluded nothing about it. With no code: a mechanism the listing uses has not been reached yet. The same request may be sent again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorefrontUnavailable"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/listings/{listing_id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ListingId"
+        }
+      ],
+      "get": {
+        "operationId": "get_listing",
+        "summary": "Read a listing.",
+        "description": "Open to anyone, and unsigned.",
+        "x-scm-operation": {
+          "access": "unsigned"
+        },
+        "responses": {
+          "200": {
+            "description": "The listing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Listing"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ListingNotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          }
+        }
+      }
+    },
+    "/api/v1/listings/{listing_id}/pause": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ListingId"
+        }
+      ],
+      "post": {
+        "operationId": "pause_listing",
+        "summary": "Pause a listing.",
+        "description": "A paused listing refuses new negotiations. It stays in the registries.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "admin_pause_listing",
+          "roles": [
+            "admin"
+          ],
+          "resource": {
+            "value": "{$request.path.listing_id}"
+          },
+          "exact_retry": "recorded"
+        },
+        "responses": {
+          "200": {
+            "description": "The listing, paused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListingPause"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/RequestRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "404": {
+            "$ref": "#/components/responses/ListingNotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordedConflict"
+          },
+          "410": {
+            "$ref": "#/components/responses/RecordedOutcomeExpired"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AdmissionUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/listings/{listing_id}/resume": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ListingId"
+        }
+      ],
+      "post": {
+        "operationId": "resume_listing",
+        "summary": "Resume a listing, and publish it.",
+        "description": "Publishes it to the registries again.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "admin_resume_listing",
+          "roles": [
+            "admin"
+          ],
+          "resource": {
+            "value": "{$request.path.listing_id}"
+          },
+          "exact_retry": "recorded"
+        },
+        "responses": {
+          "200": {
+            "description": "The listing, resumed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListingPause"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/RequestRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "404": {
+            "$ref": "#/components/responses/ListingNotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordedConflict"
+          },
+          "410": {
+            "$ref": "#/components/responses/RecordedOutcomeExpired"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AdmissionUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/listings/{listing_id}/close": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ListingId"
+        }
+      ],
+      "post": {
+        "operationId": "close_listing",
+        "summary": "Close a listing.",
+        "description": "A closed listing stays closed, and is withdrawn from the registries.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "close_listing",
+          "roles": [
+            "seller"
+          ],
+          "resource": {
+            "value": "{$request.path.listing_id}"
+          },
+          "exact_retry": "rerun"
+        },
+        "responses": {
+          "200": {
+            "description": "The listing, closed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListingClosed"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`unsupported_protocol`: it is not signed under a supported request profile. `operation_mismatch`: it states another operation or resource than its route's. In words: why the listing cannot be closed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestRefusal"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "409": {
+            "$ref": "#/components/responses/RequestConflict"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AdmissionUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/negotiate/new": {
+      "post": {
+        "operationId": "negotiate_new",
+        "summary": "Open a negotiation.",
+        "description": "The buyer states what it wants and what it offers; the seller's policy accepts, counters or exits. The buyer named must be the request's signer.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "negotiate_new",
+          "roles": [
+            "buyer"
+          ],
+          "resource": {
+            "value": "{$request.body#/listing_id}"
+          },
+          "exact_retry": "recorded"
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NegotiationOpening"
+              },
+              "examples": {
+                "NegotiationOpening": {
+                  "$ref": "#/components/examples/NegotiationOpening"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The seller's answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NegotiationOpened"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`unsupported_protocol`: it is not signed under a supported request profile. `operation_mismatch`: it states another operation or resource than its route's. In words: `listing_id` is missing. `incompatible_provision_terms`, as `detail.error`: the terms are not ones this storefront sells.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpeningRefusal"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "description": "The request's role is not one the operation admits, or its signer is not the buyer it names.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such listing, or the proposal is not one it admits.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`offer_unfulfillable`, as `detail.error`: the listing is closed, its quota is too small, or the key to top up is not the buyer's; `detail.reason` says which. As `code`: `request_in_progress`: an earlier attempt of this exact request is still running. `exact_retry_outcome_unknown`: an earlier attempt ended with no recorded answer; read the present state before sending a new request. Or the request ID was used before for a different request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NegotiationRefusal"
+                }
+              }
+            }
+          },
+          "410": {
+            "$ref": "#/components/responses/RecordedOutcomeExpired"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "422": {
+            "$ref": "#/components/responses/InputRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "description": "`admission_unavailable`: the storefront could not admit the request, and concluded nothing about it. With `detail.error`, `paused`: the storefront or the listing is paused. `listing_source_unavailable`: the seller could not confirm the listing. In words: the storefront is still starting. The same request may be sent again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NegotiationRefusal"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/negotiate/{neg_id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/NegotiationId"
+        }
+      ],
+      "post": {
+        "operationId": "negotiate_continue",
+        "summary": "Continue a negotiation.",
+        "description": "The buyer counters, accepts the seller's last proposal, or exits. A buyer whose own policy refuses the seller's proposal exits, with the reason.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "negotiate_continue",
+          "roles": [
+            "buyer"
+          ],
+          "resource": {
+            "value": "{$request.path.neg_id}"
+          },
+          "exact_retry": "recorded"
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NegotiationRound"
+              },
+              "examples": {
+                "NegotiationRound": {
+                  "$ref": "#/components/examples/NegotiationRound"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The seller's answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NegotiationAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`unsupported_protocol`: it is not signed under a supported request profile. `operation_mismatch`: it states another operation or resource than its route's. In words: a counter without a proposal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestRefusal"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "description": "The request's role is not one the operation admits, or its signer is not the buyer it names.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such negotiation of the buyer's, it has ended, or the proposal is not one its listing admits.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`offer_unfulfillable`, as `detail.error`: the listing is closed or its quota is taken; `detail.reason` says which. In words: the acceptance selects another settlement option than the opening. As `code`: `request_in_progress`: an earlier attempt of this exact request is still running. `exact_retry_outcome_unknown`: an earlier attempt ended with no recorded answer; read the present state before sending a new request. Or the request ID was used before for a different request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NegotiationRefusal"
+                }
+              }
+            }
+          },
+          "410": {
+            "$ref": "#/components/responses/RecordedOutcomeExpired"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "422": {
+            "$ref": "#/components/responses/InputRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "description": "`admission_unavailable`: the storefront could not admit the request, and concluded nothing about it. With `detail.error`, `listing_source_unavailable`: the seller could not confirm the listing. In words: the storefront is still starting. The same request may be sent again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NegotiationRefusal"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/listings/{listing_id}/negotiations": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ListingId"
+        }
+      ],
+      "get": {
+        "operationId": "list_negotiations",
+        "summary": "List the negotiations of a listing.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "admin_list_negotiations",
+          "roles": [
+            "admin"
+          ],
+          "resource": {
+            "value": "{$request.path.listing_id}"
+          },
+          "exact_retry": "rerun"
+        },
+        "parameters": [
+          {
+            "name": "terminal_state",
+            "in": "query",
+            "required": false,
+            "description": "Only the negotiations that ended so.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "buyer_scheme",
+            "in": "query",
+            "required": false,
+            "description": "Only the negotiations of one buyer: its principal's scheme, given with `buyer_identifier`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "buyer_identifier",
+            "in": "query",
+            "required": false,
+            "description": "The buyer's identifier, given with `buyer_scheme`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "The most negotiations on the page.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "description": "How many negotiations to pass over.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of negotiations.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NegotiationPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/RequestRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "404": {
+            "$ref": "#/components/responses/ListingNotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/RequestConflict"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "422": {
+            "description": "A parameter does not have its shape, or the buyer given is not a whole principal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceRefusal"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AdmissionUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/listings/{listing_id}/negotiations/{neg_id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ListingId"
+        },
+        {
+          "$ref": "#/components/parameters/NegotiationId"
+        }
+      ],
+      "get": {
+        "operationId": "get_negotiation",
+        "summary": "Read a negotiation.",
+        "description": "Its rounds, its events and its escrows.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "admin_get_negotiation",
+          "roles": [
+            "admin"
+          ],
+          "resource": {
+            "value": "{$request.path.listing_id}/negotiations/{$request.path.neg_id}"
+          },
+          "exact_retry": "rerun"
+        },
+        "responses": {
+          "200": {
+            "description": "The negotiation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NegotiationDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/RequestRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NegotiationNotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/RequestConflict"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AdmissionUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/listings/{listing_id}/negotiations/{neg_id}/advance": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ListingId"
+        },
+        {
+          "$ref": "#/components/parameters/NegotiationId"
+        }
+      ],
+      "post": {
+        "operationId": "advance_negotiation",
+        "summary": "Drive one round of a negotiation.",
+        "description": "The administrator acts in the buyer's place, and the round is recorded as the administrator's.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "admin_advance_negotiation",
+          "roles": [
+            "admin"
+          ],
+          "resource": {
+            "value": "{$request.path.listing_id}/{$request.path.neg_id}"
+          },
+          "exact_retry": "recorded"
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NegotiationAdvance"
+              },
+              "examples": {
+                "NegotiationAdvance": {
+                  "$ref": "#/components/examples/NegotiationAdvance"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The seller's answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NegotiationAdvanced"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`unsupported_protocol`: it is not signed under a supported request profile. `operation_mismatch`: it states another operation or resource than its route's. In words: a counter without a proposal, or a proposal the listing does not admit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestRefusal"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NegotiationNotFound"
+          },
+          "409": {
+            "description": "In words: the negotiation has ended. `request_in_progress`: an earlier attempt of this exact request is still running. `exact_retry_outcome_unknown`: an earlier attempt ended with no recorded answer; read the present state before sending a new request. Or the request ID was used before for a different request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictRefusal"
+                }
+              }
+            }
+          },
+          "410": {
+            "$ref": "#/components/responses/RecordedOutcomeExpired"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "422": {
+            "$ref": "#/components/responses/InputRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AdmissionUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/listings/{listing_id}/negotiations/{neg_id}/force-accept": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ListingId"
+        },
+        {
+          "$ref": "#/components/parameters/NegotiationId"
+        }
+      ],
+      "post": {
+        "operationId": "force_accept_negotiation",
+        "summary": "Accept a negotiation at a given amount.",
+        "description": "The administrator accepts in the seller's place, whatever its policy would decide.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "admin_force_accept_negotiation",
+          "roles": [
+            "admin"
+          ],
+          "resource": {
+            "value": "{$request.path.listing_id}/{$request.path.neg_id}"
+          },
+          "exact_retry": "recorded"
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForcedAcceptance"
+              },
+              "examples": {
+                "ForcedAcceptance": {
+                  "$ref": "#/components/examples/ForcedAcceptance"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The acceptance.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcceptanceForced"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/RequestRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NegotiationNotFound"
+          },
+          "409": {
+            "description": "In words: the negotiation has ended, or the listing can no longer be sold. `request_in_progress`: an earlier attempt of this exact request is still running. `exact_retry_outcome_unknown`: an earlier attempt ended with no recorded answer; read the present state before sending a new request. Or the request ID was used before for a different request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictRefusal"
+                }
+              }
+            }
+          },
+          "410": {
+            "$ref": "#/components/responses/RecordedOutcomeExpired"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "422": {
+            "$ref": "#/components/responses/InputRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "description": "`admission_unavailable`: the storefront could not admit the request, and concluded nothing about it. With no code: the seller could not confirm the listing, or the storefront is still starting. The same request may be sent again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorefrontUnavailable"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settle/{escrow_uid}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/EscrowUid"
+        }
+      ],
+      "post": {
+        "operationId": "settle_escrow",
+        "summary": "Settle a deal, and have its credits issued.",
+        "description": "For a deal an Alkahest escrow settles, `escrow_uid` is the escrow's, and the body names the chain and the address that funded it. For one settled from its Agreement alone, `escrow_uid` is the negotiation's ID, and the body names the negotiation and the buyer and nothing else.\n\nThe answer can carry the buyer's API key, so it is never recorded: an exact retry reads the settlement as it then stands.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "settle_escrow",
+          "roles": [
+            "buyer"
+          ],
+          "resource": {
+            "value": "{$request.path.escrow_uid}"
+          },
+          "exact_retry": "rerun"
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettleRequest"
+              },
+              "examples": {
+                "SettleRequest": {
+                  "$ref": "#/components/examples/SettleRequest"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The settlement ended.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Settlement"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The settlement is not ended; its status says what it waits for.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Settlement"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`unsupported_protocol`: it is not signed under a supported request profile. `operation_mismatch`: it states another operation or resource than its route's. In words: the mechanism stated is not the Agreement's, or the settlement does not prove the deal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestRefusal"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "description": "The request's role is not one the operation admits, or its signer is not the deal's buyer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "In words: the negotiation has no acceptance to settle, or the payment does not prove it. `request_in_progress`: an earlier attempt of this exact request is still running. Or the request ID was used before for a different request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictRefusal"
+                }
+              }
+            }
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "422": {
+            "$ref": "#/components/responses/InputRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "502": {
+            "description": "The settlement mechanism could not be asked. The same request may be sent again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`admission_unavailable`: the storefront could not admit the request, and concluded nothing about it. With no code: the mechanism, the chain or the credits service cannot be reached now. The same request may be sent again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorefrontUnavailable"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settle/{escrow_uid}/status": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/EscrowUid"
+        }
+      ],
+      "get": {
+        "operationId": "get_settle_status",
+        "summary": "Read a deal's settlement.",
+        "description": "Reading an open settlement carries it on, as sending the settle again would.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "settle_status",
+          "roles": [
+            "buyer"
+          ],
+          "resource": {
+            "value": "{$request.path.escrow_uid}"
+          },
+          "exact_retry": "rerun"
+        },
+        "responses": {
+          "200": {
+            "description": "The settlement.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Settlement"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`unsupported_protocol`: it is not signed under a supported request profile. `operation_mismatch`: it states another operation or resource than its route's. In words: the mechanism stated is not the Agreement's, or the settlement does not prove the deal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestRefusal"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "description": "The request's role is not one the operation admits, or its signer is not the deal's buyer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such settlement, or nothing is recorded of it yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "In words: the negotiation has no acceptance to settle, or the payment does not prove it. `request_in_progress`: an earlier attempt of this exact request is still running. Or the request ID was used before for a different request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictRefusal"
+                }
+              }
+            }
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "description": "`admission_unavailable`: the storefront could not admit the request, and concluded nothing about it. With no code: the mechanism, the chain or the credits service cannot be reached now. The same request may be sent again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorefrontUnavailable"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settlements/{negotiation_id}/refund": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/DealId"
+        }
+      ],
+      "post": {
+        "operationId": "refund_settlement",
+        "summary": "Return a deal's payment.",
+        "description": "The seller returns a payment it still holds, and records the deal refunded, so that issuance cannot start. Credits already issued stay issued.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "refund_settlement",
+          "roles": [
+            "seller"
+          ],
+          "resource": {
+            "value": "{$request.path.negotiation_id}"
+          },
+          "exact_retry": "rerun"
+        },
+        "responses": {
+          "200": {
+            "description": "The payment, returned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettlementRefunded"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`unsupported_protocol`: it is not signed under a supported request profile. `operation_mismatch`: it states another operation or resource than its route's. In words: the deal settles through a mechanism this storefront does not have.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestRefusal"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "404": {
+            "description": "There is no such accepted deal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "In words: there is no payment to return, or the mechanism refunds through its own path. `request_in_progress`: an earlier attempt of this exact request is still running. Or the request ID was used before for a different request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictRefusal"
+                }
+              }
+            }
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "description": "`admission_unavailable`: the storefront could not admit the request, and concluded nothing about it. With no code: the mechanism, the chain or the credits service cannot be reached now. The same request may be sent again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorefrontUnavailable"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/settle/{escrow_uid}/wait": {
+      "get": {
+        "operationId": "wait_for_settlement",
+        "summary": "Wait until a settlement ends.",
+        "description": "Answers when it ends, or when the wait does.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "admin_settle_wait",
+          "roles": [
+            "admin"
+          ],
+          "resource": {
+            "value": "{$request.path.escrow_uid}"
+          },
+          "exact_retry": "rerun"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/EscrowUid"
+          },
+          {
+            "name": "timeout",
+            "in": "query",
+            "required": true,
+            "description": "The longest to wait, in seconds.",
+            "schema": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 120
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What the wait came to.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettlementWait"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`unsupported_protocol`: it is not signed under a supported request profile. `operation_mismatch`: it states another operation or resource than its route's. In words: `timeout` is missing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestRefusal"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "409": {
+            "$ref": "#/components/responses/RequestConflict"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "422": {
+            "$ref": "#/components/responses/InputRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AdmissionUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/pause": {
+      "post": {
+        "operationId": "admin_pause",
+        "summary": "Refuse new negotiations.",
+        "description": "Until trading is resumed, or the storefront restarts. The lifecycle loops go on.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "admin_pause",
+          "roles": [
+            "admin"
+          ],
+          "resource": null,
+          "exact_retry": "recorded"
+        },
+        "responses": {
+          "200": {
+            "description": "Trading is paused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TradingPause"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/RequestRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordedConflict"
+          },
+          "410": {
+            "$ref": "#/components/responses/RecordedOutcomeExpired"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AdmissionUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/resume": {
+      "post": {
+        "operationId": "admin_resume",
+        "summary": "Open new negotiations again.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "admin_resume",
+          "roles": [
+            "admin"
+          ],
+          "resource": null,
+          "exact_retry": "recorded"
+        },
+        "responses": {
+          "200": {
+            "description": "Trading is open.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TradingPause"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/RequestRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordedConflict"
+          },
+          "410": {
+            "$ref": "#/components/responses/RecordedOutcomeExpired"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AdmissionUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/lifecycle/pause": {
+      "post": {
+        "operationId": "admin_pause_lifecycle_loops",
+        "summary": "Hold every lifecycle loop.",
+        "description": "Each is held at its next cycle's start. Trading goes on.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "admin_pause_lifecycle_loops",
+          "roles": [
+            "admin"
+          ],
+          "resource": null,
+          "exact_retry": "recorded"
+        },
+        "responses": {
+          "200": {
+            "description": "The loops, held.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoopPause"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/RequestRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordedConflict"
+          },
+          "410": {
+            "$ref": "#/components/responses/RecordedOutcomeExpired"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/lifecycle/resume": {
+      "post": {
+        "operationId": "admin_resume_lifecycle_loops",
+        "summary": "Return every lifecycle loop to work.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "admin_resume_lifecycle_loops",
+          "roles": [
+            "admin"
+          ],
+          "resource": null,
+          "exact_retry": "recorded"
+        },
+        "responses": {
+          "200": {
+            "description": "The loops, working.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoopPause"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/RequestRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordedConflict"
+          },
+          "410": {
+            "$ref": "#/components/responses/RecordedOutcomeExpired"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/lifecycle/{loop}/run-cycle": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/LoopName"
+        }
+      ],
+      "post": {
+        "operationId": "admin_run_lifecycle_cycle",
+        "summary": "Run one cycle of a loop.",
+        "description": "The cycle the loop's timer runs, whether or not the loops are held.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "admin_run_lifecycle_cycle",
+          "roles": [
+            "admin"
+          ],
+          "resource": {
+            "value": "{$request.path.loop}"
+          },
+          "exact_retry": "recorded"
+        },
+        "responses": {
+          "200": {
+            "description": "What the cycle did.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoopReport"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/RequestRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "404": {
+            "$ref": "#/components/responses/LoopNotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordedConflict"
+          },
+          "410": {
+            "$ref": "#/components/responses/RecordedOutcomeExpired"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/lifecycle/{loop}/dry-run": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/LoopName"
+        }
+      ],
+      "post": {
+        "operationId": "admin_dry_run_lifecycle_cycle",
+        "summary": "Say what a loop's next cycle would do.",
+        "description": "Changes nothing.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "admin_dry_run_lifecycle_cycle",
+          "roles": [
+            "admin"
+          ],
+          "resource": {
+            "value": "{$request.path.loop}"
+          },
+          "exact_retry": "rerun"
+        },
+        "responses": {
+          "200": {
+            "description": "What the cycle would do.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoopReport"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/RequestRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "404": {
+            "description": "There is no such loop, or it offers no preview.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/RequestConflict"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/time": {
+      "post": {
+        "operationId": "set_time",
+        "summary": "Set the storefront's time.",
+        "description": "Served only while the storefront runs on injected time, the condition `injected-time`; otherwise answered 404. Time moves forward alone. The answer is signed at the time set. The request's own time is not held against the storefront's.",
+        "x-scm-operation": {
+          "access": "signed",
+          "signed_operation": "admin_time",
+          "roles": [
+            "admin"
+          ],
+          "resource": null,
+          "exact_retry": "rerun",
+          "served_when": "injected-time"
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TimeSet"
+              },
+              "examples": {
+                "TimeSet": {
+                  "$ref": "#/components/examples/TimeSet"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The time set.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeSetting"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/RequestRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "404": {
+            "description": "The storefront runs on wall time, and serves no such operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotServedRefusal"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`time_moves_forward`: the time given is before the present one. `request_in_progress`: an earlier attempt of this exact request is still running. Or the request ID was used before for a different request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeConflict"
+                }
+              }
+            }
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "422": {
+            "description": "`invalid_time`: the body is not a time in whole Unix seconds.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeRefusal"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AdmissionUnavailable"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "ListingId": {
+        "name": "listing_id",
+        "in": "path",
+        "required": true,
+        "description": "The listing's ID.",
+        "schema": {
+          "type": "string"
+        },
+        "example": "listing-1"
+      },
+      "NegotiationId": {
+        "name": "neg_id",
+        "in": "path",
+        "required": true,
+        "description": "The negotiation's ID.",
+        "schema": {
+          "type": "string"
+        },
+        "example": "negotiation-1"
+      },
+      "DealId": {
+        "name": "negotiation_id",
+        "in": "path",
+        "required": true,
+        "description": "The ID of the negotiation the deal was made in.",
+        "schema": {
+          "type": "string"
+        },
+        "example": "negotiation-1"
+      },
+      "EscrowUid": {
+        "name": "escrow_uid",
+        "in": "path",
+        "required": true,
+        "description": "The escrow's UID for a deal an Alkahest escrow settles, and the negotiation's ID for one settled from its Agreement alone.",
+        "schema": {
+          "type": "string"
+        },
+        "example": "negotiation-1"
+      },
+      "LoopName": {
+        "name": "loop",
+        "in": "path",
+        "required": true,
+        "description": "The loop's name, as the storefront's status gives it.",
+        "schema": {
+          "type": "string"
+        },
+        "example": "settlement-servicing"
+      }
+    },
+    "responses": {
+      "RequestRefused": {
+        "description": "The request is refused before it is admitted. `unsupported_protocol`: it is not signed under a supported request profile. `operation_mismatch`: it states another operation or resource than its route's. In words: the field its resource is read from is missing from its body, which `detail` names.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/RequestRefusal"
+            }
+          }
+        }
+      },
+      "Unauthenticated": {
+        "description": "The request is not authenticated: its signature does not verify, or is not fresh.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Refusal"
+            }
+          }
+        }
+      },
+      "RoleRefused": {
+        "description": "The request's role is not one the operation admits.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Refusal"
+            }
+          }
+        }
+      },
+      "RequestConflict": {
+        "description": "`request_in_progress`: an earlier attempt of this exact request is still running. With no code: the request ID was used before for a different request.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ConflictRefusal"
+            }
+          }
+        }
+      },
+      "RecordedOutcomeExpired": {
+        "description": "`exact_retry_expired`: the answer recorded for this exact request is no longer kept; read the present state before sending a new request.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ExpiredRefusal"
+            }
+          }
+        }
+      },
+      "AudienceRefused": {
+        "description": "The request is addressed to another authority.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AudienceRefusal"
+            }
+          }
+        }
+      },
+      "InputRefused": {
+        "description": "A parameter or the body does not have its shape.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/InputRefusal"
+            }
+          }
+        }
+      },
+      "Failed": {
+        "description": "The storefront failed while answering.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Refusal"
+            }
+          }
+        }
+      },
+      "AdmissionUnavailable": {
+        "description": "`admission_unavailable`: the storefront could not admit the request, and concluded nothing about it. The same request may be sent again.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/UnavailableRefusal"
+            }
+          }
+        }
+      },
+      "ListingNotFound": {
+        "description": "There is no such listing.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Refusal"
+            }
+          }
+        }
+      },
+      "NegotiationNotFound": {
+        "description": "There is no such negotiation, or it is not of this listing.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Refusal"
+            }
+          }
+        }
+      },
+      "LoopNotFound": {
+        "description": "There is no such loop.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Refusal"
+            }
+          }
+        }
+      },
+      "RecordedConflict": {
+        "description": "`request_in_progress`: an earlier attempt of this exact request is still running. `exact_retry_outcome_unknown`: an earlier attempt ended with no recorded answer; read the present state before sending a new request. With no code: the request ID was used before for a different request.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ConflictRefusal"
+            }
+          }
+        }
+      },
+      "Unavailable": {
+        "description": "`admission_unavailable`: the storefront could not admit the request, and concluded nothing about it. With no code: the storefront is still starting. The same request may be sent again.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/StorefrontUnavailable"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Principal": {
+        "type": "object",
+        "description": "A signing principal.",
+        "required": [
+          "scheme",
+          "identifier"
+        ],
+        "properties": {
+          "scheme": {
+            "type": "string",
+            "enum": [
+              "ed25519",
+              "eip191"
+            ]
+          },
+          "identifier": {
+            "type": "string",
+            "description": "For `ed25519`, the public key in unpadded base64url; for `eip191`, the lower-case address."
+          }
+        },
+        "additionalProperties": false,
+        "if": {
+          "properties": {
+            "scheme": {
+              "const": "ed25519"
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "identifier": {
+              "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
+            }
+          }
+        },
+        "else": {
+          "properties": {
+            "identifier": {
+              "pattern": "^0x[0-9a-f]{40}$"
+            }
+          }
+        },
+        "examples": [
+          {
+            "scheme": "ed25519",
+            "identifier": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          },
+          {
+            "scheme": "eip191",
+            "identifier": "0xabababababababababababababababababababab"
+          }
+        ]
+      },
+      "Health": {
+        "type": "object",
+        "description": "The storefront's health.",
+        "required": [
+          "status",
+          "checks"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "`degraded` when any check fails.",
+            "enum": [
+              "ok",
+              "degraded"
+            ]
+          },
+          "checks": {
+            "type": "object",
+            "description": "Each check by name, and what it found: `ok`, `unconfigured`, or what is wrong. `alkahest` names the chains configured.",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "SystemStatus": {
+        "type": "object",
+        "description": "The storefront's status.",
+        "required": [
+          "status",
+          "checks",
+          "paused",
+          "lifecycle",
+          "settlement",
+          "time",
+          "identity"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "`degraded` when any check fails.",
+            "enum": [
+              "ok",
+              "degraded"
+            ]
+          },
+          "checks": {
+            "type": "object",
+            "description": "The health's checks, and `registry` and `credits_service`, each `ok`, `unconfigured`, or how it could not be reached.",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "paused": {
+            "type": "boolean",
+            "description": "Whether the storefront refuses new negotiations."
+          },
+          "lifecycle": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Each lifecycle loop by name; null before the loops are made.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/LoopStatus"
+            }
+          },
+          "settlement": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "description": "How ready each settlement mechanism is; null before the mechanisms are made.",
+            "items": {
+              "$ref": "#/components/schemas/MechanismReadiness"
+            }
+          },
+          "time": {
+            "$ref": "#/components/schemas/TimeSource"
+          },
+          "identity": {
+            "$ref": "#/components/schemas/IdentityReport"
+          }
+        }
+      },
+      "LoopStatus": {
+        "type": "object",
+        "description": "One lifecycle loop.",
+        "required": [
+          "name",
+          "state",
+          "last_outcome"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`starting`, `running`, `pausing`, `paused`, `exited` or `cancelled`; null for a loop no timer runs. A running loop whose last cycle failed is still running."
+          },
+          "last_outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LoopOutcome"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How the last cycle ended; null before the first."
+          }
+        }
+      },
+      "LoopOutcome": {
+        "type": "object",
+        "description": "How one cycle of a loop ended, whether its timer or an operator's step ran it.",
+        "required": [
+          "finished_at",
+          "trigger",
+          "completed",
+          "stage",
+          "error"
+        ],
+        "properties": {
+          "finished_at": {
+            "type": "string",
+            "description": "When it ended, in ISO 8601."
+          },
+          "trigger": {
+            "type": "string",
+            "description": "What ran it."
+          },
+          "completed": {
+            "type": "boolean"
+          },
+          "stage": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The stage a failed cycle failed in."
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LoopError"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What ended a failed cycle."
+          }
+        }
+      },
+      "LoopError": {
+        "type": "object",
+        "description": "The error that ended a loop's cycle.",
+        "required": [
+          "type",
+          "message"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "The error's kind."
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What it said, for the storefront's own configuration and publication errors alone."
+          }
+        }
+      },
+      "MechanismReadiness": {
+        "type": "object",
+        "description": "How ready one settlement mechanism is.",
+        "required": [
+          "mechanism",
+          "configured",
+          "enabled",
+          "ready",
+          "blockers",
+          "capabilities",
+          "contract_version",
+          "schema_version",
+          "public_details"
+        ],
+        "properties": {
+          "mechanism": {
+            "type": "string",
+            "minLength": 1
+          },
+          "configured": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "ready": {
+            "type": "boolean",
+            "description": "Whether deals can settle through it. A ready mechanism has no blockers."
+          },
+          "blockers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReadinessBlocker"
+            }
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "contract_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "schema_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "public_details": {
+            "type": "object"
+          }
+        }
+      },
+      "ReadinessBlocker": {
+        "type": "object",
+        "description": "Why a mechanism is not ready.",
+        "required": [
+          "code",
+          "message",
+          "kind"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`reachability` where something the mechanism needs could not be reached, which may pass; any other kind is for the operator to settle."
+          }
+        }
+      },
+      "IdentityReport": {
+        "type": "object",
+        "description": "The storefront's report on its configured identities.",
+        "required": [
+          "inactive_configured"
+        ],
+        "properties": {
+          "inactive_configured": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InactivePrincipal"
+            },
+            "description": "The configured principals that are not active. Empty when all are."
+          }
+        }
+      },
+      "InactivePrincipal": {
+        "type": "object",
+        "description": "A configured principal that is granted nothing.",
+        "required": [
+          "authority",
+          "subject",
+          "principal",
+          "cause"
+        ],
+        "properties": {
+          "authority": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "principal": {
+            "$ref": "#/components/schemas/Principal"
+          },
+          "cause": {
+            "type": "string",
+            "enum": [
+              "never_bound",
+              "not_active"
+            ]
+          }
+        }
+      },
+      "StageEventPage": {
+        "type": "object",
+        "description": "One page of the stage events, oldest first.",
+        "required": [
+          "events",
+          "count",
+          "truncated"
+        ],
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StageEvent"
+            }
+          },
+          "count": {
+            "type": "integer",
+            "description": "How many are on the page."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "Whether more events follow this page. Only when it is false does the page end the log."
+          }
+        }
+      },
+      "StageEvent": {
+        "type": "object",
+        "description": "One step of a deal, as the storefront recorded it.",
+        "required": [
+          "id",
+          "ts",
+          "stage",
+          "event",
+          "data"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "description": "Later events have higher IDs."
+          },
+          "ts": {
+            "type": "string",
+            "description": "When, in ISO 8601."
+          },
+          "stage": {
+            "type": "string"
+          },
+          "event": {
+            "type": "string"
+          },
+          "negotiation_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "listing_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "escrow_uid": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "data": {
+            "description": "What the step recorded."
+          }
+        }
+      },
+      "Listing": {
+        "type": "object",
+        "description": "One listing, as the storefront holds it.",
+        "required": [
+          "listing_id",
+          "status",
+          "paused",
+          "storefront_url",
+          "seller_principal"
+        ],
+        "properties": {
+          "listing_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "`open` while it can be bought."
+          },
+          "paused": {
+            "type": "boolean",
+            "description": "Whether it refuses new negotiations."
+          },
+          "listing_resource": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What is sold, as JSON text: the service, its credits and the quota they are drawn from."
+          },
+          "accepted_escrows": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "description": "The Alkahest escrows a buyer may pay with.",
+            "items": {
+              "type": "object"
+            }
+          },
+          "settlement_options": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "description": "The settlement options a buyer may select, each with its `option_id`.",
+            "items": {
+              "type": "object"
+            }
+          },
+          "demands": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "description": "The arbiter demands the seller allows.",
+            "items": {
+              "type": "object"
+            }
+          },
+          "max_duration_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "available_until_utc": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "storefront_url": {
+            "type": "string",
+            "description": "Where the storefront is reached."
+          },
+          "seller_principal": {
+            "$ref": "#/components/schemas/Principal"
+          },
+          "closed_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who closed a closed listing."
+          },
+          "rate_structure": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ListingPage": {
+        "type": "object",
+        "description": "One page of listings, newest first.",
+        "required": [
+          "listings",
+          "count",
+          "limit",
+          "offset"
+        ],
+        "properties": {
+          "listings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Listing"
+            }
+          },
+          "count": {
+            "type": "integer",
+            "description": "How many are on the page."
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "offset": {
+            "type": "integer"
+          }
+        }
+      },
+      "ListingPause": {
+        "type": "object",
+        "description": "Whether a listing is paused.",
+        "required": [
+          "listing_id",
+          "paused",
+          "registry_status",
+          "message"
+        ],
+        "properties": {
+          "listing_id": {
+            "type": "string"
+          },
+          "paused": {
+            "type": "boolean"
+          },
+          "registry_status": {
+            "type": "string",
+            "description": "On a resume, what publishing it to the registries came to; empty on a pause."
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "ListingPublication": {
+        "type": "object",
+        "description": "A listing to make and publish, backed by a quota resource.",
+        "required": [
+          "resource_id",
+          "service_name"
+        ],
+        "properties": {
+          "resource_id": {
+            "type": "string",
+            "description": "The quota resource, in the credits service's ledger."
+          },
+          "service_name": {
+            "type": "string",
+            "description": "The API service the credits are for."
+          },
+          "accepted_escrows": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "The Alkahest escrows a buyer may pay with."
+          },
+          "settlement_clauses": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "description": "The settlements the listing offers, each priced. Without them, and without `accepted_escrows`, the configured ones are offered.",
+            "items": {
+              "type": "object"
+            }
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "openapi_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the service's API is described."
+          },
+          "base_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the service is reached."
+          },
+          "paused": {
+            "type": "boolean",
+            "default": false,
+            "description": "Makes the listing paused, and leaves it unpublished until it is resumed."
+          }
+        }
+      },
+      "ListingPublished": {
+        "type": "object",
+        "description": "A listing made.",
+        "required": [
+          "status",
+          "listing_id"
+        ],
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "listing_id": {
+            "type": "string"
+          },
+          "registry_status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What publishing it to the registries came to; absent or null for a paused listing."
+          }
+        }
+      },
+      "ListingClosed": {
+        "type": "object",
+        "description": "A listing closed.",
+        "required": [
+          "status",
+          "listing_id"
+        ],
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "listing_id": {
+            "type": "string"
+          }
+        }
+      },
+      "ProvisionTerms": {
+        "type": "object",
+        "description": "What the buyer is to receive, in terms its `kind` defines.",
+        "required": [
+          "kind",
+          "version"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "`api_credits.v1`; terms of any other kind are refused.",
+            "minLength": 1
+          },
+          "version": {
+            "type": "integer",
+            "description": "The version of the kind's payload: 1.",
+            "minimum": 1
+          },
+          "payload": {
+            "type": "object",
+            "description": "The terms. For `api_credits.v1`, `quantity`, the credits to buy, and `key`, as an issuance's: `mode`, `new` or `existing`, and with `existing` the `key_id` to top up."
+          }
+        },
+        "additionalProperties": false
+      },
+      "SettlementSelection": {
+        "type": "object",
+        "description": "One of a listing's settlement options, selected exactly.",
+        "required": [
+          "settlement",
+          "option_id"
+        ],
+        "properties": {
+          "settlement": {
+            "type": "object",
+            "description": "The option's settlement, its `schema` naming the mechanism."
+          },
+          "option_id": {
+            "type": "string",
+            "description": "The option's ID.",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "expiration_unix": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "When the obligation expires, in Unix seconds, for a mechanism whose obligations do.",
+            "exclusiveMinimum": 0
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "settlement": {
+              "schema": "arkhai.payments.v1"
+            },
+            "option_id": "abababababababababababababababababababababababababababababababab"
+          },
+          {
+            "settlement": {
+              "schema": "alkahest.v1"
+            },
+            "option_id": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+            "expiration_unix": 1800000000
+          },
+          {
+            "settlement": {
+              "schema": "arkhai.payments.v1"
+            },
+            "option_id": "abababababababababababababababababababababababababababababababab",
+            "expiration_unix": null
+          }
+        ]
+      },
+      "NegotiationOpening": {
+        "type": "object",
+        "description": "The buyer's opening of a negotiation.",
+        "required": [
+          "listing_id",
+          "buyer_principal",
+          "provision_terms"
+        ],
+        "properties": {
+          "listing_id": {
+            "type": "string"
+          },
+          "buyer_principal": {
+            "$ref": "#/components/schemas/Principal"
+          },
+          "provision_terms": {
+            "$ref": "#/components/schemas/ProvisionTerms"
+          },
+          "proposal": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The Alkahest escrow proposed: `chain_name`, `escrow_address`, `fields`, whose `amount` is the total offered, in the asset's base units, in decimal digits, and `expiration_unix`. With a `settlement_selection`, `fields` alone, or nothing where the option bargains no amount."
+          },
+          "settlement_selection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SettlementSelection"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The settlement option selected."
+          },
+          "buyer_agent_url": {
+            "type": "string",
+            "default": "",
+            "description": "Where the buyer's agent is reached, where it has one."
+          }
+        },
+        "additionalProperties": false
+      },
+      "NegotiationOpened": {
+        "type": "object",
+        "description": "The seller's answer to an opening.",
+        "required": [
+          "negotiation_id",
+          "buyer_principal",
+          "seller_principal",
+          "action"
+        ],
+        "properties": {
+          "negotiation_id": {
+            "type": "string"
+          },
+          "buyer_principal": {
+            "$ref": "#/components/schemas/Principal"
+          },
+          "seller_principal": {
+            "$ref": "#/components/schemas/Principal"
+          },
+          "action": {
+            "type": "string",
+            "description": "`accept`, `counter`, or `exit`, which ends the negotiation."
+          },
+          "accepted_provision_terms": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProvisionTerms"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The terms the opening asked for, as the seller read them."
+          },
+          "proposal": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "With `counter`, the seller's proposal; with `accept`, the one agreed."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why, where the action needs saying."
+          },
+          "settlement_selection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SettlementSelection"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The settlement option selected."
+          },
+          "accepted_escrow_proposal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EscrowProposal"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "On acceptance of a deal an Alkahest escrow settles, the escrow agreed."
+          },
+          "settlement_plan": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SettlementPlan"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The seller's copy of the settlement plan. The buyer compares it with the one it derives itself, and never funds this one in its place. Null for a mechanism that settles from the Agreement alone."
+          },
+          "agreement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Agreement"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "On acceptance, the terms agreed."
+          },
+          "agreement_bytes": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The exact bytes of the Agreement as the seller holds them, encoded in base64."
+          },
+          "settlement_data": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "What the selected mechanism needs of the seller, in the mechanism's own terms."
+          },
+          "rate_structure_digest": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pricing_pin": {
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        }
+      },
+      "NegotiationRound": {
+        "type": "object",
+        "description": "The buyer's next round of a negotiation.",
+        "required": [
+          "action",
+          "buyer_principal"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "`counter` proposes again, `accept` takes the seller's last proposal, and `exit` ends the negotiation.",
+            "enum": [
+              "counter",
+              "accept",
+              "exit"
+            ]
+          },
+          "buyer_principal": {
+            "$ref": "#/components/schemas/Principal"
+          },
+          "proposal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RoundProposal"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `counter`, the proposal; a counter needs it or a `settlement_selection`."
+          },
+          "settlement_selection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SettlementSelection"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The option the opening selected. It cannot change during a negotiation."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why, in words."
+          }
+        },
+        "additionalProperties": false
+      },
+      "RoundProposal": {
+        "type": "object",
+        "description": "A proposal, as an opening's, which may state the terms again.",
+        "properties": {
+          "fields": {
+            "type": "object",
+            "description": "What is proposed. `amount` is the total offered, in the asset's base units, in decimal digits."
+          },
+          "chain_name": {
+            "type": "string",
+            "description": "With an Alkahest escrow, its chain."
+          },
+          "escrow_address": {
+            "type": "string",
+            "description": "With an Alkahest escrow, its contract."
+          },
+          "literal_fields": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "rates": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/RateValue"
+            }
+          },
+          "demand": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EscrowDemand"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The arbiter demand selected."
+          },
+          "demands": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/EscrowDemand"
+            }
+          },
+          "expiration_unix": {
+            "type": "integer",
+            "description": "When the escrow expires, in Unix seconds.",
+            "exclusiveMinimum": 0
+          },
+          "provision_terms": {
+            "$ref": "#/components/schemas/ProvisionTerms"
+          }
+        }
+      },
+      "NegotiationAnswer": {
+        "type": "object",
+        "description": "The seller's answer to a round.",
+        "required": [
+          "action",
+          "buyer_principal",
+          "seller_principal"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "`accept`, `counter`, or `exit`, which ends the negotiation."
+          },
+          "buyer_principal": {
+            "$ref": "#/components/schemas/Principal"
+          },
+          "seller_principal": {
+            "$ref": "#/components/schemas/Principal"
+          },
+          "proposal": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "With `counter`, the seller's proposal; with `accept`, the one agreed."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why, where the action needs saying."
+          },
+          "settlement_selection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SettlementSelection"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The settlement option selected."
+          },
+          "accepted_escrow_proposal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EscrowProposal"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "On acceptance of a deal an Alkahest escrow settles, the escrow agreed."
+          },
+          "settlement_plan": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SettlementPlan"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The seller's copy of the settlement plan. The buyer compares it with the one it derives itself, and never funds this one in its place. Null for a mechanism that settles from the Agreement alone."
+          },
+          "agreement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Agreement"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "On acceptance, the terms agreed."
+          },
+          "agreement_bytes": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The exact bytes of the Agreement as the seller holds them, encoded in base64."
+          },
+          "settlement_data": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "What the selected mechanism needs of the seller, in the mechanism's own terms."
+          },
+          "rate_structure_digest": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pricing_pin": {
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        }
+      },
+      "EscrowProposal": {
+        "type": "object",
+        "description": "An Alkahest escrow a deal settles with.",
+        "required": [
+          "chain_name",
+          "escrow_address",
+          "expiration_unix"
+        ],
+        "properties": {
+          "chain_name": {
+            "type": "string"
+          },
+          "escrow_address": {
+            "type": "string",
+            "description": "The escrow contract."
+          },
+          "fields": {
+            "type": "object",
+            "description": "The contract's fields the buyer commits to."
+          },
+          "literal_fields": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "rates": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/RateValue"
+            }
+          },
+          "demand": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EscrowDemand"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The arbiter demand selected."
+          },
+          "demands": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/EscrowDemand"
+            }
+          },
+          "expiration_unix": {
+            "type": "integer",
+            "description": "When the escrow expires, in Unix seconds.",
+            "exclusiveMinimum": 0
+          }
+        }
+      },
+      "EscrowDemand": {
+        "type": "object",
+        "description": "An arbiter, and what it demands before the escrow is released.",
+        "required": [
+          "arbiter"
+        ],
+        "properties": {
+          "chain_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "arbiter": {
+            "type": "string",
+            "description": "The arbiter contract's address."
+          },
+          "demand_data": {
+            "type": "object",
+            "description": "The demand, as the arbiter's codec takes it."
+          }
+        }
+      },
+      "RateValue": {
+        "type": "object",
+        "description": "A price for each unit.",
+        "required": [
+          "field",
+          "value"
+        ],
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "per": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string",
+            "description": "The price, in the asset's base units, in decimal digits.",
+            "pattern": "^[0-9]+$"
+          }
+        }
+      },
+      "SettlementPlan": {
+        "type": "object",
+        "description": "Every obligation a deal is settled by.",
+        "required": [
+          "obligations"
+        ],
+        "properties": {
+          "obligations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SettlementObligation"
+            }
+          },
+          "buyer_principal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Principal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "seller_principal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Principal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "service_terms": {
+            "type": "object",
+            "description": "What each side does off the chain while the deal is served."
+          }
+        }
+      },
+      "SettlementObligation": {
+        "type": "object",
+        "description": "One obligation: who pays, who may collect, and until when.",
+        "required": [
+          "payer",
+          "claimant",
+          "expiration_unix",
+          "mechanism"
+        ],
+        "properties": {
+          "payer": {
+            "type": "string",
+            "enum": [
+              "buyer",
+              "seller"
+            ]
+          },
+          "claimant": {
+            "type": "string",
+            "enum": [
+              "buyer",
+              "seller"
+            ]
+          },
+          "payer_principal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Principal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "claimant_principal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Principal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "amount": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The amount, in the asset's base units, in decimal digits; null where it is no one number.",
+            "pattern": "^[0-9]+$"
+          },
+          "asset": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The asset, as the mechanism names it."
+          },
+          "expiration_unix": {
+            "type": "integer",
+            "description": "When the claimant can no longer collect, and the payer may reclaim, in Unix seconds.",
+            "exclusiveMinimum": 0
+          },
+          "conditions": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "What must hold before it is collected."
+          },
+          "mechanism": {
+            "type": "string",
+            "description": "Such as `alkahest.v1`."
+          },
+          "params": {
+            "type": "object",
+            "description": "The mechanism's own terms."
+          }
+        }
+      },
+      "Agreement": {
+        "type": "object",
+        "description": "The terms of a deal, as both sides accepted them.",
+        "required": [
+          "negotiation_id",
+          "listing_id",
+          "listing_hash",
+          "buyer",
+          "seller",
+          "amount",
+          "duration_seconds",
+          "start_utc",
+          "accepted_at"
+        ],
+        "properties": {
+          "negotiation_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "listing_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "listing_hash": {
+            "type": "string",
+            "description": "The digest of the listing agreed on.",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "buyer": {
+            "$ref": "#/components/schemas/Principal"
+          },
+          "seller": {
+            "$ref": "#/components/schemas/Principal"
+          },
+          "settlement": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The settlement option selected, whole."
+          },
+          "settlement_params": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "amount": {
+            "type": "string",
+            "description": "The total agreed, in the asset's base units, in decimal digits.",
+            "pattern": "^[0-9]+$"
+          },
+          "asset": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "duration_seconds": {
+            "type": "integer",
+            "description": "0: credits are not leased.",
+            "minimum": 0
+          },
+          "start_utc": {
+            "type": "string"
+          },
+          "provision_terms": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The terms the buyer is to receive."
+          },
+          "accepted_at": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "NegotiationPage": {
+        "type": "object",
+        "description": "One page of the negotiations of a listing, newest first.",
+        "required": [
+          "listing_id",
+          "negotiations",
+          "count",
+          "limit",
+          "offset"
+        ],
+        "properties": {
+          "listing_id": {
+            "type": "string"
+          },
+          "negotiations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NegotiationSummary"
+            }
+          },
+          "count": {
+            "type": "integer",
+            "description": "How many are on the page."
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "offset": {
+            "type": "integer"
+          }
+        }
+      },
+      "NegotiationSummary": {
+        "type": "object",
+        "description": "One negotiation.",
+        "required": [
+          "negotiation_id",
+          "our_listing_id"
+        ],
+        "properties": {
+          "negotiation_id": {
+            "type": "string"
+          },
+          "our_listing_id": {
+            "type": "string",
+            "description": "The listing negotiated."
+          },
+          "buyer_principal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Principal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "seller_principal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Principal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "terminal_state": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How it ended, `success` where a deal was made; null while it is open."
+          },
+          "negotiated_scalar": {
+            "type": [
+              "integer",
+              "string",
+              "null"
+            ],
+            "description": "The policy's accepted scalar, which is no amount of money: the accepted Agreement carries that. It is an integer up to 2^53 - 1, and decimal digits in text above that."
+          },
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "NegotiationDetail": {
+        "type": "object",
+        "description": "One negotiation, with everything recorded of it.",
+        "required": [
+          "negotiation_id",
+          "our_listing_id",
+          "messages",
+          "stage_events",
+          "escrows"
+        ],
+        "properties": {
+          "negotiation_id": {
+            "type": "string"
+          },
+          "our_listing_id": {
+            "type": "string",
+            "description": "The listing negotiated."
+          },
+          "buyer_principal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Principal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "seller_principal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Principal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "terminal_state": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How it ended, `success` where a deal was made; null while it is open."
+          },
+          "negotiated_scalar": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The policy's accepted scalar, which is no amount of money: the accepted Agreement carries that.",
+            "pattern": "^[0-9]+$"
+          },
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NegotiationMessage"
+            },
+            "description": "Each round, in order."
+          },
+          "stage_events": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "The steps recorded of it, oldest first."
+          },
+          "escrows": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "The deal's escrows, the primary one first."
+          }
+        }
+      },
+      "NegotiationMessage": {
+        "type": "object",
+        "description": "One side's move in a negotiation.",
+        "required": [
+          "round",
+          "sender_role",
+          "sender_principal",
+          "action_taken"
+        ],
+        "properties": {
+          "round": {
+            "type": "integer"
+          },
+          "sender_role": {
+            "type": "string",
+            "enum": [
+              "buyer",
+              "seller",
+              "admin",
+              "service"
+            ]
+          },
+          "sender_principal": {
+            "$ref": "#/components/schemas/Principal"
+          },
+          "action_taken": {
+            "type": "string"
+          },
+          "our_price": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Price"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The seller's price before the round."
+          },
+          "their_price": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Price"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The buyer's price."
+          },
+          "proposed_price": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Price"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The price proposed."
+          },
+          "message_type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timestamp": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "Price": {
+        "type": [
+          "integer",
+          "string"
+        ],
+        "description": "A price of a negotiation. It is an integer up to 2^53 - 1, and decimal digits in text above that."
+      },
+      "NegotiationAdvance": {
+        "type": "object",
+        "description": "A round the administrator drives in the buyer's place.",
+        "required": [
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "`counter` proposes again, `accept` takes the seller's last proposal, and `exit` ends the negotiation.",
+            "enum": [
+              "counter",
+              "accept",
+              "exit"
+            ]
+          },
+          "proposal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RoundProposal"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `counter`, which needs it, the proposal."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why, in words."
+          }
+        },
+        "additionalProperties": false
+      },
+      "NegotiationAdvanced": {
+        "type": "object",
+        "description": "The seller's answer to a round the administrator drove.",
+        "required": [
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "`accept`, `counter`, or `exit`, which ends the negotiation."
+          },
+          "proposal": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The seller's proposal, or the one agreed."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why, where the action needs saying."
+          }
+        }
+      },
+      "ForcedAcceptance": {
+        "type": "object",
+        "description": "An acceptance the administrator makes.",
+        "required": [
+          "amount"
+        ],
+        "properties": {
+          "amount": {
+            "type": "string",
+            "description": "The amount to accept at, in the asset's base units, in decimal digits.",
+            "pattern": "^[0-9]+$"
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "amount": "1000000"
+          }
+        ]
+      },
+      "AcceptanceForced": {
+        "type": "object",
+        "description": "A negotiation the administrator accepted.",
+        "required": [
+          "action",
+          "amount",
+          "source"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "`accept`, `counter`, or `exit`, which ends the negotiation."
+          },
+          "amount": {
+            "type": "string",
+            "description": "The amount accepted, in the asset's base units, in decimal digits.",
+            "pattern": "^[0-9]+$"
+          },
+          "source": {
+            "type": "string",
+            "description": "`admin_force_accept`."
+          }
+        }
+      },
+      "SettleRequest": {
+        "type": "object",
+        "description": "The settlement of an accepted deal.",
+        "required": [
+          "negotiation_id",
+          "buyer_principal"
+        ],
+        "properties": {
+          "negotiation_id": {
+            "type": "string"
+          },
+          "buyer_principal": {
+            "$ref": "#/components/schemas/Principal"
+          },
+          "buyer_evm_address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For an Alkahest settlement, the address that funded the escrow."
+          },
+          "chain_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For an Alkahest settlement, which needs it, the chain the escrow is on."
+          },
+          "settlement_mechanism": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The mechanism the buyer settles through, to be refused if it is not the Agreement's."
+          }
+        },
+        "additionalProperties": false
+      },
+      "Settlement": {
+        "type": "object",
+        "description": "A deal's settlement, and the credits it delivers.",
+        "required": [
+          "escrow_uid",
+          "buyer_principal",
+          "seller_principal",
+          "status"
+        ],
+        "properties": {
+          "escrow_uid": {
+            "type": "string",
+            "description": "What the settlement is named by: the escrow, or the negotiation for a deal settled from its Agreement alone."
+          },
+          "buyer_principal": {
+            "$ref": "#/components/schemas/Principal"
+          },
+          "seller_principal": {
+            "$ref": "#/components/schemas/Principal"
+          },
+          "status": {
+            "type": "string",
+            "description": "`pending`: no payment is seen yet, and the same request may be sent again. `provisioning`: the credits are being issued. `ready`: they are issued. `failed`: they will not be. `refunded`: the payment was returned."
+          },
+          "negotiation_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "settlement_ref": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The mechanism's own name for the payment."
+          },
+          "retryable": {
+            "type": "boolean",
+            "description": "Whether the same request may be sent again for a later answer."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why, where the status needs saying."
+          },
+          "fulfillment_uid": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The attestation of the credits issued, for an Alkahest settlement."
+          },
+          "connection_details": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the service is reached and how its key is sent, as JSON text."
+          },
+          "tenant_credentials": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KeyCredentials"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Once the credits are issued, the key that holds them."
+          },
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "KeyCredentials": {
+        "type": "object",
+        "description": "The API key that holds the credits bought.",
+        "properties": {
+          "key_id": {
+            "type": "string"
+          },
+          "secret": {
+            "type": "string",
+            "description": "The bearer secret, for the buyer alone. Present for a key this deal made."
+          }
+        }
+      },
+      "SettlementRefunded": {
+        "type": "object",
+        "description": "A deal's payment returned to its buyer.",
+        "required": [
+          "negotiation_id",
+          "settlement_ref",
+          "status"
+        ],
+        "properties": {
+          "negotiation_id": {
+            "type": "string"
+          },
+          "settlement_ref": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "`refunded`."
+          }
+        }
+      },
+      "SettlementWait": {
+        "type": "object",
+        "description": "What waiting for a settlement came to.",
+        "required": [
+          "ready",
+          "status",
+          "elapsed_ms",
+          "last_error"
+        ],
+        "properties": {
+          "ready": {
+            "type": "boolean",
+            "description": "Whether the settlement ended before the wait did."
+          },
+          "status": {
+            "type": "string",
+            "description": "The status last read."
+          },
+          "elapsed_ms": {
+            "type": "integer"
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the last read of the status failed, where the wait ended on one."
+          }
+        }
+      },
+      "TradingPause": {
+        "type": "object",
+        "description": "Whether the storefront refuses new negotiations.",
+        "required": [
+          "paused",
+          "message"
+        ],
+        "properties": {
+          "paused": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "LoopPause": {
+        "type": "object",
+        "description": "The state of every lifecycle loop.",
+        "required": [
+          "paused",
+          "loops"
+        ],
+        "properties": {
+          "paused": {
+            "type": "boolean",
+            "description": "Whether the loops are held."
+          },
+          "loops": {
+            "type": "object",
+            "description": "Each loop's state, by its name.",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "LoopReport": {
+        "type": "object",
+        "description": "What one cycle of a loop did, or would do, in the loop's own terms.",
+        "properties": {
+          "loop": {
+            "type": "string",
+            "description": "The loop's name."
+          }
+        }
+      },
+      "Refusal": {
+        "type": "object",
+        "description": "A refusal explained in words.",
+        "required": [
+          "detail"
+        ],
+        "properties": {
+          "detail": {
+            "type": "string"
+          }
+        }
+      },
+      "RequestRefusal": {
+        "type": "object",
+        "description": "A refusal of a request, by its code where it has one.",
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "unsupported_protocol",
+              "operation_mismatch"
+            ]
+          },
+          "detail": {
+            "type": "string"
+          },
+          "supported": {
+            "type": "array",
+            "description": "With `unsupported_protocol`, the request profiles supported.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "stated": {
+            "$ref": "#/components/schemas/OperationBinding"
+          },
+          "bound": {
+            "$ref": "#/components/schemas/OperationBinding"
+          }
+        },
+        "anyOf": [
+          {
+            "required": [
+              "code"
+            ]
+          },
+          {
+            "required": [
+              "detail"
+            ]
+          }
+        ]
+      },
+      "OperationBinding": {
+        "type": "object",
+        "description": "With `operation_mismatch`, the operation and resource the request states, or those its route binds.",
+        "required": [
+          "operation",
+          "resource"
+        ],
+        "properties": {
+          "operation": {
+            "type": "string"
+          },
+          "resource": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The resource, or null for none."
+          }
+        }
+      },
+      "ConflictRefusal": {
+        "type": "object",
+        "description": "A refusal of a request ID already used, or of a write the present state does not admit.",
+        "required": [
+          "detail"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "request_in_progress",
+              "exact_retry_outcome_unknown"
+            ]
+          },
+          "detail": {
+            "type": "string"
+          }
+        }
+      },
+      "ExpiredRefusal": {
+        "type": "object",
+        "description": "A refusal of an exact retry whose recorded answer is no longer kept.",
+        "required": [
+          "code",
+          "detail"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "exact_retry_expired"
+            ]
+          },
+          "detail": {
+            "type": "string"
+          }
+        }
+      },
+      "AudienceRefusal": {
+        "type": "object",
+        "description": "A refusal of a request meant for another authority.",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "audience_mismatch"
+            ]
+          }
+        }
+      },
+      "UnavailableRefusal": {
+        "type": "object",
+        "description": "A refusal that concludes nothing about the request.",
+        "required": [
+          "code",
+          "detail"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "admission_unavailable"
+            ]
+          },
+          "detail": {
+            "type": "string"
+          }
+        }
+      },
+      "InputProblem": {
+        "type": "object",
+        "description": "One thing wrong with a request's input.",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "properties": {
+          "loc": {
+            "type": "array",
+            "description": "Where it is.",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            }
+          },
+          "msg": {
+            "type": "string",
+            "description": "What is wrong, in words."
+          },
+          "type": {
+            "type": "string",
+            "description": "What is wrong, by its kind."
+          }
+        }
+      },
+      "InputRefusal": {
+        "type": "object",
+        "description": "A refusal of a parameter or a body that does not have its shape.",
+        "required": [
+          "detail"
+        ],
+        "properties": {
+          "detail": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InputProblem"
+            },
+            "minItems": 1
+          }
+        }
+      },
+      "ServiceRefusal": {
+        "type": "object",
+        "description": "A refusal of a request's input: in words, or by each problem where the body does not have its shape.",
+        "required": [
+          "detail"
+        ],
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/InputProblem"
+                },
+                "minItems": 1
+              }
+            ]
+          }
+        }
+      },
+      "NotServedRefusal": {
+        "type": "object",
+        "description": "A refusal of an operation the storefront does not serve.",
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "operation_not_served"
+            ]
+          },
+          "operation": {
+            "type": "string",
+            "description": "The operation the request states."
+          },
+          "detail": {
+            "type": "string"
+          }
+        },
+        "anyOf": [
+          {
+            "required": [
+              "code",
+              "operation"
+            ]
+          },
+          {
+            "required": [
+              "detail"
+            ]
+          }
+        ]
+      },
+      "TimeSource": {
+        "type": "object",
+        "description": "The time the storefront runs on.",
+        "required": [
+          "source"
+        ],
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "wall",
+              "injected"
+            ]
+          },
+          "now": {
+            "type": "integer",
+            "description": "The time it is held at, in Unix seconds. Present exactly when the source is `injected`."
+          }
+        }
+      },
+      "TimeSet": {
+        "type": "object",
+        "description": "The time to set.",
+        "required": [
+          "now"
+        ],
+        "properties": {
+          "now": {
+            "type": "integer",
+            "description": "In whole Unix seconds, no earlier than the present time.",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "TimeSetting": {
+        "type": "object",
+        "description": "The time an injected storefront is held at.",
+        "required": [
+          "source",
+          "now"
+        ],
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "injected"
+            ]
+          },
+          "now": {
+            "type": "integer",
+            "description": "In Unix seconds."
+          }
+        }
+      },
+      "TimeConflict": {
+        "type": "object",
+        "description": "A refusal of a time before the present one, or of a request ID already used.",
+        "required": [
+          "detail"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "time_moves_forward",
+              "request_in_progress"
+            ]
+          },
+          "detail": {
+            "type": "string"
+          }
+        }
+      },
+      "TimeRefusal": {
+        "type": "object",
+        "description": "A refusal of a time.",
+        "required": [
+          "code",
+          "detail"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "invalid_time"
+            ]
+          },
+          "detail": {
+            "type": "string"
+          }
+        }
+      },
+      "NegotiationRefusal": {
+        "type": "object",
+        "description": "A refusal of a round of a negotiation.",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "With `request_in_progress` or `exact_retry_outcome_unknown`, an earlier attempt of this exact request; with `admission_unavailable`, a request not admitted."
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/components/schemas/NegotiationProblem"
+              }
+            ]
+          }
+        },
+        "required": [
+          "detail"
+        ]
+      },
+      "OpeningRefusal": {
+        "type": "object",
+        "description": "A refusal of an opening, by its code where it has one.",
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "unsupported_protocol",
+              "operation_mismatch"
+            ]
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/components/schemas/NegotiationProblem"
+              }
+            ]
+          },
+          "supported": {
+            "type": "array",
+            "description": "With `unsupported_protocol`, the request profiles supported.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "stated": {
+            "$ref": "#/components/schemas/OperationBinding"
+          },
+          "bound": {
+            "$ref": "#/components/schemas/OperationBinding"
+          }
+        },
+        "anyOf": [
+          {
+            "required": [
+              "code"
+            ]
+          },
+          {
+            "required": [
+              "detail"
+            ]
+          }
+        ]
+      },
+      "NegotiationProblem": {
+        "type": "object",
+        "description": "Why a round was refused.",
+        "required": [
+          "error",
+          "reason"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "enum": [
+              "paused",
+              "offer_unfulfillable",
+              "listing_source_unavailable",
+              "incompatible_provision_terms"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "description": "What was found, as a code or in words."
+          },
+          "listing_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hint": {
+            "type": "string",
+            "description": "What to do about it, in words."
+          }
+        }
+      },
+      "StorefrontUnavailable": {
+        "type": "object",
+        "description": "A refusal that a later attempt may not meet.",
+        "required": [
+          "detail"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "admission_unavailable"
+            ]
+          },
+          "detail": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "examples": {
+      "ListingPublication": {
+        "summary": "The configured settlements over one quota.",
+        "value": {
+          "resource_id": "weather-quota",
+          "service_name": "weather-api",
+          "base_url": "https://weather.example.invalid"
+        }
+      },
+      "NegotiationOpening": {
+        "summary": "A settlement option selected, bargaining no amount.",
+        "value": {
+          "listing_id": "listing-1",
+          "buyer_principal": {
+            "scheme": "ed25519",
+            "identifier": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          },
+          "provision_terms": {
+            "kind": "api_credits.v1",
+            "version": 1,
+            "payload": {
+              "quantity": 100,
+              "key": {
+                "mode": "new"
+              }
+            }
+          },
+          "settlement_selection": {
+            "settlement": {
+              "schema": "arkhai.payments.v1"
+            },
+            "option_id": "abababababababababababababababababababababababababababababababab"
+          }
+        }
+      },
+      "NegotiationRound": {
+        "summary": "The seller's proposal refused.",
+        "value": {
+          "action": "exit",
+          "buyer_principal": {
+            "scheme": "ed25519",
+            "identifier": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          },
+          "reason": "above_reservation_price"
+        }
+      },
+      "NegotiationAdvance": {
+        "summary": "The seller's last proposal taken.",
+        "value": {
+          "action": "accept"
+        }
+      },
+      "ForcedAcceptance": {
+        "summary": "One amount.",
+        "value": {
+          "amount": "1000000"
+        }
+      },
+      "SettleRequest": {
+        "summary": "A deal settled from its Agreement alone.",
+        "value": {
+          "negotiation_id": "negotiation-1",
+          "buyer_principal": {
+            "scheme": "ed25519",
+            "identifier": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          }
+        }
+      },
+      "TimeSet": {
+        "summary": "An instant to hold the service at.",
+        "value": {
+          "now": 1794823200
+        }
+      }
+    }
+  }
+}

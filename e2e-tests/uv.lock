@@ -131,11 +131,12 @@ wheels = [
 
 [[package]]
 name = "arkhai-apicredits-buyer"
-version = "0.10.1"
+version = "0.12.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "alkahest-py" },
     { name = "arkhai-apicredits-domain" },
+    { name = "arkhai-apicredits-storefront-client" },
     { name = "arkhai-core" },
     { name = "arkhai-core-buyer" },
     { name = "arkhai-injected-time" },
@@ -147,36 +148,69 @@ dependencies = [
     { name = "arkhai-kit-identity" },
     { name = "arkhai-kit-policy" },
     { name = "arkhai-kit-settlement-runtime" },
+    { name = "arkhai-kit-signed-http" },
     { name = "eth-account" },
+    { name = "httpx" },
     { name = "rich" },
     { name = "typer" },
 ]
 wheels = [
-    { path = "arkhai_apicredits_buyer-0.10.1-py3-none-any.whl" },
+    { path = "arkhai_apicredits_buyer-0.12.0-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-apicredits-domain"
-version = "0.11.2"
+version = "0.12.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-core" },
-    { name = "arkhai-injected-time" },
     { name = "arkhai-kit-alkahest" },
     { name = "arkhai-kit-arkhai-payments" },
     { name = "arkhai-kit-identity" },
     { name = "arkhai-kit-policy" },
     { name = "arkhai-kit-settlement-runtime" },
-    { name = "httpx" },
+    { name = "arkhai-kit-signed-http" },
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_apicredits_domain-0.11.2-py3-none-any.whl" },
+    { path = "arkhai_apicredits_domain-0.12.0-py3-none-any.whl" },
+]
+
+[[package]]
+name = "arkhai-apicredits-service-client"
+version = "0.1.0"
+source = { registry = "../.dist" }
+dependencies = [
+    { name = "arkhai-kit-identity" },
+    { name = "arkhai-kit-signed-http" },
+    { name = "httpx" },
+    { name = "pydantic" },
+    { name = "python-dateutil" },
+    { name = "typing-extensions" },
+]
+wheels = [
+    { path = "arkhai_apicredits_service_client-0.1.0-py3-none-any.whl" },
+]
+
+[[package]]
+name = "arkhai-apicredits-storefront-client"
+version = "0.1.0"
+source = { registry = "../.dist" }
+dependencies = [
+    { name = "arkhai-kit-identity" },
+    { name = "arkhai-kit-signed-http" },
+    { name = "httpx" },
+    { name = "pydantic" },
+    { name = "python-dateutil" },
+    { name = "typing-extensions" },
+]
+wheels = [
+    { path = "arkhai_apicredits_storefront_client-0.1.0-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-bare-metal"
-version = "0.16.0"
+version = "0.17.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-compute" },
@@ -187,20 +221,20 @@ dependencies = [
     { name = "pydantic-core" },
 ]
 wheels = [
-    { path = "arkhai_bare_metal-0.16.0-py3-none-any.whl" },
+    { path = "arkhai_bare_metal-0.17.0-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-bare-metal-buyer"
-version = "0.11.3"
+version = "0.13.1"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-bare-metal" },
+    { name = "arkhai-bare-metal-storefront-client" },
     { name = "arkhai-compute" },
     { name = "arkhai-core" },
     { name = "arkhai-core-buyer" },
     { name = "arkhai-core-registry-client" },
-    { name = "arkhai-core-storefront-client" },
     { name = "arkhai-injected-time" },
     { name = "arkhai-kit-alkahest" },
     { name = "arkhai-kit-arkhai-mediation" },
@@ -208,23 +242,25 @@ dependencies = [
     { name = "arkhai-kit-contact-exchange" },
     { name = "arkhai-kit-deal-lifecycle" },
     { name = "arkhai-kit-deal-lifecycle-buyer" },
-    { name = "arkhai-kit-deal-lifecycle-client" },
     { name = "arkhai-kit-deal-lifecycle-contracts" },
     { name = "arkhai-kit-identity" },
     { name = "arkhai-kit-settlement-runtime" },
+    { name = "arkhai-kit-signed-http" },
+    { name = "httpx" },
     { name = "pydantic" },
     { name = "typer" },
 ]
 wheels = [
-    { path = "arkhai_bare_metal_buyer-0.11.3-py3-none-any.whl" },
+    { path = "arkhai_bare_metal_buyer-0.13.1-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-bare-metal-storefront"
-version = "0.35.0"
+version = "0.38.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-bare-metal" },
+    { name = "arkhai-bare-metal-storefront-client" },
     { name = "arkhai-compute" },
     { name = "arkhai-compute-delivery" },
     { name = "arkhai-compute-provisioning-client" },
@@ -232,7 +268,6 @@ dependencies = [
     { name = "arkhai-core" },
     { name = "arkhai-core-registry-client" },
     { name = "arkhai-core-storefront" },
-    { name = "arkhai-core-storefront-client" },
     { name = "arkhai-injected-time" },
     { name = "arkhai-kit-alkahest" },
     { name = "arkhai-kit-arkhai-mediation" },
@@ -243,7 +278,6 @@ dependencies = [
     { name = "arkhai-kit-contact-exchange" },
     { name = "arkhai-kit-contact-exchange-storefront" },
     { name = "arkhai-kit-deal-lifecycle" },
-    { name = "arkhai-kit-deal-lifecycle-client" },
     { name = "arkhai-kit-deal-lifecycle-contracts" },
     { name = "arkhai-kit-deal-servicing" },
     { name = "arkhai-kit-delivery" },
@@ -255,7 +289,6 @@ dependencies = [
     { name = "arkhai-kit-resource-pools-contracts" },
     { name = "arkhai-kit-schema-migrations" },
     { name = "arkhai-kit-settlement-runtime" },
-    { name = "arkhai-kit-site-client" },
     { name = "arkhai-kit-storefront" },
     { name = "arkhai-ssh-access-probe" },
     { name = "dynaconf" },
@@ -266,7 +299,23 @@ dependencies = [
     { name = "uvicorn" },
 ]
 wheels = [
-    { path = "arkhai_bare_metal_storefront-0.35.0-py3-none-any.whl" },
+    { path = "arkhai_bare_metal_storefront-0.38.0-py3-none-any.whl" },
+]
+
+[[package]]
+name = "arkhai-bare-metal-storefront-client"
+version = "0.2.0"
+source = { registry = "../.dist" }
+dependencies = [
+    { name = "arkhai-kit-identity" },
+    { name = "arkhai-kit-signed-http" },
+    { name = "httpx" },
+    { name = "pydantic" },
+    { name = "python-dateutil" },
+    { name = "typing-extensions" },
+]
+wheels = [
+    { path = "arkhai_bare_metal_storefront_client-0.2.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -282,7 +331,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-compute-delivery"
-version = "0.4.0"
+version = "0.5.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-compute-provisioning-contracts" },
@@ -292,32 +341,35 @@ dependencies = [
     { name = "arkhai-kit-deal-lifecycle-contracts" },
     { name = "arkhai-kit-deal-servicing" },
     { name = "arkhai-kit-identity" },
-    { name = "arkhai-kit-site-client" },
-    { name = "pydantic" },
-]
-wheels = [
-    { path = "arkhai_compute_delivery-0.4.0-py3-none-any.whl" },
-]
-
-[[package]]
-name = "arkhai-compute-provisioning-client"
-version = "0.15.0"
-source = { registry = "../.dist" }
-dependencies = [
-    { name = "arkhai-compute-provisioning-contracts" },
-    { name = "arkhai-core" },
-    { name = "arkhai-injected-time" },
-    { name = "arkhai-kit-identity" },
+    { name = "arkhai-kit-signed-http" },
     { name = "httpx" },
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_compute_provisioning_client-0.15.0-py3-none-any.whl" },
+    { path = "arkhai_compute_delivery-0.5.0-py3-none-any.whl" },
+]
+
+[[package]]
+name = "arkhai-compute-provisioning-client"
+version = "0.16.0"
+source = { registry = "../.dist" }
+dependencies = [
+    { name = "arkhai-compute-provisioning-contracts" },
+    { name = "arkhai-core" },
+    { name = "arkhai-kit-identity" },
+    { name = "arkhai-kit-signed-http" },
+    { name = "httpx" },
+    { name = "pydantic" },
+    { name = "python-dateutil" },
+    { name = "typing-extensions" },
+]
+wheels = [
+    { path = "arkhai_compute_provisioning_client-0.16.0-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-compute-provisioning-contracts"
-version = "0.20.0"
+version = "0.21.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -325,7 +377,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_compute_provisioning_contracts-0.20.0-py3-none-any.whl" },
+    { path = "arkhai_compute_provisioning_contracts-0.21.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -341,7 +393,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-core-buyer"
-version = "0.11.2"
+version = "0.12.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -352,32 +404,38 @@ dependencies = [
     { name = "arkhai-kit-identity" },
     { name = "arkhai-kit-policy" },
     { name = "arkhai-kit-settlement-runtime" },
+    { name = "arkhai-kit-signed-http" },
     { name = "authlib" },
     { name = "httpx" },
+    { name = "pydantic" },
     { name = "rich" },
     { name = "typer" },
 ]
 wheels = [
-    { path = "arkhai_core_buyer-0.11.2-py3-none-any.whl" },
+    { path = "arkhai_core_buyer-0.12.0-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-core-registry-client"
-version = "0.16.1"
+version = "0.17.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-core" },
     { name = "arkhai-injected-time" },
     { name = "arkhai-kit-identity" },
+    { name = "arkhai-kit-signed-http" },
     { name = "httpx" },
+    { name = "pydantic" },
+    { name = "python-dateutil" },
+    { name = "typing-extensions" },
 ]
 wheels = [
-    { path = "arkhai_core_registry_client-0.16.1-py3-none-any.whl" },
+    { path = "arkhai_core_registry_client-0.17.0-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-core-storefront"
-version = "0.22.1"
+version = "0.24.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -394,38 +452,26 @@ dependencies = [
     { name = "typing-extensions" },
 ]
 wheels = [
-    { path = "arkhai_core_storefront-0.22.1-py3-none-any.whl" },
-]
-
-[[package]]
-name = "arkhai-core-storefront-client"
-version = "0.32.0"
-source = { registry = "../.dist" }
-dependencies = [
-    { name = "arkhai-injected-time" },
-    { name = "arkhai-kit-identity" },
-    { name = "httpx" },
-]
-wheels = [
-    { path = "arkhai_core_storefront_client-0.32.0-py3-none-any.whl" },
+    { path = "arkhai_core_storefront-0.24.0-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-e2e-tests"
-version = "0.4.0"
+version = "0.4.2"
 source = { editable = "." }
 dependencies = [
     { name = "alkahest-py" },
     { name = "arkhai-apicredits-buyer" },
-    { name = "arkhai-apicredits-domain" },
+    { name = "arkhai-apicredits-service-client" },
+    { name = "arkhai-apicredits-storefront-client" },
     { name = "arkhai-bare-metal" },
     { name = "arkhai-bare-metal-buyer" },
+    { name = "arkhai-bare-metal-storefront-client" },
     { name = "arkhai-compute-provisioning-client" },
     { name = "arkhai-compute-provisioning-contracts" },
     { name = "arkhai-core" },
     { name = "arkhai-core-buyer" },
     { name = "arkhai-core-registry-client" },
-    { name = "arkhai-core-storefront-client" },
     { name = "arkhai-injected-time" },
     { name = "arkhai-kit-alkahest" },
     { name = "arkhai-kit-arkhai-mediation" },
@@ -434,17 +480,14 @@ dependencies = [
     { name = "arkhai-kit-contact-exchange" },
     { name = "arkhai-kit-deal-lifecycle" },
     { name = "arkhai-kit-deal-lifecycle-buyer" },
-    { name = "arkhai-kit-deal-lifecycle-client" },
     { name = "arkhai-kit-deal-lifecycle-contracts" },
     { name = "arkhai-kit-identity" },
     { name = "arkhai-kit-policy" },
-    { name = "arkhai-kit-pool-overrides" },
-    { name = "arkhai-kit-resource-pools-client" },
     { name = "arkhai-kit-resource-pools-contracts" },
-    { name = "arkhai-kit-site-client" },
+    { name = "arkhai-kit-signed-http", extra = ["answer-check"] },
     { name = "arkhai-vms-buyer" },
-    { name = "arkhai-vms-provisioning-operator-client" },
     { name = "arkhai-vms-storefront" },
+    { name = "arkhai-vms-storefront-client" },
     { name = "cryptography" },
     { name = "dynaconf" },
     { name = "eth-account" },
@@ -477,34 +520,32 @@ dev = [
 requires-dist = [
     { name = "alkahest-py", specifier = "==1.1.2" },
     { name = "arkhai-apicredits-buyer", specifier = ">=0.7.0" },
-    { name = "arkhai-apicredits-domain", specifier = ">=0.11.0" },
-    { name = "arkhai-bare-metal", specifier = ">=0.13.0" },
+    { name = "arkhai-apicredits-service-client", specifier = ">=0.1.0" },
+    { name = "arkhai-apicredits-storefront-client", specifier = ">=0.1.0" },
+    { name = "arkhai-bare-metal", specifier = ">=0.17.0" },
     { name = "arkhai-bare-metal-buyer", specifier = ">=0.9.0" },
-    { name = "arkhai-compute-provisioning-client", specifier = ">=0.14.0" },
+    { name = "arkhai-bare-metal-storefront-client", specifier = ">=0.1.0" },
+    { name = "arkhai-compute-provisioning-client", specifier = ">=0.15.0" },
     { name = "arkhai-compute-provisioning-contracts", specifier = ">=0.18.0" },
     { name = "arkhai-core", specifier = ">=0.5.0" },
     { name = "arkhai-core-buyer", specifier = ">=0.10.1" },
-    { name = "arkhai-core-registry-client", specifier = ">=0.15.0" },
-    { name = "arkhai-core-storefront-client", specifier = ">=0.30.0" },
+    { name = "arkhai-core-registry-client", specifier = ">=0.17.0" },
     { name = "arkhai-injected-time", specifier = ">=0.1.0" },
     { name = "arkhai-kit-alkahest", specifier = ">=0.11.0" },
-    { name = "arkhai-kit-arkhai-mediation", specifier = ">=0.3.0" },
+    { name = "arkhai-kit-arkhai-mediation", specifier = ">=0.5.0" },
     { name = "arkhai-kit-arkhai-payments", specifier = ">=0.9.0" },
     { name = "arkhai-kit-config" },
     { name = "arkhai-kit-contact-exchange", specifier = ">=0.6.0" },
     { name = "arkhai-kit-deal-lifecycle", specifier = ">=0.3.0" },
     { name = "arkhai-kit-deal-lifecycle-buyer", specifier = ">=0.2.0" },
-    { name = "arkhai-kit-deal-lifecycle-client", specifier = ">=0.1.0" },
     { name = "arkhai-kit-deal-lifecycle-contracts", specifier = ">=0.1.0" },
     { name = "arkhai-kit-identity", specifier = ">=0.6.0" },
     { name = "arkhai-kit-policy", specifier = ">=0.4.0" },
-    { name = "arkhai-kit-pool-overrides", specifier = ">=0.2.0" },
-    { name = "arkhai-kit-resource-pools-client", specifier = ">=0.1.0" },
     { name = "arkhai-kit-resource-pools-contracts", specifier = ">=0.6.0" },
-    { name = "arkhai-kit-site-client", specifier = ">=0.14.0" },
+    { name = "arkhai-kit-signed-http", extras = ["answer-check"], specifier = ">=0.1.0" },
     { name = "arkhai-vms-buyer", specifier = ">=0.13.0" },
-    { name = "arkhai-vms-provisioning-operator-client", specifier = ">=0.13.0" },
     { name = "arkhai-vms-storefront", specifier = ">=0.30.0" },
+    { name = "arkhai-vms-storefront-client", specifier = ">=0.1.0" },
     { name = "black", marker = "extra == 'dev'", specifier = ">=24.0" },
     { name = "cryptography", specifier = ">=42.0" },
     { name = "dynaconf", specifier = ">=3.2" },
@@ -514,7 +555,7 @@ requires-dist = [
     { name = "isort", marker = "extra == 'dev'", specifier = ">=5.13" },
     { name = "joserfc", specifier = ">=1.7" },
     { name = "jsonschema", specifier = ">=4.21" },
-    { name = "lane-double-controls", specifier = ">=0.3.0" },
+    { name = "lane-double-controls", specifier = ">=0.4.0" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.8" },
     { name = "pydantic", specifier = ">=2.0" },
     { name = "pytest", specifier = ">=8.0" },
@@ -583,7 +624,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-arkhai-mediation"
-version = "0.4.0"
+version = "0.5.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -595,12 +636,12 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_arkhai_mediation-0.4.0-py3-none-any.whl" },
+    { path = "arkhai_kit_arkhai_mediation-0.5.0-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-kit-arkhai-payments"
-version = "0.10.4"
+version = "0.11.1"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -614,12 +655,12 @@ dependencies = [
     { name = "rfc8785" },
 ]
 wheels = [
-    { path = "arkhai_kit_arkhai_payments-0.10.4-py3-none-any.whl" },
+    { path = "arkhai_kit_arkhai_payments-0.11.1-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-kit-authenticated-requests"
-version = "0.2.0"
+version = "0.3.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -631,7 +672,7 @@ dependencies = [
     { name = "starlette" },
 ]
 wheels = [
-    { path = "arkhai_kit_authenticated_requests-0.2.0-py3-none-any.whl" },
+    { path = "arkhai_kit_authenticated_requests-0.3.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -666,20 +707,19 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-capacity-publication"
-version = "0.14.2"
+version = "0.15.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-core-storefront" },
     { name = "arkhai-kit-resource-pools-contracts" },
-    { name = "arkhai-kit-site-client" },
 ]
 wheels = [
-    { path = "arkhai_kit_capacity_publication-0.14.2-py3-none-any.whl" },
+    { path = "arkhai_kit_capacity_publication-0.15.0-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-kit-config"
-version = "0.6.5"
+version = "0.6.7"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-kit-settlement-runtime" },
@@ -690,28 +730,28 @@ dependencies = [
     { name = "tomlkit" },
 ]
 wheels = [
-    { path = "arkhai_kit_config-0.6.5-py3-none-any.whl" },
+    { path = "arkhai_kit_config-0.6.7-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-kit-contact-exchange"
-version = "0.6.3"
+version = "0.7.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-core" },
-    { name = "arkhai-core-storefront-client" },
     { name = "arkhai-kit-introduction-custody-contracts" },
     { name = "arkhai-kit-settlement-runtime" },
+    { name = "arkhai-kit-signed-http" },
     { name = "pydantic" },
     { name = "typer" },
 ]
 wheels = [
-    { path = "arkhai_kit_contact_exchange-0.6.3-py3-none-any.whl" },
+    { path = "arkhai_kit_contact_exchange-0.7.0-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-kit-contact-exchange-storefront"
-version = "0.1.0"
+version = "0.2.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -722,16 +762,17 @@ dependencies = [
     { name = "arkhai-kit-introduction-custody-contracts" },
     { name = "arkhai-kit-schema-migrations" },
     { name = "arkhai-kit-settlement-runtime" },
+    { name = "fastapi" },
     { name = "pydantic" },
     { name = "sqlalchemy" },
 ]
 wheels = [
-    { path = "arkhai_kit_contact_exchange_storefront-0.1.0-py3-none-any.whl" },
+    { path = "arkhai_kit_contact_exchange_storefront-0.2.0-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-kit-deal-lifecycle"
-version = "0.6.0"
+version = "0.7.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-kit-deal-lifecycle-contracts" },
@@ -739,12 +780,12 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_deal_lifecycle-0.6.0-py3-none-any.whl" },
+    { path = "arkhai_kit_deal_lifecycle-0.7.0-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-kit-deal-lifecycle-buyer"
-version = "0.5.0"
+version = "0.6.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -754,21 +795,7 @@ dependencies = [
     { name = "typer" },
 ]
 wheels = [
-    { path = "arkhai_kit_deal_lifecycle_buyer-0.5.0-py3-none-any.whl" },
-]
-
-[[package]]
-name = "arkhai-kit-deal-lifecycle-client"
-version = "0.4.0"
-source = { registry = "../.dist" }
-dependencies = [
-    { name = "arkhai-injected-time" },
-    { name = "arkhai-kit-deal-lifecycle-contracts" },
-    { name = "arkhai-kit-identity" },
-    { name = "httpx" },
-]
-wheels = [
-    { path = "arkhai_kit_deal_lifecycle_client-0.4.0-py3-none-any.whl" },
+    { path = "arkhai_kit_deal_lifecycle_buyer-0.6.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -785,7 +812,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-deal-servicing"
-version = "0.7.0"
+version = "0.8.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-kit-authenticated-requests" },
@@ -796,12 +823,12 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_deal_servicing-0.7.0-py3-none-any.whl" },
+    { path = "arkhai_kit_deal_servicing-0.8.0-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-kit-delivery"
-version = "0.3.2"
+version = "0.3.3"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -809,12 +836,12 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_delivery-0.3.2-py3-none-any.whl" },
+    { path = "arkhai_kit_delivery-0.3.3-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-kit-delivery-apprise"
-version = "0.2.2"
+version = "0.2.3"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "apprise" },
@@ -822,7 +849,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_delivery_apprise-0.2.2-py3-none-any.whl" },
+    { path = "arkhai_kit_delivery_apprise-0.2.3-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -846,7 +873,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-identity"
-version = "0.9.0"
+version = "0.10.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -860,7 +887,7 @@ dependencies = [
     { name = "rfc8785" },
 ]
 wheels = [
-    { path = "arkhai_kit_identity-0.9.0-py3-none-any.whl" },
+    { path = "arkhai_kit_identity-0.10.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -887,7 +914,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-negotiation-runtime"
-version = "0.6.4"
+version = "0.6.5"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -895,12 +922,12 @@ dependencies = [
     { name = "arkhai-kit-policy" },
 ]
 wheels = [
-    { path = "arkhai_kit_negotiation_runtime-0.6.4-py3-none-any.whl" },
+    { path = "arkhai_kit_negotiation_runtime-0.6.5-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-kit-policy"
-version = "0.7.4"
+version = "0.7.5"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -910,22 +937,23 @@ dependencies = [
     { name = "typer" },
 ]
 wheels = [
-    { path = "arkhai_kit_policy-0.7.4-py3-none-any.whl" },
+    { path = "arkhai_kit_policy-0.7.5-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-kit-pool-overrides"
-version = "0.4.2"
+version = "0.5.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
-    { name = "arkhai-kit-identity" },
     { name = "arkhai-kit-schema-migrations" },
-    { name = "arkhai-kit-site-client" },
+    { name = "arkhai-kit-signed-http" },
+    { name = "fastapi" },
+    { name = "httpx" },
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_pool_overrides-0.4.2-py3-none-any.whl" },
+    { path = "arkhai_kit_pool_overrides-0.5.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -945,19 +973,8 @@ wheels = [
 ]
 
 [[package]]
-name = "arkhai-kit-resource-pools-client"
-version = "0.1.1"
-source = { registry = "../.dist" }
-dependencies = [
-    { name = "arkhai-kit-resource-pools-contracts" },
-]
-wheels = [
-    { path = "arkhai_kit_resource_pools_client-0.1.1-py3-none-any.whl" },
-]
-
-[[package]]
 name = "arkhai-kit-resource-pools-contracts"
-version = "0.7.0"
+version = "0.8.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-kit-capability-admissibility" },
@@ -965,7 +982,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_resource_pools_contracts-0.7.0-py3-none-any.whl" },
+    { path = "arkhai_kit_resource_pools_contracts-0.8.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -978,7 +995,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-settlement-runtime"
-version = "0.9.3"
+version = "0.10.1"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -989,12 +1006,30 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_settlement_runtime-0.9.3-py3-none-any.whl" },
+    { path = "arkhai_kit_settlement_runtime-0.10.1-py3-none-any.whl" },
+]
+
+[[package]]
+name = "arkhai-kit-signed-http"
+version = "0.1.0"
+source = { registry = "../.dist" }
+dependencies = [
+    { name = "arkhai-injected-time" },
+    { name = "arkhai-kit-identity" },
+    { name = "httpx" },
+]
+wheels = [
+    { path = "arkhai_kit_signed_http-0.1.0-py3-none-any.whl" },
+]
+
+[package.optional-dependencies]
+answer-check = [
+    { name = "jsonschema" },
 ]
 
 [[package]]
 name = "arkhai-kit-site"
-version = "0.15.1"
+version = "0.16.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-eventing" },
@@ -1008,27 +1043,12 @@ dependencies = [
     { name = "sqlalchemy" },
 ]
 wheels = [
-    { path = "arkhai_kit_site-0.15.1-py3-none-any.whl" },
-]
-
-[[package]]
-name = "arkhai-kit-site-client"
-version = "0.14.2"
-source = { registry = "../.dist" }
-dependencies = [
-    { name = "arkhai-injected-time" },
-    { name = "arkhai-kit-identity" },
-    { name = "arkhai-kit-resource-pools-contracts" },
-    { name = "httpx" },
-    { name = "pydantic" },
-]
-wheels = [
-    { path = "arkhai_kit_site_client-0.14.2-py3-none-any.whl" },
+    { path = "arkhai_kit_site-0.16.0-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-kit-storefront"
-version = "0.13.2"
+version = "0.16.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "alkahest-py" },
@@ -1040,10 +1060,11 @@ dependencies = [
     { name = "arkhai-kit-deal-lifecycle" },
     { name = "arkhai-kit-identity" },
     { name = "arkhai-kit-negotiation-runtime" },
+    { name = "fastapi" },
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_storefront-0.13.2-py3-none-any.whl" },
+    { path = "arkhai_kit_storefront-0.16.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -1084,14 +1105,13 @@ wheels = [
 
 [[package]]
 name = "arkhai-vms-buyer"
-version = "0.15.3"
+version = "0.17.1"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "alkahest-py" },
     { name = "arkhai-compute" },
     { name = "arkhai-core" },
     { name = "arkhai-core-buyer" },
-    { name = "arkhai-core-storefront-client" },
     { name = "arkhai-injected-time" },
     { name = "arkhai-kit-alkahest" },
     { name = "arkhai-kit-arkhai-mediation" },
@@ -1100,26 +1120,28 @@ dependencies = [
     { name = "arkhai-kit-contact-exchange" },
     { name = "arkhai-kit-deal-lifecycle" },
     { name = "arkhai-kit-deal-lifecycle-buyer" },
-    { name = "arkhai-kit-deal-lifecycle-client" },
     { name = "arkhai-kit-deal-lifecycle-contracts" },
     { name = "arkhai-kit-identity" },
     { name = "arkhai-kit-policy" },
     { name = "arkhai-kit-settlement-runtime" },
+    { name = "arkhai-kit-signed-http" },
     { name = "arkhai-vms" },
     { name = "arkhai-vms-listings" },
     { name = "arkhai-vms-negotiation" },
+    { name = "arkhai-vms-storefront-client" },
     { name = "eth-account" },
+    { name = "httpx" },
     { name = "pyyaml" },
     { name = "rich" },
     { name = "typer" },
 ]
 wheels = [
-    { path = "arkhai_vms_buyer-0.15.3-py3-none-any.whl" },
+    { path = "arkhai_vms_buyer-0.17.1-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-vms-listings"
-version = "0.11.1"
+version = "0.11.2"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-kit-alkahest" },
@@ -1130,7 +1152,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_vms_listings-0.11.1-py3-none-any.whl" },
+    { path = "arkhai_vms_listings-0.11.2-py3-none-any.whl" },
 ]
 
 [package.optional-dependencies]
@@ -1156,18 +1178,6 @@ wheels = [
 ]
 
 [[package]]
-name = "arkhai-vms-provisioning-operator-client"
-version = "0.13.1"
-source = { registry = "../.dist" }
-dependencies = [
-    { name = "arkhai-compute-provisioning-contracts" },
-    { name = "pydantic" },
-]
-wheels = [
-    { path = "arkhai_vms_provisioning_operator_client-0.13.1-py3-none-any.whl" },
-]
-
-[[package]]
 name = "arkhai-vms-settlement"
 version = "0.5.0"
 source = { registry = "../.dist" }
@@ -1181,7 +1191,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-vms-storefront"
-version = "0.35.0"
+version = "0.38.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "alkahest-py" },
@@ -1192,9 +1202,7 @@ dependencies = [
     { name = "arkhai-compute-provisioning-client" },
     { name = "arkhai-compute-provisioning-contracts" },
     { name = "arkhai-core" },
-    { name = "arkhai-core-registry-client" },
     { name = "arkhai-core-storefront" },
-    { name = "arkhai-core-storefront-client" },
     { name = "arkhai-injected-time" },
     { name = "arkhai-kit-alkahest" },
     { name = "arkhai-kit-arkhai-mediation" },
@@ -1206,7 +1214,6 @@ dependencies = [
     { name = "arkhai-kit-contact-exchange" },
     { name = "arkhai-kit-contact-exchange-storefront" },
     { name = "arkhai-kit-deal-lifecycle" },
-    { name = "arkhai-kit-deal-lifecycle-client" },
     { name = "arkhai-kit-deal-lifecycle-contracts" },
     { name = "arkhai-kit-deal-servicing" },
     { name = "arkhai-kit-delivery" },
@@ -1220,21 +1227,21 @@ dependencies = [
     { name = "arkhai-kit-schema-migrations" },
     { name = "arkhai-kit-settlement-runtime" },
     { name = "arkhai-kit-site" },
-    { name = "arkhai-kit-site-client" },
     { name = "arkhai-kit-storefront" },
     { name = "arkhai-ssh-access-probe" },
     { name = "arkhai-vms" },
     { name = "arkhai-vms-listings", extra = ["overrides"] },
     { name = "arkhai-vms-negotiation" },
     { name = "arkhai-vms-settlement" },
+    { name = "arkhai-vms-storefront-client" },
     { name = "dynaconf" },
     { name = "eth-account" },
     { name = "fastapi" },
-    { name = "fastapi-utils", extra = ["all"] },
     { name = "google-cloud-logging" },
     { name = "httpx" },
     { name = "opentelemetry-exporter-gcp-trace" },
     { name = "psycopg2-binary" },
+    { name = "pydantic" },
     { name = "rich" },
     { name = "typer" },
     { name = "uvicorn" },
@@ -1242,7 +1249,23 @@ dependencies = [
     { name = "websockets" },
 ]
 wheels = [
-    { path = "arkhai_vms_storefront-0.35.0-py3-none-any.whl" },
+    { path = "arkhai_vms_storefront-0.38.0-py3-none-any.whl" },
+]
+
+[[package]]
+name = "arkhai-vms-storefront-client"
+version = "0.2.0"
+source = { registry = "../.dist" }
+dependencies = [
+    { name = "arkhai-kit-identity" },
+    { name = "arkhai-kit-signed-http" },
+    { name = "httpx" },
+    { name = "pydantic" },
+    { name = "python-dateutil" },
+    { name = "typing-extensions" },
+]
+wheels = [
+    { path = "arkhai_vms_storefront_client-0.2.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -1662,27 +1685,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/ca/53/8c38a874844a8b0fa10dd8adf3836ac154082cf88d3f22b544e9ceea0a15/fastapi-0.115.14.tar.gz", hash = "sha256:b1de15cdc1c499a4da47914db35d0e4ef8f1ce62b624e94e0e5824421df99739", size = 296263, upload-time = "2025-06-26T15:29:08.21Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/53/50/b1222562c6d270fea83e9c9075b8e8600b8479150a18e4516a6138b980d1/fastapi-0.115.14-py3-none-any.whl", hash = "sha256:6c0c8bf9420bd58f565e585036d971872472b4f7d3f6c73b698e10cffdefb3ca", size = 95514, upload-time = "2025-06-26T15:29:06.49Z" },
-]
-
-[[package]]
-name = "fastapi-utils"
-version = "0.8.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "fastapi" },
-    { name = "psutil" },
-    { name = "pydantic" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/dd/af/57c949675176acf389d94fbccd369b486579a952637fc6fb104f1bc3d0c3/fastapi_utils-0.8.0.tar.gz", hash = "sha256:eca834e80c09f85df30004fe5e861981262b296f60c93d5a1a1416fe4c784140", size = 16496, upload-time = "2024-11-11T08:30:03.852Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/43/8b/cef8cfed7ed77d52fc772b1c7b966ba019a3f50b65a2b3625a0f3b7f6f53/fastapi_utils-0.8.0-py3-none-any.whl", hash = "sha256:6c4d507a76bab9a016cee0c4fa3a4638c636b2b2689e39c62254b1b2e4e81825", size = 18495, upload-time = "2024-11-11T08:30:01.914Z" },
-]
-
-[package.optional-dependencies]
-all = [
-    { name = "pydantic-settings" },
-    { name = "sqlalchemy" },
-    { name = "typing-inspect" },
 ]
 
 [[package]]
@@ -2144,7 +2146,7 @@ wheels = [
 
 [[package]]
 name = "lane-double-controls"
-version = "0.3.0"
+version = "0.4.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -2154,7 +2156,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "lane_double_controls-0.3.0-py3-none-any.whl" },
+    { path = "lane_double_controls-0.4.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -2517,20 +2519,6 @@ wheels = [
 ]
 
 [[package]]
-name = "psutil"
-version = "5.9.8"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/90/c7/6dc0a455d111f68ee43f27793971cf03fe29b6ef972042549db29eec39a2/psutil-5.9.8.tar.gz", hash = "sha256:6be126e3225486dff286a8fb9a06246a5253f4c7c53b475ea5f5ac934e64194c", size = 503247, upload-time = "2024-01-19T20:47:09.517Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/e7/e3/07ae864a636d70a8a6f58da27cb1179192f1140d5d1da10886ade9405797/psutil-5.9.8-cp36-abi3-macosx_10_9_x86_64.whl", hash = "sha256:aee678c8720623dc456fa20659af736241f575d79429a0e5e9cf88ae0605cc81", size = 248702, upload-time = "2024-01-19T20:47:36.303Z" },
-    { url = "https://files.pythonhosted.org/packages/b3/bd/28c5f553667116b2598b9cc55908ec435cb7f77a34f2bff3e3ca765b0f78/psutil-5.9.8-cp36-abi3-manylinux_2_12_i686.manylinux2010_i686.manylinux_2_17_i686.manylinux2014_i686.whl", hash = "sha256:8cb6403ce6d8e047495a701dc7c5bd788add903f8986d523e3e20b98b733e421", size = 285242, upload-time = "2024-01-19T20:47:39.65Z" },
-    { url = "https://files.pythonhosted.org/packages/c5/4f/0e22aaa246f96d6ac87fe5ebb9c5a693fbe8877f537a1022527c47ca43c5/psutil-5.9.8-cp36-abi3-manylinux_2_12_x86_64.manylinux2010_x86_64.manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:d06016f7f8625a1825ba3732081d77c94589dca78b7a3fc072194851e88461a4", size = 288191, upload-time = "2024-01-19T20:47:43.078Z" },
-    { url = "https://files.pythonhosted.org/packages/6e/f5/2aa3a4acdc1e5940b59d421742356f133185667dd190b166dbcfcf5d7b43/psutil-5.9.8-cp37-abi3-win32.whl", hash = "sha256:bc56c2a1b0d15aa3eaa5a60c9f3f8e3e565303b465dbf57a1b730e7a2b9844e0", size = 251252, upload-time = "2024-01-19T20:47:52.88Z" },
-    { url = "https://files.pythonhosted.org/packages/93/52/3e39d26feae7df0aa0fd510b14012c3678b36ed068f7d78b8d8784d61f0e/psutil-5.9.8-cp37-abi3-win_amd64.whl", hash = "sha256:8db4c1b57507eef143a15a6884ca10f7c73876cdf5d51e713151c1236a0e68cf", size = 255090, upload-time = "2024-01-19T20:47:56.019Z" },
-    { url = "https://files.pythonhosted.org/packages/05/33/2d74d588408caedd065c2497bdb5ef83ce6082db01289a1e1147f6639802/psutil-5.9.8-cp38-abi3-macosx_11_0_arm64.whl", hash = "sha256:d16bbddf0693323b8c6123dd804100241da461e41d6e332fb0ba6058f630f8c8", size = 249898, upload-time = "2024-01-19T20:47:59.238Z" },
-]
-
-[[package]]
 name = "psycopg2-binary"
 version = "2.9.12"
 source = { registry = "https://pypi.org/simple" }
@@ -2651,20 +2639,6 @@ wheels = [
 ]
 
 [[package]]
-name = "pydantic-settings"
-version = "2.14.2"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "pydantic" },
-    { name = "python-dotenv" },
-    { name = "typing-inspection" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/5c/b5/8f48e906c3e0205276e8bd8cb7512217a87b2685304d64be27cad5b3019f/pydantic_settings-2.14.2.tar.gz", hash = "sha256:c19dd64b19097f1de80184f0cc7b0272a13ae6e170cbf240a3e27e381ed14a5f", size = 237700, upload-time = "2026-06-19T13:44:56.324Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/77/c1/6e422f34e569cf8e18df68d1939c81c099d2b61e4f7d9621c8a77560799c/pydantic_settings-2.14.2-py3-none-any.whl", hash = "sha256:a20c97b37910b6550d5ea50fbcc2d4187defe58cd57070b73863d069419c9440", size = 61715, upload-time = "2026-06-19T13:44:55.02Z" },
-]
-
-[[package]]
 name = "pygments"
 version = "2.20.0"
 source = { registry = "https://pypi.org/simple" }
@@ -2738,6 +2712,18 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/78/b4/439b179d1ff526791eb921115fca8e44e596a13efeda518b9d845a619450/pytest_xdist-3.8.0.tar.gz", hash = "sha256:7e578125ec9bc6050861aa93f2d59f1d8d085595d6551c2c90b6f4fad8d3a9f1", size = 88069, upload-time = "2025-07-01T13:30:59.346Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/ca/31/d4e37e9e550c2b92a9cbc2e4d0b7420a27224968580b5a447f420847c975/pytest_xdist-3.8.0-py3-none-any.whl", hash = "sha256:202ca578cfeb7370784a8c33d6d05bc6e13b4f25b5053c30a152269fd10f0b88", size = 46396, upload-time = "2025-07-01T13:30:56.632Z" },
+]
+
+[[package]]
+name = "python-dateutil"
+version = "4.0.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "tzdata" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/18/39/b3927f3616f6223832f9b760e4208e8a7c7e1dea2b4d9ad7d32a5d214c3a/python_dateutil-4.0.0.tar.gz", hash = "sha256:d7295ff14fdc0f92f662100bfb6c551d160ca090f2939f1ec5b9794265c03f06", size = 250419, upload-time = "2026-11-01T07:02:42.426Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/2f/a9/52b89563d154433d79b51ed1eb4842bf7334cb2696891a7fe135618853d7/python_dateutil-4.0.0-py3-none-any.whl", hash = "sha256:a5e246f79eb80475e691bf93862cead98decd8a498cf53ba0516fcdc0f50dc1c", size = 92853, upload-time = "2026-11-01T07:02:40.797Z" },
 ]
 
 [[package]]
@@ -3110,19 +3096,6 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/f6/cc/6253133b5bb138fc3306cebfbda2c520f545d36b5be2c7255cc528bb45d6/typing_extensions-4.16.0.tar.gz", hash = "sha256:dc983d19a509c94dba722ee6abd33940f7c05a89e243c47e907eb4db6f1a43e5", size = 113555, upload-time = "2026-07-02T08:40:05.92Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl", hash = "sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8", size = 45571, upload-time = "2026-07-02T08:40:04.659Z" },
-]
-
-[[package]]
-name = "typing-inspect"
-version = "0.9.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "mypy-extensions" },
-    { name = "typing-extensions" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/dc/74/1789779d91f1961fa9438e9a8710cdae6bd138c80d7303996933d117264a/typing_inspect-0.9.0.tar.gz", hash = "sha256:b23fc42ff6f6ef6954e4852c1fb512cdd18dbea03134f91f856a95ccc9461f78", size = 13825, upload-time = "2023-05-24T20:25:47.612Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/65/f3/107a22063bf27bdccf2024833d3445f4eea42b2e598abfbd46f6a63b6cb0/typing_inspect-0.9.0-py3-none-any.whl", hash = "sha256:9ee6fc59062311ef8547596ab6b955e1b8aa46242d854bfc78f4f6b0eff35f9f", size = 8827, upload-time = "2023-05-24T20:25:45.287Z" },
 ]
 
 [[package]]

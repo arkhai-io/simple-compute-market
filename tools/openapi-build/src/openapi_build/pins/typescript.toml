@@ -1,0 +1,8 @@
+# The TypeScript release that compiles a client of each specification. Its package is one
+# archive holding the whole compiler, which Node runs. The sha256 was computed from a
+# download of it.
+
+[typescript]
+version = "5.9.3"
+url = "https://registry.npmjs.org/typescript/-/typescript-5.9.3.tgz"
+sha256 = "10e108c9cf7d5f2879053dff18515fb405abf2ccef63eaaf017d9c571687a1d3"

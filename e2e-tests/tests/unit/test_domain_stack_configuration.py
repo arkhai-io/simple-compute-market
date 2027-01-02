@@ -41,9 +41,9 @@ def test_api_credit_stack_has_no_committed_admin_credential():
     assert "api-credits-admin-key:ro" not in compose
     binding = "./dev-env/identities/api-credits-admin-key:/run/secrets/arkhai/api-credits-admin-key:ro"
     assert [name for name, service in overlay.items() if binding in service.get("volumes", [])] == [
-        "credits-service", "sample-app", "credits-storefront",
+        "credits-service", "sample-app",
     ]
-    assert 'admin_key_file      = "/run/secrets/arkhai/api-credits-admin-key"' in storefront
+    assert "admin_key" not in storefront
 
 
 def test_api_credit_state_uses_independent_named_volumes():

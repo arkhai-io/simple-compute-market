@@ -22,7 +22,6 @@ import httpx
 import pytest
 from market_arkhai_payments import ArkhaiPaymentsConfig
 from market_identity import Identity, IdentityScheme, TrustedIdentitySet, create_signer
-from storefront_client import SyncStorefrontClient
 
 from tests.e2e.roles.buyer_cli import BuyerCli, _toml_quote, create_profiled_buyer_cli
 from tests.e2e.roles.helpers.domain_deal import (
@@ -40,6 +39,7 @@ from tests.e2e.roles.helpers.payments import (
     payment_setting,
 )
 from tests.e2e.roles.scenarios.apicredits.conftest import lane_setting
+from tests.helpers.apicredits import checked_credits_storefront_client
 
 log = logging.getLogger(__name__)
 
@@ -201,13 +201,13 @@ def test_the_seller_refund_reverses_the_held_payment(
         storefront_principal.scheme.value, str(payment_setting("SELLER_MARKETPLACE_CREDENTIAL")),
     )
     assert seller.identity == storefront_principal
-    with SyncStorefrontClient(
+    with checked_credits_storefront_client(
         lane_setting("API_CREDITS.STOREFRONT_URL"),
         signer=seller,
-        caller_role="seller",
-        expected_publishers=TrustedIdentitySet(identities=(storefront_principal,)),
+        role="seller",
+        trusted=TrustedIdentitySet(identities=(storefront_principal,)),
     ) as storefront:
-        refunded = storefront.refund_settlement(payment_deal_state.negotiation_id)
+        refunded = storefront.refund_settlement_sync(payment_deal_state.negotiation_id)
     assert refunded.status == "refunded"
     assert refunded.settlement_ref == payment_deal_state.settlement_id
 

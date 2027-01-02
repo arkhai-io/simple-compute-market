@@ -9,7 +9,6 @@ conftest supplies the clients, signers, and trust pins its lane configures.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import time
 from collections.abc import Iterator
@@ -17,7 +16,9 @@ from contextlib import contextmanager
 from typing import Any
 
 import pytest
-from market_site_client import SiteCapacityClient
+from compute_provisioning_client import ComputeProvisioningClient
+
+from tests.helpers.provisioning import service_status
 
 log = logging.getLogger(__name__)
 
@@ -39,7 +40,7 @@ def advance_storefront(storefront_admin_client, loop: str) -> dict:
     stage asks for the work it is about to assert on, instead of racing a timer
     that may or may not have run.
     """
-    result = storefront_admin_client.admin_run_lifecycle_cycle(loop)
+    result = storefront_admin_client.admin_run_lifecycle_cycle_sync(loop).to_dict()
     log.info("[lifecycle] advanced %s: %s", loop, result)
     return result
 
@@ -52,7 +53,7 @@ def dry_run_storefront(storefront_admin_client, loop: str) -> dict:
     first is what lets a stage assert the cause separately from the effect,
     instead of asserting the effect and inferring the cause.
     """
-    result = storefront_admin_client.admin_dry_run_lifecycle_cycle(loop)
+    result = storefront_admin_client.admin_dry_run_lifecycle_cycle_sync(loop).to_dict()
     log.info("[lifecycle] dry-run %s: %s", loop, result)
     return result
 
@@ -125,14 +126,14 @@ def storefront_loops_held(storefront_admin_client) -> Iterator[dict]:
     """
     try:
         held = _until_held(
-            storefront_admin_client.admin_pause_lifecycle_loops,
+            lambda: storefront_admin_client.admin_pause_lifecycle_loops_sync().to_dict(),
             _storefront_loops_at_gate,
             "a storefront lifecycle loop",
         )
         log.info("[hold] storefront loops held: %s", held.get("loops"))
         yield held
     finally:
-        storefront_admin_client.admin_resume_lifecycle_loops()
+        storefront_admin_client.admin_resume_lifecycle_loops_sync()
         log.info("[hold] storefront loops resumed")
 
 
@@ -143,7 +144,7 @@ def assert_storefront_loops_held(storefront_admin_client) -> dict:
     A loop registered as a step alone runs no timer and reports no state, so
     there is nothing of it to hold; the pause answer leaves it out the same way.
     """
-    lifecycle = storefront_admin_client.get_system_status().lifecycle or {}
+    lifecycle = storefront_admin_client.get_system_status_sync().to_dict()["lifecycle"] or {}
     timed = {name: loop for name, loop in lifecycle.items() if loop.get("state") is not None}
     assert timed, f"the storefront reports no timed lifecycle loop: {lifecycle}"
     running = {name: loop.get("state") for name, loop in timed.items() if loop.get("state") != "paused"}
@@ -169,14 +170,14 @@ def fulfillment_convergence_held(provisioning_client) -> Iterator[Any]:
     """
     try:
         held = _until_held(
-            provisioning_client.pause_fulfillment_convergence,
+            provisioning_client.pause_fulfillment_convergence_sync,
             lambda answer: answer.at_gate,
             "fulfillment convergence",
         )
         log.info("[hold] fulfillment convergence held")
         yield held
     finally:
-        provisioning_client.resume_fulfillment_convergence()
+        provisioning_client.resume_fulfillment_convergence_sync()
         log.info("[hold] fulfillment convergence resumed")
 
 
@@ -194,14 +195,14 @@ def lease_watchdog_held(provisioning_client) -> Iterator[Any]:
     """
     try:
         held = _until_held(
-            provisioning_client.pause_lease_watchdog,
+            provisioning_client.pause_lease_watchdog_sync,
             lambda answer: answer.at_gate,
             "the lease watchdog",
         )
         log.info("[hold] lease watchdog held")
         yield held
     finally:
-        provisioning_client.resume_lease_watchdog()
+        provisioning_client.resume_lease_watchdog_sync()
         log.info("[hold] lease watchdog resumed")
 
 
@@ -212,7 +213,7 @@ def assert_lease_watchdog_held(provisioning_client) -> None:
     that reused such a stage without taking the hold fails here rather than
     racing the watchdog's timer.
     """
-    checks = provisioning_client.get_system_status().checks
+    checks = service_status(provisioning_client).checks
     assert checks.get("lease_watchdog") == "paused", (
         f"the lease watchdog is not held: {checks.get('lease_watchdog')!r}. The "
         "module takes its lane's `lease_watchdog_held` fixture with `usefixtures`."
@@ -233,20 +234,20 @@ def event_delivery_held(provisioning_client) -> Iterator[Any]:
     """
     try:
         held = _until_held(
-            provisioning_client.pause_event_delivery,
+            provisioning_client.pause_event_delivery_sync,
             lambda answer: answer.at_gate,
             "event delivery",
         )
         log.info("[hold] event delivery held")
         yield held
     finally:
-        provisioning_client.resume_event_delivery()
+        provisioning_client.resume_event_delivery_sync()
         log.info("[hold] event delivery resumed")
 
 
 def assert_event_delivery_held(provisioning_client) -> None:
     """The module's event-delivery hold, read back through system status."""
-    checks = provisioning_client.get_system_status().checks
+    checks = service_status(provisioning_client).checks
     assert checks.get("event_delivery") == "paused", (
         f"event delivery is not held: {checks.get('event_delivery')!r}. The module "
         "takes its lane's `event_delivery_held` fixture with `usefixtures`."
@@ -265,7 +266,7 @@ def deliver_site_events(provisioning_client) -> Any:
     if the timer already sent it. A stage that runs only in held modules asserts
     the hold first (`assert_event_delivery_held`).
     """
-    cycle = provisioning_client.run_event_delivery_cycle()
+    cycle = provisioning_client.run_event_delivery_cycle_sync()
     log.info("[step] event delivery: %s", cycle.consumers)
     return cycle
 
@@ -281,14 +282,14 @@ def capacity_reservation_watchdog_held(provisioning_client) -> Iterator[Any]:
     """
     try:
         held = _until_held(
-            provisioning_client.pause_capacity_reservation_watchdog,
+            provisioning_client.pause_capacity_reservation_watchdog_sync,
             lambda answer: answer.at_gate,
             "the capacity-reservation watchdog",
         )
         log.info("[hold] capacity-reservation watchdog held")
         yield held
     finally:
-        provisioning_client.resume_capacity_reservation_watchdog()
+        provisioning_client.resume_capacity_reservation_watchdog_sync()
         log.info("[hold] capacity-reservation watchdog resumed")
 
 
@@ -303,8 +304,8 @@ def _registry_loops_at_gate(loops: dict) -> bool:
 def registry_loops_held(registry) -> Iterator[dict]:
     """Hold every lifecycle loop a registry runs for a module, and release them after.
 
-    ``registry`` names the registry and carries its typed client and
-    administrator key (`lane_time.RegistryAdmin`). Its loops -- the retention
+    ``registry`` names the registry and carries its administrator's client
+    (`lane_time.RegistryAdmin`). Its loops -- the retention
     sweep and the RFQ deadline worker, and introduction re-encryption while it
     offers RFQs -- act on the registry's clock, which lane time moves, and the
     re-encryption runs whatever the clock; held, each runs only when a stage
@@ -313,13 +314,13 @@ def registry_loops_held(registry) -> Iterator[dict]:
     covers a hold that never reached its gate, since the registry is shared
     across modules. See the module-hold rule above.
     """
-    client, key = registry.client, registry.admin_key
-    loops = tuple(client.get_admin_status(admin_key=key).loops)
+    client = registry.client
+    loops = tuple(client.get_admin_status_sync().loops)
 
     def pause() -> dict:
         for loop in loops:
-            client.pause_loop(loop, admin_key=key)
-        return client.get_admin_status(admin_key=key).loops
+            client.pause_loop_sync(loop)
+        return client.get_admin_status_sync().loops
 
     try:
         held = _until_held(pause, _registry_loops_at_gate, f"registry {registry.name}'s lifecycle loops")
@@ -327,12 +328,17 @@ def registry_loops_held(registry) -> Iterator[dict]:
         yield held
     finally:
         for loop in loops:
-            client.resume_loop(loop, admin_key=key)
+            client.resume_loop_sync(loop)
         log.info("[hold] registry %s loops resumed", registry.name)
 
 
-def wait_for_stage_event(
-    client,
+#: The longest the storefront holds one read of its event feed open, which is
+#: the most its specification lets a read ask for.
+_HELD_READ_SECONDS = 30.0
+
+
+def find_stage_event(
+    client: Any,
     stage: str,
     event: str,
     *,
@@ -340,37 +346,39 @@ def wait_for_stage_event(
     negotiation_id: str | None = None,
     since_id: int = 0,
     timeout: float = 30.0,
-):
-    """Block until the matching stage event appears in /api/v1/system/events.
+) -> Any | None:
+    """The first matching stage event after ``since_id`` that the storefront's event feed
+    shows within ``timeout`` seconds; None where it shows none. The storefront holds each
+    read open until it has an event to answer with.
 
-    Wraps ``SyncStorefrontClient.wait_for_stage_event`` with a friendlier
-    pytest-style timeout error message.
-
-    Parameters
-    ----------
-    client:
-        A ``SyncStorefrontClient`` asserting the ``admin`` role.
-    stage, event:
-        Stage and event strings to match (e.g. ``"discovery"``, ``"order_published"``).
-    listing_id, negotiation_id:
-        Optional filters passed through to the events query.
-    since_id:
-        Ignore events older than this id. Use when waiting for the
-        *next* event after triggering an action — snapshot the latest
-        id via ``get_events`` first, then pass it here.
-    timeout:
-        Seconds to wait before raising AssertionError.
+    ``client`` is the storefront's administrator. Waiting for the *next* event after an
+    action takes ``latest_stage_event_id``'s mark, read before the action, as ``since_id``.
     """
-    try:
-        return client.wait_for_stage_event(
-            stage, event,
-            listing_id=listing_id,
-            negotiation_id=negotiation_id,
-            since_id=since_id,
-            timeout=timeout,
-        )
-    except TimeoutError as exc:
-        pytest.fail(str(exc))
+    # Elapsed real time, not lane time: what is waited for is a service's work, and lane
+    # time stands still between sets.
+    deadline = time.monotonic() + timeout
+    cursor = since_id
+    while True:
+        held = min(max(deadline - time.monotonic(), 0.0), _HELD_READ_SECONDS)
+        page = client.get_events_sync(since_id=cursor, limit=100, stage=stage,
+                                      listing_id=listing_id, negotiation_id=negotiation_id,
+                                      wait_seconds=held)
+        for found in page.events:
+            cursor = max(cursor, found.id)
+            if (found.stage, found.event) == (stage, event):
+                return found
+        if time.monotonic() >= deadline:
+            return None
+
+
+def wait_for_stage_event(
+    client: Any, stage: str, event: str, *, timeout: float = 30.0, **query: Any
+) -> Any:
+    """``find_stage_event``'s event; the stage fails where the feed shows none in time."""
+    found = find_stage_event(client, stage, event, timeout=timeout, **query)
+    if found is None:
+        pytest.fail(f"stage event {stage}/{event} not seen within {timeout}s ({query})")
+    return found
 
 
 def latest_stage_event_id(client, *, negotiation_id: str) -> int:
@@ -384,7 +392,7 @@ def latest_stage_event_id(client, *, negotiation_id: str) -> int:
     """
     mark = 0
     while True:
-        page = client.get_events(since_id=mark, limit=500, negotiation_id=negotiation_id)
+        page = client.get_events_sync(since_id=mark, limit=500, negotiation_id=negotiation_id)
         mark = max((event.id for event in page.events), default=mark)
         if not page.truncated or not page.events:
             return mark
@@ -443,12 +451,12 @@ def advance_fulfillment_to(
     needing several means something is wrong and the failure names the
     state it stalled in.
     """
-    last: dict = provisioning_client.get_fulfillment_status(fulfillment_id).model_dump(mode="json")
+    last: dict = provisioning_client.get_fulfillment_status_sync(fulfillment_id).to_dict()
     for _ in range(max_advances):
         if last.get("state") == expected:
             return last
-        provisioning_client.advance_fulfillment_convergence_cycle()
-        last = provisioning_client.get_fulfillment_status(fulfillment_id).model_dump(mode="json")
+        provisioning_client.advance_fulfillment_convergence_cycle_sync()
+        last = provisioning_client.get_fulfillment_status_sync(fulfillment_id).to_dict()
     if last.get("state") != expected:
         pytest.fail(
             f"fulfillment {fulfillment_id} did not reach {expected!r} within "
@@ -463,29 +471,18 @@ def advance_fulfillment_to(
 # ---------------------------------------------------------------------------
 
 class SiteCapacity:
-    """A site's capacity reads and lease truncation, from a sync scenario.
+    """A site's capacity reads, its release and its lease truncation, over ``client``, the
+    site's client signed as the caller. Its answers are mappings of the site's members."""
 
-    Drives the canonical async ``SiteCapacityClient``, one ``asyncio.run`` per
-    call. The caller supplies the site's URL, the signer it authenticates as,
-    and the site's pinned signing principal; only call shape lives here.
-    """
-
-    def __init__(self, url: str, signer: Any, trust: Any, *, caller_role: str = "admin") -> None:
-        self._url = url
-        self._signer = signer
-        self._trust = trust
-        self._caller_role = caller_role
-
-    def _client(self) -> SiteCapacityClient:
-        return SiteCapacityClient(
-            self._url, self._signer, self._trust, caller_role=self._caller_role
-        )
+    def __init__(self, client: ComputeProvisioningClient) -> None:
+        self._client = client
 
     def snapshot(self) -> list[dict]:
-        return asyncio.run(self._client().snapshot())
+        return self._client.snapshot_sync().to_dict()["resources"]
 
     def list_reservations(self, *, state: str | None = None, escrow_uid: str | None = None) -> list[dict]:
-        return asyncio.run(self._client().list_reservations(state=state, escrow_uid=escrow_uid))
+        page = self._client.list_reservations_sync(state=state, escrow_uid=escrow_uid)
+        return page.to_dict()["reservations"]
 
     def reservations_for_negotiation(self, negotiation_id: str) -> list[dict]:
         """Reservations a deal holds, found by the deal reference its hold names.
@@ -501,27 +498,25 @@ class SiteCapacity:
         ]
 
     def get_reservation(self, capacity_reservation_id: str) -> dict:
-        return asyncio.run(self._client().get_reservation(capacity_reservation_id)) or {}
+        return self._client.get_reservation_sync(capacity_reservation_id).to_dict()["reservation"]
 
     def reserve(self, *, placement_key: str, claim: dict, deal_ref: dict) -> dict | None:
-        return asyncio.run(
-            self._client().reserve(placement_key=placement_key, claim=claim, deal_ref=deal_ref)
+        placed = self._client.reserve_sync(
+            {"placement_key": placement_key, "claim": claim, "deal_ref": deal_ref}
         )
+        return placed.to_dict()["reservation"]
 
     def release(self, capacity_reservation_id: str) -> dict | None:
         """Release one reservation at the site, as its own lifecycle would."""
-        return asyncio.run(
-            self._client().release(capacity_reservation_id=capacity_reservation_id)
-        )
+        released = self._client.release_sync({"capacity_reservation_id": capacity_reservation_id})
+        return released.to_dict()["reservation"]
 
     def truncate_lease(self, capacity_reservation_id: str, lease_end_utc: str) -> dict | None:
-        """End a leased reservation's lease early; ``None`` if the site refuses."""
-        return asyncio.run(
-            self._client().truncate_lease(
-                capacity_reservation_id=capacity_reservation_id,
-                lease_end_utc=lease_end_utc,
-            )
+        """End a leased reservation's lease early; a refusal raises."""
+        truncated = self._client.truncate_lease_sync(
+            capacity_reservation_id, {"lease_end_utc": lease_end_utc}
         )
+        return truncated.to_dict()["reservation"]
 
 
 class DealLease:
@@ -570,15 +565,15 @@ class DealLease:
 
     def refresh(self) -> dict:
         """Current lease fields from the public compute lease contract."""
-        lease = self._leases.get_lease(self.lease_id)
+        lease = self._leases.get_lease_sync(self.lease_id)
         row = self._site.get_reservation(self.lease_id)
-        data = lease.model_dump(mode="json")
+        data = lease.to_dict()
         deal_ref = row.get("deal_ref") or {}
         return {
             "id": data.get("capacity_reservation_id") or self.lease_id,
             "negotiation_id": deal_ref.get("negotiation_id"),
             "escrow_uid": row.get("escrow_uid") or deal_ref.get("escrow_uid"),
-            "resource_id": row.get("resource_id"),
+            "resource_id": row.get("settlement_resource_id"),
             "host_id": row.get("host_id"),
             "executor_target": data.get("executor_target"),
             "status": data.get("status"),

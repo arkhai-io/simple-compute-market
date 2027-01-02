@@ -31,14 +31,16 @@ import threading
 import time
 from collections.abc import AsyncIterator, Coroutine, Iterator
 from datetime import UTC, datetime
+from typing import Any
 
-import httpx
 import injected_time
 import pytest
 import pytest_asyncio
 from fastapi import Depends
 from injected_time import InjectedTime
 from market_identity import principal_text
+from registry_client import RegistryClient
+from registry_client.generated.models.api_key_issuance_request import ApiKeyIssuanceRequest
 from sqlalchemy import Engine, create_engine, event, text
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -50,10 +52,11 @@ from core_registry.db.database import (
     open_issuance_database,
 )
 from core_registry.key_issuance import KeyIssuance, Minted, Repeated
-from core_registry.main import api, app
+from core_registry.main import app
+from tests.integration.conftest import answered, client_of
 
 ADMIN_KEY = "admin-token"
-WRITE = {"name": "storefront-a", "scope": "write"}
+WRITE = ApiKeyIssuanceRequest(name="storefront-a", scope="write")
 #: The bound on every wait for a step a test expects, above the issuance
 #: engine's lock wait, so a writer refused busy is answered within it.
 BOUND = 10.0
@@ -152,14 +155,6 @@ def authority(registry_authority) -> str:
     return principal_text(registry_authority.identity)
 
 
-@pytest.fixture
-def headers(authority) -> dict[str, str]:
-    return {
-        "Authorization": f"Bearer {ADMIN_KEY}",
-        "Expected-Registry-Authority": authority,
-    }
-
-
 @pytest_asyncio.fixture
 async def pause(serve_issuances_from_the_test_database: Engine) -> AsyncIterator[Pause]:
     """The served routes' issuance service, holding the first writer, its
@@ -168,7 +163,7 @@ async def pause(serve_issuances_from_the_test_database: Engine) -> AsyncIterator
     engine = serve_issuances_from_the_test_database
     held = Pause()
     held.watch(engine)
-    api.dependency_overrides[key_issuance] = _pausing(held)
+    app.dependency_overrides[key_issuance] = _pausing(held)
     try:
         yield held
     finally:
@@ -179,20 +174,63 @@ async def pause(serve_issuances_from_the_test_database: Engine) -> AsyncIterator
         for task in pending:
             task.cancel()
         held.unwatch(engine)
-        api.dependency_overrides.pop(key_issuance, None)
+        app.dependency_overrides.pop(key_issuance, None)
         assert not pending, "a request the test started was never answered"
 
 
+class Waits:
+    """The served application, keeping the ``Retry-After`` of each answer that has
+    one: the client's refusal holds the answer's status and body alone."""
+
+    def __init__(self) -> None:
+        self.stated: list[str] = []
+
+    async def __call__(self, scope, receive, send) -> None:
+        async def kept(message) -> None:
+            if message["type"] == "http.response.start":
+                self.stated += [
+                    value.decode()
+                    for name, value in message["headers"]
+                    if name.lower() == b"retry-after"
+                ]
+            await send(message)
+
+        await app(scope, receive, kept)
+
+
+@pytest.fixture
+def waits() -> Waits:
+    return Waits()
+
+
 @pytest_asyncio.fixture
-async def client():
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
+async def client(maker_signer, registry_authority, waits):
+    async with client_of(
+        maker_signer, registry_authority, application=waits, admin_key=ADMIN_KEY
     ) as made:
         yield made
 
 
-def _path(issuance_id: str) -> str:
-    return f"/admin/api-keys/issuances/{issuance_id}"
+async def _issue(
+    client: RegistryClient, authority: str, issuance_id: str
+) -> tuple[int, Any]:
+    return await answered(
+        client.issue_api_key_with_http_info(issuance_id, authority, WRITE)
+    )
+
+
+async def _withdraw(
+    client: RegistryClient, authority: str, issuance_id: str
+) -> tuple[int, Any]:
+    return await answered(
+        client.withdraw_api_key_issuance_with_http_info(issuance_id, authority)
+    )
+
+
+async def _revoke(
+    client: RegistryClient, authority: str, key_id: int
+) -> tuple[int, Any]:
+    return await answered(client.revoke_api_key_with_http_info(key_id, authority))
 
 
 def _lock_waiters(database: str) -> int:
@@ -244,21 +282,20 @@ def _count(db_session: Session, table: str) -> int:
 
 
 async def test_two_issuances_of_one_id_mint_one_key(
-    client, headers, pause, db_session, dialect, registry_database
+    client, authority, pause, db_session, dialect, registry_database
 ):
-    first = pause.start(client.put(_path("race-01"), json=WRITE, headers=headers))
+    first = pause.start(_issue(client, authority, "race-01"))
     await _held_after_its_write(pause, first)
-    second = pause.start(client.put(_path("race-01"), json=WRITE, headers=headers))
+    second = pause.start(_issue(client, authority, "race-01"))
     await _held_at_the_lock(pause, second, dialect, registry_database)
 
     pause.release.set()
     minted, repeated = await asyncio.wait_for(asyncio.gather(first, second), BOUND)
 
-    assert (minted.status_code, repeated.status_code) == (201, 200)
-    assert repeated.json()["id"] == minted.json()["id"] and "key" not in repeated.json()
+    assert (minted[0], repeated[0]) == (201, 200)
+    assert repeated[1]["id"] == minted[1]["id"] and "key" not in repeated[1]
     # The first's 201 is lost to its caller, who repeats the same request.
-    recovered = await client.put(_path("race-01"), json=WRITE, headers=headers)
-    assert recovered.status_code == 200 and recovered.json() == repeated.json()
+    assert await _issue(client, authority, "race-01") == repeated
     assert (
         _count(db_session, "api_keys"),
         _count(db_session, "api_key_issuances"),
@@ -266,27 +303,27 @@ async def test_two_issuances_of_one_id_mint_one_key(
 
 
 async def test_a_withdrawal_waits_for_an_issuance_in_flight_and_answers_its_key(
-    client, headers, pause, db_session, dialect, registry_database
+    client, authority, pause, db_session, dialect, registry_database
 ):
-    first = pause.start(client.put(_path("race-02"), json=WRITE, headers=headers))
+    first = pause.start(_issue(client, authority, "race-02"))
     await _held_after_its_write(pause, first)
-    withdrawal = pause.start(client.delete(_path("race-02"), headers=headers))
+    withdrawal = pause.start(_withdraw(client, authority, "race-02"))
     await _held_at_the_lock(pause, withdrawal, dialect, registry_database)
 
     pause.release.set()
     minted, withdrawn = await asyncio.wait_for(asyncio.gather(first, withdrawal), BOUND)
 
-    assert (minted.status_code, withdrawn.status_code) == (201, 200)
-    assert withdrawn.json()["key"]["id"] == minted.json()["id"]
+    assert (minted[0], withdrawn[0]) == (201, 200)
+    assert withdrawn[1]["key"]["id"] == minted[1]["id"]
     assert _count(db_session, "api_keys") == 1
 
 
 async def test_an_issuance_after_a_withdrawal_in_flight_is_refused_minting_nothing(
-    client, headers, pause, db_session, dialect, registry_database
+    client, authority, pause, db_session, dialect, registry_database
 ):
-    withdrawal = pause.start(client.delete(_path("race-03"), headers=headers))
+    withdrawal = pause.start(_withdraw(client, authority, "race-03"))
     await _held_after_its_write(pause, withdrawal)
-    issuance = pause.start(client.put(_path("race-03"), json=WRITE, headers=headers))
+    issuance = pause.start(_issue(client, authority, "race-03"))
     await _held_at_the_lock(pause, issuance, dialect, registry_database)
 
     pause.release.set()
@@ -294,14 +331,13 @@ async def test_an_issuance_after_a_withdrawal_in_flight_is_refused_minting_nothi
         asyncio.gather(withdrawal, issuance), BOUND
     )
 
-    assert withdrawn.status_code == 200 and withdrawn.json()["key"] is None
-    assert refused.status_code == 409 and refused.json()["code"] == "issuance_withdrawn"
+    assert withdrawn[0] == 200 and withdrawn[1]["key"] is None
+    assert refused[0] == 409 and refused[1]["code"] == "issuance_withdrawn"
     assert _count(db_session, "api_keys") == 0
 
 
 async def test_overlapping_first_withdrawals_of_a_minted_id_keep_the_first_time(
     client,
-    headers,
     authority,
     pause,
     clock,
@@ -312,58 +348,58 @@ async def test_overlapping_first_withdrawals_of_a_minted_id_keep_the_first_time(
 ):
     key_id = _issued_key(serve_issuances_from_the_test_database, authority, "race-07")
     first_time = clock.now()
-    first = pause.start(client.delete(_path("race-07"), headers=headers))
+    first = pause.start(_withdraw(client, authority, "race-07"))
     await _held_after_its_write(pause, first)
     clock.set(first_time + 60)
-    second = pause.start(client.delete(_path("race-07"), headers=headers))
+    second = pause.start(_withdraw(client, authority, "race-07"))
     await _held_at_the_lock(pause, second, dialect, registry_database)
 
     pause.release.set()
     answers = await asyncio.wait_for(asyncio.gather(first, second), BOUND)
     clock.set(first_time + 120)
     # The first's answer is lost to its caller, who repeats the withdrawal.
-    repeat = await client.delete(_path("race-07"), headers=headers)
+    repeat = await _withdraw(client, authority, "race-07")
 
-    for answer in (*answers, repeat):
-        assert answer.status_code == 200, answer.text
-        assert _utc(answer.json()["withdrawn_at"]) == _at(first_time)
-        assert answer.json()["key"]["id"] == key_id
-        assert answer.json()["key"]["revoked_at"] is None
+    for status, answer in (*answers, repeat):
+        assert status == 200, answer
+        assert _utc(answer["withdrawn_at"]) == _at(first_time)
+        assert answer["key"]["id"] == key_id
+        assert answer["key"]["revoked_at"] is None
     assert _count(db_session, "api_key_issuances") == 1
 
 
 async def test_a_lock_wait_that_expires_is_answered_busy_and_a_repeat_answers_the_key(
-    client, headers, pause, db_session, registry_database, caplog
+    client, authority, waits, pause, db_session, registry_database, caplog
 ):
     """An issuance and a withdrawal each meet the first's lock and are refused
     busy, writing nothing; once the first commits, the issuance's exact repeat
     answers the key it minted."""
     open_issuance_database(registry_database, lock_wait_seconds=NO_WAIT)
     caplog.set_level(logging.INFO, logger="core_registry.api.api_key_auth")
-    first = pause.start(client.put(_path("race-04"), json=WRITE, headers=headers))
+    first = pause.start(_issue(client, authority, "race-04"))
     await _held_after_its_write(pause, first)
 
     issuance = await asyncio.wait_for(
-        client.put(_path("race-04"), json=WRITE, headers=headers), BOUND
+        _issue(client, authority, "race-04"), BOUND
     )
     withdrawal = await asyncio.wait_for(
-        client.delete(_path("race-04"), headers=headers), BOUND
+        _withdraw(client, authority, "race-04"), BOUND
     )
 
-    for busy in (issuance, withdrawal):
-        assert busy.status_code == 503, busy.text
-        assert busy.json() == {
+    for status, busy in (issuance, withdrawal):
+        assert status == 503, busy
+        assert busy == {
             "code": "issuance_busy",
-            "detail": busy.json()["detail"],
+            "detail": busy["detail"],
             "issuance_id": "race-04",
         }
-        assert busy.headers["Retry-After"] == "1"
+    assert waits.stated == ["1", "1"]
     assert not first.done()
     pause.release.set()
     minted = await asyncio.wait_for(first, BOUND)
-    repeat = await client.put(_path("race-04"), json=WRITE, headers=headers)
-    assert minted.status_code == 201
-    assert repeat.status_code == 200 and repeat.json()["id"] == minted.json()["id"]
+    repeat = await _issue(client, authority, "race-04")
+    assert minted[0] == 201
+    assert repeat[0] == 200 and repeat[1]["id"] == minted[1]["id"]
     assert _count(db_session, "api_keys") == 1
     assert (
         db_session.execute(
@@ -389,41 +425,41 @@ def test_the_issuance_engine_holds_five_connections_at_most_waiting_the_lock_bou
 
 
 async def test_a_wait_for_a_pooled_connection_that_expires_is_answered_busy(
-    client, headers, pause, db_session, registry_database, monkeypatch
+    client, authority, waits, pause, db_session, registry_database, monkeypatch
 ):
     """With the issuance pool's one connection held by the first writer, an
     issuance and a withdrawal find none to take within the bound and are
     refused busy, as a lock wait that expires is, writing nothing."""
     monkeypatch.setattr("core_registry.db.database.ISSUANCE_POOL_SIZE", 1)
     open_issuance_database(registry_database, lock_wait_seconds=NO_WAIT)
-    first = pause.start(client.put(_path("race-06"), json=WRITE, headers=headers))
+    first = pause.start(_issue(client, authority, "race-06"))
     await _held_after_its_write(pause, first)
 
     issuance = await asyncio.wait_for(
-        client.put(_path("race-06"), json=WRITE, headers=headers), BOUND
+        _issue(client, authority, "race-06"), BOUND
     )
     withdrawal = await asyncio.wait_for(
-        client.delete(_path("race-06"), headers=headers), BOUND
+        _withdraw(client, authority, "race-06"), BOUND
     )
 
-    for busy in (issuance, withdrawal):
-        assert busy.status_code == 503, busy.text
-        assert busy.json()["code"] == "issuance_busy"
-        assert busy.json()["issuance_id"] == "race-06"
-        assert busy.headers["Retry-After"] == "1"
+    for status, busy in (issuance, withdrawal):
+        assert status == 503, busy
+        assert busy["code"] == "issuance_busy"
+        assert busy["issuance_id"] == "race-06"
+    assert waits.stated == ["1", "1"]
     assert not first.done()
     pause.release.set()
     minted = await asyncio.wait_for(first, BOUND)
-    repeat = await client.put(_path("race-06"), json=WRITE, headers=headers)
-    assert minted.status_code == 201
-    assert repeat.status_code == 200 and repeat.json()["id"] == minted.json()["id"]
+    repeat = await _issue(client, authority, "race-06")
+    assert minted[0] == 201
+    assert repeat[0] == 200 and repeat[1]["id"] == minted[1]["id"]
     assert _count(db_session, "api_keys") == 1
 
 
 async def test_a_revocations_wait_for_a_pooled_connection_that_expires_is_answered_busy(
     client,
-    headers,
     authority,
+    waits,
     pause,
     clock,
     db_session,
@@ -437,24 +473,24 @@ async def test_a_revocations_wait_for_a_pooled_connection_that_expires_is_answer
     monkeypatch.setattr("core_registry.db.database.ISSUANCE_POOL_SIZE", 1)
     open_issuance_database(registry_database, lock_wait_seconds=NO_WAIT)
     first_time = clock.now()
-    first = pause.start(client.delete(f"/admin/api-keys/{key_id}", headers=headers))
+    first = pause.start(_revoke(client, authority, key_id))
     await _held_after_its_write(pause, first)
 
-    busy = await asyncio.wait_for(
-        client.delete(f"/admin/api-keys/{key_id}", headers=headers), BOUND
+    status, busy = await asyncio.wait_for(
+        _revoke(client, authority, key_id), BOUND
     )
 
-    assert busy.status_code == 503, busy.text
-    assert busy.json()["code"] == "revocation_busy"
-    assert busy.json()["key_id"] == key_id
-    assert busy.headers["Retry-After"] == "1"
+    assert status == 503, busy
+    assert busy["code"] == "revocation_busy"
+    assert busy["key_id"] == key_id
+    assert waits.stated == ["1"]
     assert not first.done()
     pause.release.set()
     committed = await asyncio.wait_for(first, BOUND)
-    repeat = await client.delete(f"/admin/api-keys/{key_id}", headers=headers)
-    assert committed.status_code == 204 and repeat.status_code == 204
+    repeat = await _revoke(client, authority, key_id)
+    assert (committed, repeat) == ((204, None), (204, None))
     assert (
-        await _revocation_times(client, headers, "race-revoke-04")
+        await _revocation_times(client, authority, "race-revoke-04")
         == (_at(first_time),) * 2
     )
 
@@ -567,12 +603,12 @@ def _issued_key(engine: Engine, authority: str, issuance_id: str) -> int:
 
 
 async def _revocation_times(
-    client, headers, issuance_id: str
+    client: RegistryClient, authority: str, issuance_id: str
 ) -> tuple[datetime, datetime]:
     """The key's revocation time as a later receipt and the list read it back."""
-    receipt = (await client.put(_path(issuance_id), json=WRITE, headers=headers)).json()
-    listed = (await client.get("/admin/api-keys", headers=headers)).json()
-    return _utc(receipt["revoked_at"]), _utc(listed[0]["revoked_at"])
+    _, receipt = await _issue(client, authority, issuance_id)
+    listed = await client.list_api_keys()
+    return _utc(receipt["revoked_at"]), _utc(listed[0].revoked_at)
 
 
 def _at(instant: int) -> datetime:
@@ -596,7 +632,6 @@ def _revocation_lines(caplog) -> list[str]:
 
 async def test_overlapping_and_repeated_revocations_keep_the_first_time(
     client,
-    headers,
     authority,
     pause,
     clock,
@@ -610,21 +645,21 @@ async def test_overlapping_and_repeated_revocations_keep_the_first_time(
         serve_issuances_from_the_test_database, authority, "race-revoke-01"
     )
     first_time = clock.now()
-    first = pause.start(client.delete(f"/admin/api-keys/{key_id}", headers=headers))
+    first = pause.start(_revoke(client, authority, key_id))
     await _held_after_its_write(pause, first)
     clock.set(first_time + 60)
-    second = pause.start(client.delete(f"/admin/api-keys/{key_id}", headers=headers))
+    second = pause.start(_revoke(client, authority, key_id))
     await _held_at_the_lock(pause, second, dialect, registry_database)
 
     pause.release.set()
     answers = await asyncio.wait_for(asyncio.gather(first, second), BOUND)
     clock.set(first_time + 120)
     # The first's answer is lost to its caller, who repeats the revocation.
-    repeat = await client.delete(f"/admin/api-keys/{key_id}", headers=headers)
+    repeat = await _revoke(client, authority, key_id)
 
-    assert [answer.status_code for answer in (*answers, repeat)] == [204, 204, 204]
+    assert [*answers, repeat] == [(204, None)] * 3
     assert (
-        await _revocation_times(client, headers, "race-revoke-01")
+        await _revocation_times(client, authority, "race-revoke-01")
         == (_at(first_time),) * 2
     )
     assert _revocation_lines(caplog) == [
@@ -643,7 +678,6 @@ class RollingBack(PausingIssuance):
 
 async def test_a_revocation_waiting_on_one_that_rolls_back_sets_the_time(
     client,
-    headers,
     authority,
     pause,
     clock,
@@ -670,7 +704,7 @@ async def test_a_revocation_waiting_on_one_that_rolls_back_sets_the_time(
         assert await asyncio.to_thread(pause.written.wait, BOUND)
         clock.set(clock.now() + 60)
         waiting = pause.start(
-            client.delete(f"/admin/api-keys/{key_id}", headers=headers)
+            _revoke(client, authority, key_id)
         )
         await _held_at_the_lock(pause, waiting, dialect, registry_database)
         pause.release.set()
@@ -680,9 +714,9 @@ async def test_a_revocation_waiting_on_one_that_rolls_back_sets_the_time(
         await asyncio.to_thread(first.join, BOUND)
 
     assert not first.is_alive() and len(failed) == 1
-    assert answer.status_code == 204
+    assert answer == (204, None)
     assert (
-        await _revocation_times(client, headers, "race-revoke-02")
+        await _revocation_times(client, authority, "race-revoke-02")
         == (_at(clock.now()),) * 2
     )
     assert _revocation_lines(caplog) == [
@@ -692,8 +726,8 @@ async def test_a_revocation_waiting_on_one_that_rolls_back_sets_the_time(
 
 async def test_a_revocations_lock_wait_that_expires_is_answered_busy_changing_nothing(
     client,
-    headers,
     authority,
+    waits,
     pause,
     clock,
     db_session,
@@ -705,30 +739,30 @@ async def test_a_revocations_lock_wait_that_expires_is_answered_busy_changing_no
     )
     open_issuance_database(registry_database, lock_wait_seconds=NO_WAIT)
     first_time = clock.now()
-    first = pause.start(client.delete(f"/admin/api-keys/{key_id}", headers=headers))
+    first = pause.start(_revoke(client, authority, key_id))
     await _held_after_its_write(pause, first)
     clock.set(first_time + 60)
 
-    busy = await asyncio.wait_for(
-        client.delete(f"/admin/api-keys/{key_id}", headers=headers), BOUND
+    status, busy = await asyncio.wait_for(
+        _revoke(client, authority, key_id), BOUND
     )
 
-    assert busy.status_code == 503, busy.text
-    assert busy.json() == {
+    assert status == 503, busy
+    assert busy == {
         "code": "revocation_busy",
-        "detail": busy.json()["detail"],
+        "detail": busy["detail"],
         "key_id": key_id,
     }
-    assert busy.headers["Retry-After"] == "1"
+    assert waits.stated == ["1"]
     assert not first.done()
     revoked_at = text("SELECT revoked_at FROM api_keys WHERE id = :id")
     assert db_session.execute(revoked_at, {"id": key_id}).scalar_one() is None
     db_session.rollback()
     pause.release.set()
     committed = await asyncio.wait_for(first, BOUND)
-    repeat = await client.delete(f"/admin/api-keys/{key_id}", headers=headers)
-    assert committed.status_code == 204 and repeat.status_code == 204
+    repeat = await _revoke(client, authority, key_id)
+    assert (committed, repeat) == ((204, None), (204, None))
     assert (
-        await _revocation_times(client, headers, "race-revoke-03")
+        await _revocation_times(client, authority, "race-revoke-03")
         == (_at(first_time),) * 2
     )

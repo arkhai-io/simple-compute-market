@@ -12,6 +12,9 @@ IMAGE_SUFFIX ?=
 # uv sync CLI instead; this variable is for local development only.
 DIST_DIR ?= ../../.dist
 
+# How many processes a parallel suite runs in; 0 runs it in one, for debugging.
+TEST_PROCESSES ?= 4
+
 # ==============================================================================
 # Installation & Setup
 # ==============================================================================
@@ -124,12 +127,12 @@ test-unit:
 	uv run pytest tests/unit/ -v
 
 test-integration:
-	uv run pytest tests/integration/ -v
+	uv run pytest -n $(TEST_PROCESSES) --dist worksteal tests/integration/ -v
 
 # The integration suite's PostgreSQL variants alone, against the server
 # ARKHAI_TEST_POSTGRES_URL names; the root Makefile's test-registry-postgres runs it.
 test-integration-postgres:
-	uv run pytest tests/integration/ -m postgresql -v
+	uv run pytest -n $(TEST_PROCESSES) --dist worksteal tests/integration/ -m postgresql -v
 
 # Run code quality checks
 lint:

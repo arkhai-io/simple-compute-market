@@ -37,6 +37,8 @@ class ConnectionSubmission(BaseModel):
     default, and the service refuses a version its kind's codec does not serve.
     """
 
+    model_config = ConfigDict(strict=True)
+
     kind: str = Field(min_length=1, description="The connection kind, e.g. 'ssh'.")
     version: int = Field(ge=1, description="The kind's payload version.")
     public: dict[str, Any] = Field(
@@ -66,7 +68,9 @@ class ConnectionView(BaseModel):
 
 
 class HostCreate(BaseModel):
-    """Body accepted by ``POST /api/v1/hosts/``."""
+    """Body accepted by ``POST /api/v1/hosts``."""
+
+    model_config = ConfigDict(strict=True)
 
     host_id: str = Field(description="The host's identity, e.g. 'kvm1' or 'bm-node-1'.")
     connection: ConnectionSubmission
@@ -86,6 +90,8 @@ class HostUpdate(BaseModel):
     A field the request omits is left as it is. ``pool_id`` alone tells an
     explicit ``null`` from an omitted field: ``null`` unplaces the host.
     """
+
+    model_config = ConfigDict(strict=True)
 
     connection: Optional[ConnectionSubmission] = Field(
         default=None, description="A replacement connection."
@@ -112,7 +118,7 @@ class HostResponse(BaseModel):
 
 
 class HostListResponse(BaseModel):
-    """Response body for ``GET /api/v1/hosts/``."""
+    """Response body for ``GET /api/v1/hosts``."""
 
     hosts: list[HostResponse]
     total: int
@@ -282,6 +288,8 @@ class HostDefinitionsDiff(BaseModel):
 
 class HostDefinitionsImportRequest(BaseModel):
     """Body accepted by ``POST /api/v1/hosts/definitions/import``."""
+
+    model_config = ConfigDict(strict=True)
 
     yaml_text: str = Field(
         description="Host definitions YAML with a top-level 'hosts' list."

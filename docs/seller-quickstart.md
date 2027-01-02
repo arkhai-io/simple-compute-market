@@ -266,7 +266,9 @@ you offer:
         default_max_duration_seconds: 86400
 ```
 
-A payments clause must state its `dispute_window_seconds`, and states a
+A payments option needs a dispute window: the clause's `dispute_window_seconds`, or,
+where the clause states none, the one its dispute authority's entry states. An option
+with neither is refused, that option alone. A clause states a
 `delivery_deadline_seconds` too, without which a default buyer refuses its
 options; "Offering on-demand and spot" below explains both.
 
@@ -280,7 +282,31 @@ Dispute authorities are root `Dispute` preferences followed by the registry's
 recommendations (enabled by default for a storefront), not a payments-service
 setting; an empty resolved list is reported at startup. See
 [dispute authority preferences](../openspec/specs/settlement-configuration/configuration.md#dispute-authority-preferences).
-The accepted option fixes its dispute authority for settlement and refunds.
+The accepted option fixes its dispute authority for settlement and refunds. A
+seller's own entry for an authority replaces the registry's recommendation of it
+whole:
+
+```yaml
+      Dispute:
+        - interface: arkhai.mediation.v1
+          origin: https://<DISPUTE_AUTHORITY>
+          account: "<AUTHORITY_ACCOUNT>"
+          record_key: "<AUTHORITY_RECORD_KEY>"
+          params: {}
+          rule_system: <RULE_SYSTEM>            # omit to take the authority's default
+          dispute_window_seconds: 1296000       # for clauses that state no window
+          advertisement:
+            mechanisms: [arkhai.payments.v1]
+            minimum_dispute_window_seconds: <ITS_MINIMUM>
+```
+
+A rule system is a named chain of adjudicators the authority rules a deal's cases by.
+The authority refuses no name: under one it does not hold, a deal's cases take its
+default, and an accepted deal cannot be corrected. So copy the name from
+`rule_systems` in the authority's public description, which its origin serves at `/`,
+and run `check-mediation`, below, as soon as the storefront has restarted with a name,
+yours or one the registry recommends. A storefront you start by hand is checked before
+it starts, since the command needs no running server.
 The API key is a secret setting: state it as `[Settlement.arkhai_payments]`
 `api_key` in `storefront.secrets.toml`, never in the values and never as a variable
 the configuration names. For a payments service whose certificate chains to a
@@ -294,7 +320,9 @@ the storefront builds, and reports the first step that failed (see
 A seller holding a `[[DisputeCredential]]` in the same overlay runs
 `market-storefront check-mediation --origin <the authority's origin>` the same
 way: one authenticated read at that authority with exactly the credential the
-storefront would use.
+storefront would use, then a check that the authority holds the rule system the
+storefront's options name
+([operator handbook, "Payments access"](operator-handbook.md#payments-access)).
 
 The full schema is at
 [`domains/vms/storefront/src/market_storefront/settings.toml`](../domains/vms/storefront/src/market_storefront/settings.toml).
@@ -783,8 +811,10 @@ agents:
   partial-period treatments the storefront services: `charged`, the buyer's stop
   paying for the period it started, and `returned`, a seller's stop and the term end
   returning the period in progress, which are the treatments the shipped presets
-  price. `setup: false` offers no setup charge beside the rate. Without the table no
-  recurring option publishes
+  price. `setup: false` offers no setup charge beside the rate; `setup: true` lets a
+  clause price one, as `recurring.setup_amount` in the asset's minor units, which the
+  buyer pays once, at approval, and the dispute authority returns when it rules the
+  deal never delivered. Without the table no recurring option publishes
   ([settlement consumer configuration](../openspec/specs/settlement-configuration/configuration.md#settlement-consumer-configuration-and-cutover)).
 - **The term.** A recurring option needs a finite term: `default_max_duration_seconds`,
   or a pool override's `max_duration_seconds`, bounds the longest deal, which
@@ -816,12 +846,19 @@ agents:
   A lease activated before its deadline keeps its capacity, while the storefront is
   not servicing its deal, until the operator ends it or the term ends
   ([operator handbook, "Serving rate deals"](operator-handbook.md#serving-rate-deals)).
-- **The dispute window.** `dispute_window_seconds` must cover the delivery deadline
+- **The dispute window.** An option's window is its clause's `dispute_window_seconds`,
+  or its dispute authority's entry's where the clause states none ("The storefront's
+  values" above). It must cover the delivery deadline
   the option publishes plus the minimum dispute window the option's dispute authority
   advertises (`minimum_dispute_window_seconds`); publication refuses an option short
   of it, that option alone (`dispute_window_before_delivery_deadline`). A clause
   stating no deadline publishes its pool's, so size its window for that value. The
   example's fifteen days cover its half-hour deadline beside a fourteen-day minimum.
+- **The rule system.** An option names the one its dispute authority's entry states,
+  or none, and then takes the authority's default. It decides who rules a deal's
+  cases, whether your own filing is ruled without a person among them. Name one once
+  your buyers run a release later than marketplace 0.5.0, whose buyers refuse an
+  option naming one.
 - **Payout.** A part's earnings stay held at the payments service until the part's
   stop plus the dispute window, and the service pays them out a fixed delay after
   that release: 7 days in live mode, by the payments service's own documentation.

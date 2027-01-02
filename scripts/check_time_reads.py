@@ -43,6 +43,8 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
+from api_specifications import without_generated
+
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT_ROOTS = ("core", "kit", "domains", "provisioning")
 LANE_DOUBLES = (
@@ -190,7 +192,7 @@ def check(root: Path = ROOT) -> tuple[list[Finding], Counter[str]]:
         if not source.is_dir():
             continue
         name = project.relative_to(root).as_posix()
-        for module in _walk_python(source):
+        for module in without_generated(root, _walk_python(source)):
             relative = module.relative_to(root).as_posix()
             found = reads(module.read_text(encoding="utf-8"), relative)
             findings += found

@@ -117,7 +117,7 @@ enforce = true
 [kind_allowlists.client]
 layers = ["core"]
 kinds = ["contracts"]
-distributions = ["arkhai-kit-identity"]
+distributions = ["arkhai-kit-identity", "arkhai-kit-signed-http"]
 enforce = true
 
 [kind_allowlists.dispute]
@@ -163,15 +163,6 @@ reason = "The registry is a deployed service under the carrier directory."
 
 [[overrides]]
 project = "arkhai-core-registry-client"
-layer = "kit"
-kind = "client"
-scope = []
-owner = "align-package-paths-with-layers"
-since = 2026-10-13
-reason = "A repository-wide client kit under the carrier directory."
-
-[[overrides]]
-project = "arkhai-core-storefront-client"
 layer = "kit"
 kind = "client"
 scope = []

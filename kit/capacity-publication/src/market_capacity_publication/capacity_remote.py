@@ -19,11 +19,8 @@ listing's durable binding without interpreting it, and ``CapacityDelta`` is
 a carrier in the same spirit. What moved is the mechanism that walks a
 feed, not the vocabulary.
 
-The buyer-facing HTTP client it polls through (``SiteCapacityClient``) lives
-in ``kit/site-client``, alongside the site-authority's other typed client
-(``SiteCapacityAdminClient``, operator resource registration/update). In this
-package that client can be named in the annotations; in core it could only be
-``Any``, to avoid a dependency core had no other reason to hold.
+It polls through whatever client the storefront supplies for the site
+(``SiteCapacityCalls``).
 """
 
 from __future__ import annotations
@@ -35,7 +32,8 @@ from typing import Any, Awaitable, Callable
 
 from core_storefront.aggregation import AggregateCapacityClient
 from core_storefront.capacity import CapacityDelta
-from market_site_client import SiteCapacityClient
+
+from .site_calls import SiteCapacityCalls
 
 logger = logging.getLogger(__name__)
 
@@ -167,7 +165,7 @@ def _delta_fields(event: Any) -> dict[str, Any]:
 
 
 async def preview_site_events(
-    client: SiteCapacityClient,
+    client: SiteCapacityCalls,
     cursor: SiteEventCursor,
 ) -> SiteEventPreview:
     """Report what the next cycle would do without doing any of it."""
@@ -209,7 +207,7 @@ async def preview_site_events(
 
 async def drain_site_events_once(
     aggregate: AggregateCapacityClient,
-    client: SiteCapacityClient,
+    client: SiteCapacityCalls,
     cursor: SiteEventCursor,
     *,
     full_reconcile: Callable[[], Awaitable[None]],
@@ -228,7 +226,7 @@ async def drain_site_events_once(
 
 async def _drain_site_events_locked(
     aggregate: AggregateCapacityClient,
-    client: SiteCapacityClient,
+    client: SiteCapacityCalls,
     cursor: SiteEventCursor,
     *,
     full_reconcile: Callable[[], Awaitable[None]],
@@ -299,7 +297,7 @@ async def _drain_site_events_locked(
 async def site_events_poller(
     aggregate: AggregateCapacityClient,
     site_name: str,
-    client: SiteCapacityClient,
+    client: SiteCapacityCalls,
     interval: float,
     *,
     full_reconcile: Callable[[], Awaitable[None]],

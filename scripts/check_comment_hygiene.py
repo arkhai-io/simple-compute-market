@@ -39,6 +39,8 @@ import re
 import sys
 from pathlib import Path
 
+from api_specifications import generated_folders
+
 ROOT = Path(__file__).resolve().parents[1]
 
 HISTORY_PATTERN = re.compile(
@@ -58,10 +60,12 @@ _DATED = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}-")
 
 def _files(root: Path, suffixes: tuple[str, ...], excluded: frozenset[str]) -> list[Path]:
     """Every file under `root` with one of `suffixes`, skipping `excluded`
-    directories at any depth, in a stable order."""
+    directories at any depth and generated code, in a stable order."""
+    generated = generated_folders(root)
     found: list[Path] = []
     for directory, subdirectories, names in os.walk(root):
-        subdirectories[:] = sorted(d for d in subdirectories if d not in excluded)
+        subdirectories[:] = sorted(
+            d for d in subdirectories if d not in excluded and Path(directory) / d not in generated)
         for name in sorted(names):
             if name.endswith(suffixes):
                 found.append(Path(directory) / name)

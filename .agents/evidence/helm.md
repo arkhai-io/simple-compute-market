@@ -45,10 +45,14 @@ create cluster --name <cluster>` once, then `HELM_CONTEXT=kind-<cluster>` and
    the upgrade, a warning on the `deploy` step — resumed, and each workload rolled
    out.
 5. **The served scenarios**, as a pod in the namespace (`helm test`), reaching
-   services by name; then the release's storefront check pods, each its own step —
-   `payments check <pod>` and `mediation check <pod>` — passing only on the pod's own
-   exit status of 0, their logs `<pod>.log` and their records in `summary.json`'s
-   `evidence.payments_checks` and `evidence.mediation_checks`.
+   services by name; then the release's check pods, each its own step — the
+   storefronts' `payments check <pod>` and `mediation check <pod>`, and `smoke test
+   <pod>` for the registry, the storefront and the provisioning service — passing only
+   on the pod's own exit status of 0, their logs `<pod>.log` and their records in
+   `summary.json`'s `evidence.payments_checks`, `evidence.mediation_checks` and
+   `evidence.smoke_tests`. A smoke test pod that skips a case still exits 0: its log
+   says which ran. The provisioning pod is given no administrator credential, so its
+   `provisioning_readonly` cases skip and `provisioning_security` alone runs.
 6. **Afterwards**, once the release has been touched, whatever the deploy or the
    scenarios did: the namespace's evidence kept and its workloads scaled to zero —
    only the scale-down when the checkout no longer holds the tree. An attempt that
@@ -140,8 +144,8 @@ that failed because the cluster could not be read is diagnosed like any failure.
 - `memory`: a memory sample failed;
 - `evidence`: that evidence was not kept, and its key is empty;
 - `scenario pod`: its exit status could not be read;
-- `payments check` or `mediation check`: the release renders no such check pod, so
-  no storefront's access is shown, or a check pod's exit status could not be read.
+- `payments check`, `mediation check` or `smoke test`: the release renders no such
+  pod, so nothing shows what it would, or a pod's exit status could not be read.
 
 **Every scenario.** When the owner's environment set `HELM_ALL_SCENARIOS=1` — the
 summary then lists no scenario as not run against Helm — the scenarios outside the
@@ -157,7 +161,8 @@ reported about the validation.
 ```markdown
 ## Helm
 
-Namespace: <the summary's namespace>. Scenario pod: <pod>, exit <status>. Peak
+Namespace: <the summary's namespace>. Scenario pod: <pod>, exit <status>. Check pods:
+<each pod, its exit status, and for a smoke test pod the cases it skipped>. Peak
 memory: <bytes, or none measured>. Warnings: <each warning step and what it means,
 or none>.
 
@@ -190,3 +195,6 @@ image is in use, the cleanup fails, and is rerun once the cause is gone.
 
 The scenarios this kind serves are the pipeline's, named as the pipeline guide says;
 a scenario the charts cannot serve is reported as not run here, never as passed.
+`registry`, `storefront`, `provisioning_readonly` and `provisioning_security` are this
+kind's own, run by its smoke test pods and by no pipeline lane; a case its pod skipped
+is reported as skipped, never as passed.

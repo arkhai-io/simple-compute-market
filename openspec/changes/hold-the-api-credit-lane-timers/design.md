@@ -54,7 +54,7 @@ rows, which every authority in every lane runs and no lane holds.
 
 **What the modules do about them.** Neither module takes a hold, and the lane's
 `conftest.py` defines no hold fixture. The deal module steps `alkahest-chain-probe`
-and then `listing-seed` once, through the canonical storefront client, before
+and then `listing-seed` once, through the storefront's generated client, before
 discovery; the loops are running while it does. The payment module steps nothing: it
 discovers the seeded listing because the seed's timer, or the deal module before it,
 has already published it. Every other loop runs on its timer beside the stages. The
@@ -65,13 +65,14 @@ chain passes its expiry depends on how many 30-second sweeps the earlier stages 
 time for. The payment module's buyer settles, and settles again from the run log,
 while `payment-reconciliation` is free to advance the same deal without it.
 
-**What a hold is built from.** The credits storefront serves the kit's lifecycle
-routes, and its admission admits the canonical client's administrator operations for
-them: pause, resume, a cycle of one loop, and a dry run
-(`domains/apicredits/storefront/src/apicredits_storefront/admission.py`;
-`controllers/lifecycle_controller.py`). The hold and step helpers every compute lane
-uses take a storefront administrator client or a registry administrator and nothing
-of a lane: `storefront_loops_held`, `assert_storefront_loops_held`,
+**What a hold is built from.** The credits storefront's specification declares the
+administrator's lifecycle operations, which the kit's handlers serve: pause, resume, a
+cycle of one loop, and a dry run
+(`domains/apicredits/storefront/src/apicredits_storefront/openapi.json`; `routes.py`).
+The lane reaches them through that storefront's generated client, whose methods are the
+canonical client's by other names (`admin_run_lifecycle_cycle_sync`, for one). The hold
+and step helpers every compute lane uses take the canonical storefront client's
+administrator, or a registry administrator, and nothing of a lane: `storefront_loops_held`, `assert_storefront_loops_held`,
 `registry_loops_held`, `advance_storefront` and `dry_run_storefront`
 (`e2e-tests/tests/e2e/roles/helpers/compute_deal.py`). The VM and bare-metal lanes'
 conftests build module-scoped fixtures named `storefront_loops_held` and

@@ -16,11 +16,17 @@ from market_core import (
     field_reference_json,
 )
 
-from registry_client.models import FilterSpecResponse
+from registry_client.generated.models.filter_declaration import FilterDeclaration
+from registry_client.generated.models.filter_specification import FilterSpecification
+from registry_client.generated.models.rfq_declaration import RfqDeclaration
 
-# Names the client's listing read takes for itself, the filter-spec ETag's query
-# parameter among them: a filter declared under one could not be sent.
-_RESERVED_PARAMETERS = frozenset({"etag", "filter_spec_etag", "limit", "offset", "publisher", "status"})
+# The search's own query parameters: a filter declared under one could not be sent.
+_RESERVED_PARAMETERS = frozenset(
+    {"filter_spec_etag", "limit", "offset", "publisher_identifier", "publisher_scheme", "status"}
+)
+
+#: What a registry's filters are declared in: of its listings, or of its RFQs.
+Vocabulary = FilterSpecification | RfqDeclaration
 
 
 class FilterVocabularyError(ValueError):
@@ -57,8 +63,18 @@ class _ResourceField:
     requires: tuple[str, ...] = ()
 
 
+def schema_identity(vocabulary: Vocabulary) -> tuple[str | None, int | None]:
+    """The id and version of the listing schema ``vocabulary`` is written for, or of the
+    one an RFQ declaration derives from; ``None`` for each where it names no schema."""
+
+    if isinstance(vocabulary, RfqDeclaration):
+        return vocabulary.derived_from["id"], vocabulary.derived_from["version"]
+    declared = vocabulary.var_schema
+    return (None, None) if declared is None else (declared.id, declared.version)
+
+
 def resource_query_descriptors(
-    filter_spec: FilterSpecResponse,
+    filter_spec: Vocabulary,
 ) -> tuple[FieldDescriptor, ...]:
     """Return the exact DSL vocabulary declared by one registry."""
 
@@ -68,7 +84,7 @@ def resource_query_descriptors(
 def compile_resource_query(
     source: str,
     *,
-    filter_spec: FilterSpecResponse,
+    filter_spec: Vocabulary,
     registry_url: str,
 ) -> CompiledResourceQuery:
     """Validate and compile ``source`` for one URL+ETag-bound registry spec."""
@@ -86,56 +102,30 @@ def compile_resource_query(
         _compile_comparison(comparison, by_name[comparison.field])
         for comparison in validated.comparisons
     )
+    schema_id, schema_version = schema_identity(filter_spec)
     return CompiledResourceQuery(
         registry_url=normalized_url,
         etag=filter_spec.etag,
-        schema_id=filter_spec.schema_id,
-        schema_version=filter_spec.schema_version,
+        schema_id=schema_id,
+        schema_version=schema_version,
         canonical_query=validated.render(),
         parameters=parameters,
     )
 
 
-def _resource_fields(filters: Iterable[dict[str, Any]]) -> tuple[_ResourceField, ...]:
+def _resource_fields(filters: Iterable[FilterDeclaration]) -> tuple[_ResourceField, ...]:
     fields: list[_ResourceField] = []
-    for index, raw in enumerate(filters):
-        if not isinstance(raw, dict):
-            raise FilterVocabularyError(
-                f"registry filter declaration {index} must be an object"
-            )
-        parameter = _required_string(raw, "name", index)
-        if parameter in _RESERVED_PARAMETERS:
+    for index, declared in enumerate(filters):
+        if declared.name in _RESERVED_PARAMETERS:
             raise FilterVocabularyError(
                 f"registry filter declaration {index} uses a reserved parameter"
             )
-        query_name = raw.get("query_name") or parameter
-        if not isinstance(query_name, str):
-            raise FilterVocabularyError(
-                f"registry filter declaration {index} has invalid query_name"
-            )
-        aliases_raw = raw.get("query_aliases") or []
-        if not isinstance(aliases_raw, list) or not all(
-            isinstance(alias, str) for alias in aliases_raw
-        ):
-            raise FilterVocabularyError(
-                f"registry filter declaration {index} has invalid query_aliases"
-            )
-        filter_op = _required_string(raw, "op", index)
-        alias_kind = raw.get("alias_kind")
-        if alias_kind is not None and alias_kind not in {"lower_bound", "upper_bound"}:
+        if declared.alias_kind not in {None, "lower_bound", "upper_bound"}:
             raise FilterVocabularyError(
                 f"registry filter declaration {index} has invalid alias_kind"
             )
-        requires_raw = raw.get("requires") or []
-        if not isinstance(requires_raw, list) or not all(
-            isinstance(target, str) and target for target in requires_raw
-        ):
-            raise FilterVocabularyError(
-                f"registry filter declaration {index} has invalid requires"
-            )
-        on_missing_raw = raw.get("on_missing", "fail")
         try:
-            on_missing = MissingValueRule(on_missing_raw)
+            on_missing = MissingValueRule(declared.on_missing)
         except ValueError as exc:
             raise FilterVocabularyError(
                 f"registry filter declaration {index} has invalid on_missing"
@@ -143,17 +133,17 @@ def _resource_fields(filters: Iterable[dict[str, Any]]) -> tuple[_ResourceField,
         fields.append(
             _ResourceField(
                 descriptor=FieldDescriptor(
-                    name=query_name,
-                    aliases=tuple(aliases_raw),
-                    value_type=_value_type(raw.get("value_type"), index),
-                    operators=_operators(filter_op, alias_kind, index),
+                    name=declared.query_name or declared.name,
+                    aliases=tuple(declared.query_aliases or ()),
+                    value_type=_value_type(declared.value_type, index),
+                    operators=_operators(declared.op, declared.alias_kind, index),
                     on_missing=on_missing,
-                    description=f"registry filter parameter {parameter}",
+                    description=f"registry filter parameter {declared.name}",
                 ),
-                parameter=parameter,
-                filter_op=filter_op,
-                alias_kind=alias_kind,
-                requires=tuple(requires_raw),
+                parameter=declared.name,
+                filter_op=declared.op,
+                alias_kind=declared.alias_kind,
+                requires=tuple(declared.requires or ()),
             )
         )
 
@@ -197,16 +187,7 @@ def _resolve_requires(fields: list[_ResourceField]) -> list[_ResourceField]:
     return resolved
 
 
-def _required_string(raw: dict[str, Any], key: str, index: int) -> str:
-    value = raw.get(key)
-    if not isinstance(value, str) or not value:
-        raise FilterVocabularyError(
-            f"registry filter declaration {index} has invalid {key}"
-        )
-    return value
-
-
-def _value_type(value: Any, index: int) -> QueryValueType:
+def _value_type(value: str, index: int) -> QueryValueType:
     mapping = {
         "string": QueryValueType.STRING,
         "address": QueryValueType.STRING,
@@ -219,7 +200,7 @@ def _value_type(value: Any, index: int) -> QueryValueType:
     }
     try:
         return mapping[value]
-    except (KeyError, TypeError) as exc:
+    except KeyError as exc:
         raise FilterVocabularyError(
             f"registry filter declaration {index} has invalid value_type"
         ) from exc

@@ -25,14 +25,13 @@ from bare_metal_provisioning_adapter.services.mock_output import (
 from compute_provisioning_service import container as _container_module
 from compute_provisioning_ansible import MockAnsibleRunner
 from compute_provisioning.jobs.queue import AsyncJobQueue
-from compute_provisioning_client import ComputeProvisioningError
+from compute_provisioning_client import RefusalError
 from compute_provisioning_contracts import (
     ACCESS_DELIVERY_KIND,
-    CREATE_JOB_RESULT_KIND,
     AccessDelivery,
+    CREATE_JOB_RESULT_KIND,
     CreateJobResult,
     LeaseTermination,
-    MockJobEvaluation,
 )
 
 from .bare_metal_deal import (
@@ -45,6 +44,7 @@ from .bare_metal_deal import (
     create_job_id,
     schedule,
 )
+from .conftest import stated
 from .reservation_state import activate
 
 
@@ -83,17 +83,23 @@ async def test_a_held_grant_runs_through_the_bare_metal_mock(
     clients, job_queue = client_and_queue
     capacity_reservation_id = await _scheduled(clients, "escrow-bm-mock")
     await test_client.add_bare_metal_mock_rule(
-        rule_id="grant-gate",
-        match={"action": NODE_GRANT_ACCESS_ACTION, "host_id": HOST_ID},
-        pause_before_result=True,
+        {
+            "rule_id": "grant-gate",
+            "match": {"action": NODE_GRANT_ACCESS_ACTION, "host_id": HOST_ID},
+            "pause_before_result": True,
+        },
     )
 
     preview = await test_client.evaluate_bare_metal_job(
-        HOST_ID, action=NODE_GRANT_ACCESS_ACTION
+        {"host": HOST_ID, "action": NODE_GRANT_ACCESS_ACTION}
     )
-    assert preview == MockJobEvaluation(
-        params_valid=True, host_exists=True, rule_matched="grant-gate", would_pause=True
-    )
+    assert preview.to_dict() == {
+        "params_valid": True,
+        "host_exists": True,
+        "rule_matched": "grant-gate",
+        "would_pause": True,
+        "errors": [],
+    }
 
     dispatched, first_dispatch = _record_dispatches(job_queue)
     await begin(clients, capacity_reservation_id, "escrow-bm-mock")
@@ -108,17 +114,17 @@ async def test_a_held_grant_runs_through_the_bare_metal_mock(
     rules = await test_client.list_bare_metal_mock_rules()
     assert (rules[0].rule_id, rules[0].paused, rules[0].waiting) == ("grant-gate", True, 1)
     # A bare-metal rule is installed through bare metal's mount alone.
-    assert await test_client.list_mock_rules() == []
+    assert await test_client.list_vm_mock_rules() == []
     job = _container_module.resolved_job_engine.get_job(grant_job_id)
     assert job.status not in {"succeeded", "failed"}
 
-    await test_client.resume_bare_metal_rule("grant-gate")
+    await test_client.resume_bare_metal_mock_rule("grant-gate")
     finished = await test_client.wait_for_job(grant_job_id, timeout=5.0)
 
-    assert finished["status"] == "succeeded", finished
+    assert finished.status == "succeeded", finished
     # The grant's result is the family's delivery evidence for the host.
-    assert finished["result"]["result_kind"] == CREATE_JOB_RESULT_KIND
-    created = CreateJobResult.model_validate(finished["result"]["value"])
+    assert finished.result.result_kind == CREATE_JOB_RESULT_KIND
+    created = CreateJobResult.model_validate(finished.result.value)
     (endpoint,) = created.evidence.endpoints
     assert (endpoint.protocol, endpoint.host, endpoint.port) == ("ssh", SSH_HOST, 2201)
     assert endpoint.user
@@ -139,9 +145,11 @@ async def test_cancelling_a_held_grant_ends_its_execution_without_a_resume(
     provisioning_client, job_queue = client_and_queue
     capacity_reservation_id = await _scheduled(provisioning_client, "escrow-bm-mock-cancel")
     await test_client.add_bare_metal_mock_rule(
-        rule_id="grant-gate",
-        match={"action": NODE_GRANT_ACCESS_ACTION, "host_id": HOST_ID},
-        pause_before_result=True,
+        {
+            "rule_id": "grant-gate",
+            "match": {"action": NODE_GRANT_ACCESS_ACTION, "host_id": HOST_ID},
+            "pause_before_result": True,
+        },
     )
     await begin(provisioning_client, capacity_reservation_id, "escrow-bm-mock-cancel")
     grant_job_id = create_job_id(capacity_reservation_id)
@@ -149,7 +157,7 @@ async def test_cancelling_a_held_grant_ends_its_execution_without_a_resume(
         bare_metal_runner.rules.wait_until_held("grant-gate"), timeout=5.0
     )
 
-    await provisioning_client.family.cancel_job(grant_job_id)
+    await provisioning_client.operator.cancel_job(grant_job_id)
 
     await asyncio.wait_for(
         bare_metal_runner.rules.wait_until_released("grant-gate"), timeout=5.0
@@ -178,29 +186,31 @@ async def test_a_mocked_grant_of_a_pinned_host_serves_no_identity(
     await schedule(clients, capacity_reservation_id)
     fulfillment_id = await begin(clients, capacity_reservation_id, "escrow-bm-mock-identity")
     finished = await test_client.wait_for_job(create_job_id(capacity_reservation_id), timeout=5.0)
-    assert finished["status"] == "succeeded", finished
+    assert finished.status == "succeeded", finished
     activate(capacity_reservation_id, "provisioned-escrow-bm-mock-identity")
 
-    with pytest.raises(ComputeProvisioningError) as refused:
-        await clients.family.get_fulfillment_endpoint_identity(fulfillment_id)
-    assert refused.value.status_code == 404
-    assert "endpoint_identity_not_recorded" in str(refused.value)
+    with pytest.raises(RefusalError) as refused:
+        await clients.storefront.get_fulfillment_endpoint_identity(fulfillment_id)
+    assert refused.value.status == 404
+    assert "endpoint_identity_not_recorded" in str(refused.value.body)
 
 
 async def test_a_bare_metal_rule_can_fail_a_grant(test_client, client_and_queue) -> None:
     clients, _ = client_and_queue
     capacity_reservation_id = await _scheduled(clients, "escrow-bm-mock-fail")
     await test_client.add_bare_metal_mock_rule(
-        rule_id="grant-fails",
-        match={"action": NODE_GRANT_ACCESS_ACTION},
-        fail_with="host unreachable",
+        {
+            "rule_id": "grant-fails",
+            "match": {"action": NODE_GRANT_ACCESS_ACTION},
+            "fail_with": "host unreachable",
+        },
     )
 
     await begin(clients, capacity_reservation_id, "escrow-bm-mock-fail")
     finished = await test_client.wait_for_job(create_job_id(capacity_reservation_id), timeout=5.0)
 
-    assert finished["status"] == "failed"
-    assert "host unreachable" in finished["error"]
+    assert finished.status == "failed"
+    assert "host unreachable" in finished.error
 
 
 async def test_a_rule_installed_through_vms_mount_is_not_bare_metals(
@@ -208,29 +218,29 @@ async def test_a_rule_installed_through_vms_mount_is_not_bare_metals(
 ) -> None:
     """A catch-all rule installed through VM's mount is in VM's rules alone:
     bare metal's routes neither list it nor evaluate a job against it."""
-    await test_client.add_mock_rule(rule_id="vm-catch-all", match={}, fail_with="VM rule met")
+    await test_client.add_vm_mock_rule({"rule_id": "vm-catch-all", "match": {}, "fail_with": "VM rule met"})
 
-    preview = await test_client.evaluate_bare_metal_job(HOST_ID, action=NODE_GRANT_ACCESS_ACTION)
+    preview = await test_client.evaluate_bare_metal_job({"host": HOST_ID, "action": NODE_GRANT_ACCESS_ACTION})
 
     assert preview.rule_matched is None
     assert await test_client.list_bare_metal_mock_rules() == []
     assert bare_metal_runner.list_rules() == []
-    assert [rule.rule_id for rule in await test_client.list_mock_rules()] == ["vm-catch-all"]
+    assert [rule.rule_id for rule in await test_client.list_vm_mock_rules()] == ["vm-catch-all"]
 
 
 async def test_bare_metal_rule_routes_refuse_an_unknown_resume(test_client) -> None:
-    with pytest.raises(ComputeProvisioningError) as refused:
-        await test_client.resume_bare_metal_rule("missing")
-    assert refused.value.status_code == 404
+    with pytest.raises(RefusalError) as refused:
+        await test_client.resume_bare_metal_mock_rule("missing")
+    assert refused.value.status == 404
 
 
 async def _converge(clients) -> None:
     """One convergence cycle, stepped while the timer-driven loop is held."""
-    await clients.family.pause_fulfillment_convergence()
+    await clients.operator.pause_fulfillment_convergence()
     try:
-        await clients.family.advance_fulfillment_convergence_cycle()
+        await clients.operator.advance_fulfillment_convergence_cycle()
     finally:
-        await clients.family.resume_fulfillment_convergence()
+        await clients.operator.resume_fulfillment_convergence()
 
 
 async def test_a_grant_is_delivered_through_convergence_and_reclaimed_from_its_parameters(
@@ -245,13 +255,13 @@ async def test_a_grant_is_delivered_through_convergence_and_reclaimed_from_its_p
     fulfillment_id = await begin(clients, capacity_reservation_id, "escrow-bm-delivered")
     grant_job_id = create_job_id(capacity_reservation_id)
     granted = await test_client.wait_for_job(grant_job_id, timeout=5.0)
-    assert granted["status"] == "succeeded", granted
+    assert granted.status == "succeeded", granted
 
     await _converge(clients)
 
-    status = await clients.family.get_fulfillment_status(fulfillment_id)
+    status = await clients.operator.get_fulfillment_status(fulfillment_id)
     assert status.state == "active"
-    result = await clients.family.get_fulfillment_result(fulfillment_id)
+    result = await clients.operator.get_fulfillment_result(fulfillment_id)
     assert result.payload["domain_result"]["kind"] == ACCESS_DELIVERY_KIND
     delivery = AccessDelivery.model_validate(result.payload["domain_result"]["payload"])
     (endpoint,) = delivery.endpoints
@@ -260,14 +270,14 @@ async def test_a_grant_is_delivered_through_convergence_and_reclaimed_from_its_p
     assert delivery.credentials == ()
     assert len(result.payload["provisioned_resources"]) == 1
 
-    await clients.family.terminate_lease(capacity_reservation_id, LeaseTermination())
+    await clients.operator.terminate_lease(capacity_reservation_id, stated(LeaseTermination()))
     await _converge(clients)
 
-    listed = await clients.family.list_jobs(capacity_reservation_id=capacity_reservation_id)
+    listed = await clients.operator.list_jobs(capacity_reservation_id=capacity_reservation_id)
     reclaim = next(job for job in listed.jobs if job.job_id != grant_job_id)
     assert listed.total == 2
     assert reclaim.capacity_reservation_id == capacity_reservation_id
-    grant_params = (await clients.family.get_job(grant_job_id)).params
+    grant_params = (await clients.operator.get_job(grant_job_id)).params
     # Both jobs' stored parameters carry the access playbook the harness
     # configures.
     assert grant_params["playbook_path"] == "/fake/bare-metal-node-access.yml"
@@ -277,12 +287,12 @@ async def test_a_grant_is_delivered_through_convergence_and_reclaimed_from_its_p
         "reclaim_policy": "remove_lease_key",
     }
     reclaimed = await test_client.wait_for_job(reclaim.job_id, timeout=5.0)
-    assert reclaimed["status"] == "succeeded", reclaimed
+    assert reclaimed.status == "succeeded", reclaimed
     await asyncio.wait_for(job_queue.wait_until_idle(), timeout=5.0)
 
     await _converge(clients)
 
-    assert (await clients.family.get_fulfillment_status(fulfillment_id)).state == "torn_down"
+    assert (await clients.operator.get_fulfillment_status(fulfillment_id)).state == "torn_down"
 
 
 # A tenant-facing route on RFC 5737 documentation addresses: development fixture
@@ -303,16 +313,16 @@ async def test_a_shipped_form_grant_becomes_active_on_the_hosts_tenant_route(
     await schedule(clients, capacity_reservation_id)
     fulfillment_id = await begin(clients, capacity_reservation_id, "escrow-bm-route")
     granted = await test_client.wait_for_job(create_job_id(capacity_reservation_id), timeout=5.0)
-    assert granted["status"] == "succeeded", granted
+    assert granted.status == "succeeded", granted
 
     await _converge(clients)
 
-    assert (await clients.family.get_fulfillment_status(fulfillment_id)).state == "active"
-    result = await clients.family.get_fulfillment_result(fulfillment_id)
+    assert (await clients.operator.get_fulfillment_status(fulfillment_id)).state == "active"
+    result = await clients.operator.get_fulfillment_result(fulfillment_id)
     delivery = AccessDelivery.model_validate(result.payload["domain_result"]["payload"])
     (endpoint,) = delivery.endpoints
     assert (endpoint.protocol, endpoint.host, endpoint.port) == ("ssh", TENANT_HOST, TENANT_PORT)
-    created = CreateJobResult.model_validate(granted["result"]["value"])
+    created = CreateJobResult.model_validate(granted.result.value)
     assert endpoint.user == created.detail["ssh_user"]
     # The fact's own host and port, the provisioner's route, are detail only.
     assert (created.detail["host"], created.detail["port"]) == (SSH_HOST, "2201")
@@ -341,20 +351,22 @@ async def test_a_grant_naming_another_tenant_leaves_the_fulfillment_failed(
         },
     )
     await test_client.add_bare_metal_mock_rule(
-        rule_id="other-tenant",
-        match={"action": NODE_GRANT_ACCESS_ACTION},
-        result_stdout=other_tenant,
+        {
+            "rule_id": "other-tenant",
+            "match": {"action": NODE_GRANT_ACCESS_ACTION},
+            "result_stdout": other_tenant,
+        },
     )
 
     fulfillment_id = await begin(clients, capacity_reservation_id, "escrow-bm-other-tenant")
     granted = await test_client.wait_for_job(create_job_id(capacity_reservation_id), timeout=5.0)
-    assert granted["status"] == "succeeded", granted
-    created = CreateJobResult.model_validate(granted["result"]["value"])
+    assert granted.status == "succeeded", granted
+    created = CreateJobResult.model_validate(granted.result.value)
     assert created.evidence is None
     assert created.detail["mismatch"].startswith("ssh_user:")
 
     await _converge(clients)
 
-    status = await clients.family.get_fulfillment_status(fulfillment_id)
+    status = await clients.operator.get_fulfillment_status(fulfillment_id)
     assert status.state == "failed"
     assert "delivery evidence" in (status.failure_message or "")

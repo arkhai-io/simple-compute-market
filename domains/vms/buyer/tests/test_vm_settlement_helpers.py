@@ -5,6 +5,7 @@ import pytest
 import typer
 from arkhai_vms import make_vm_provision_terms
 from core_buyer.buyer_config import ResolvedBuyerIdentity
+from identity_helpers import BUYER_SIGNER, seller_principals
 from market_identity import (
     Ed25519Signer,
 )
@@ -105,13 +106,11 @@ def test_make_vm_provision_terms_uses_compute_compat_shape():
     assert terms.kind == "compute.v1"
 
 
-def test_alkahest_resume_settles_without_restating_negotiated_terms(monkeypatch):
-    """Settlement names the accepted negotiation and the EVM address only.
+def _alkahest_resume(monkeypatch):
+    """An accepted Alkahest run whose escrow exists and whose settle is accepted; gives the
+    settle submitted and the log's ends."""
 
-    The SSH key and chain are the accepted negotiation's, read by the
-    storefront; a rotated local SSH key is never consulted.
-    """
-    buyer = Ed25519Signer(b"\x34" * 32)
+    buyer = BUYER_SIGNER
     accepted_ssh = "ssh-ed25519 accepted-key"
     deal = SimpleNamespace(
         agreement=None,
@@ -146,14 +145,14 @@ def test_alkahest_resume_settles_without_restating_negotiated_terms(monkeypatch)
         seller_wallet_address=None,
         buyer_principal=buyer.identity,
     )
-    submitted = {}
+    submitted, ends = {}, []
 
     class _Log:
         def event(self, *_args, **_kwargs):
             return None
 
-        def end(self, *_args, **_kwargs):
-            return None
+        def end(self, status, **fields):
+            ends.append((status, fields))
 
     monkeypatch.setattr(
         common,
@@ -181,7 +180,7 @@ def test_alkahest_resume_settles_without_restating_negotiated_terms(monkeypatch)
     monkeypatch.setattr(
         settle_cli,
         "make_deal_publisher_trust_resolver",
-        lambda *_a, **_k: lambda: None,
+        lambda *_a, **_k: seller_principals,
     )
     monkeypatch.setattr(settle_cli, "open_run_log", lambda *_a, **_k: _Log())
     monkeypatch.setattr(
@@ -194,11 +193,17 @@ def test_alkahest_resume_settles_without_restating_negotiated_terms(monkeypatch)
         "submit_settlement_request",
         lambda **kwargs: submitted.update(kwargs) or {"status": "provisioning"},
     )
-    monkeypatch.setattr(
-        settlement_stages,
-        "wait_for_settlement",
-        lambda **_kwargs: {"status": "ready"},
-    )
+    return submitted, ends
+
+
+def test_alkahest_resume_settles_without_restating_negotiated_terms(monkeypatch, seller):
+    """Settlement names the accepted negotiation and the EVM address only.
+
+    The SSH key and chain are the accepted negotiation's, read by the
+    storefront; a rotated local SSH key is never consulted.
+    """
+    submitted, _ = _alkahest_resume(monkeypatch)
+    seller.answer = lambda _request: {"status": "ready"}
 
     result = settle_cli.run_settle_from_log(
         run_id="run-accepted-ssh",
@@ -206,11 +211,26 @@ def test_alkahest_resume_settles_without_restating_negotiated_terms(monkeypatch)
         settlement_timeout=1,
     )
 
-    assert result == {"status": "ready"}
+    assert result["status"] == "ready"
     assert submitted["payload"] == {
         "negotiation_id": "neg-accepted-ssh",
         "buyer_evm_address": "0x" + "66" * 20,
     }
+
+
+def test_a_status_read_the_storefront_refuses_ends_the_resumed_run_with_its_reason(
+    monkeypatch, capsys, seller
+):
+    _, ends = _alkahest_resume(monkeypatch)
+    seller.answer = lambda _request: (404, {"detail": "no such escrow"})
+
+    with pytest.raises(typer.Exit) as exited:
+        settle_cli.run_settle_from_log(run_id="run-refused", poll_interval=0, settlement_timeout=1)
+
+    assert exited.value.exit_code == 1
+    assert "no such escrow" in capsys.readouterr().err
+    [(status, fields)] = ends
+    assert status == "error" and "no such escrow" in fields["error"]
 
 
 def test_current_accepted_state_without_provision_terms_never_uses_config():

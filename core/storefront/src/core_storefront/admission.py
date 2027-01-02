@@ -1,12 +1,10 @@
 """The storefront's admission core: every storefront route admits through it.
 
-A storefront authenticates inside its routes, in the admission core's dependency
-form: each route takes a :class:`~market_authenticated_requests.RouteAdmission`
-naming its operation, the roles it admits, how an exact retry is resolved, and,
-for an operation acting on one object, how that object's identifier is derived.
-The composition wraps the whole application with the core
-(:func:`market_authenticated_requests.install`), so every answer naming a request
-is signed, a path no route serves included.
+A storefront's specification declares each route's operation, the roles it admits, how an
+exact retry is resolved, and, for an operation acting on one object, how that object's
+identifier is derived. The composition serves those routes and wraps the whole application
+with the core (:func:`market_authenticated_requests.install_service`), so every answer
+naming a request is signed, a path no route serves included.
 
 The core is built as the routes are imported, before the lifespan resolves the
 storefront's signer and opens its database, so the signer, the trust and the
@@ -47,11 +45,6 @@ SERVICE_ROLE = "service"
 #: ``POST /api/v1/admin/time``. It acts on no target object. Under injected
 #: time the core exempts it from both freshness bounds, every other check kept.
 ADMIN_TIME_OPERATION = "admin_time"
-
-#: The paths every storefront serves without authentication, beside the OpenAPI
-#: pages :meth:`market_authenticated_requests.Unauthenticated.of` adds.
-STOREFRONT_UNAUTHENTICATED_PATHS: tuple[str, ...] = ("/health",)
-
 
 #: The configuration section of the admission core's settings, read in any letter
 #: case as every storefront section is.
@@ -103,7 +96,7 @@ class AnyVerifiedPrincipal:
 class SignedOutcomeCaptures:
     """The core's signed-outcome hook, dispatching each answer by its operation.
 
-    A route that keeps evidence of its signed exchange registers a capture for
+    A storefront that keeps evidence of a signed exchange registers a capture for
     its operations; the capture receives every signed answer to a verified
     request for them -- refusals and recorded answers to exact retries included
     -- and decides from the response's status what it keeps. An answer to an
@@ -173,7 +166,6 @@ __all__ = [
     "BUYER_ROLE",
     "SELLER_ROLE",
     "SERVICE_ROLE",
-    "STOREFRONT_UNAUTHENTICATED_PATHS",
     "AnyVerifiedPrincipal",
     "SignedOutcomeCaptures",
     "authenticated_requests_settings",

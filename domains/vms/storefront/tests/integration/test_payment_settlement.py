@@ -16,14 +16,13 @@ from dataclasses import replace
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
-import httpx
 from unittest.mock import patch
 
+import injected_time
 import pytest
 import pytest_asyncio
 from arkhai_vms import make_vm_provision_terms
 from core_storefront.domain_registry import StorefrontThreadBinding
-from fastapi import FastAPI
 from market_arkhai_payments import (
     ArkhaiPaymentsConfig,
     PaymentSellerStage,
@@ -35,13 +34,12 @@ from market_arkhai_mediation.fixtures.authority import MediationContractFake
 from market_core import ImmutableFulfillmentCapability
 from market_core.schemas import Agreement, SettlementOption, derive_settlement_option_id
 from market_identity import Ed25519Signer, TrustedIdentitySet
-from storefront_client import StorefrontClient, StorefrontClientError
+from vm_storefront_client import RefusalError, request_identity
 
 import market_storefront.container as _container
 import market_storefront.admission as admission
 from market_authenticated_requests import REPLAY_TABLE
 from request_replay.harness import DoubleDispatchCase, run_double_dispatch, sqlite_snapshot
-from market_storefront.controllers.settle_controller import router, settlements_router
 from market_storefront.domain_runtime import (
     build_vm_storefront_domain,
     build_vm_storefront_registry,
@@ -53,12 +51,13 @@ from market_storefront.failure_actions import (
 )
 from market_storefront.payment_settlement import VmPaymentsCoordinator
 from market_storefront.deal_lifecycle import VmDealLifecycle
-from market_deal_servicing import create_lifecycle_router, EndSession, PhysicalResult
+from market_deal_servicing import EndSession, PhysicalResult
 from market_deal_servicing.evidence import transaction
 from market_storefront_kit.dispute_configuration import RegistryDisputePolicy
 from market_storefront.publication_binding import prepare_vm_listing_binding
 from market_storefront.utils.migrations import migrate_storefront_database
 from market_storefront.utils.sqlite_client import SQLiteClient
+from tests.admission import application, client_of, served
 from tests._settings_overrides import settings_overrides
 
 PAYER = "11111111-1111-4111-8111-111111111111"
@@ -253,13 +252,7 @@ async def _seed(
 
 
 def _client(signer, role, transport):
-    return StorefrontClient(
-        "http://test",
-        signer=signer,
-        caller_role=role,
-        expected_publishers=TrustedIdentitySet(identities=(SELLER.identity,)),
-        transport=transport,
-    )
+    return client_of(None, signer, role, publisher=SELLER.identity, transport=transport)
 
 
 class Harness(SimpleNamespace):
@@ -325,12 +318,8 @@ async def _harness(
         arkhai_payments_stage=stage,
         lifecycle=lifecycle,
     )
-    app = FastAPI()
-    app.include_router(router)
-    app.include_router(settlements_router)
-    app.include_router(create_lifecycle_router(lifecycle.routes, core=admission.core))
-    app = admission.install_admission(app)
-    transport = httpx.ASGITransport(app=app)
+    app = application()
+    transport = served(app)
     return Harness(
         db=db,
         payments=payments,
@@ -339,6 +328,7 @@ async def _harness(
         coordinator=coordinator,
         lifecycle=lifecycle,
         actions=list(actions),
+        app=app,
         transport=transport,
         buyer=_client(BUYER, "buyer", transport),
         seller=_client(SELLER, "seller", transport),
@@ -383,9 +373,9 @@ async def make(tmp_path):
 
 
 async def _status_code(call) -> int:
-    with pytest.raises(StorefrontClientError) as exc:
+    with pytest.raises(RefusalError) as exc:
         await call()
-    return exc.value.status_code
+    return exc.value.status
 
 
 @pytest.mark.asyncio
@@ -397,7 +387,7 @@ async def test_settlement_is_pending_until_a_verified_receipt_then_delivers_once
             ("10000", NEGOTIATION),
         )
     pending = await h.settle()
-    assert pending.pending and pending.retryable
+    assert pending.status == "pending" and pending.retryable
     assert pending.settlement_ref == h.data.transaction_id
     assert pending.escrow_uid == NEGOTIATION
     assert h.delivery.starts == []
@@ -417,11 +407,8 @@ async def test_settlement_is_pending_until_a_verified_receipt_then_delivers_once
     repeated = await h.settle()
     assert repeated.status == "ready"
     assert h.delivery.starts == [NEGOTIATION]
-    page = await h.administrator.authenticated_request(
-        "GET", "/api/v1/admin/lifecycle", role="admin", operation="lifecycle_list"
-    )
-    assert [deal["negotiation_id"] for deal in page["deals"]] == [NEGOTIATION]
-    assert page["deals"][0]["commitment_ref"] == h.data.transaction_id
+    [deal] = (await h.administrator.lifecycle_list()).deals
+    assert (deal.negotiation_id, deal.commitment_ref) == (NEGOTIATION, h.data.transaction_id)
 
 
 @pytest.mark.asyncio
@@ -521,18 +508,10 @@ async def test_a_mechanism_whose_entry_has_no_refund_is_a_conflict(make):
 async def test_a_buyer_cannot_refund(make):
     h = await make()
     h.serve()
-    buyer_as_seller = StorefrontClient(
-        "http://test",
-        signer=BUYER,
-        caller_role="seller",
-        expected_publishers=TrustedIdentitySet(identities=(SELLER.identity, BUYER.identity)),
-        transport=h.transport,
-    )
-    try:
-        with pytest.raises(StorefrontClientError):
+    async with _client(BUYER, "seller", h.transport) as buyer_as_seller:
+        with pytest.raises(RefusalError) as refused:
             await buyer_as_seller.refund_settlement(NEGOTIATION)
-    finally:
-        await buyer_as_seller.close()
+    assert refused.value.status == 403
     assert h.payments.count("reverse") == 0
 
 
@@ -842,15 +821,16 @@ async def test_a_settle_retried_after_its_deal_moved_on_changes_nothing(make):
         await h.settle()
         await h.delivered()
 
-    async def settle(request_id):
-        return (await h.buyer.settle_agreement(NEGOTIATION, request_id=request_id)).status
+    async def settle(headers):
+        return (await h.buyer.settle_agreement(NEGOTIATION, _headers=headers)).status
 
+    once = request_identity(request_id="settle-once", origin=injected_time.now())
     await run_double_dispatch(
         DoubleDispatchCase(
             operation="settle_escrow",
-            request=lambda: settle("settle-once"),
+            request=lambda: settle(once),
             later_write=later_write,
-            exact_retry=lambda: settle("settle-once"),
+            exact_retry=lambda: settle(once),
             current_answer=lambda: settle(None),
         ),
         snapshot=lambda: _servicing_snapshot(h),
@@ -865,15 +845,16 @@ async def test_a_refund_retried_after_a_later_settle_changes_nothing(make):
     h = await make()
     h.serve()
 
-    async def refund(request_id):
-        return (await h.seller.refund_settlement(NEGOTIATION, request_id=request_id)).status
+    async def refund(headers):
+        return (await h.seller.refund_settlement(NEGOTIATION, _headers=headers)).status
 
+    once = request_identity(request_id="refund-once", origin=injected_time.now())
     await run_double_dispatch(
         DoubleDispatchCase(
             operation="refund_settlement",
-            request=lambda: refund("refund-once"),
+            request=lambda: refund(once),
             later_write=h.settle,
-            exact_retry=lambda: refund("refund-once"),
+            exact_retry=lambda: refund(once),
             current_answer=lambda: refund(None),
         ),
         snapshot=lambda: _servicing_snapshot(h),

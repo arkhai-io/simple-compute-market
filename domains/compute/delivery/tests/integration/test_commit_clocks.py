@@ -2,9 +2,8 @@
 
 Library integration: the path over the real servicing journal, committing
 through the production aggregate and site clients, over ``ASGITransport``, to
-`kit/site`'s capacity router over a real ledger, mounted under
-`kit/authenticated-requests`' admission core over the site's route contracts,
-as a hosting service composes it. The storefront's journal reads the rig's
+`kit/site`'s capacity handlers over a real ledger, served through
+`kit/authenticated-requests`' admission core, as a hosting service composes it. The storefront's journal reads the rig's
 clock and the site reads the process time source, set apart by an offset, so
 each side measures the deal's accepted deadline on a clock of its own; the
 signed hop between them reads the process source at both ends, so the offset
@@ -35,15 +34,13 @@ from typing import Any
 
 import injected_time
 import pytest
+from compute_provisioning_client import ProvisioningSite
 from core_storefront.aggregation import AggregateCapacityClient
-from fastapi import FastAPI
 from httpx import ASGITransport
 from injected_time import InjectedTime
 from market_authenticated_requests import (
     SQLITE_REPLAY_TABLE_MIGRATION,
     AdmissionCore,
-    Unauthenticated,
-    install,
     sqlite_replay_store,
 )
 from market_capacity_publication import CapacityEffects
@@ -52,9 +49,7 @@ from market_schema_migrations import Chain, Floor, SqliteMigrationConnection, mi
 from market_schema_migrations.sqlalchemy_adapter import SqlAlchemyMigrationConnection
 from market_site import CapacityLedgerService
 from market_site import migrations as site_migrations
-from market_site.auth import CAPACITY_ROUTE_CONTRACTS, SiteRouteTable
-from market_site.router import make_capacity_router
-from market_site_client import SiteCapacityClient
+from market_site.fixtures.application import site_application
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import NullPool
@@ -112,7 +107,7 @@ def _replay_store(path: Path) -> Any:
 
 
 def _site(tmp_path: Path) -> tuple[Any, CapacityLedgerService]:
-    """The site's capacity router over a ledger, on a file its migrations built,
+    """The site's capacity operations over a ledger, on a file its migrations built,
     holding one VM host in a pool resolving a deadline above the deal's."""
     engine = create_engine(f"sqlite:///{tmp_path / 'site.sqlite'}", poolclass=NullPool)
     chain = Chain(
@@ -134,17 +129,12 @@ def _site(tmp_path: Path) -> tuple[Any, CapacityLedgerService]:
     ledger.register_resource(
         resource_id="compute-kvm1-001", pool_id=POOL, host_id="kvm1", total_units=8,
     )
-    app = FastAPI()
-    app.include_router(make_capacity_router(lambda: ledger), prefix="/api/v1")
     core = AdmissionCore(
         signer=lambda: SITE_AUTHORITY_SIGNER,
         trust=lambda role: TrustedIdentitySet(identities=(STOREFRONT_SIGNER.identity,)),
         store=_replay_store(tmp_path / "replay.sqlite"),
     )
-    authenticated = install(
-        app, core, routes=SiteRouteTable(CAPACITY_ROUTE_CONTRACTS), unauthenticated=Unauthenticated.of(),
-    )
-    return authenticated, ledger
+    return site_application(lambda: ledger, core), ledger
 
 
 @pytest.fixture
@@ -171,10 +161,10 @@ async def _commit_under_offset(rig, tmp_path, *, start, approved_at, commit_at, 
     # Dispatch waits, so the drive ends at the commit.
     rig.adapter.answers["dispatch"] = ["pending"]
     capacity = AggregateCapacityClient({
-        SITE: SiteCapacityClient(
+        SITE: ProvisioningSite(
             f"http://{SITE}",
             signer=STOREFRONT_SIGNER,
-            expected_authorities=TrustedIdentitySet(identities=(SITE_AUTHORITY_SIGNER.identity,)),
+            trusted=TrustedIdentitySet(identities=(SITE_AUTHORITY_SIGNER.identity,)),
             transport=ASGITransport(app=app),
         ),
     })

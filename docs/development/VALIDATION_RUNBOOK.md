@@ -150,13 +150,33 @@ make smoke-test
 cd ../../..
 ```
 
-Storefront client package:
+Registry client package:
 
 ```bash
-cd core/storefront-client
-uv sync --dev
-uv run pytest tests/ -v
-cd ../..
+make test-registry-client
+```
+
+The services' API specifications, `openapi.json` in each service's package. After editing
+one, make its classes and client current, then check it, compare it with the branch the
+work lands on, and compile a TypeScript client of it:
+
+```bash
+make generate-api-code
+make check-api-specifications
+make compare-api-specifications CHANGE_BASE=dev
+make check-typescript-clients
+```
+
+The first run downloads the pinned generator, its Java runtime and oasdiff into the user's
+cache; `make install-openapi-generator` fetches the generator and its runtime alone. The
+TypeScript check needs Node. An incompatible difference is refused until the
+specification's `info.version` says so
+([`package-versions.md`, "Versioning policy"](../guidance/repository/package-versions.md#versioning-policy)).
+
+The tool that does this:
+
+```bash
+make test-openapi-build
 ```
 
 Compute provisioning IAC contract tests:
@@ -179,8 +199,6 @@ cd ..
 
 Current note:
 
-- `core/registry-client/` currently has a `tests/` package but no `test_*.py`
-  files, so there is no runnable registry-client test command at the moment.
 - `infra/` currently has pytest dev dependencies but no `test_*.py` files, so
   there is no runnable infra package test command at the moment.
 
@@ -234,8 +252,6 @@ No test exercises training.
 
 These are not covered by the standard local run above:
 
-- `core/registry-client`: has a `tests/` package but currently no `test_*.py`
-  files, so there is no runnable test suite to execute.
 - `infra`: has pytest dev dependencies but currently no `test_*.py` files, so
   there is no runnable test suite to execute.
 - `market-contract-deployer`: has a build target but no repo-native test
@@ -328,7 +344,7 @@ curl -sf -H 'X-Admin-Key: test-api-key' \
   http://localhost:8001/api/v1/system/status | jq
 
 curl -sf http://localhost:8081/api/v1/system/status | jq
-curl -sf http://localhost:8081/api/v1/hosts/ | jq
+curl -sf http://localhost:8081/api/v1/hosts | jq
 ```
 
 Registry agents:
@@ -348,7 +364,7 @@ curl -sf http://localhost:8545 -H 'Content-Type: application/json' \
 Register mock `kvm1` if provisioning returns `{"hosts":[]}`:
 
 ```bash
-curl -sf -X POST http://localhost:8081/api/v1/hosts/ \
+curl -sf -X POST http://localhost:8081/api/v1/hosts \
   -H 'Content-Type: application/json' \
   -d '{"host_id":"kvm1","connection":{"kind":"ssh","version":2,"public":{"ssh_host":"127.0.0.1","ssh_user":"appuser","key_path":"/home/appuser/.ssh/id_ed25519"}},"enabled":true}' | jq
 ```
@@ -1370,7 +1386,7 @@ only when creating a relay; editing a profile does not rotate an existing key.
 base64 DER SubjectPublicKeyInfo and its `kid`, plus staged/retired key metadata;
 it never returns private keys or tokens. Send administrator operations through
 the signed provisioning client, not unauthenticated curl. A relay created via
-`POST /api/v1/relays/` generates its key inside the service; that private key
+`POST /api/v1/relays` generates its key inside the service; that private key
 survives only with its database. An operator-retained profile key supports an
 empty-database reinstall without changing the plugin's trusted public key.
 
@@ -1745,7 +1761,7 @@ market --config <buyer.toml> bare-metal buy <listing-id> \
 
 For VM buyer flows, use `market listing list` and `market listing show <listing-id>`, then inspect `market buy --help`; the VM plugin's ordinary `market buy` discovers and negotiates from the configured typed resource and settlement selections. Record the emitted buyer run ID and accepted transaction/fulfillment identifiers rather than constructing a second scenario client.
 
-Using the operator's `SyncComputeProvisioningClient`, take typed pre-run reads with `list_hosts()`, `list_leases()`, and `list_jobs()`. Correlate the returned reservation and job identifiers, then use `get_lease(reservation_id)` and `get_job(job_id)` to observe the create/release lifecycle. On the buyer side, retain the actual result and authorized access views; for bare metal, the supported recovery reads are:
+With `ComputeProvisioningClient`, signing as the site's administrator, take typed pre-run reads with `list_hosts_sync()`, `list_leases_sync()`, and `list_jobs_sync()`. Correlate the returned reservation and job identifiers, then use `get_lease_sync(reservation_id)` and `get_job_sync(job_id)` to observe the create/release lifecycle. On the buyer side, retain the actual result and authorized access views; for bare metal, the supported recovery reads are:
 
 ```bash
 market --config <buyer.toml> bare-metal result --run-id <run-id> --config <buyer.toml>

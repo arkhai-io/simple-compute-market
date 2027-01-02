@@ -13,8 +13,9 @@ Nothing serves the stopped case today.
 - Each storefront CLI's `deals` group holds `preempt` alone, which calls the running
   storefront (`domains/vms/storefront/src/market_storefront/groups/deals.py`,
   `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/deals_cli.py`). The
-  typed seller client offers `notice`, `read` and `list`
-  (`kit/deal-lifecycle-client/src/market_deal_lifecycle_client/seller.py`).
+  storefronts' generated clients (`domains/vms/storefront-client`,
+  `domains/bare_metal/storefront-client`) offer the seller a deal's commands, its read and
+  the list of deals.
 - No route exports a deal's kept evidence, and no command reads one.
 - The operator handbook's answer is to end the lease at the site and let the restarted
   storefront file: it classifies the site's termination as the seller's own withdrawal
@@ -98,7 +99,7 @@ None.
 ## Impact
 
 - Provisionally: `kit/deal-servicing` (the export's route service and the recovery runner),
-  `kit/deal-lifecycle-contracts` and `kit/deal-lifecycle-client` (the export).
+  `kit/deal-lifecycle-contracts` and both compute storefronts' specifications (the export).
 - Both compute storefronts' CLIs and their composition of the adapters outside the
   running application.
 - `docs/operator-handbook.md`.

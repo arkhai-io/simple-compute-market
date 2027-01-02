@@ -14,9 +14,8 @@ one-way redaction changes, so running again cannot differ from a recorded
 answer except where it must -- after a redaction it answers the deleted outcome
 instead of a contact, and a start whose completion failed completes. The
 operator's payload deletion records its outcome, since a deletion that found no
-reveal would otherwise let a delayed retry redact a later one.
-:data:`INTRODUCTION_ROUTES` declares each operation for the storefront binding
-that admits it under its admission core. See
+reveal would otherwise let a delayed retry redact a later one. Each storefront's
+specification declares the operations so. See
 openspec/specs/contact-exchange-settlement/spec.md, "Introduction routes record
 no contact for exact retry".
 """
@@ -25,76 +24,22 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import Any, Literal, Protocol
 
 from market_contact_exchange import MECHANISM
 from market_contact_exchange.routes import (
-    DELETE_INTRODUCTION_PAYLOADS_OPERATION,
     INTRODUCTION_END_OPERATION,
-    INTRODUCTION_END_ROUTE,
-    INTRODUCTION_PAYLOADS_ROUTE,
     INTRODUCTION_READ_OPERATION,
-    INTRODUCTION_ROUTE,
     INTRODUCTION_START_OPERATION,
-    INTRODUCTION_START_ROUTE,
     IntroductionEnd,
     IntroductionStart,
 )
-from market_identity import ExactRetry, Identity
+from market_identity import Identity
 from market_introduction_custody_contracts import (
     INTRODUCTION_PAYLOADS_DELETED,
     validate_contact_payload,
 )
 from pydantic import BaseModel, Field
-
-
-@dataclass(frozen=True)
-class IntroductionRoute:
-    """One introduction operation's declaration, which a storefront's binding
-    admits its requests under.
-
-    Every operation acts on one introduction, named by its obligation ref:
-    ``resource_field`` names where its request carries it, a path parameter of
-    ``path`` or, where ``resource_in_body``, a member of the JSON body. The
-    paths and operations are the mechanism's route contract's
-    (``market_contact_exchange.routes``); the roles and exact-retry rule are
-    what a storefront admits them under.
-    """
-
-    operation: str
-    method: str
-    path: str
-    roles: frozenset[str]
-    exact_retry: ExactRetry
-    resource_field: str = "obligation_ref"
-    resource_in_body: bool = False
-
-
-#: Every introduction operation's declaration, by operation. The start, read
-#: and end re-run: each is recognised by the introduction's own record, and an
-#: end repeated answers the deleted outcome its first attempt wrote.
-INTRODUCTION_ROUTES: Mapping[str, IntroductionRoute] = MappingProxyType({
-    route.operation: route
-    for route in (
-        IntroductionRoute(
-            INTRODUCTION_START_OPERATION, "POST", INTRODUCTION_START_ROUTE,
-            frozenset({"buyer"}), ExactRetry.RERUN, resource_in_body=True,
-        ),
-        IntroductionRoute(
-            INTRODUCTION_READ_OPERATION, "GET", INTRODUCTION_ROUTE,
-            frozenset({"buyer", "seller"}), ExactRetry.RERUN,
-        ),
-        IntroductionRoute(
-            INTRODUCTION_END_OPERATION, "POST", INTRODUCTION_END_ROUTE,
-            frozenset({"buyer", "seller"}), ExactRetry.RERUN,
-        ),
-        IntroductionRoute(
-            DELETE_INTRODUCTION_PAYLOADS_OPERATION, "DELETE", INTRODUCTION_PAYLOADS_ROUTE,
-            frozenset({"admin"}), ExactRetry.RECORDED,
-        ),
-    )
-})
 
 
 @dataclass(frozen=True, slots=True)
@@ -579,7 +524,6 @@ class IntroductionRouteService:
 __all__ = [
     "INTRODUCTION_COMPLETION_UNAVAILABLE",
     "INTRODUCTION_NOT_REVEALED",
-    "INTRODUCTION_ROUTES",
     "SELLER_CONTACT_UNAVAILABLE",
     "AuthorizedIntroductionRequest",
     "ClaimSellerDispatch",
@@ -590,7 +534,6 @@ __all__ = [
     "IntroductionPayloadsDeletedError",
     "IntroductionRecord",
     "IntroductionRouteCallbacks",
-    "IntroductionRoute",
     "IntroductionRouteError",
     "IntroductionRouteService",
     "LoadIntroduction",

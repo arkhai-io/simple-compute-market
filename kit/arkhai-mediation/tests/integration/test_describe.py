@@ -8,6 +8,7 @@ import pytest
 
 from market_arkhai_mediation.client import MediationProtocolError
 from market_arkhai_mediation.contract import vectors
+from market_arkhai_mediation.rule_systems import rule_system_taken
 from .test_adapter import Scenario
 
 
@@ -35,7 +36,10 @@ def test_the_published_description_is_returned_as_served():
 
 def test_the_published_description_advertises_mechanical_revisions():
     description = _describe(deepcopy(vectors()["description"]))
-    assert description["automatic_rulings"]["delivery_end"] == {
+    taken = rule_system_taken(description, None)
+    assert taken.id == description["default_rule_system"] == "mechanical-only"
+    assert taken.accepted_dispute_types == ("delivery_end", "effects")
+    assert taken.mechanical_rules == {"delivery_end": {
         "endorsement": "payee",
         "first_claim": "mechanical",
         "revisions": {
@@ -44,14 +48,23 @@ def test_the_published_description_advertises_mechanical_revisions():
             "ruled_after": "earlier_cases_closed_or_applied",
         },
         "premature_stop_penalty": "once_per_agreement",
-    }
+    }}
     assert description["case_concurrency"]["rulings"] == "net_prior_effects"
 
 
 def test_an_authority_ruling_no_revisions_is_described_without_them():
     description = deepcopy(vectors()["description"])
-    del description["automatic_rulings"]["delivery_end"]["revisions"]
-    assert "revisions" not in _describe(description)["automatic_rulings"]["delivery_end"]
+    mechanical = rule_system_taken(description, "mechanical-only").mechanical_rules
+    del mechanical["delivery_end"]["revisions"]
+    rules = rule_system_taken(_describe(description), "mechanical-only").mechanical_rules
+    assert "revisions" not in rules["delivery_end"]
+
+
+def test_a_default_the_description_does_not_list_is_refused():
+    description = deepcopy(vectors()["description"])
+    description["default_rule_system"] = "arbiter-first"
+    with pytest.raises(MediationProtocolError, match="default"):
+        _describe(description)
 
 
 def test_a_description_the_schema_refuses_is_refused():

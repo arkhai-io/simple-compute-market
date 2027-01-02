@@ -2,21 +2,19 @@
 
 from __future__ import annotations
 
-import contextlib
-from collections.abc import Iterator
+import json
 
 import typer
-from market_deal_lifecycle_client import SyncSellerLifecycleClient
+from bare_metal_storefront_client import BareMetalStorefrontClient
 
 from .admin_cli import reporting_failures, storefront_admin_client
 
 deals_app = typer.Typer(no_args_is_help=True)
 
 
-@contextlib.contextmanager
-def lifecycle_client(storefront_url: str | None) -> Iterator[SyncSellerLifecycleClient]:
-    with storefront_admin_client(storefront_url) as core:
-        yield SyncSellerLifecycleClient(core)
+def lifecycle_client(storefront_url: str | None) -> BareMetalStorefrontClient:
+    """The administrator's client, which gives the seller's notice."""
+    return storefront_admin_client(storefront_url)
 
 
 @deals_app.command("preempt")
@@ -28,7 +26,7 @@ def preempt(
 ) -> None:
     """Submit seller notice; only the authority's returned records establish an end."""
     with reporting_failures(), lifecycle_client(storefront_url) as client:
-        result = client.notice(negotiation_id, operation_key=operation_key, at=at)
-    typer.echo(result.model_dump_json(indent=2))
+        result = client.lifecycle_notice_sync(negotiation_id, operation_key=operation_key, at=at)
+    typer.echo(json.dumps(result.to_dict(), indent=2))
     if result.outcome.status == "rejected":
         raise typer.Exit(1)

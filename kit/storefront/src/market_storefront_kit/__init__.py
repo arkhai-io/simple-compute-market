@@ -9,7 +9,7 @@ from .alkahest_clients import (
 from .composition import (
     StorefrontComposition,
     StorefrontContainer,
-    StorefrontRouteHooks,
+    StorefrontOperations,
     StorefrontServiceHooks,
     build_composed_storefront_app,
     build_storefront_lifespan,
@@ -88,7 +88,7 @@ __all__ = [
     "NegotiationWatchdogPolicy",
     "StorefrontComposition",
     "StorefrontContainer",
-    "StorefrontRouteHooks",
+    "StorefrontOperations",
     "StorefrontServiceHooks",
     "TradingPause",
     "TradingPauseRouteService",

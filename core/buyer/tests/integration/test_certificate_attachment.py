@@ -33,8 +33,8 @@ from market_identity import (
 )
 from market_identity.fixtures.messages import build_signed_response, development_authority
 from market_config.config_loader import set_user_config_path
-from registry_client import SyncRegistryClient
-from registry_client.auth import DESCRIPTOR_PATH
+from registry_client import RegistryClient, signed_client
+from registry_client.fixtures.filter_specifications import build_filter_specification
 from typer.testing import CliRunner
 
 from account_double import (
@@ -58,6 +58,7 @@ from core_buyer.account_login import AccountLogin, CredentialChoice, certificate
 
 _REGISTRY = development_authority("ed25519")
 _REGISTRY_URL = "http://registry.test"
+_DESCRIPTOR_PATH = "/.well-known/arkhai/registry-descriptor.json"
 _PINS = TrustedIdentitySet(identities=(_REGISTRY.identity,))
 _DOUBLE_ISSUER = AccountIssuer.model_validate({
     "issuer": FIXTURE.issuer,
@@ -85,12 +86,12 @@ class StandInRegistry:
                 resource=request.headers.get("Market-Resource"),
                 request_id=request.headers["Market-Request-ID"],
             )
-            body = b"{}"
-            if request.url.path == DESCRIPTOR_PATH:
+            if request.url.path == _DESCRIPTOR_PATH:
                 body = json.dumps(self._descriptor()).encode()
             else:
                 self.signed.append(request)
                 self._authenticate(request)
+                body = build_filter_specification().to_json().encode()
             signed = build_signed_response(
                 signer=_REGISTRY, request=binding, body=body, created=self.double.time.now()
             )
@@ -150,7 +151,7 @@ def _logged_in(double: AccountDouble, tmp_path: Path) -> None:
 
 def _command(
     double: AccountDouble, registry: StandInRegistry, tmp_path: Path, warnings: list[str]
-) -> SyncRegistryClient:
+) -> RegistryClient:
     """The registry client one `market` command builds, with that command's
     attachment over the selected profile."""
 
@@ -166,15 +167,14 @@ def _command(
         warn=warnings.append,
     ))
 
-    def client(certificates=None) -> SyncRegistryClient:
-        return SyncRegistryClient(
-            _REGISTRY_URL, signer=signer, caller_role="buyer", expected_registries=_PINS,
-            registry_authority="test-registry", transport=registry.transport(),
-            certificates=certificates,
+    def client(certificates=None) -> RegistryClient:
+        return signed_client(
+            _REGISTRY_URL, signer=signer, role="buyer", trusted=_PINS,
+            transport=registry.transport(), certificates=certificates,
         )
 
     return client(attachment.certificates_for(
-        _REGISTRY_URL, read_descriptor=lambda: client().get_registry_descriptor()
+        _REGISTRY_URL, read_descriptor=lambda: client().read_descriptor_sync()
     ))
 
 
@@ -186,7 +186,7 @@ def test_a_read_at_a_registry_trusting_the_issuer_carries_the_certificate(
     registry = StandInRegistry(double, [FIXTURE.issuer])
     warnings: list[str] = []
 
-    _command(double, registry, tmp_path, warnings).get_filter_spec()
+    _command(double, registry, tmp_path, warnings).get_filter_spec_sync()
 
     (request,) = registry.signed
     assert "Market-Account" in request.headers
@@ -210,7 +210,7 @@ def test_a_read_with_the_issuer_unreachable_and_the_certificate_expired_is_sent_
     double.substitutes["/.well-known/oauth-authorization-server"] = unreachable
     warnings: list[str] = []
 
-    _command(double, registry, tmp_path, warnings).get_filter_spec()
+    _command(double, registry, tmp_path, warnings).get_filter_spec_sync()
 
     assert "Market-Account" not in registry.signed[-1].headers
     assert registry.accounts == []
@@ -227,7 +227,7 @@ def test_a_registry_not_listing_the_issuer_receives_no_certificate(
     registry = StandInRegistry(double, issuers)
     warnings: list[str] = []
 
-    _command(double, registry, tmp_path, warnings).get_filter_spec()
+    _command(double, registry, tmp_path, warnings).get_filter_spec_sync()
 
     assert "Market-Account" not in registry.signed[0].headers
     assert double.paths() == []

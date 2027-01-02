@@ -14,8 +14,10 @@ import logging
 
 import pytest
 
-from market_identity import Identity, TrustedIdentitySet, create_signer
-from storefront_client import SyncStorefrontClient, build_authenticated_request
+from market_identity import TrustedIdentitySet, create_signer
+from vm_storefront_client.generated.models import SystemStatus
+
+from tests.helpers.storefront import checked_storefront_client
 
 log = logging.getLogger(__name__)
 
@@ -32,96 +34,48 @@ def seller_api_url(seller_settings) -> str:
 
 
 @pytest.fixture(scope="module")
-def seller_client(seller_api_url: str, seller_settings: dict) -> SyncStorefrontClient:
-    signer = create_signer("eip191", seller_settings["private_key"])
-    client = SyncStorefrontClient(
-        seller_api_url,
-        signer,
-        caller_role="seller",
-        expected_publishers=TrustedIdentitySet(
-            identities=(
-                Identity(
-                    scheme="eip191", identifier=signer.identity.identifier
-                ),
-            )
-        ),
-    )
-    yield client
-    client.close()
-
-
-
-def _signed_status_headers(seller_settings: dict) -> dict[str, str]:
-    """Version 3 headers for GET /api/v1/system/status as the storefront administrator.
-
-    The route is an administrator operation with no target, so a raw probe signs
-    like any other caller, addressed to the storefront's own principal. Kept as a
-    helper because two checks below read a degraded 503's body, which the typed
-    client raises on.
-    """
+def status(seller_api_url: str, seller_settings: dict) -> SystemStatus:
+    """The storefront's status, read as its administrator, who is a separate principal
+    from the seller."""
     credential = seller_settings.get("admin_credential", "")
     if not credential:
         pytest.skip(
             "seller.admin_credential not configured — /api/v1/system/status is "
             "an administrator operation."
         )
-    signer = create_signer(
-        str(seller_settings.get("admin_scheme") or "eip191"), str(credential)
-    )
     publisher = create_signer("eip191", seller_settings["private_key"]).identity
-    return build_authenticated_request(
-        signer=signer,
+    with checked_storefront_client(
+        seller_api_url,
+        signer=create_signer(
+            str(seller_settings.get("admin_scheme") or "eip191"), str(credential)
+        ),
         role="admin",
-        method="GET",
-        operation="admin_system_status",
-        audience=TrustedIdentitySet(identities=(publisher,)),
-    ).headers
+        trusted=TrustedIdentitySet(identities=(publisher,)),
+    ) as administrator:
+        return administrator.get_system_status_sync()
 
 
 @pytest.mark.storefront
 class TestStorefrontRegistration:
     """Verify the deployed seller storefront is reachable and its identity is published."""
 
-    def test_storefront_registry_connectivity(
-        self,
-        seller_api_url: str,
-        seller_settings: dict,
-    ) -> None:
+    def test_storefront_registry_connectivity(self, status: SystemStatus) -> None:
         """GET /api/v1/system/status must report checks.registry == 'ok'.
 
         Guards against misconfigured registry.url in config.toml — this
         failure would cause resume_listing to silently return
         registry_status='error' and the e2e deal test to fail at stage 05.
         """
-        import httpx
-        headers = _signed_status_headers(seller_settings)
-        try:
-            resp = httpx.get(
-                f"{seller_api_url}/api/v1/system/status",
-                headers=headers,
-                timeout=5.0,
-            )
-        except Exception as exc:
-            pytest.fail(f"Could not reach /api/v1/system/status: {exc}")
-
-        assert resp.status_code == 200, (
-            f"GET /api/v1/system/status returned {resp.status_code}: {resp.text[:200]}"
-        )
-        body = resp.json()
-        registry_check = body.get("checks", {}).get("registry", "absent")
+        registry_check = status.checks.get("registry", "absent")
         assert registry_check == "ok", (
             f"Storefront cannot reach registry. checks.registry={registry_check!r}.\n"
             f"Verify registry.url in the storefront's config.toml points to a reachable\n"
             f"indexer endpoint from inside the storefront container.\n"
-            f"Full status response: {body}"
+            f"Full status response: {status}"
         )
         log.info("✓ Storefront registry connectivity ok")
 
-    def test_negotiation_strategy_viable(
-        self,
-        seller_api_url: str,
-        seller_settings: dict,
-    ) -> None:
+    def test_negotiation_strategy_viable(self, status: SystemStatus) -> None:
         """GET /api/v1/system/status must report a viable negotiation strategy.
 
         Guards against the rl strategy being configured but torch being
@@ -130,22 +84,7 @@ class TestStorefrontRegistration:
         to fail with a 409 on force-accept.  Catching this here saves the entire
         multi-stage e2e run.
         """
-        import httpx
-        headers = _signed_status_headers(seller_settings)
-        try:
-            resp = httpx.get(
-                f"{seller_api_url}/api/v1/system/status",
-                headers=headers,
-                timeout=5.0,
-            )
-        except Exception as exc:
-            pytest.fail(f"Could not reach /api/v1/system/status: {exc}")
-
-        assert resp.status_code in (200, 503), (
-            f"Unexpected status {resp.status_code}: {resp.text[:200]}"
-        )
-        body = resp.json()
-        strat = body.get("checks", {}).get("negotiation_strategy", "absent")
+        strat = status.checks.get("negotiation_strategy", "absent")
         assert strat != "absent", (
             "checks.negotiation_strategy absent from status response. "
             "Ensure the storefront image includes the updated system_controller.py."
@@ -157,11 +96,7 @@ class TestStorefrontRegistration:
         )
         log.info("✓ Negotiation strategy viable: %s", strat)
 
-    def test_site_projections_loaded(
-        self,
-        seller_api_url: str,
-        seller_settings: dict,
-    ) -> None:
+    def test_site_projections_loaded(self, status: SystemStatus) -> None:
         """GET /api/v1/system/status must report every site's projections loaded.
 
         The storefront holds no inventory of its own: every listing derives
@@ -171,33 +106,6 @@ class TestStorefrontRegistration:
         ``409 no_matching_inventory``. ``site_projections`` reports each
         family's load state per site, outside ``checks``.
         """
-        credential = seller_settings.get("admin_credential", "")
-        if not credential:
-            pytest.skip(
-                "seller.admin_credential not configured — /api/v1/system/status is "
-                "an administrator operation, and the administrator is a separate "
-                "principal from the seller."
-            )
-        publisher = create_signer("eip191", seller_settings["private_key"]).identity
-        client = SyncStorefrontClient(
-            seller_api_url,
-            create_signer(
-                str(seller_settings.get("admin_scheme") or "eip191"), str(credential)
-            ),
-            caller_role="admin",
-            expected_publishers=TrustedIdentitySet(
-                identities=(
-                    Identity(scheme="eip191", identifier=publisher.identifier),
-                )
-            ),
-        )
-        try:
-            status = client.get_system_status()
-        except Exception as exc:
-            pytest.fail(f"Could not reach /api/v1/system/status: {exc}")
-        finally:
-            client.close()
-
         sites = status.site_projections or {}
         assert sites, (
             "site_projections absent or empty in /api/v1/system/status: the "
@@ -205,10 +113,10 @@ class TestStorefrontRegistration:
             "Check [capacity.sites] in the storefront configuration."
         )
         unloaded = {
-            f"{site}/{family}": (view or {}).get("state")
+            f"{site}/{family}": view.state
             for site, families in sites.items()
-            for family, view in (families or {}).items()
-            if (view or {}).get("state") != "loaded"
+            for family, view in families.items()
+            if view.state != "loaded"
         }
         assert not unloaded, (
             f"site projections not loaded: {unloaded}.\n"

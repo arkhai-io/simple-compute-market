@@ -121,6 +121,24 @@ def test_a_tree_holding_only_what_git_ignores_is_committed(repository: Path) -> 
     assert tree_state(repository, subprocess.run).uncommitted is False
 
 
+def test_the_repositorys_ignore_rules_keep_a_builds_copies_out_of_the_tree(
+        tmp_path: Path) -> None:
+    """External-process integration with Git: under the repository's own root
+    `.gitignore`, the files a build copies into a fresh checkout's `.dist/` leave the
+    tree committed, so a load of a clone never built before reads its own build."""
+    repository = tmp_path / "repository"
+    repository.mkdir()
+    _git(repository, "init", "-q")
+    (repository / ".gitignore").write_bytes((REPO_ROOT / ".gitignore").read_bytes())
+    _git(repository, "add", ".")
+    _git(repository, "commit", "-q", "-m", "first")
+    (repository / ".dist" / "bin").mkdir(parents=True)
+    (repository / RECORD).write_text("{}\n", encoding="utf-8")
+    (repository / ".dist" / "bin" / "market").write_text("binary\n", encoding="utf-8")
+
+    assert tree_state(repository, subprocess.run).uncommitted is False
+
+
 def _files(directory: Path) -> set[str]:
     return {path.relative_to(directory).as_posix() for path in directory.rglob("*")
             if path.is_file()}
@@ -170,8 +188,7 @@ def test_a_snapshot_holds_what_git_would_stage_and_no_file_it_ignores(
 def test_a_committed_trees_snapshot_is_heads_tree(repository: Path) -> None:
     """External-process integration with Git: with nothing but an ignored file beside
     HEAD, the dirty rule calls the tree committed and the snapshot is HEAD's tree,
-    though the snapshot is made in a directory of the tree Git does not ignore, as a
-    load's is in a fresh checkout's `.dist/`."""
+    though the snapshot is made in a directory of the tree Git does not ignore."""
     (repository / "ignored").mkdir()
     (repository / "ignored" / "state.json").write_text("{}\n", encoding="utf-8")
     (repository / ".dist").mkdir()

@@ -32,7 +32,6 @@ from tests.e2e.roles.buyer_cli import (
     _toml_quote,
     create_profiled_buyer_cli,
 )
-from tests.e2e.roles.helpers.compute_deal import advance_storefront
 from tests.e2e.roles.helpers.domain_deal import (
     DealStage,
     DomainDealState,
@@ -148,9 +147,10 @@ def _forecast(secret: str, base_url: str) -> httpx.Response:
 def _seed_published(credits_storefront_admin) -> None:
     """Step the storefront's chain probe and then its seed, so discovery reads
     a published listing instead of racing the seed's timer."""
-    advance_storefront(credits_storefront_admin, "alkahest-chain-probe")
-    seeded = advance_storefront(credits_storefront_admin, "listing-seed")
-    assert seeded["state"] == "done", f"the configured seed did not publish: {seeded}"
+    credits_storefront_admin.admin_run_lifecycle_cycle_sync("alkahest-chain-probe")
+    seeded = credits_storefront_admin.admin_run_lifecycle_cycle_sync("listing-seed").to_dict()
+    log.info("[lifecycle] advanced listing-seed: %s", seeded)
+    assert seeded.get("state") == "done", f"the configured seed did not publish: {seeded}"
 
 
 def test_credits_full_deal(

@@ -25,11 +25,12 @@ import injected_time
 import pytest
 from injected_time import InjectedTime, WallTime
 from market_identity import Ed25519Signer, TrustedIdentitySet
-from storefront_client import StorefrontClient
-from storefront_client.client import StorefrontClientError
 
 from arkhai_bare_metal_storefront import server
 from test_http_system import ADMIN_SIGNER, SELLER_SIGNER, _app, _runtime
+from bare_metal_storefront_client import RefusalError, signed_client
+from served_storefront import served, system_status
+from signed_requests import send_signed
 
 T = 1794822300
 
@@ -38,7 +39,7 @@ class _Recording(httpx.AsyncBaseTransport):
     """The app's transport, keeping each response's signed timestamp."""
 
     def __init__(self, app) -> None:
-        self._inner = httpx.ASGITransport(app=app)
+        self._inner = served(app)
         self.timestamps: list[int] = []
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
@@ -68,11 +69,11 @@ async def _started(tmp_path, *, source, payments_livemode=False):
     app = _app(runtime)
     transport = _Recording(app)
     async with app.router.lifespan_context(app):
-        async with StorefrontClient(
+        async with signed_client(
             "http://seller",
             signer=ADMIN_SIGNER,
-            caller_role="admin",
-            expected_publishers=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
+            role="admin",
+            trusted=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
             transport=transport,
         ) as admin:
             yield admin, transport
@@ -82,55 +83,65 @@ async def test_an_injected_storefront_is_set_through_its_route_and_reports_it(
     tmp_path, installed_source
 ) -> None:
     async with _started(tmp_path, source=InjectedTime(start=T)) as (admin, transport):
-        before = await admin.get_system_status()
-        answer = await admin.set_time(T + 900)
+        before = await system_status(admin)
+        answer = await admin.set_time({"now": T + 900})
         signed_at = transport.timestamps[-1]
-        after = await admin.get_system_status()
-        with pytest.raises(StorefrontClientError) as backward:
-            await admin.set_time(T)
-        with pytest.raises(StorefrontClientError) as invalid:
-            await admin.set_time(True)  # type: ignore[arg-type]
-        held = await admin.get_system_status()
+        after = await system_status(admin)
+        with pytest.raises(RefusalError) as backward:
+            await admin.set_time({"now": T})
+        # The client refuses to send a time that is no integer.
+        invalid = await send_signed(
+            transport,
+            "/api/v1/admin/time",
+            audience=SELLER_SIGNER,
+            refused=(422, "invalid_time"),
+            signer=ADMIN_SIGNER,
+            role="admin",
+            method="POST",
+            operation="admin_time",
+            body={"now": True},
+        )
+        held = await system_status(admin)
 
-    assert before.time == {"source": "injected", "now": T}
+    assert before["time"] == {"source": "injected", "now": T}
     assert (answer.source, answer.now) == ("injected", T + 900)
     assert signed_at == T + 900
-    assert after.time == {"source": "injected", "now": T + 900}
+    assert after["time"] == {"source": "injected", "now": T + 900}
     assert transport.timestamps[-1] == T + 900
-    assert backward.value.status_code == 409
-    assert invalid.value.status_code == 422
-    assert held.time == {"source": "injected", "now": T + 900}
+    assert backward.value.status == 409
+    assert invalid.status_code == 422
+    assert held["time"] == {"source": "injected", "now": T + 900}
 
 
 async def test_the_time_route_refuses_a_principal_it_does_not_trust(
     tmp_path, installed_source
 ) -> None:
     async with _started(tmp_path, source=InjectedTime(start=T)) as (admin, transport):
-        async with StorefrontClient(
+        async with signed_client(
             "http://seller",
             signer=Ed25519Signer(b"\x5e" * 32),
-            caller_role="admin",
-            expected_publishers=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
+            role="admin",
+            trusted=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
             transport=transport,
         ) as stranger:
-            with pytest.raises(StorefrontClientError) as refused:
-                await stranger.set_time(T + 900)
-        status = await admin.get_system_status()
+            with pytest.raises(RefusalError) as refused:
+                await stranger.set_time({"now": T + 900})
+        status = await system_status(admin)
 
-    assert refused.value.status_code == 403
-    assert status.time == {"source": "injected", "now": T}
+    assert refused.value.status == 403
+    assert status["time"] == {"source": "injected", "now": T}
 
 
 async def test_a_wall_time_storefront_serves_no_time_route_and_reports_wall(
     tmp_path, installed_source
 ) -> None:
     async with _started(tmp_path, source=WallTime()) as (admin, _):
-        status = await admin.get_system_status()
-        with pytest.raises(StorefrontClientError) as missing:
-            await admin.set_time(T)
+        status = await system_status(admin)
+        with pytest.raises(RefusalError) as missing:
+            await admin.set_time({"now": T})
 
-    assert status.time == {"source": "wall"}
-    assert missing.value.status_code == 404
+    assert status["time"] == {"source": "wall"}
+    assert missing.value.status == 404
 
 
 async def test_an_injected_storefront_announces_its_time_and_warns_beside_live_payments(
@@ -140,10 +151,10 @@ async def test_an_injected_storefront_announces_its_time_and_warns_beside_live_p
         async with _started(
             tmp_path, source=InjectedTime(start=T), payments_livemode=True
         ) as (admin, _):
-            status = await admin.get_system_status()
+            status = await system_status(admin)
 
     messages = [(record.levelno, record.getMessage()) for record in caplog.records]
-    assert status.time == {"source": "injected", "now": T}
+    assert status["time"] == {"source": "injected", "now": T}
     assert any(
         level == logging.INFO and "[Time] source" in text and str(T) in text
         for level, text in messages

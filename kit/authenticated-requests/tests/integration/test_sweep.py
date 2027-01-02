@@ -19,7 +19,7 @@ def rows(database: Path) -> int:
 
 def test_the_lifespan_sweeps_at_startup_then_every_interval(tmp_path: Path, caller_signer: Signer) -> None:
     sleep = SteppedSleep()
-    world = make_world(tmp_path, "dependency", caller_signer, sleep=sleep)
+    world = make_world(tmp_path, caller_signer, sleep=sleep)
 
     async def scenario(caller: Caller) -> None:
         for index in range(3):
@@ -69,7 +69,7 @@ def test_a_sweep_that_fails_is_logged_and_the_next_interval_sweeps(tmp_path: Pat
         failing.append(FailsOnce(store))
         return failing[0]
 
-    world = make_world(tmp_path, "dependency", caller_signer, sleep=sleep, wrap_store=wrap)
+    world = make_world(tmp_path, caller_signer, sleep=sleep, wrap_store=wrap)
 
     async def scenario(caller: Caller) -> None:
         await caller.send("GET", "/items/a", operation="item_read", resource="a", request_id="read-1")

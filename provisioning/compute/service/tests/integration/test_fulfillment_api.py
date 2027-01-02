@@ -42,13 +42,12 @@ from typing import Any
 
 import httpx
 import pytest
-from httpx import ASGITransport
 
 from compute_provisioning.jobs.db import JobRecord
 from compute_provisioning_service import container as _container_module
 from compute_provisioning_client import (
     ComputeProvisioningClient,
-    ComputeProvisioningError,
+    RefusalError,
 )
 from compute_provisioning_contracts import (
     EndpointIdentity,
@@ -59,9 +58,8 @@ from compute_provisioning_contracts import (
     LeaseState,
     LeaseTermination,
 )
-from compute_provisioning_service.main import api, app
 from . import bare_metal_deal, reservation_state
-from .conftest import SERVICE_AUTHORITIES, STOREFRONT_SIGNER, fake_create_stdout
+from .conftest import app, fake_create_stdout, seller_client, served, stated
 from market_fulfillment import (
     CREATE_COMPENSATION,
     FulfillmentOrchestrator,
@@ -108,7 +106,7 @@ class FulfillmentApi:
     client is the contract", names.
 
     What remains here is argument shape and unwrapping. A refused request
-    raises ``ComputeProvisioningError`` carrying the HTTP status, so rejection
+    raises ``RefusalError`` carrying the HTTP status, so rejection
     cases assert through the client too.
     """
 
@@ -127,7 +125,7 @@ class FulfillmentApi:
         self, capacity_reservation_id: str, market: str, fulfillment_request: dict
     ) -> dict:
         response = await self._client.validate_fulfillment(
-            self._body(capacity_reservation_id, market, fulfillment_request)
+            stated(self._body(capacity_reservation_id, market, fulfillment_request))
         )
         return response.model_dump(mode="json")
 
@@ -135,7 +133,7 @@ class FulfillmentApi:
         self, capacity_reservation_id: str, market: str, fulfillment_request: dict
     ) -> dict:
         response = await self._client.begin_fulfillment(
-            self._body(capacity_reservation_id, market, fulfillment_request)
+            stated(self._body(capacity_reservation_id, market, fulfillment_request))
         )
         return response.model_dump(mode="json")
 
@@ -164,27 +162,22 @@ class FulfillmentApi:
         return await self._client.get_fulfillment_result(fulfillment_id)
 
     async def endpoint_identity(self, fulfillment_id: str) -> VersionedEnvelope[EndpointIdentity]:
-        return await self._client.get_fulfillment_endpoint_identity(fulfillment_id)
+        answer = await self._client.get_fulfillment_endpoint_identity(fulfillment_id)
+        return VersionedEnvelope[EndpointIdentity].model_validate(answer.to_dict())
 
     async def schedule(
         self, capacity_reservation_id: str, market: str
     ) -> FulfillmentScheduleResponse:
         return await self._client.schedule_resource(
-            FulfillmentScheduleRequest(
+            stated(FulfillmentScheduleRequest(
                 capacity_reservation_id=capacity_reservation_id, market=market
-            )
+            ))
         )
 
 
 @pytest.fixture
 async def fulfillment(client_and_queue) -> FulfillmentApi:
-    async with ComputeProvisioningClient(
-        "http://test",
-        signer=STOREFRONT_SIGNER,
-        caller_role="seller",
-        expected_authorities=SERVICE_AUTHORITIES,
-        transport=ASGITransport(app=app),
-    ) as client:
+    async with seller_client(served()) as client:
         yield FulfillmentApi(client)
 
 
@@ -386,11 +379,11 @@ class TestBeginPersistsPreparedCreateInput:
         #
         # Read the service's rejection through the canonical client so this
         # test can assert its specific error rather than just a non-200.
-        with pytest.raises(ComputeProvisioningError) as excinfo:
+        with pytest.raises(RefusalError) as excinfo:
             await fulfillment.begin(
                 capacity_reservation_id, "vms", _fulfillment_request(vm_ram=16384)
             )
-        assert "fulfillment_conflict" in str(excinfo.value)
+        assert "fulfillment_conflict" in str(excinfo.value.body)
 
         with session_factory() as db:
             record = SettlementRepository().get(db, capacity_reservation_id)
@@ -490,7 +483,7 @@ class TestARequestNamingARelayIsRefused:
         capacity_reservation_id = await _scheduled_reservation()
 
         # A documentation-range address and a placeholder token, never real.
-        with pytest.raises(ComputeProvisioningError) as refused:
+        with pytest.raises(RefusalError) as refused:
             await fulfillment.begin(
                 capacity_reservation_id,
                 "vms",
@@ -498,7 +491,7 @@ class TestARequestNamingARelayIsRefused:
                     connectivity={"relay_addr": "198.51.100.1", "relay_token": "caller-token"}
                 ),
             )
-        assert refused.value.status_code == 422
+        assert refused.value.status == 422
 
         with _container_module.resolved_session_factory() as db:
             record = SettlementRepository().get(db, capacity_reservation_id)
@@ -537,7 +530,7 @@ class TestTeardownPreparation:
             pool = resource_pool_service.get_pool_in_session(db, pool_id)
             pool_config = dict(pool.provider_config)
 
-        provider = api.container.vm_runtime().fulfillment_provider()
+        provider = app.container.vm_runtime().fulfillment_provider()
         settlement_result = SettlementResult(
             capacity_reservation_id=capacity_reservation_id,
             fulfillment_id=begin_result["fulfillment_id"],
@@ -687,7 +680,7 @@ class TestAcknowledgementFailureRecovery:
 
         session_factory = _container_module.resolved_session_factory
         resource_pool_service = _container_module.resolved_resource_pool_service
-        provider = api.container.vm_runtime().fulfillment_provider()
+        provider = app.container.vm_runtime().fulfillment_provider()
         faulty_orchestrator = FulfillmentOrchestrator(
             provider_registry=ProviderRegistry({"vm.ansible": provider}),
             unit_of_work=SqlAlchemyFulfillmentUnitOfWork(
@@ -758,10 +751,10 @@ class TestStatusAndResultQueries:
         assert status.failure_reason is None
 
     async def test_status_unknown_id_is_404(self, fulfillment: FulfillmentApi):
-        with pytest.raises(ComputeProvisioningError) as refused:
+        with pytest.raises(RefusalError) as refused:
             await fulfillment.status("no-such-fulfillment")
-        assert refused.value.status_code == 404
-        assert "fulfillment_not_found" in str(refused.value)
+        assert refused.value.status == 404
+        assert "fulfillment_not_found" in str(refused.value.body)
 
     async def test_result_on_a_non_active_fulfillment_has_no_outputs_or_credentials(
         self, fulfillment: FulfillmentApi
@@ -781,20 +774,20 @@ class TestStatusAndResultQueries:
         assert result.payload["domain_result"] is None
 
     async def test_result_unknown_id_is_404(self, fulfillment: FulfillmentApi):
-        with pytest.raises(ComputeProvisioningError) as refused:
+        with pytest.raises(RefusalError) as refused:
             await fulfillment.result("no-such-fulfillment")
-        assert refused.value.status_code == 404
-        assert "fulfillment_not_found" in str(refused.value)
+        assert refused.value.status == 404
+        assert "fulfillment_not_found" in str(refused.value.body)
 
     async def test_result_on_an_active_fulfillment_includes_live_credentials(
         self, fulfillment: FulfillmentApi, client_and_queue, fake_ansible
     ):
         # The create job runs to completion here, and it runs only against a
         # registered host record.
-        await client_and_queue[0].family.register_host(HostCreate(
+        await client_and_queue[0].operator.register_host(stated(HostCreate(
             host_id="kvm-fulfillment-1",
             connection=ssh_connection(ssh_host="10.0.0.1", ssh_user="root", key_path="/tmp/test-key"),
-        ))
+        )))
         capacity_reservation_id = await _scheduled_reservation(
             pool_id="pool-fulfillment-result-active"
         )
@@ -860,10 +853,10 @@ class TestEndpointIdentityQuery:
     client: answered only from what its create recorded, and 404 otherwise."""
 
     async def test_an_unknown_fulfillment_is_404(self, fulfillment: FulfillmentApi):
-        with pytest.raises(ComputeProvisioningError) as refused:
+        with pytest.raises(RefusalError) as refused:
             await fulfillment.endpoint_identity("no-such-fulfillment")
-        assert refused.value.status_code == 404
-        assert "fulfillment_not_found" in str(refused.value)
+        assert refused.value.status == 404
+        assert "fulfillment_not_found" in str(refused.value.body)
 
     async def test_a_fulfillment_not_yet_active_has_none(self, fulfillment: FulfillmentApi):
         capacity_reservation_id = await _scheduled_reservation(
@@ -871,10 +864,10 @@ class TestEndpointIdentityQuery:
         )
         begun = await fulfillment.begin(capacity_reservation_id, "vms", _fulfillment_request())
 
-        with pytest.raises(ComputeProvisioningError) as refused:
+        with pytest.raises(RefusalError) as refused:
             await fulfillment.endpoint_identity(begun["fulfillment_id"])
-        assert refused.value.status_code == 404
-        assert "endpoint_identity_not_recorded" in str(refused.value)
+        assert refused.value.status == 404
+        assert "endpoint_identity_not_recorded" in str(refused.value.body)
 
     async def test_an_active_fulfillment_whose_create_recorded_none_is_404(
         self, fulfillment: FulfillmentApi, client_and_queue, fake_ansible
@@ -887,10 +880,10 @@ class TestEndpointIdentityQuery:
 
         delivery = (await fulfillment.result(fulfillment_id)).payload["domain_result"]
         assert (delivery["kind"], delivery["schema_version"]) == ("compute.access-delivery", 1)
-        with pytest.raises(ComputeProvisioningError) as refused:
+        with pytest.raises(RefusalError) as refused:
             await fulfillment.endpoint_identity(fulfillment_id)
-        assert refused.value.status_code == 404
-        assert "endpoint_identity_not_recorded" in str(refused.value)
+        assert refused.value.status == 404
+        assert "endpoint_identity_not_recorded" in str(refused.value.body)
 
 
 class TestEndpointIdentityFromTheVmMock:
@@ -906,10 +899,10 @@ class TestEndpointIdentityFromTheVmMock:
     ):
         """The identity repeats the access delivery's endpoint exactly, bound to
         the guest's key, with the instant the create succeeded."""
-        await client_and_queue[0].family.register_host(HostCreate(
+        await client_and_queue[0].operator.register_host(stated(HostCreate(
             host_id="kvm-fulfillment-1",
             connection=ssh_connection(ssh_host="10.0.0.1", ssh_user="root", key_path="/tmp/test-key"),
-        ))
+        )))
         capacity_reservation_id = await _scheduled_reservation(
             pool_id="pool-endpoint-identity-mock"
         )
@@ -918,7 +911,7 @@ class TestEndpointIdentityFromTheVmMock:
         finished = await test_client.wait_for_job(
             reservation_state.create_job_id(capacity_reservation_id), timeout=5.0
         )
-        assert finished["status"] == "succeeded", finished
+        assert finished.status == "succeeded", finished
         reservation_state.activate(
             capacity_reservation_id, "provisioned-pool-endpoint-identity-mock"
         )
@@ -951,10 +944,10 @@ async def _active_vm_fulfillment(
 ) -> tuple[str, str]:
     """A VM fulfillment whose create succeeded, made active: its id and its
     reservation's."""
-    await client_and_queue[0].family.register_host(HostCreate(
+    await client_and_queue[0].operator.register_host(stated(HostCreate(
         host_id="kvm-fulfillment-1",
         connection=ssh_connection(ssh_host="10.0.0.1", ssh_user="root", key_path="/tmp/test-key"),
-    ))
+    )))
     capacity_reservation_id = await _scheduled_reservation(pool_id=pool_id)
     fake_ansible.wait_for_playbook.return_value = AnsibleResult(
         stdout=fake_create_stdout(fulfillment_guest_name(capacity_reservation_id)),
@@ -1001,12 +994,12 @@ class TestScheduleEndpoint:
         await bare_metal_deal.bare_metal_capacity(clients)
         capacity_reservation_id = bare_metal_deal.committed_reservation("0xwhole-host")
 
-        scheduled = await clients.family.schedule_resource(
-            FulfillmentScheduleRequest(
+        scheduled = await clients.operator.schedule_resource(
+            stated(FulfillmentScheduleRequest(
                 capacity_reservation_id=capacity_reservation_id,
                 market="bare_metal",
                 requirements={"resource_kind": "compute.bare-metal"},
-            )
+            ))
         )
 
         assert scheduled.host_id == bare_metal_deal.HOST_ID
@@ -1024,7 +1017,7 @@ class TestScheduleEndpoint:
             "market": "vms",
         }
         async with httpx.AsyncClient(
-            transport=ASGITransport(app=app), base_url="http://test"
+            transport=served(), base_url="http://test"
         ) as raw:
             refused = await raw.post("/api/v1/fulfillment/schedule", json=body)
 
@@ -1035,10 +1028,10 @@ class TestScheduleEndpoint:
     async def test_schedule_unknown_reservation_is_404(
         self, fulfillment: FulfillmentApi
     ):
-        with pytest.raises(ComputeProvisioningError) as refused:
+        with pytest.raises(RefusalError) as refused:
             await fulfillment.schedule("no-such-reservation", "vms")
-        assert refused.value.status_code == 404
-        assert "fulfillment_not_found" in str(refused.value)
+        assert refused.value.status == 404
+        assert "fulfillment_not_found" in str(refused.value.body)
 
     async def test_schedule_then_begin_uses_the_scheduled_resource(
         self, fulfillment: FulfillmentApi
@@ -1058,12 +1051,12 @@ class TestScheduleEndpoint:
     ):
         capacity_reservation_id = await _reserved_capacity("pool-begin-unscheduled")
 
-        with pytest.raises(ComputeProvisioningError) as refused:
+        with pytest.raises(RefusalError) as refused:
             await fulfillment.begin(
                 capacity_reservation_id, "vms", _fulfillment_request()
             )
-        assert refused.value.status_code == 404
-        assert "fulfillment_not_found" in str(refused.value)
+        assert refused.value.status == 404
+        assert "fulfillment_not_found" in str(refused.value.body)
 
 
 
@@ -1182,7 +1175,7 @@ class TestRelayPortLifecycleOverTheApi:
         (issue,) = result["issues"]
         assert "'site-keyless'" in issue["message"]
         assert "no active grant key" in issue["message"]
-        with pytest.raises(ComputeProvisioningError):
+        with pytest.raises(RefusalError):
             await fulfillment.begin(capacity_reservation_id, "vms", _fulfillment_request())
         assert RelayPortAllocator(
             _container_module.resolved_session_factory
@@ -1204,39 +1197,39 @@ class TestRelayPortLifecycleOverTheApi:
         Addresses are documentation-range values, and the relay token and key
         path are fixtures; none is ever for a public network."""
         clients, _ = client_and_queue
-        relay_ids = {relay.id for relay in (await clients.family.list_relays()).relays}
+        relay_ids = {relay.id for relay in (await clients.operator.list_relays()).relays}
         for relay_id, address, start in (
             ("site-r1", "203.0.113.21", 6400), ("site-r2", "203.0.113.22", 6500),
         ):
             # This module's container outlives a test, and its relays with it.
             if relay_id not in relay_ids:
-                await clients.family.create_relay(RelayCreate(
+                await clients.operator.create_relay(stated(RelayCreate(
                     id=relay_id, relay_addr=address, relay_port=7000,
                     vm_port_range_start=start, vm_port_range_count=10,
                     token="admission-token",
-                ))
+                )))
         suffix = uuid.uuid4().hex[:8]
         declaration_pool, host_pool = f"pool-r1-{suffix}", f"pool-r2-{suffix}"
         for pool_id, relay_id in ((declaration_pool, "site-r1"), (host_pool, "site-r2")):
-            await clients.pools.create_pool(PoolCreate(
+            await clients.operator.create_pool(stated(PoolCreate(
                 id=pool_id, label=pool_id, provider="vm.ansible",
                 policy_tags={
                     "advertisable_modes": ["vm"], "capacity_backing": "backed",
                     "deliverable_modes": ["vm"],
                 },
                 provider_config={**_PROVIDER_CONFIG, "relay_id": relay_id},
-            ))
+            )))
         host_id = f"kvm-relayed-{suffix}"
-        await clients.family.register_host(HostCreate(
+        await clients.operator.register_host(stated(HostCreate(
             host_id=host_id,
             connection=ssh_connection(ssh_host="192.0.2.31", key_path="/keys/id"),
             pool_id=host_pool if host_placed else None,
-        ))
+        )))
         declaration = f"declaration-{suffix}"
-        await clients.site_admin.register_resource(
-            declaration, pool_id=declaration_pool, host_id=host_id, total_units=4,
+        await clients.operator.register_resource(
+            declaration, {"pool_id": declaration_pool, "host_id": host_id, "total_units": 4},
         )
-        reserved = await clients.site.reserve(
+        reserved = await clients.storefront.reserve(
             placement_key=f"placement-{uuid.uuid4()}",
             claim={"offering_mode": "vm", "gpu_count": 1, "resource_id": declaration},
             deal_ref={"agreement_id": f"agreement-{suffix}", "market": "vms"},
@@ -1244,7 +1237,7 @@ class TestRelayPortLifecycleOverTheApi:
         assert reserved is not None
         capacity_reservation_id = reserved["capacity_reservation_id"]
         # A lease end, from which the port's lease fixes its grants' expiry.
-        await clients.site.commit(
+        await clients.storefront.commit(
             capacity_reservation_id=capacity_reservation_id,
             resource_id=declaration,
             lease_end_utc="2031-06-01T12:00:00+00:00",
@@ -1254,15 +1247,15 @@ class TestRelayPortLifecycleOverTheApi:
         await fulfillment.begin(capacity_reservation_id, "vms", _fulfillment_request())
 
         (lease,) = [
-            lease for lease in (await clients.family.list_relay_leases("site-r1")).leases
+            lease for lease in (await clients.operator.list_relay_leases("site-r1")).leases
             if lease.owner_id == capacity_reservation_id
         ]
         assert lease.released_at is None
         assert not [
-            other for other in (await clients.family.list_relay_leases("site-r2")).leases
+            other for other in (await clients.operator.list_relay_leases("site-r2")).leases
             if other.owner_id == capacity_reservation_id
         ]
-        (job,) = (await clients.family.list_jobs(
+        (job,) = (await clients.operator.list_jobs(
             capacity_reservation_id=capacity_reservation_id
         )).jobs
         assert job.params["relay_id"] == "site-r1"
@@ -1319,11 +1312,11 @@ class TestRelayPortLifecycleOverTheApi:
 
         # Extra-variable collisions are checked after port acquisition, so this
         # rejection must roll back the lease along with durable acceptance.
-        with pytest.raises(ComputeProvisioningError) as refused:
+        with pytest.raises(RefusalError) as refused:
             await fulfillment.begin(
                 capacity_reservation_id, "vms", _fulfillment_request()
             )
-        assert refused.value.status_code == 422
+        assert refused.value.status == 422
         assert self._held_ports() == []
         with _container_module.resolved_session_factory() as db:
             record = db.get(SettlementRecord, capacity_reservation_id)
@@ -1378,11 +1371,11 @@ class TestRelayPortLifecycleOverTheApi:
         )
 
         async def converge() -> None:
-            await clients.family.pause_fulfillment_convergence()
+            await clients.operator.pause_fulfillment_convergence()
             try:
-                await clients.family.advance_fulfillment_convergence_cycle()
+                await clients.operator.advance_fulfillment_convergence_cycle()
             finally:
-                await clients.family.resume_fulfillment_convergence()
+                await clients.operator.resume_fulfillment_convergence()
 
         def aggregate() -> SettlementRecord:
             with _container_module.resolved_session_factory() as db:
@@ -1402,22 +1395,22 @@ class TestRelayPortLifecycleOverTheApi:
         # The create ran past writing its variables, so its grant was signed:
         # the lease records the grant's expiry, fixed from the lease end when
         # the port was leased, and the key that signed it.
-        relay = await clients.family.get_relay("site-a")
+        relay = await clients.operator.get_relay("site-a")
         (signed,) = [
             lease
-            for lease in (await clients.family.list_relay_leases("site-a")).leases
+            for lease in (await clients.operator.list_relay_leases("site-a")).leases
             if lease.owner_id == capacity_reservation_id
         ]
-        assert signed.grant_expires_at == datetime(2099, 1, 1, 1, 0)
+        assert datetime.fromisoformat(signed.grant_expires_at) == datetime(2099, 1, 1, 1, 0)
         assert signed.grant_key_id == relay.grant_keys.active.kid
         # No read of the failed job carries the grant or the relay token.
-        for job in (await clients.family.list_jobs()).jobs:
-            read = (await clients.family.get_job(job.job_id)).model_dump_json()
-            read += (await clients.family.get_job_logs(job.job_id)).model_dump_json()
+        for job in (await clients.operator.list_jobs()).jobs:
+            read = (await clients.operator.get_job(job.job_id)).model_dump_json()
+            read += (await clients.operator.get_job_logs(job.job_id)).model_dump_json()
             assert _GRANT_PREFIX not in read
             assert "admission-token" not in read
 
-        lease = await clients.family.terminate_lease(capacity_reservation_id, LeaseTermination())
+        lease = await clients.operator.terminate_lease(capacity_reservation_id, stated(LeaseTermination()))
         assert lease.status == LeaseState.RELEASING
         assert aggregate().failure_reason == CREATE_COMPENSATION
 
@@ -1432,15 +1425,15 @@ class TestRelayPortLifecycleOverTheApi:
         # Torn down, but the lease has not yet returned its capacity.
         assert len(self._held_ports()) == 1
 
-        await clients.family.check_leases()
+        await clients.operator.check_leases()
 
-        assert (await clients.family.get_lease(capacity_reservation_id)).status == (
+        assert (await clients.operator.get_lease(capacity_reservation_id)).status == (
             LeaseState.RELEASED
         )
         assert self._held_ports() == []
         # The holdings read shows the torn-down delivery's lease released, and
         # no other lease on its port.
-        holdings = (await clients.family.list_relay_leases("site-a")).leases
+        holdings = (await clients.operator.list_relay_leases("site-a")).leases
         (ours,) = [lease for lease in holdings if lease.owner_id == capacity_reservation_id]
         assert ours.released_at is not None
         assert [lease for lease in holdings if lease.remote_port == ours.remote_port] == [ours]
@@ -1466,22 +1459,22 @@ class TestRelayPortLifecycleOverTheApi:
         await fulfillment.begin(capacity_reservation_id, "vms", _fulfillment_request())
         await job_queue.wait_until_idle()
 
-        relay = await clients.family.get_relay("site-a")
+        relay = await clients.operator.get_relay("site-a")
         (lease,) = [
             lease
-            for lease in (await clients.family.list_relay_leases("site-a")).leases
+            for lease in (await clients.operator.list_relay_leases("site-a")).leases
             if lease.owner_id == capacity_reservation_id and lease.released_at is None
         ]
         assert lease.grant_key_id == relay.grant_keys.active.kid
         jobs = [
             job
-            for job in (await clients.family.list_jobs()).jobs
+            for job in (await clients.operator.list_jobs()).jobs
             if capacity_reservation_id in job.model_dump_json()
         ]
         assert jobs and all(job.status == "succeeded" for job in jobs)
         for job in jobs:
-            read = (await clients.family.get_job(job.job_id)).model_dump_json()
-            read += (await clients.family.get_job_logs(job.job_id)).model_dump_json()
+            read = (await clients.operator.get_job(job.job_id)).model_dump_json()
+            read += (await clients.operator.get_job_logs(job.job_id)).model_dump_json()
             assert _GRANT_PREFIX not in read
             assert "admission-token" not in read
 

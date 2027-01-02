@@ -108,7 +108,7 @@ def test_lines_that_are_not_decisions_are_skipped():
 
 
 def _holdings(*leases):
-    return SimpleNamespace(list_relay_leases=lambda relay_id: SimpleNamespace(
+    return SimpleNamespace(list_relay_leases_sync=lambda relay_id: SimpleNamespace(
         relay_id=relay_id, leases=list(leases)))
 
 

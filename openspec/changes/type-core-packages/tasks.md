@@ -6,7 +6,7 @@
 
 ## 2. Ratchet public packages
 
-- [ ] 2.1 Type and mark `core/storefront-client`, including request/response carriers and error behavior.
+- [ ] 2.1 Confirm that each storefront's generated client is typed and marked, as `make -C <client> typecheck` holds it.
 - [ ] 2.2 Type core buyer public policy/client boundaries after the buyer-preference change is archived.
 - [ ] 2.3 Type core storefront schema-opaque public contracts without importing domain compositions.
 - [ ] 2.4 Type the registry public shell last with narrow third-party/framework adapters.

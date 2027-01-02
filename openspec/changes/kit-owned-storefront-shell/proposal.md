@@ -1,5 +1,16 @@
 # Move the storefront's routes, assembly and status service into the kit
 
+> **Owed before this design is settled: reverification against
+> [`establish-shared-sdk-contract`](../establish-shared-sdk-contract/design.md)**,
+> which on 2026-12-28 took part of this change. Each storefront's routes are declared in that
+> storefront's own OpenAPI specification and built from it, and its client is generated
+> from it. So there is no shared route contract table and no binder (design D2), and where the
+> table lives, which admission form routes use and how a contribution declares its own
+> routes (Q2, Q3, Q4) are answered. This change keeps the kit's route services, the contracts
+> carve-out (D4, Q1), the convergence of behaviour (D8, D13, Q5), assembly and the status
+> service. `contract-driven-authenticated-routing`, which the text below names, was absorbed
+> by that change and is removed.
+
 ## Why
 
 Goal 4 is a market domain that is a composition of kit: codecs, a contract and
@@ -214,7 +225,7 @@ The paths this change creates, each marked possible where its design decides whe
 ## Impact
 
 `core/storefront`, `kit/storefront`, `kit/capacity-publication`, the storefront
-contracts' new package, `core/storefront-client`, both compute vocabulary packages,
+contracts' new package, both compute vocabulary packages,
 the VM storefront (`domains/vms/storefront`), the API-credit storefront
 (`domains/apicredits/storefront`), bare metal's storefront where a kit signature
 changes, their tests, `docs/development/ARCHITECTURE.toml`,
@@ -242,8 +253,8 @@ D13 describes them today, so its three changed answers are an incompatible chang
 - [x] Existing subsystem specification: the capabilities above, with
   `openspec/specs/market-composition/architecture.md` and
   `openspec/specs/market-composition/testing.md`.
-- [x] `docs/guidance/repository/production-code.md`: "Route contracts and their HTTP
-  binding".
+- [x] `docs/guidance/repository/production-code.md`: "A service's API specification
+  and its handlers".
 - [ ] New subsystem specification
 - [ ] No permanent documentation change
 
@@ -253,8 +264,8 @@ D13 describes them today, so its three changed answers are an incompatible chang
   domain-local implementation"; `docs/development/ROADMAP.md`, Goal 4.
 - D2: `openspec/specs/market-composition/spec.md` and
   `openspec/specs/market-composition/architecture.md`, "Storefront composition kit";
-  `docs/guidance/repository/production-code.md`, "Route contracts and their HTTP
-  binding"; `openspec/specs/marketplace-identity/architecture.md`, "The admission
+  `docs/guidance/repository/production-code.md`, "A service's API specification
+  and its handlers"; `openspec/specs/marketplace-identity/architecture.md`, "The admission
   core"; `docs/development/ARCHITECTURE.md`, "Kit areas".
 - D3: `openspec/specs/settlement-servicing/spec.md`, "The settle wait resolves a
   settlement by its reference or its negotiation"; `docs/development/ROADMAP.md`,

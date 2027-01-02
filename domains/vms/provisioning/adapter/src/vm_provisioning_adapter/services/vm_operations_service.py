@@ -14,11 +14,15 @@ from typing import Optional
 from compute_provisioning.jobs.submission import JobSubmissionService
 from compute_provisioning.route_errors import ProvisioningRouteError
 from compute_provisioning_contracts import JobSubmitResponse
-from vm_provisioning_operator.models import CreateVmRequest, VmActionRequest
 
 from vm_provisioning_adapter.guest_names import check_guest_name
 from vm_provisioning_adapter.models.jobs_model import VmJobParams
-from vm_provisioning_adapter.models.vm_request_model import build_create_params, build_simple_params
+from vm_provisioning_adapter.models.vm_request_model import (
+    CreateVmRequest,
+    VmActionRequest,
+    build_create_params,
+    build_simple_params,
+)
 
 
 async def submit_vm_job(

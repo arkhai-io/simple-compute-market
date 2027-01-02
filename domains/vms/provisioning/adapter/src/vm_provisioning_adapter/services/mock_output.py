@@ -33,9 +33,9 @@ from typing import Any
 
 import injected_time
 from compute_provisioning_ansible import MockPlaybook
-from vm_provisioning_operator.models import LIBVIRTD_UNIT, RELAY_CLIENT_UNIT
 
 from vm_provisioning_adapter.codec import VM_RESULT_FACTS, vm_job_params
+from vm_provisioning_adapter.models.host_diagnostics_model import LIBVIRTD_UNIT, RELAY_CLIENT_UNIT
 
 #: The port a mocked create reports forwarding to the guest's SSH port.
 MOCK_FORWARDED_PORT = "2222"

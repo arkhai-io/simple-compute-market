@@ -11,9 +11,9 @@ import pytest
 import typer
 from arkhai_vms_buyer import deal_helpers, introduction_cli
 from arkhai_vms_buyer.cli import register
-from arkhai_vms_buyer.run_log import RunLog, read_run
+from arkhai_vms_buyer.run_log import RunLog, list_runs, read_run
 from arkhai_vms_buyer.settlement_composition import buyer_settlement_registry
-from identity_helpers import BUYER_SIGNER, SELLER_TRUST
+from identity_helpers import BUYER_SIGNER, SELLER_TRUST, reaching
 from market_contact_exchange import (
     MECHANISM,
     ContactSettlementConfig,
@@ -44,7 +44,8 @@ def test_the_mechanism_commands_and_request_introduction_are_registered() -> Non
 
 _PROFILE_ID = uuid.UUID("11111111-1111-4111-8111-111111111111")
 #: The publisher set the registry lists once the seller rotated its key.
-_ROTATED = TrustedIdentitySet(identities=(Ed25519Signer(b"\x33" * 32).identity,))
+_ROTATED_SIGNER = Ed25519Signer(b"\x33" * 32)
+_ROTATED = TrustedIdentitySet(identities=(_ROTATED_SIGNER.identity,))
 
 
 def _introduction_plan() -> tuple[dict[str, Any], str]:
@@ -73,28 +74,10 @@ def _introduction_plan() -> tuple[dict[str, Any], str]:
     return plan.model_dump(mode="json"), ref
 
 
-class _Storefront:
-    """Stands where the storefront client's ``authenticated_request`` does."""
-
-    def __init__(self, ref: str) -> None:
-        self.ref = ref
-        self.calls: list[tuple[str, str, dict[str, Any]]] = []
-
-    def authenticated_request(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
-        self.calls.append((method, path, kwargs))
-        return {
-            "obligation_ref": self.ref,
-            "mechanism": MECHANISM,
-            "revealed": True,
-            "introduction": {"listing_id": "listing-1"},
-            "counterparty_contact": {"email": "seller@example.test"},
-        }
-
-
 def test_an_introduction_command_verifies_against_the_publisher_set_the_resolver_reads(
     monkeypatch, tmp_path
 ) -> None:
-    """The command's storefront client is built once, from the resolver's current set.
+    """The command's storefront client trusts what the resolver reads, once a request.
 
     The run recorded the seller's first publisher set; the registry now lists a
     rotated one. The deal's real publisher trust resolver reads it, records
@@ -116,35 +99,29 @@ def test_an_introduction_command_verifies_against_the_publisher_set_the_resolver
         publisher_principals=SELLER_TRUST,
     )
     identity = SimpleNamespace(signer=BUYER_SIGNER, profile_id=_PROFILE_ID)
-    storefront = _Storefront(ref)
-    built: list[tuple[str, Any, TrustedIdentitySet]] = []
 
-    def storefront_client(seller_url, signer, publishers):
-        built.append((seller_url, signer, publishers))
-        return storefront
+    def answer(_request):
+        return {
+            "obligation_ref": ref,
+            "mechanism": MECHANISM,
+            "revealed": True,
+            "introduction": {"listing_id": "listing-1"},
+            "counterparty_contact": {"email": "seller@example.test"},
+        }
 
     monkeypatch.setattr(introduction_cli, "_recovered_deal", lambda run_id: (deal, identity))
-    monkeypatch.setattr(introduction_cli, "storefront_client", storefront_client)
     monkeypatch.setattr(deal_helpers, "_publisher_trust_refresh", lambda signer: lambda *_: _ROTATED)
     group = buyer_settlement_registry().registration("contact-exchange.v1").command_group
 
-    result = CliRunner().invoke(group, ["introduction", "--run-id", log.run_id])
+    with reaching(answer, signer=_ROTATED_SIGNER) as seller:
+        result = CliRunner().invoke(group, ["introduction", "--run-id", log.run_id])
 
     assert result.exit_code == 0, result.output
     assert json.loads(result.output)["counterparty_contact"] == {"email": "seller@example.test"}
-    assert built == [("https://seller.invalid", BUYER_SIGNER, _ROTATED)]
-    assert storefront.calls == [
-        (
-            "GET",
-            f"/api/v1/introductions/{ref}",
-            {
-                "role": "buyer",
-                "operation": "introduction_read",
-                "resource": ref,
-                "request_id": None,
-            },
-        )
-    ]
+    [request] = seller.received
+    assert (request.method, str(request.url)) == ("GET", f"https://seller.invalid/api/v1/introductions/{ref}")
+    assert request.headers["market-operation"] == "introduction_read"
+    assert request.headers["market-resource"] == ref
     events = read_run(log.run_id, signer=BUYER_SIGNER, profile_id=_PROFILE_ID)
     (refreshed,) = [event for event in events if event["event"] == "publisher_trust_refreshed"]
     assert refreshed["publisher_principals"] == _ROTATED.model_dump(mode="json")
@@ -221,3 +198,35 @@ def test_only_an_advertised_rateless_introduction_is_negotiated(
     assert call["initial_price"] == 0.0 and call["max_price"] == 0.0
     assert call["provision_terms"].ssh_public_key == ""
     assert call["settlement_selection"].settlement_schema == "contact-exchange.v1"
+
+
+def test_an_introduction_request_the_storefront_refuses_ends_its_run_with_the_reason(
+    monkeypatch, tmp_path, capsys, seller
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    identity = SimpleNamespace(
+        profile_id=_PROFILE_ID, principal=BUYER_SIGNER.identity, signer=BUYER_SIGNER
+    )
+    listing = {
+        **_listing(_option("contact-exchange.v1", [])),
+        "publisher_principals": SELLER_TRUST.model_dump(mode="json"),
+    }
+    monkeypatch.setattr(introduction_cli, "resolve_fresh_buyer_identity", lambda: identity)
+    monkeypatch.setattr(
+        introduction_cli,
+        "_trusted_listing",
+        lambda listing_id, signer: (listing, "https://registry.invalid", "registry-a"),
+    )
+    seller.answer = lambda _request: (409, {"detail": "the listing is closed"})
+
+    with pytest.raises(typer.Exit) as exited:
+        introduction_cli.request_introduction(
+            "listing-1", option_id=listing["settlement_options"][0]["option_id"], duration_seconds=3600,
+            expiration_seconds=3600, max_rounds=10,
+        )
+
+    assert exited.value.exit_code == 1
+    assert "the listing is closed" in capsys.readouterr().err
+    [run] = list_runs()
+    ended = list(read_run(run.run_id, signer=BUYER_SIGNER, profile_id=_PROFILE_ID))[-1]
+    assert ended["status"] == "error" and "the listing is closed" in ended["error"]

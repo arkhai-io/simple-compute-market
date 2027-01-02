@@ -1,0 +1,6 @@
+# The classes written by hand that stand in for a schema of `openapi.json`, by import path.
+[classes]
+Principal = "market_core.registry_descriptor.RegistryPrincipal"
+ApiKeyIssuanceRequest = "core_registry.api.key_issuance_model.ApiKeyIssuanceRequest"
+RfqResponseSubmission = "core_registry.api.rfq_model.RfqResponseSubmission"
+RfqSelection = "core_registry.api.rfq_model.RfqSelection"

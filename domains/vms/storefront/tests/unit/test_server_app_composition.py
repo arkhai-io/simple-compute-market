@@ -71,10 +71,9 @@ def test_startup_registry_accepts_runtime_bound_negotiation_callback(
 def test_server_uses_shared_storefront_app_shell() -> None:
     app = server.app
 
-    assert app.title == "Arkhai Storefront"
-    assert app.version == "1.0.0"
+    assert app.title == "VM storefront"
+    assert app.version == "0.1.0"
     assert app.swagger_ui_parameters == {"persistAuthorization": True}
-    assert app.openapi.__name__ == "_custom_openapi"
     assert app.state.market_domains[0].domain_identity == "compute.v1"
     assert app.state.storefront_binding == server.storefront_domain_registry().resolve_mode(
         "vm"
@@ -411,16 +410,3 @@ async def test_lifespan_publishes_and_clears_exact_contract_without_cross_app_le
     assert container.resolved_alkahest_clients == {}
     assert container.resolved_system_service is None
     assert container.resolved_storefront_service is None
-
-def test_every_settlement_route_contract_is_mounted() -> None:
-    """The settle, status, and refund routes are mounted where the contract declares them."""
-    from storefront_client.settlement_routes import unmounted_settlement_routes
-
-    mounted = [
-        (method, route.path)
-        for route in server.app.routes
-        if getattr(route, "path", None)
-        for method in (getattr(route, "methods", None) or ())
-    ]
-
-    assert unmounted_settlement_routes(mounted) == []

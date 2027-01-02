@@ -621,12 +621,12 @@ class BareMetalStorefrontRuntime:
             return None
         return self.contact_exchange.rekey()
 
-    async def delete_introduction(self, obligation_ref: str) -> dict[str, Any] | None:
-        """The operator's deletion of one introduction while contact exchange is
-        enabled, through custody's one deletion operation; None while it is not."""
+    def introduction_deletion(self) -> ContactExchangeComposition | None:
+        """The composition an administrator deletes an introduction's contacts through
+        while contact exchange is enabled, or None."""
         if self.contact_settlement_config() is None:
             return None
-        return await self.contact_exchange.delete_introduction(obligation_ref)
+        return self.contact_exchange
 
     def pool_override_service(self) -> PoolOverrideService | None:
         """The storefront's pool-override service, or ``None`` without sites.

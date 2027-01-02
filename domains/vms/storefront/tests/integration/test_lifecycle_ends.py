@@ -9,6 +9,7 @@ import json
 import sqlite3
 import threading
 import time
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
 import httpx
@@ -16,10 +17,14 @@ import injected_time
 import pytest
 from arkhai_vms import make_vm_provision_terms
 from arkhai_vms_buyer.lifecycle import buyer_lifecycle
-from compute_provisioning_client import ComputeProvisioningClient
-from compute_provisioning_contracts import LeaseEndedEvent, sign_lease_end
+from compute_provisioning_client import ProvisioningSite
+from compute_provisioning_client.fixtures.service import build_answer
+from compute_provisioning_contracts import (
+    COMPUTE_PROVISIONING_CONTRACT_VERSION,
+    LeaseEndedEvent,
+    sign_lease_end,
+)
 from core_storefront.service_peers import ServicePeerTrust
-from fastapi import FastAPI
 from market_authenticated_requests import REPLAY_TABLE
 from market_arkhai_mediation.client import MediationClient, MediationCredential
 from market_arkhai_mediation.fixtures.authority import MediationContractFake
@@ -27,8 +32,9 @@ from market_arkhai_payments import PaymentApproval, PaymentSettlementData
 from market_arkhai_payments.fixtures import FakePaymentsClient
 from market_deal_lifecycle.terms import decode_terms
 from market_deal_lifecycle_buyer import FileEvidenceStore
-from market_deal_lifecycle_client import LifecycleClient, LifecycleClientError
-from market_deal_lifecycle_contracts.models import Accepted, CommitMessage
+from market_deal_lifecycle_contracts.models import (
+    Accepted, CommitMessage, EndDeliveryAcknowledgement, LifecycleDeliveryRead,
+)
 from market_deal_servicing import EndSession
 from market_deal_servicing.evidence import transaction
 from market_identity import (
@@ -40,15 +46,15 @@ from market_identity import (
 )
 from pydantic import SecretStr
 from request_replay.harness import DoubleDispatchCase, run_double_dispatch, sqlite_snapshot
-from storefront_client import StorefrontClientError
+from vm_storefront_client import RefusalError, request_identity
 
 import market_storefront.server  # noqa: F401 - controller composition order
-from market_storefront.admission import install_admission
 from market_storefront import container
-from market_storefront.controllers.lease_reports import router
 from market_storefront.failure_actions import FulfillmentFailureContext, apply_fulfillment_failure_policy
 from market_storefront.services.capacity_client import AggregateFulfillmentClient
+from tests.admission import application, open_negotiation, run_cycle, served
 from tests._settings_overrides import settings_overrides
+from tests.buyer_transport import buying_through
 from tests.integration.test_rate_delivery import PAYER as RATE_PAYER
 from tests.integration.test_rate_delivery import _published, accepted_recurring_deal, approve
 from tests.integration.test_payment_settlement import (
@@ -93,13 +99,16 @@ async def test_hosted_buyer_commit_and_end_capture_signed_push_retry_and_pull(ma
     h.lifecycle.credential_available = lambda candidate: candidate == authority
     h.lifecycle.seller.credential_available = h.lifecycle.credential_available
 
-    def buyer_half():
-        return buyer_lifecycle(
-            agreement_bytes=canonical_json(agreement), settlement_data=h.data.to_wire(),
-            seller_url="http://test", signer=BUYER,
-            publishers=TrustedIdentitySet(identities=(SELLER.identity,)),
-            approval=approval, store=store, transport=h.transport,
-        )
+    @asynccontextmanager
+    async def buyer_half():
+        with buying_through(h.transport):
+            async with buyer_lifecycle(
+                agreement_bytes=canonical_json(agreement), settlement_data=h.data.to_wire(),
+                seller_url="http://test", signer=BUYER,
+                publishers=TrustedIdentitySet(identities=(SELLER.identity,)),
+                approval=approval, store=store,
+            ) as buyer:
+                yield buyer
 
     async with buyer_half() as buyer:
         outcome = await buyer.commit(CommitMessage(
@@ -108,10 +117,10 @@ async def test_hosted_buyer_commit_and_end_capture_signed_push_retry_and_pull(ma
         ))
         assert isinstance(outcome, Accepted)
     await h.delivered()
-    async with LifecycleClient(
-        "http://test", BUYER, TrustedIdentitySet(identities=(SELLER.identity,)), transport=h.transport,
-    ) as reader:
-        delivery = await reader.delivery_record(NEGOTIATION)
+    async with _client(BUYER, "buyer", h.transport) as reader:
+        delivery = LifecycleDeliveryRead.model_validate(
+            (await reader.lifecycle_buyer_delivery_read(NEGOTIATION)).to_dict()
+        )
     with sqlite3.connect(h.db.db_path) as conn:
         (agreement_bytes,) = conn.execute(
             "SELECT agreement_bytes FROM negotiation_threads WHERE negotiation_id=?", (NEGOTIATION,),
@@ -120,12 +129,10 @@ async def test_hosted_buyer_commit_and_end_capture_signed_push_retry_and_pull(ma
     with transaction(h.db.db_path) as conn:
         first_available = EndSession(conn).read(NEGOTIATION).available_at
     assert (delivery.rule, delivery.availability.available_at) == ("existing", first_available)
-    async with LifecycleClient(
-        "http://test", SELLER, TrustedIdentitySet(identities=(SELLER.identity,)), transport=h.transport,
-    ) as stranger:
-        with pytest.raises(LifecycleClientError) as refused:
-            await stranger.end_delivery(NEGOTIATION, operation_key="wrong-buyer")
-        assert refused.value.status_code == 403
+    async with _client(SELLER, "buyer", h.transport) as stranger:
+        with pytest.raises(RefusalError) as refused:
+            await stranger.lifecycle_end_delivery(NEGOTIATION, operation_key="wrong-buyer")
+        assert refused.value.status == 403
     with transaction(h.db.db_path) as conn:
         assert EndSession(conn).requests(NEGOTIATION) == []
     await h.db.save_capacity_hold(
@@ -139,9 +146,7 @@ async def test_hosted_buyer_commit_and_end_capture_signed_push_retry_and_pull(ma
     })
     trust.seed()
     container.resolved_service_peer_trust = trust
-    app = FastAPI()
-    app.include_router(router)
-    app = install_admission(app)
+    app = application()
     now = h.lifecycle.clock()
     event = LeaseEndedEvent(
         event_id="fixture-site-end", capacity_reservation_id=RESERVATION, site_id=SITE_ID,
@@ -151,11 +156,11 @@ async def test_hosted_buyer_commit_and_end_capture_signed_push_retry_and_pull(ma
     report = sign_lease_end(event, SITE)
     body = report.model_dump(mode="json")
     try:
-        async with _client(BUYER, "service", httpx.ASGITransport(app=app)) as stranger:
-            with pytest.raises(StorefrontClientError) as refused:
+        async with _client(BUYER, "service", served(app)) as stranger:
+            with pytest.raises(RefusalError) as refused:
                 await stranger.report_lease_ended(RESERVATION, body)
-            assert refused.value.status_code == 403
-        async with _client(SITE, "service", httpx.ASGITransport(app=app)) as site:
+            assert refused.value.status == 403
+        async with _client(SITE, "service", served(app)) as site:
             async def send(value):
                 return await site.report_lease_ended(RESERVATION, value)
 
@@ -163,15 +168,15 @@ async def test_hosted_buyer_commit_and_end_capture_signed_push_retry_and_pull(ma
             forged = sign_lease_end(event, BUYER).model_dump(mode="json")
             try:
                 await send(forged)
-            except StorefrontClientError as exc:
-                assert exc.status_code == 400
+            except RefusalError as exc:
+                assert exc.status == 400
             else:
                 raise AssertionError("forged inner report accepted")
             first = await send(body)
             second = await send(body)
-            assert first["progress"] == second["progress"] == "tearing_down"
-            assert len(second["site_reports"]) == 1
-            kept = second["site_reports"][0]
+            assert first.progress == second.progress == "tearing_down"
+            assert len(second.site_reports) == 1
+            kept = second.site_reports[0]
             filings = await h.lifecycle.seller.dispatch_filings(NEGOTIATION)
             assert len(filings) == 1 and filings[0].outcome.status == "accepted"
             assert len(mediation.cases) == 1
@@ -183,12 +188,13 @@ async def test_hosted_buyer_commit_and_end_capture_signed_push_retry_and_pull(ma
                 "event_id": "fixture-earlier-end", "effective_at": now - 1,
             }), SITE)
             reports = [report, other]
-            lease = {
-                "version": 1, "capacity_reservation_id": RESERVATION,
-                "deal_ref": {"negotiation_id": NEGOTIATION}, "offering_mode": "vm",
-                "executor_target": "fixture", "lease_end_utc": datetime.fromtimestamp(now, timezone.utc).isoformat(),
-                "status": "releasing", "end_reports": [value.model_dump(mode="json") for value in reports],
-            }
+            lease = build_answer(
+                "Lease", contract_version=COMPUTE_PROVISIONING_CONTRACT_VERSION,
+                capacity_reservation_id=RESERVATION, deal_ref={"negotiation_id": NEGOTIATION},
+                offering_mode="vm", executor_target="fixture",
+                lease_end_utc=datetime.fromtimestamp(now, timezone.utc).isoformat(),
+                status="releasing", end_reports=[value.model_dump(mode="json") for value in reports],
+            )
 
             def read(request):
                 # The site's lease read admits only a version 3 request addressed
@@ -209,22 +215,23 @@ async def test_hosted_buyer_commit_and_end_capture_signed_push_retry_and_pull(ma
                     200, content=content, headers={"content-type": "application/json", **signature.headers},
                 )
 
-            async with ComputeProvisioningClient(
-                "http://site", signer=SELLER, caller_role="seller",
-                expected_authorities=TrustedIdentitySet(identities=(SITE.identity,)),
+            provisioner = ProvisioningSite(
+                "http://site", signer=SELLER,
+                trusted=TrustedIdentitySet(identities=(SITE.identity,)),
                 transport=httpx.MockTransport(read),
-            ) as provisioner:
-                h.lifecycle.fulfillment = AggregateFulfillmentClient(
-                    {SITE_ID: provisioner}, reservation_sites={},
-                )
-                await h.lifecycle.recover_site_reports(NEGOTIATION)
-                await h.lifecycle.recover_site_reports(NEGOTIATION)
+            )
+            h.lifecycle.fulfillment = AggregateFulfillmentClient(
+                {SITE_ID: provisioner}, reservation_sites={},
+            )
+            await h.lifecycle.recover_site_reports(NEGOTIATION)
+            await h.lifecycle.recover_site_reports(NEGOTIATION)
+            await provisioner.close()
             assert verification_threads and all(value != loop_thread for value in verification_threads)
             with transaction(h.db.db_path) as conn:
                 view = EndSession(conn).view(NEGOTIATION)
                 assert view.recorded_end.ended_at == now - 1
                 assert len(view.site_reports) == 2
-                assert view.site_reports[0].headers == kept["headers"]
+                assert view.site_reports[0].headers == kept.headers
                 assert json.loads(view.site_reports[0].body) == body
                 assert view.progress == "tearing_down"
             async with buyer_half() as buyer:
@@ -236,9 +243,12 @@ async def test_hosted_buyer_commit_and_end_capture_signed_push_retry_and_pull(ma
                 retry = await buyer.end_delivery(NEGOTIATION)
                 assert retry.acknowledgement.receipt_at == progress.acknowledgement.receipt_at
                 assert retry.payment.status == "rejected"  # Once-only has no stop.
+                assert h.payments.count("submit_event") == 0
                 assert retry.case.status == "rejected"  # The earlier seller end must not become a payer claim.
             evidence = await store.read(NEGOTIATION)
-            assert len([item for item in evidence.items if item.kind == "lease_ended"]) == 2
+            assert [item.body for item in evidence.items if item.kind == "lease_ended"] == [
+                value.body for value in view.site_reports
+            ]
             assert any(item.kind == "end_delivery_receipt" for item in evidence.items)
             # Only the already authenticated capacity-return callback's local
             # effect is invoked here; its HTTP route has existing regressions.
@@ -248,8 +258,8 @@ async def test_hosted_buyer_commit_and_end_capture_signed_push_retry_and_pull(ma
             changed = sign_lease_end(event.model_copy(update={"reason": "changed"}), SITE)
             try:
                 await send(changed.model_dump(mode="json"))
-            except StorefrontClientError as exc:
-                assert exc.status_code == 400
+            except RefusalError as exc:
+                assert exc.status == 400
             else:
                 raise AssertionError("same event with changed signed payload accepted")
 
@@ -277,7 +287,8 @@ async def accepted_once_deal(world):
         option for option in listing["settlement_options"]
         if option["settlement"]["schema"] == MECHANISM and "period" not in option["settlement"]
     )
-    reply = await world.app.buyer.negotiate_new(
+    reply = await open_negotiation(
+        world.app.buyer,
         listing_id=listing["listing_id"],
         # The whole hour at the clause's 2.5 an hour, in base units.
         initial_amount=2_500_000,
@@ -288,7 +299,6 @@ async def accepted_once_deal(world):
             "option_id": option["option_id"], "expiration_unix": 2_147_483_647,
             "settlement": {"schema": MECHANISM, "payer_account": RATE_PAYER},
         },
-        selection_only=True,
     )
     assert reply["action"] == "accept"
     negotiation_id = reply["agreement"]["negotiation_id"]
@@ -311,7 +321,7 @@ async def test_a_delivered_rate_deal_buyer_stop_is_an_entitled_stop_that_dischar
         settled.payments.engine.submit(data.transaction_id, {
             "account": RATE_PAYER, "requestId": "buyer-stop", "event": {"kind": "stop"},
         })
-        await world.app.client.admin_run_lifecycle_cycle("deal-servicing")
+        await run_cycle(world.app.client, "deal-servicing")
         stop, classification = recorded_end(world.app.db.db_path, negotiation_id)
         assert stop.cause == "payer"
         assert classification.kind == "entitled_stop"
@@ -353,7 +363,7 @@ async def test_a_once_only_deal_term_end_is_recorded_classified_and_torn_down(tm
     at = record.term_end + 60
     payments.observed_at = at
     async with recurring_world(tmp_path) as world, settlement(world, payments=payments, clock=lambda: at):
-        await world.app.client.admin_run_lifecycle_cycle("deal-servicing")
+        await run_cycle(world.app.client, "deal-servicing")
         with transaction(world.app.db.db_path) as conn:
             end = EndSession(conn)
             requests = {request.source_ref.partition(":")[0]: request for request in end.requests(negotiation_id)}
@@ -405,9 +415,7 @@ async def test_a_lease_end_report_retried_after_a_later_report_changes_nothing(m
     })
     trust.seed()
     container.resolved_service_peer_trust = trust
-    app = FastAPI()
-    app.include_router(router)
-    app = install_admission(app)
+    app = application()
     now = h.lifecycle.clock()
 
     def report(event_id: str, effective_at: int) -> dict:
@@ -426,17 +434,18 @@ async def test_a_lease_end_report_retried_after_a_later_report_changes_nothing(m
             return sqlite_snapshot(conn, exclude={REPLAY_TABLE, "stage_events", "servicing_delivery"})
 
     try:
-        async with _client(SITE, "service", httpx.ASGITransport(app=app)) as site:
-            async def send(body: dict, request_id: str | None = None) -> dict:
-                return await site.report_lease_ended(RESERVATION, body, request_id=request_id)
+        async with _client(SITE, "service", served(app)) as site:
+            async def send(body: dict, headers: dict | None = None) -> dict:
+                return (await site.report_lease_ended(RESERVATION, body, _headers=headers)).to_dict()
 
+            once = request_identity(request_id="lease-end-once", origin=injected_time.now())
             first = report("fixture-site-end", now)
             await run_double_dispatch(
                 DoubleDispatchCase(
                     operation="lease_ended",
-                    request=lambda: send(first, "lease-end-once"),
+                    request=lambda: send(first, once),
                     later_write=lambda: send(report("fixture-earlier-end", now - 1)),
-                    exact_retry=lambda: send(first, "lease-end-once"),
+                    exact_retry=lambda: send(first, once),
                     current_answer=lambda: send(first),
                 ),
                 snapshot=snapshot,
@@ -469,9 +478,7 @@ async def test_a_report_of_a_reservation_outside_any_deal_is_acknowledged_and_re
     })
     trust.seed()
     container.resolved_service_peer_trust = trust
-    app = FastAPI()
-    app.include_router(router)
-    app = install_admission(app)
+    app = application()
     administrative = "fixture-administrator-reservation"
     report = sign_lease_end(LeaseEndedEvent(
         event_id="fixture-administrative-end", capacity_reservation_id=administrative, site_id=SITE_ID,
@@ -484,16 +491,17 @@ async def test_a_report_of_a_reservation_outside_any_deal_is_acknowledged_and_re
             return sqlite_snapshot(conn, exclude={REPLAY_TABLE})
 
     async def send(signer):
-        async with _client(signer, "service", httpx.ASGITransport(app=app)) as caller:
+        async with _client(signer, "service", served(app)) as caller:
             return await caller.report_lease_ended(administrative, report)
 
     try:
         before = snapshot()
-        with pytest.raises(StorefrontClientError) as refused:
+        with pytest.raises(RefusalError) as refused:
             await send(other_site)
-        assert refused.value.status_code == 403
+        assert refused.value.status == 403
 
-        assert await send(SITE) == {"status": "no_deal"}
+        taken = await send(SITE)
+        assert (taken.status, taken.progress, taken.site_reports) == ("no_deal", None, None)
 
         assert snapshot() == before
         with transaction(h.db.db_path) as conn:
@@ -529,10 +537,12 @@ async def test_a_surrender_receipt_states_delivery_from_the_retained_availabilit
             at = h.lifecycle.clock()
             end.available(NEGOTIATION, at=at, expected_revision=end.read(NEGOTIATION).revision, now=at)
 
-    async with LifecycleClient(
-        "http://test", BUYER, TrustedIdentitySet(identities=(SELLER.identity,)), transport=h.transport,
-    ) as buyer:
-        first = await buyer.end_delivery(NEGOTIATION, operation_key="surrender")
+    async with _client(BUYER, "buyer", h.transport) as buyer:
+        async def surrender() -> EndDeliveryAcknowledgement:
+            answer = await buyer.lifecycle_end_delivery(NEGOTIATION, operation_key="surrender")
+            return EndDeliveryAcknowledgement.model_validate(answer.to_dict())
+
+        first = await surrender()
         if not delivered:
             # Write availability straight onto the ended record, which end
             # service itself never does, so that a claim signed again would
@@ -543,7 +553,7 @@ async def test_a_surrender_receipt_states_delivery_from_the_retained_availabilit
                     "WHERE negotiation_id=?", (h.lifecycle.clock(), NEGOTIATION),
                 )
                 assert EndSession(conn).read(NEGOTIATION).available_at is not None
-        retry = await buyer.end_delivery(NEGOTIATION, operation_key="surrender")
+        retry = await surrender()
 
     claim = first.signed_delivery_end_claim["claim"]
     assert (claim["delivered"], claim["cause"]) == (delivered, "payer")

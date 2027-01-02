@@ -2,9 +2,9 @@
 
 ## Context
 
-**What a listing states.** Every listing published through the registry client states
+**What a listing states.** Every listing a storefront publishes states
 `max_duration_seconds`, as a positive integer or as null when the seller sets no relative
-limit (`core/registry-client/src/registry_client/models.py`); a legacy row rebuilt from
+limit (`core/storefront/src/core_storefront/registry_publication.py`); a legacy row rebuilt from
 its carriers states it too (`core/registry/src/core_registry/api/utils.py`). The compute
 schema refuses a nonpositive value. Both compute storefronts publish `available_until_utc`
 only when the seller sets one, as a UTC timestamp ending in `Z`, with fractional seconds

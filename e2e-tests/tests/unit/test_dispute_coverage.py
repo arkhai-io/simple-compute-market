@@ -15,6 +15,8 @@ from typing import Any
 import pytest
 from market_arkhai_payments import ArkhaiPaymentsPublicationInput
 from market_core.schemas import RateValue
+from market_identity import TrustedIdentitySet
+from registry_client.fixtures.listings import PUBLISHER, build_listing
 
 from tests.e2e.roles.helpers import payments
 from tests.e2e.roles.scenarios.bare_metal.compute_deal_driver import BareMetalComputeDealDriver
@@ -168,7 +170,7 @@ def test_the_hosted_vm_deal_publishes_the_same_configured_delivery_allowance(con
     class Published(Exception):
         pass
 
-    def publish(**request):
+    def publish(request):
         (settlement,) = request["settlements"]
         clause = ArkhaiPaymentsPublicationInput.model_validate(settlement["mechanism_input"])
         assert clause.delivery_deadline_seconds == 900
@@ -178,7 +180,7 @@ def test_the_hosted_vm_deal_publishes_the_same_configured_delivery_allowance(con
     with pytest.raises(Published):
         hosted_deal.test_hosted_commit_delivers_after_a_verified_receipt(
             payments_config=None, hosted={}, deal_driver=SimpleNamespace(seed_supply=lambda: None),
-            deal_state=None, storefront_seller_client=SimpleNamespace(create_listing=publish),
+            deal_state=None, storefront_seller_client=SimpleNamespace(create_listing_sync=publish),
             storefront_client=None, storefront_admin_client=None, registry_client=None,
             provisioning_client=None, provisioning_test_client=None, site_capacity=None,
         )
@@ -208,7 +210,7 @@ def test_the_bare_metal_lane_pool_override_states_the_runs_coverage(
     driver = object.__new__(BareMetalPurchaseDriver)
     driver.site_id, driver.pool_id = "site", "pool"
     driver.seller_account, driver.dispute_window = SELLER_ACCOUNT, "P7D"
-    driver.pool_overrides = SimpleNamespace(put_pool_override=written.append)
+    driver.storefront_admin_client = SimpleNamespace(put_pool_override_sync=written.append)
     configure(DISPUTE_WINDOW_SECONDS=SHORT)
     driver.seed_supply()
     ((override,),) = [entry["settlements"] for entry in written]
@@ -228,11 +230,11 @@ def test_the_bare_metal_lane_purchase_expects_the_runs_coverage(
     configure(**values)
     driver = object.__new__(BareMetalPurchaseDriver)
     driver.dispute_window = "P7D"
-    driver.storefront_pins = "pins"
+    driver.storefront_pins = TrustedIdentitySet(identities=(PUBLISHER,))
     option = _option_for({"window": "P7D", "dispute_window_seconds": stated,
                           "delivery_deadline_seconds": BARE_METAL_DELIVERY_DEADLINE})
-    listing = SimpleNamespace(settlement_options=[option], publisher_principals="pins",
-                              listing_resource={"capacity_backing": "backed"})
+    listing = build_listing(settlement_options=[{"option_id": "payments"}],
+                            listing_resource={"capacity_backing": "backed"})
     if accepted:
         driver.check_purchase_option(listing, option)
         return

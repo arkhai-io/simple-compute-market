@@ -95,7 +95,7 @@ None.
 ## Impact
 
 - Code: `domains/compute/delivery`, both compute storefronts, `kit/deal-servicing`,
-  `kit/deal-lifecycle-contracts`, `kit/deal-lifecycle`, `kit/deal-lifecycle-client`,
+  `kit/deal-lifecycle-contracts`, `kit/deal-lifecycle`, the compute storefront clients,
   `kit/deal-lifecycle-buyer`, `kit/arkhai-payments`, `kit/arkhai-mediation`,
   `kit/negotiation-runtime`, core's `Agreement`, `kit/site`, the compute provisioning
   contracts, service and both domains' codecs and Ansible roles, the registry's lifecycle

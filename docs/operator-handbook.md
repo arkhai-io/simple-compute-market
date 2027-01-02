@@ -525,9 +525,10 @@ ways:
     -d '{"fingerprint": "SHA256:Q1m9xkP3…"}'
   ```
 
-  The family client's `capture_host_key(host_id, fingerprint, replace=False)`
-  makes the same call. The capture probes the host again and records the key
-  only when it presents the fingerprint you named, answering the endpoint and
+  The provisioning client's `capture_host_key(host_id, body)`, whose body names
+  the `fingerprint` and may state `replace`, makes the same call. The capture
+  probes the host again and records the key only when it presents the
+  fingerprint you named, answering the endpoint and
   the pinned fingerprints. It answers 404 for an unknown host, 422 for a host
   whose connection kind presents no key or for a malformed fingerprint (not
   `SHA256:` and a base64 digest), and, recording nothing, 409 with a `code`:
@@ -712,8 +713,8 @@ The settings are
 [`physical-provisioning`'s "Operator events"](../openspec/specs/physical-provisioning/configuration.md#operator-events),
 and the kinds, with what each carries, are
 [`operator-events.md`](guidance/repository/operator-events.md#the-provisioning-services-operator-events).
-Every route below needs the `admin` role, and each has a typed method on
-`SyncComputeProvisioningClient` (and `ComputeProvisioningClient`), named beside it.
+Every route below needs the `admin` role, and each has a method on
+`ComputeProvisioningClient`, named beside it, and the same method's `_sync` form.
 
 ### Reading a job's failure class
 
@@ -836,8 +837,8 @@ POST /api/v1/events/destinations/storefront@storefront.example:8443~seller/resum
 {}
 ```
 
-(`resume_event_destination(name)`). A name two consumers share needs
-`{"consumer": "<consumer>"}` (`consumer=`); an unknown name is refused
+(`resume_event_destination(name, {})`). A name two consumers share needs
+`{"consumer": "<consumer>"}` as its body; an unknown name is refused
 `404 unknown_destination`, a shared one without its consumer
 `409 ambiguous_destination`, a retired one `409 destination_retired`, and an active
 one is answered as it is. The resumed destination receives, in order, the reports it
@@ -954,32 +955,59 @@ It prints one JSON line and exits 0 when the read succeeded:
 
 The line never contains the key.
 
-**A dispute authority is proven with `check-mediation`.** A VM storefront's
-`[[DisputeCredential]]` for an authority whose certificate chains to a private CA
-names the bundle as `ca_bundle_path`, a file the pod mounts; the chart's CA mount,
-`/etc/arkhai/ca/ca-bundle.pem`, serves when the same bundle covers it. Set the
-agent's `tests.mediationOrigin` to the authority's origin, and `helm test
-<release>` runs the agent's `<agent>-mediation-check` pod: `market-storefront
-check-mediation --origin <origin>`, one authenticated read of the authority's
-respondent listing with the credential whose `origin` is exactly that one. Rerun
-it after any change to the credential or its bundle, or run it in the running
-pod:
+**A dispute authority is proven with `check-mediation`.** Each storefront has the
+command: `market-storefront check-mediation --origin <origin>`,
+`bare-metal-storefront check-mediation --origin <origin>` and
+`apicredits-storefront check-mediation --origin <origin>`. It makes one
+authenticated read of the authority's respondent listing, with the
+`[[DisputeCredential]]` whose `origin` is exactly that one, then reads the
+authority's public description and checks that it holds the rule system the
+storefront's options under that authority name. Run it in the running pod:
 
 ```console
 kubectl exec deploy/<storefront deployment> -- market-storefront check-mediation --origin <authority origin>
 ```
 
+A credential for an authority whose certificate chains to a private CA names the
+bundle as `ca_bundle_path`, a file the pod mounts; the chart's CA mount,
+`/etc/arkhai/ca/ca-bundle.pem`, serves when the same bundle covers it. The VM chart
+also runs the check as a Helm test: set the agent's `tests.mediationOrigin` to the
+authority's origin, and `helm test <release>` runs the agent's
+`<agent>-mediation-check` pod.
+
+**Nothing runs the check for you, and a wrong rule system cannot be corrected in a
+deal.** The authority refuses no rule system's name: under one it does not hold, a
+deal's cases take its default, and the name in an accepted Agreement stays. A
+storefront publishes and trades as soon as it restarts, so the name is made right
+before the check, not by it:
+
+1. Whoever writes a name, in the storefront's own `[[Dispute]]` entry or in a
+   registry's recommendation, copies it from `rule_systems` in the authority's public
+   description, which its origin serves at `/`.
+2. Run `check-mediation` as soon as the storefront has restarted with the name, its
+   own or a recommended one; a storefront started by hand is checked before it
+   starts, since the command needs no running server. Run it again after any change to
+   the credential, its bundle, the entry or the recommendation, and when the authority
+   says its rule systems changed.
+
 It prints one JSON line, `{"check": "mediation", "outcome": …, "origin": …}`, and
-exits 0 when the read succeeded, whatever the listing held; 1 when a step failed,
-the line naming the `step` and a fixed-text `detail`; and 2 on a malformed origin.
-It files, rules and changes nothing, and never prints the token:
+exits 0 when every step succeeded, 1 when one failed, the line naming the `step` and a
+fixed-text `detail`, and 2 on a malformed origin. An `ok` line states the
+`rule_system` a case under the storefront's options takes, the one they name or the
+authority's default, and `mechanical_rules`, whether that one holds the rules that rule
+a seller's own filing without a person: `false` is a seller's legitimate choice. For an
+authority the storefront holds a credential for and no longer offers, it says instead
+that the storefront's options do not name it. The command files, rules and changes
+nothing, and never prints the token:
 
 | `step` | What failed | Look at |
 |---|---|---|
-| `configuration` | no credential, or more than one, names the origin; its identity or origin is refused; or its CA bundle cannot be loaded | the overlay's `[[DisputeCredential]]`, its `ca_bundle_path`, the pod's mounts |
+| `configuration` | the storefront's configuration cannot be read; no credential, or more than one, names the origin; its identity or origin is refused; its CA bundle cannot be loaded; or the authority describes itself with another account, record key or `params` than the entry the options take | the overlay's `[[DisputeCredential]]`, its `ca_bundle_path`, the pod's mounts; the `[[Dispute]]` entry or the registry's recommendation |
 | `credential` | the variable a buyer-style `api_key_env` names is unset or empty | the overlay: a storefront states `api_key` |
 | `transport` | the authority could not be reached over a trusted connection, or answered outside its contract | the origin, the network path, the CA bundle |
 | `refused` | the authority refused the read; `code` is its error code | the token |
+| `registry` | a registry whose recommendation decides the rule system could not be read, or its recommendation could not be | the registry, then run the check again; an entry of the storefront's own needs no registry |
+| `rule_system` | the authority does not hold the rule system the options name; the `detail` names it and the default its cases would take | the entry's or the recommendation's `rule_system`, against the authority's description; deals already accepted under the name keep it |
 
 ### Changing the payments service mode
 
@@ -999,9 +1027,11 @@ issuance afterwards (`settlement-configuration`'s
 
 ## Serving rate deals
 
-A VM storefront declaring `[Settlement.rate_servicing.arkhai_payments]` sells
-on-demand and spot deals paid period by period
-([seller quickstart, "Offering on-demand and spot"](seller-quickstart.md#offering-on-demand-and-spot)).
+A VM or bare-metal storefront declaring `[Settlement.rate_servicing.arkhai_payments]`
+sells on-demand and spot deals paid period by period, with a setup charge where the
+declaration states `setup = true` and a clause prices one (["Offering on-demand and
+spot" for VMs](seller-quickstart.md#offering-on-demand-and-spot) and
+[for whole hosts](bare-metal-seller-quickstart.md#offering-on-demand-and-spot)).
 Such a deal runs until a stop at the payment authority — the buyer's, a spot seller's,
 its funds running out, its term end, or the dispute authority's — and its storefront
 services it for as long as it runs. The storefront's administrator reads its deals
@@ -1093,7 +1123,8 @@ leeway of its own.
 release committed, or one whose deal accepted no delivery deadline in a pool
 resolving `none`, has a null `activation_deadline_utc`,
 and the site ends it only at its `lease_end_utc`. As the provisioning service's
-administrator, list the VM leases still active:
+administrator, list the leases still active, a VM storefront's with
+`offering_mode=vm` and a bare-metal storefront's with `offering_mode=bare_metal`:
 
 ```text
 GET /api/v1/contract/leases?status=active&offering_mode=vm
@@ -1117,7 +1148,7 @@ Its `deal_ref.negotiation_id` names the storefront's deal.
   cycle that services the deal with a successful payment read records the
   non-delivery. While the payment authority
   is out of reach no cycle does: prove the storefront's access with
-  `market-storefront check-payments` ("Payments access" above). A storefront whose
+  `check-payments` ("Payments access" above). A storefront whose
   loops are held resumes them with `POST /api/v1/admin/lifecycle/resume`.
 - To end the deal at once, `POST /api/v1/admin/deals/{negotiation_id}/interrupt`
   with `{"interruption_kind": "failure", "reason": "<why>"}` records the operator's
@@ -1234,7 +1265,7 @@ outstanding:
 | `payment_running` | A payment part has no verified stop or end at the payment authority | See the ruled end with no stop below; otherwise wait for the stop the deal's terms give |
 | `case_open` | A case is open at the dispute authority | Nothing: the authority rules or dismisses it |
 | `case_unobserved` | The dispute authority has not yet been read | Wait for the next servicing cycle; if it persists, prove the storefront's reach of the authority with `check-mediation` ("Payments access" above) |
-| `filing_unanswered` | A filing of the deal's own has no answer from the dispute authority: a `delivery_end` the storefront journaled that is unsent, waiting for the Agreement's start, or of pending or unknown outcome. `filings` in `GET /api/v1/admin/lifecycle/{negotiation_id}` gives each filing's outcome and its reason | One waiting for the Agreement's start is sent once the start has passed, and a later filing waits while an earlier one is unanswered: wait. A servicing cycle sends a pending or unknown filing again each time it services the deal, under the filing's own operation key, so the authority records it once; run one with `POST /api/v1/admin/lifecycle/deal-servicing/run-cycle` and read the deal again. If it persists, prove the storefront's reach of the authority with `check-mediation` |
+| `filing_unanswered` | A filing of the deal's own has no answer from the dispute authority: a `delivery_end` the storefront journaled that is unsent, waiting for the Agreement's start, or of pending or unknown outcome, a claim whose end the authority's clock has not reached among them. `filings` in `GET /api/v1/admin/lifecycle/{negotiation_id}` gives each filing's outcome and its reason | One waiting for the Agreement's start is sent once the start has passed, and a later filing waits while an earlier one is unanswered: wait. A servicing cycle sends a pending or unknown filing again each time it services the deal, under the filing's own operation key, so the authority records it once; run one with `POST /api/v1/admin/lifecycle/deal-servicing/run-cycle` and read the deal again. If it persists, prove the storefront's reach of the authority with `check-mediation` |
 
 What the read and the list show for each outcome:
 
@@ -1250,11 +1281,14 @@ What the read and the list show for each outcome:
 | A ruling of reversals only | Delivery goes on; the reversals show in the payment authority's view (`authority.events`) |
 | No usable credential for the deal's dispute authority | `repair_required`: supply its `[[DisputeCredential]]` in the runtime Secret's overlay and prove it with `check-mediation` |
 
-How a dispute authority dismisses and rules cases, any advisory time to rule it
-publishes, and its continuity are its own published policy and procedures; read them
-where the authority publishes them. An `arkhai.mediation.v1` authority's description
-names the `contact` where its people are reached. This handbook restates none of
-them.
+Who rules a case is the rule system the deal's Agreement names, or the authority's
+default where it names none: a chain of adjudicators, each ruling the case or passing
+it on, and the authority's operator for a case none of them rules. How a dispute
+authority dismisses and rules cases and its continuity are its own published policy
+and procedures; read them where the authority publishes them. An
+`arkhai.mediation.v1` authority's public description states its rule systems, its
+default and the `contact` where its people are reached, and no time to rule. This
+handbook restates none of them.
 
 ## Introduction custody on a storefront
 
@@ -1680,9 +1714,9 @@ A caller follows these rules:
    key, it was minted and the withdrawal leaves it as it is: while its `revoked_at` is
    null it stays usable until you revoke it as in step 3.
 
-**A program that calls these routes** can build against the recorded contract in the
-registry package, `core_registry/contract_data/`: the OpenAPI document and the recorded
-cases of the issuance, the withdrawal and the revoke
+**A program that calls these routes** can build against the contract in the registry
+package: its API's specification, `core_registry/openapi.json`, and the recorded cases of
+the issuance, the withdrawal and the revoke, in `core_registry/contract_data/`
 ([registry discovery architecture, "The recorded contract"](../openspec/specs/registry-discovery/architecture.md#the-recorded-contract)).
 Pin the files by revision and digest, and branch on an answer's status and `code`, never
 on its `detail`.
@@ -2035,6 +2069,30 @@ For each service, in its own deployment:
 To roll back, deploy the earlier image over the backup taken in step 1, never
 over the migrated database.
 
+### Naming a rule system
+
+A `[[Dispute]]` entry, a storefront's, a buyer's or a registry's recommendation, may
+state a `rule_system`, a `dispute_window_seconds` and a `case_hold_max_seconds`
+([dispute authority preferences](../openspec/specs/settlement-configuration/configuration.md#dispute-authority-preferences)).
+Marketplace 0.5.0 knows none of the three: its registry, storefronts and buyers refuse
+an entry stating one, a storefront reading such a recommendation fails to start, and
+its buyers refuse an option naming a rule system. So upgrade first, then state them:
+
+1. Upgrade the registry, then every storefront publishing to it and the buyers that
+   buy from them, with their configuration as it is. Options stay as they were.
+2. Copy the rule system's name from the authority's public description, state it in the
+   storefront's entry or the registry's recommendation, and restart what reads it.
+3. Run each storefront's `check-mediation` at once (["Payments access"](#payments-access)).
+
+**A storefront holding a deal that names a rule system does not go back to 0.5.0**,
+whose reading of the deal's terms refuses the key. Drain those deals first.
+
+**A deal that names no rule system takes the authority's default**, every deal accepted
+under 0.5.0 among them. A seller's filing on such a deal is ruled without a person only
+where the default holds the mechanical rules; otherwise the authority's operator rules
+it. An authority an operator runs is therefore given a default rule system holding the
+mechanical rules when it is upgraded to a release with rule systems.
+
 ### Rolling back past pool constraints
 
 A storefront or provisioning service of a release without pool constraints holds
@@ -2373,7 +2431,9 @@ sequence:
 
 ## Upgrading from marketplace 0.5.0
 
-A deployment under the charts upgrades with its values unchanged. Three changes
+A deployment under the charts upgrades with its values unchanged; a rule system is
+named only once the registry, the storefronts and the buyers are all upgraded
+(["Naming a rule system"](#naming-a-rule-system)). Three changes
 reach a storefront or provisioning service whose configuration an operator writes
 by hand, and each refuses startup until it is made, so make them before the
 upgrade: under the charts' `Recreate` strategy a refusal is an outage until the

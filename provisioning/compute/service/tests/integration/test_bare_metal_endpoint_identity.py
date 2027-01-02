@@ -26,8 +26,9 @@ from compute_provisioning_ansible.runner import (
     AnsibleRunner,
     MaterializedInventory,
 )
-from compute_provisioning_client import ComputeProvisioningError
-from compute_provisioning_contracts import AccessDelivery, HostUpdate
+from compute_provisioning_client import RefusalError
+from compute_provisioning_contracts import AccessDelivery, EndpointIdentity, HostUpdate
+from market_core import VersionedEnvelope
 
 from .bare_metal_deal import (
     HOST_ID,
@@ -37,6 +38,7 @@ from .bare_metal_deal import (
     committed_reservation,
     schedule,
 )
+from .conftest import stated
 from .reservation_state import activate, create_job_id
 
 #: Synthetic host keys, never used on a network: the pin at the grant, which the
@@ -44,6 +46,10 @@ from .reservation_state import activate, create_job_id
 _PIN = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIC"
 _REPLACED_PIN = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMD"
 _PRESENTED = _PIN
+
+
+async def _identity(clients, fulfillment_id: str) -> VersionedEnvelope[EndpointIdentity]:
+    return await clients.storefront.get_fulfillment_endpoint_identity(fulfillment_id)
 
 
 class _GrantFactRunner(AnsibleRunner):
@@ -97,7 +103,7 @@ async def _active_grant(test_client, clients, escrow_uid: str, host_keys=None) -
     await schedule(clients, capacity_reservation_id)
     fulfillment_id = await begin(clients, capacity_reservation_id, escrow_uid)
     finished = await test_client.wait_for_job(create_job_id(capacity_reservation_id), timeout=5.0)
-    assert finished["status"] == "succeeded", finished
+    assert finished.status == "succeeded", finished
     activate(capacity_reservation_id, f"provisioned-{escrow_uid}")
     return fulfillment_id, capacity_reservation_id
 
@@ -113,9 +119,9 @@ async def test_a_pinned_hosts_grant_serves_its_pin_as_the_endpoint_identity(
     )
 
     delivered = AccessDelivery.model_validate(
-        (await clients.family.get_fulfillment_result(fulfillment_id)).payload["domain_result"]["payload"]
+        (await clients.storefront.get_fulfillment_result(fulfillment_id)).payload["domain_result"]["payload"]
     )
-    identity = await clients.family.get_fulfillment_endpoint_identity(fulfillment_id)
+    identity = await _identity(clients, fulfillment_id)
 
     assert identity.payload.capacity_reservation_id == capacity_reservation_id
     (endpoint,) = delivered.endpoints
@@ -132,16 +138,16 @@ async def test_a_pin_replaced_after_the_grant_leaves_the_deals_identity_unchange
         test_client, clients, "escrow-bm-identity-rotated", host_keys=[_PIN]
     )
 
-    await clients.family.update_host(
+    await clients.operator.update_host(
         HOST_ID,
-        HostUpdate(connection=ssh_connection(
+        stated(HostUpdate(connection=ssh_connection(
             ssh_host=SSH_HOST, ssh_user="root", ssh_port=2201,
             key_path="/fake/id_ed25519", host_keys=[_REPLACED_PIN],
-        )),
+        ))),
     )
-    identity = await clients.family.get_fulfillment_endpoint_identity(fulfillment_id)
+    identity = await _identity(clients, fulfillment_id)
 
-    assert (await clients.family.get_host(HOST_ID)).connection.public["host_keys"] == [_REPLACED_PIN]
+    assert (await clients.operator.get_host(HOST_ID)).connection.public["host_keys"] == [_REPLACED_PIN]
     (identified,) = identity.payload.endpoints
     assert identified.host_keys == (_PIN,)
 
@@ -157,10 +163,10 @@ async def test_an_unpinned_hosts_grant_runs_nothing_and_serves_no_identity(
     await schedule(clients, capacity_reservation_id)
     fulfillment_id = await begin(clients, capacity_reservation_id, "escrow-bm-unpinned")
     finished = await test_client.wait_for_job(create_job_id(capacity_reservation_id), timeout=5.0)
-    assert finished["status"] == "failed", finished
-    assert "pinned: none" in finished["error"]
+    assert finished.status == "failed", finished
+    assert "pinned: none" in finished.error
 
-    with pytest.raises(ComputeProvisioningError) as refused:
-        await clients.family.get_fulfillment_endpoint_identity(fulfillment_id)
-    assert refused.value.status_code == 404
-    assert "endpoint_identity_not_recorded" in str(refused.value)
+    with pytest.raises(RefusalError) as refused:
+        await clients.storefront.get_fulfillment_endpoint_identity(fulfillment_id)
+    assert refused.value.status == 404
+    assert "endpoint_identity_not_recorded" in str(refused.value.body)

@@ -8,6 +8,7 @@ from market_arkhai_payments.fixtures import FakePaymentsClient
 from market_core.schemas import SettlementOption, derive_settlement_option_id
 
 from market_storefront import container
+from tests.admission import open_negotiation
 from tests.integration.test_negotiate_controller import (
     _RUNTIME_BUILDERS,
     _upsert_bound_listing,
@@ -30,12 +31,12 @@ async def test_hosted_acceptance_stores_original_request_and_signed_acceptance(c
         arkhai_payments_stage=PaymentSellerStage(_config(), client_for_owner=FakePaymentsClient()),
         accepted_obligation_dispatch={"arkhai.payments.v1": None},
     )
-    accepted = await buyer.negotiate_new(
+    accepted = await open_negotiation(
+        buyer,
         listing_id="hosted", initial_amount=100, provision_terms=_vm_provision(),
         settlement_selection={"option_id": option.option_id, "settlement": {
             "schema": "arkhai.payments.v1", "payer_account": PAYER,
         }, "expiration_unix": 1_900_000_000},
-        selection_only=True,
     )
     assert accepted["action"] == "accept"
     lifecycle = container.resolved_settlement_composition.lifecycle

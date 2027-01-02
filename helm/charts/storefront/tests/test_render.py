@@ -1434,8 +1434,17 @@ def test_the_mediation_check_pod_runs_the_command_with_the_deployments_mediation
     # between two empty lists: the CA bundle mount at the chart's CA file, which
     # topology-secrets writes as the copied dispute credential's ca_bundle_path,
     # the Secret overlay holding that credential, and the configuration.
-    assert _ca_bundle(pod, _config(manifest)) == ("configMap", "payments-ca-bundle", "ca-bundle.pem")
+    config = _config(manifest)
+    assert _ca_bundle(pod, config) == ("configMap", "payments-ca-bundle", "ca-bundle.pem")
     assert {"arkhai-config", "arkhai-secrets"} <= set(_items(_yaml_block(pod, "volumes")))
+    # What reading a registry's recommendation needs: the registries with their
+    # pins, and the credential signing the read, mounted where the configuration
+    # names it. The agent states no entry of its own, so the check reads them.
+    assert "Dispute" not in config
+    assert config["registry"]["urls"]
+    assert set(config["registry"]["authorities"]) == set(config["registry"]["urls"])
+    credential_mount = _items(_yaml_block(pod, "volumeMounts"))["storefront-identity"]
+    assert str(Path(config["Identity"]["credential_file"]).parent) in credential_mount
 
 
 def test_the_mediation_check_pod_renders_only_with_an_origin() -> None:

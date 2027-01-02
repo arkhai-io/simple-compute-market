@@ -16,6 +16,7 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any
 
+import httpx
 from compute_delivery import ProbeObservation
 from compute_provisioning_contracts import (
     ENDPOINT_IDENTITY_KIND,
@@ -29,7 +30,7 @@ from compute_provisioning_contracts import (
 )
 from compute_provisioning_contracts.contracts import lease_state_for_reservation_state
 from market_core import VersionedEnvelope
-from market_site_client import SiteCapacityClientError
+from market_signed_http import RefusalError
 
 from tests.fulfillment_fixtures import vm_fulfillment_result
 
@@ -39,7 +40,15 @@ from tests.fulfillment_fixtures import vm_fulfillment_result
 GUEST_HOST_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB"
 
 
-class LostAcknowledgement(SiteCapacityClientError):
+def site_refusal(status: int, detail: str) -> RefusalError:
+    """The error a site's client raises for a verified refusal."""
+
+    return RefusalError(
+        f"refused with HTTP {status}", operation_id="site_call", status=status, body={"detail": detail},
+    )
+
+
+class LostAcknowledgement(httpx.ReadError):
     """The site applied the effect and its answer never arrived."""
 
 
@@ -76,13 +85,13 @@ class DeliverySite:
     async def reserve(self, *, placement_key, claim, deal_ref, ttl_seconds=None, lease_start_utc=None,
                       lease_duration_seconds=None, site=None):
         if self.unreachable:
-            raise SiteCapacityClientError("site unreachable")
+            raise httpx.ConnectError("site unreachable")
         key = placement_key
         request = {"claim": dict(claim), "start": lease_start_utc, "duration": lease_duration_seconds}
         if key in self.keys:
             reservation_id, recorded = self.keys[key]
             if recorded != request:
-                raise SiteCapacityClientError("placement replay changes the request", status_code=409)
+                raise site_refusal(409, "placement replay changes the request")
             return self._answer("reserve", self.rows[reservation_id])
         reservation_id = f"res-{len(self.rows) + 1}"
         self.rows[reservation_id] = {
@@ -99,9 +108,9 @@ class DeliverySite:
         self.commits.append((capacity_reservation_id, lease_start_utc, lease_end_utc))
         row = self.rows.get(capacity_reservation_id)
         if row is None:
-            raise SiteCapacityClientError("unknown reservation", status_code=404)
+            raise site_refusal(404, "unknown reservation")
         if row["state"] not in ("reserved", "leased"):
-            raise SiteCapacityClientError(f"reservation is {row['state']}", status_code=409)
+            raise site_refusal(409, f"reservation is {row['state']}")
         if row["state"] == "reserved":
             row.update(state="leased", lease_start_utc=lease_start_utc, lease_end_utc=lease_end_utc)
         return self._answer("commit", row)
@@ -128,9 +137,9 @@ class DeliverySite:
     async def activate_lease(self, *, capacity_reservation_id, site_id=None):
         row = self.rows.get(capacity_reservation_id)
         if row is None:
-            raise SiteCapacityClientError("unknown reservation", status_code=404)
+            raise site_refusal(404, "unknown reservation")
         if row["state"] != "leased":
-            raise SiteCapacityClientError(f"reservation is {row['state']}", status_code=409)
+            raise site_refusal(409, f"reservation is {row['state']}")
         if row["activated_at_utc"] is None:
             now = (
                 datetime.fromtimestamp(self.clock(), timezone.utc) if self.clock is not None

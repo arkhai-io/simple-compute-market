@@ -50,7 +50,7 @@ class AppendAuthority:
         self.view = AuthorityView(outcome=Accepted())
         self.read = AsyncMock(side_effect=lambda: self.view)
         self.submit = AsyncMock(side_effect=[Unknown(reason="lost append"), Accepted()])
-        self.build_append = Mock(side_effect=lambda case, items: {"case_ref": case, "items": []})
+        self.build_append = Mock(side_effect=lambda case, items, *, producer: {"case_ref": case, "items": []})
 
 
 async def test_journal_before_cursor_and_restart_replays_append_even_after_close(rig):
@@ -66,6 +66,8 @@ async def test_journal_before_cursor_and_restart_replays_append_even_after_close
         assert WatchSession(conn).cursor("deal", watch.dispute_record) == 1
         intent = next(item for item in EndSession(conn).intents("deal") if item.kind == "append")
         assert intent.state == "pending"
+    # The deal's own seller, not whichever party the watch attributes an event to.
+    assert [call.kwargs for call in adapter.build_append.call_args_list] == [{"producer": rig["seller"].identity}]
     adapter.view = AuthorityView(outcome=Accepted(), disputes=[filed], cases=[
         CaseRecord(case_ref="case", state="closed", record_ref="closed"),
     ])

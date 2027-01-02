@@ -122,7 +122,7 @@ A relay is a resource in the provisioning service, not a setting on your
 storefront. Register it once:
 
 ```console
-POST /api/v1/relays/
+POST /api/v1/relays
 {
   "id": "site-a",
   "relay_addr": "relay.example.com",

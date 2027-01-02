@@ -106,6 +106,7 @@ from tests.e2e.roles.scenarios.bare_metal.recovery_stages import (
     BareMetalRecoveryActivatesTheReadyDelivery, BareMetalRecoveryBeforeReadiness,
     BareMetalSettlementFindsNoCapacity,
 )
+from tests.helpers.storefront import lifecycle_read, open_negotiation
 
 log = logging.getLogger(__name__)
 
@@ -226,7 +227,7 @@ class TestStage03b_PublicationStepPublishes:
             item for item in _with_listing(report, listing_id) if item["action"] == "fail"
         ], report
 
-        listing = storefront_admin_client.get_listing(listing_id)
+        listing = storefront_admin_client.get_listing_sync(listing_id)
         assert listing.status == "open", listing
         deal_state.seller_listing_id = listing_id
         deal_state.listing_published = True
@@ -370,8 +371,8 @@ class TestStage12a_PublicationReopensTheListing:
         assert [item["action"] for item in _with_listing(report, listing_id)] == [
             "reopen"
         ], report
-        assert registry_client.get_listing(listing_id).status == "open"
-        assert storefront_admin_client.get_listing(listing_id).status == "open"
+        assert registry_client.get_listing_sync(listing_id).listing.status == "open"
+        assert storefront_admin_client.get_listing_sync(listing_id).status == "open"
         deal_state._listing_reopened = True
 
 
@@ -385,9 +386,10 @@ class TestStage12b_SecondDealAccepted:
         deal_driver.disarm_gates()
         deal_state._second_escrow_expiration_unix = injected_time.now() + ESCROW_TTL_SECONDS
         _option, escrow = alkahest_opening(
-            registry_client.get_listing(deal_state.seller_listing_id)
+            registry_client.get_listing_sync(deal_state.seller_listing_id).listing
         )
-        opened = storefront_client.negotiate_new(
+        opened = open_negotiation(
+            storefront_client,
             listing_id=deal_state.seller_listing_id,
             initial_amount=BUYER_INITIAL_PRICE,
             escrow_expiration_unix=deal_state._second_escrow_expiration_unix,
@@ -398,14 +400,14 @@ class TestStage12b_SecondDealAccepted:
             literal_fields=escrow["literal_fields"],
             demands=[escrow["demand"]],
         )
-        negotiation_id = opened.get("negotiation_id") if isinstance(opened, dict) else None
+        negotiation_id = opened.get("negotiation_id")
         assert negotiation_id, opened
         agreed = (BUYER_INITIAL_PRICE + BUYER_MAX_PRICE) // 2
-        accepted = storefront_admin_client.force_accept_negotiation(
-            deal_state.seller_listing_id, negotiation_id, amount=agreed
+        accepted = storefront_admin_client.force_accept_negotiation_sync(
+            deal_state.seller_listing_id, negotiation_id, {"amount": str(agreed)}
         )
         assert accepted.action == "accept", accepted
-        detail = storefront_admin_client.get_negotiation(
+        detail = storefront_admin_client.get_negotiation_sync(
             deal_state.seller_listing_id, negotiation_id
         )
         assert detail.terminal_state == "success", detail
@@ -415,7 +417,7 @@ class TestStage12b_SecondDealAccepted:
 class TestStage12c_SecondDealActive:
     def test_12c_the_second_deal_settles_and_its_lease_becomes_active(
         self, storefront_client, provisioning_client, provisioning_test_client,
-        buyer_config, seller_wallet, buyer_fulfillment, deal_state: BareMetalDealState,
+        buyer_config, seller_wallet, deal_state: BareMetalDealState,
     ):
         require_state(deal_state, "second_negotiation_id", "_second_escrow_expiration_unix")
         escrow_uid = create_buyer_escrow(
@@ -427,20 +429,20 @@ class TestStage12c_SecondDealActive:
             rpc_url=buyer_config["rpc_url"],
             expiration_unix=deal_state._second_escrow_expiration_unix,
         )
-        settled = storefront_client.settle_evm(
+        settled = storefront_client.settle_evm_sync(
             escrow_uid,
             negotiation_id=deal_state.second_negotiation_id,
             buyer_evm_address=buyer_config["wallet_address"],
         )
         assert settled.status == "settlement_verified", settled
-        fulfillment_id = buyer_fulfillment.status(deal_state.second_negotiation_id).get(
-            "fulfillment_id"
-        )
+        fulfillment_id = storefront_client.get_fulfillment_status_sync(
+            deal_state.second_negotiation_id
+        ).fulfillment_id
         assert fulfillment_id, "the second settlement began no fulfillment"
 
         provisioning_test_client.drain(timeout=30)
         advance_fulfillment_to(provisioning_client, str(fulfillment_id), "active")
-        status = buyer_fulfillment.status(deal_state.second_negotiation_id)
+        status = storefront_client.get_fulfillment_status_sync(deal_state.second_negotiation_id).to_dict()
         assert status.get("state") == "active", status
         deal_state.second_fulfillment_id = str(fulfillment_id)
         deal_state._second_deal_active = True
@@ -448,7 +450,7 @@ class TestStage12c_SecondDealActive:
 
 class TestStage12d_BuyerTeardownSentTwice:
     def test_12d_a_repeated_teardown_is_the_same_operation(
-        self, provisioning_client, storefront_admin_client, buyer_fulfillment, deal_state: BareMetalDealState
+        self, provisioning_client, storefront_admin_client, storefront_client, deal_state: BareMetalDealState
     ):
         """The buyer's teardown, sent again, returns the operation it began.
 
@@ -458,15 +460,17 @@ class TestStage12d_BuyerTeardownSentTwice:
         require_state(deal_state, "_second_deal_active")
         assert_lease_watchdog_held(provisioning_client)
         negotiation_id = deal_state.second_negotiation_id
-        reservation_id = buyer_fulfillment.status(negotiation_id)["capacity_reservation_id"]
-        first = buyer_fulfillment.teardown(negotiation_id)
-        again = buyer_fulfillment.teardown(negotiation_id)
+        reservation_id = storefront_client.get_fulfillment_status_sync(negotiation_id).to_dict()["capacity_reservation_id"]
+        first, again = (
+            storefront_client.lifecycle_end_delivery_sync(negotiation_id, operation_key="surrender").to_dict()
+            for _ in range(2)
+        )
         assert first["delivery"]["progress"] == "tearing_down", first
         assert again["delivery"]["progress"] == "tearing_down", again
         for name in ("negotiation_id", "operation_key", "receipt_at", "selected_end"):
             assert again[name] == first[name], (name, first, again)
         advance_storefront(storefront_admin_client, "deal-servicing")
-        delivery = buyer_fulfillment.delivery(negotiation_id)["delivery"]
+        delivery = lifecycle_read(storefront_client, negotiation_id).model_dump(mode="json")["delivery"]
         assert delivery["progress"] == "tearing_down", delivery
         assert delivery["site_reports"], delivery
         for item in delivery["site_reports"]:
@@ -474,14 +478,14 @@ class TestStage12d_BuyerTeardownSentTwice:
             event = verify_lease_end(report, capacity_reservation_id=reservation_id,
                                      site_id=lane_setting("site_id"), expected_sites=_pinned("site_authority"))
             assert event.cause == "termination"
-        assert provisioning_client.get_lease(reservation_id).status != "released"
+        assert provisioning_client.get_lease_sync(reservation_id).status != "released"
         deal_state.second_teardown = {"capacity_reservation_id": reservation_id, "receipt": first,
                                       "site_reports": delivery["site_reports"]}
 
 
 class TestStage12e_CapacityReleasedOnce:
     def test_12e_the_site_releases_the_machine_once(
-        self, provisioning_client, storefront_admin_client, buyer_fulfillment,
+        self, provisioning_client, storefront_admin_client, storefront_client,
         deal_state: BareMetalDealState,
     ):
         require_state(deal_state, "second_teardown", "second_fulfillment_id")
@@ -492,10 +496,10 @@ class TestStage12e_CapacityReleasedOnce:
             provisioning_client, deal_state.second_fulfillment_id, "torn_down"
         )
         assert_event_delivery_held(provisioning_client)
-        provisioning_client.check_leases()
+        provisioning_client.check_leases_sync()
         deliver_site_events(provisioning_client)
 
-        events = storefront_admin_client.get_events(
+        events = storefront_admin_client.get_events_sync(
             stage="fulfillment", negotiation_id=negotiation_id
         )
         released = [event for event in events.events if event.event == "capacity_released"]
@@ -504,8 +508,8 @@ class TestStage12e_CapacityReleasedOnce:
             released[0].data.get("capacity_reservation_id")
             == deal_state.second_teardown.get("capacity_reservation_id")
         ), released
-        assert buyer_fulfillment.status(negotiation_id).get("state") == "released"
-        delivery = buyer_fulfillment.delivery(negotiation_id)["delivery"]
+        assert storefront_client.get_fulfillment_status_sync(negotiation_id).to_dict().get("state") == "released"
+        delivery = lifecycle_read(storefront_client, negotiation_id).model_dump(mode="json")["delivery"]
         assert delivery["progress"] == "released"
         assert delivery["site_reports"] == deal_state.second_teardown["site_reports"]
         deal_state._second_deal_released = True

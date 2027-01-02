@@ -26,9 +26,11 @@ from __future__ import annotations
 
 import uuid
 from pathlib import Path
+from typing import Any
 
 import pytest
 from e2e_harness.settings import settings
+from market_signed_http import RefusalError
 
 from tests.e2e.roles.buyer_cli import _toml_quote, create_profiled_buyer_cli
 from tests.e2e.roles.helpers.domain_deal import require_state
@@ -145,6 +147,10 @@ class TestStage01_BackedAndUnbackedSupply(Stage01_BackedAndUnbackedSupply):
     pass
 
 
+def _listing_resource(driver: BareMetalIntroductionDriver, listing_id: str) -> dict[str, Any]:
+    return driver.listing(listing_id).additional_properties["listing_resource"]
+
+
 class TestStage01b_UnbackedListingTerms:
     def test_03b_a_backing_filter_returns_only_unbacked_supply(
         self,
@@ -162,8 +168,8 @@ class TestStage01b_UnbackedListingTerms:
             introduction_state.backed_listing, *introduction_state.rateless_listings
         } & found, found
         for listing_id in found:
-            listing = introduction_driver.listing(listing_id)
-            assert listing.listing_resource.get("capacity_backing") == "unbacked", listing_id
+            resource = _listing_resource(introduction_driver, listing_id)
+            assert resource.get("capacity_backing") == "unbacked", listing_id
 
     def test_03c_the_unbacked_listing_states_no_delivery_term(
         self,
@@ -171,15 +177,13 @@ class TestStage01b_UnbackedListingTerms:
         introduction_state: IntroductionState,
     ):
         require_state(introduction_state, "unbacked_listing", "backed_listing")
-        unbacked = introduction_driver.listing(introduction_state.unbacked_listing)
-        assert unbacked.listing_resource["capacity_backing"] == "unbacked"
-        assert not set(DELIVERY_TERMS) & set(unbacked.listing_resource), (
-            unbacked.listing_resource
-        )
+        unbacked = _listing_resource(introduction_driver, introduction_state.unbacked_listing)
+        assert unbacked["capacity_backing"] == "unbacked"
+        assert not set(DELIVERY_TERMS) & set(unbacked), unbacked
         # The backed machine's listing, from the same site, commits to them all.
-        backed = introduction_driver.listing(introduction_state.backed_listing)
-        assert backed.listing_resource["capacity_backing"] == "backed"
-        assert set(DELIVERY_TERMS) <= set(backed.listing_resource), backed.listing_resource
+        backed = _listing_resource(introduction_driver, introduction_state.backed_listing)
+        assert backed["capacity_backing"] == "backed"
+        assert set(DELIVERY_TERMS) <= set(backed), backed
 
 
 class TestStage02_Reveal(Stage02_Reveal):
@@ -192,12 +196,12 @@ class TestStage03_SellerDelivery(Stage03_SellerDelivery):
 
 class TestStage04_NoFulfillment:
     def test_06_the_introduction_deal_has_no_fulfillment(
-        self, buyer_fulfillment, introduction_state: IntroductionState
+        self, storefront_client, introduction_state: IntroductionState
     ):
         """A deal settled by introduction has no fulfillment to read, and the
         storefront says so rather than failing on a binding that names no host."""
         require_state(introduction_state, "revealed", "negotiation_id")
-        with pytest.raises(RuntimeError) as refused:
-            buyer_fulfillment.status(introduction_state.negotiation_id)
-        assert "HTTP 404" in str(refused.value), refused.value
-        assert "has no fulfillment" in str(refused.value), refused.value
+        with pytest.raises(RefusalError) as refused:
+            storefront_client.get_fulfillment_status_sync(introduction_state.negotiation_id)
+        assert refused.value.status == 404, refused.value
+        assert "has no fulfillment" in refused.value.reason, refused.value

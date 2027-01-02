@@ -11,9 +11,11 @@ Physical Resource may back VM and bare-metal offers only when both listings
 use the same stable physical-host identity and their Resource Pools explicitly
 declare the relevant `deliverable_modes`.
 
-Whole-host listings may publish Alkahest settlement options. See the
+Whole-host listings may publish options settling through Alkahest or through Arkhai
+payments, whose options may also sell a host by the period
+(["Offering on-demand and spot"](#offering-on-demand-and-spot)). See the
 [`buyer quickstart`](./buyer-quickstart.md#supported-settlement-methods) for
-buyer-side escrow requirements.
+the buyer's side of each.
 
 ## Prerequisites
 
@@ -181,7 +183,7 @@ resources:
 
 On a running service, an administrator declares one resource through
 `PUT /api/v1/capacity/resources/<resource_id>`, whose body holds the entry's other
-fields, as `SiteCapacityAdminClient.register_resource` sends it. The operator
+fields, as the provisioning client's `register_resource` sends it. The operator
 handbook's ["Capacity definitions"](operator-handbook.md#capacity-definitions)
 describes the document's rules in full.
 
@@ -546,7 +548,49 @@ A chain on Alkahest contracts of your own names its address book in
 mounted from that key of the ConfigMap `alkahestAddressBook.configMapName` names.
 The chart's production example,
 [`helm/charts/bare-metal-storefront/examples/production-values.yaml`](../helm/charts/bare-metal-storefront/examples/production-values.yaml),
-is an Alkahest seller's too, its image pinned by digest.
+is an Alkahest seller's too, its image pinned by digest;
+[`payments-values.yaml`](../helm/charts/bare-metal-storefront/examples/payments-values.yaml)
+beside it is a seller's settling through Arkhai payments.
+
+A seller settling through Arkhai payments names a dispute authority in every option.
+The storefront offers the authorities its registry recommends, with the rule system
+and the dispute window each recommendation states. To state your own, write the
+authority's entry in `config`, which replaces the registry's recommendation of it
+whole:
+
+```yaml
+config:
+  Dispute:
+    - interface: arkhai.mediation.v1
+      origin: https://<DISPUTE_AUTHORITY>
+      account: "<AUTHORITY_ACCOUNT>"
+      record_key: "<AUTHORITY_RECORD_KEY>"
+      params: {}
+      rule_system: <RULE_SYSTEM>            # omit to take the authority's default
+      dispute_window_seconds: 1296000       # for clauses that state no window
+      advertisement:
+        mechanisms: [arkhai.payments.v1]
+        minimum_dispute_window_seconds: <ITS_MINIMUM>
+```
+
+A rule system is a named chain of adjudicators the authority rules a deal's cases by.
+The authority refuses no name: under one it does not hold, a deal's cases take its
+default, and an accepted deal cannot be corrected. So copy the name from
+`rule_systems` in the authority's public description, which its origin serves at `/`,
+and run the storefront's check as soon as the storefront has restarted with a name,
+yours or a recommended one:
+
+```bash
+kubectl exec deploy/seller-bare-metal-storefront -- bare-metal-storefront check-mediation \
+  --origin https://<DISPUTE_AUTHORITY>
+```
+
+A storefront you start by hand is checked before it starts, since the command needs no
+running server. The check uses the `[[DisputeCredential]]` your Secret overlay holds
+for the authority; the operator handbook's
+["Payments access"](operator-handbook.md#payments-access) says what it reports. Name a
+rule system only once your buyers run a release later than marketplace 0.5.0, whose
+buyers refuse an option naming one.
 
 Each `capacity.sites` entry is an exact trust binding: the site's URL, an
 HTTP(S) origin with no path, credentials, query, or fragment, and exactly one
@@ -560,6 +604,93 @@ startup refuses configuration that no longer covers the peer's durable principal
 The storefront does not infer a site from inventory, payload fields, reachability,
 or list order. With `most_available`, it compares authoritative capacity
 projections only among the listed trusted sites.
+
+## Offering on-demand and spot
+
+A storefront settling in Arkhai payments can also sell hosts by the period: an
+on-demand option, which runs until the buyer stops it or its balance runs out, and
+a spot option, which the seller may also stop after a notice. Both are paid period by
+period from the buyer's prepaid payments balance, up to the agreed term. The chart's
+payments example,
+[`payments-values.yaml`](../helm/charts/bare-metal-storefront/examples/payments-values.yaml),
+offers both, each with a setup charge. In place of the Alkahest seller's
+`Settlement`, `Chains` and `pricing`, its `config` states:
+
+```yaml
+config:
+  Settlement:
+    schema_version: 1
+    priority: [arkhai.payments.v1]
+    arkhai_payments:
+      enabled: true
+      service_url: https://<PAYMENTS_SERVICE>
+      service_identity:
+        scheme: ed25519
+        identifier: <SERVICE_RECEIPT_IDENTITY>
+      fee_bps: 250
+      livemode: true                          # false against the public test-mode service
+    rate_servicing:
+      arkhai_payments:
+        treatments: [charged, returned]
+        setup: true
+  pricing:
+    default_max_duration_seconds: 86400       # the longest deal: a day
+    settlements:
+      # On-demand: USD 4.00 an hour, paid by the hour, and USD 50.00 once for setup.
+      - mechanism: arkhai.payments.v1
+        asset: USD/6
+        rate: "4.00"
+        per: hour
+        recurring:
+          period: PT1H
+          reserve_ahead_seconds: 3600
+          setup_amount: "50000000"
+        mechanism_input:
+          payee_account: "<YOUR_PAYEE_ACCOUNT>"
+          asset: USD/6
+          approval_window: PT10M
+          delivery_deadline_seconds: 3600
+          dispute_window_seconds: 1296000
+      # Spot: the same, and the seller may stop two minutes after its notice.
+      - mechanism: arkhai.payments.v1
+        asset: USD/6
+        rate: "4.00"
+        per: hour
+        recurring:
+          period: PT1H
+          reserve_ahead_seconds: 3600
+          setup_amount: "50000000"
+          payee_notice_seconds: 120
+        mechanism_input:
+          payee_account: "<YOUR_PAYEE_ACCOUNT>"
+          asset: USD/6
+          approval_window: PT10M
+          delivery_deadline_seconds: 3600
+          dispute_window_seconds: 1296000
+```
+
+The payments key goes in the Secret overlay as `[Settlement.arkhai_payments]`
+`api_key`, beside the `[[DisputeCredential]]` for the dispute authority your options
+name. The declaration, the term, the clauses, the delivery deadline, the dispute
+window and payout work as they do for VMs
+([VM seller quickstart, "Offering on-demand and spot"](seller-quickstart.md#offering-on-demand-and-spot)).
+What differs for a whole host:
+
+- **The setup charge.** Price one. Provisioning and reclaiming a machine costs you
+  the same however soon the buyer stops, and an on-demand buyer may stop within its
+  first period. `recurring.setup_amount` states it in the asset's minor units, and
+  `setup: true` in the `rate_servicing` table declares that the storefront services
+  it. The buyer pays it once, at approval, beside the first reservation. You keep it
+  once the host is delivered, whoever stops the deal, except what a premature-stop
+  penalty takes of it: the penalty is collected from what the payments service still
+  holds for you, the setup charge included. It is returned to the buyer when the
+  dispute authority rules the deal never delivered.
+- **A spot seller's stop** is `bare-metal-storefront deals preempt <negotiation-id>
+  --operation-key <key>`.
+- **Withdrawal.** Remove the `Settlement.rate_servicing.arkhai_payments` table and
+  run `make seller-install` again. The restarted storefront publishes no recurring
+  option and keeps servicing the deals under way; `bare-metal-storefront publish
+  --dry-run` shows what its next cycle would do to your open listings.
 
 ## Start and inspect
 

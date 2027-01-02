@@ -112,6 +112,8 @@ async def test_watch_before_respondent_cannot_preempt_signed_concurrence(respond
     appended = [record["entry"] for record in env["peer"].entries if record["entry"]["kind"] == "appended"]
     assert len(appended) == 2
     assert "concurrence" in appended[0] and "concurrence" not in appended[1]
+    seller = env["seller"].identity
+    assert {item["producer"] for item in appended[1]["items"]} == {f"{seller.scheme.value}:{seller.identifier}"}
     exported = appended[1]["items"][-1]["bytes"]
     assert json.loads(base64.urlsafe_b64decode(exported + "=" * (-len(exported) % 4)))["kind"] == "respondent_contest"
 

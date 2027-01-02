@@ -1,9 +1,7 @@
-"""A public operation, and unsigned requests stating an identity that no route
-serves, in each form.
+"""A public operation, and unsigned requests stating an identity that no route serves.
 
 Library integration, as the admission tests are: the toy's ``GET /descriptor`` is a
-public operation, bound in the middleware form's table or admitted through its
-``PublicAdmission`` in the dependency form. A public request is built by
+public operation. A public request is built by
 ``kit/identity``'s public request builder, and its answer verified against the
 binding the builder gave.
 """
@@ -15,7 +13,7 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
-from fastapi import Depends, FastAPI, Request
+from fastapi import Request
 from market_identity import MarketRequest, Signer, sign_market_request
 from market_identity.wire import (
     CONTENT_DIGEST,
@@ -26,24 +24,17 @@ from market_identity.wire import (
     SIGNATURE_INPUT,
 )
 
-from market_authenticated_requests import (
-    REPLAY_TABLE,
-    ROUTE_FAILURE_DETAIL,
-    PublicAdmission,
-    PublicAdmitted,
-    PublicBinding,
-    RouteBinding,
-    RouteNotServed,
-    install,
-)
+from market_authenticated_requests import REPLAY_TABLE, ROUTE_FAILURE_DETAIL
 from tests.integration.support import (
     DESCRIPTOR_OPERATION,
     DESCRIPTOR_PATH,
     START,
     Caller,
+    Handlers,
     Toy,
     World,
     authority_signer,
+    build_app,
     make_core,
     migrated_database,
 )
@@ -238,38 +229,20 @@ def test_a_forged_signature_on_an_unmatched_path_is_refused_as_an_invalid_proof(
     world.run(scenario)
 
 
-class _PublicOnly:
-    """A middleware-form table binding the descriptor read alone."""
-
-    def resolve(self, method: str, path: str, body: bytes) -> RouteBinding | PublicBinding:
-        if (method, path) == ("GET", DESCRIPTOR_PATH):
-            return PublicBinding(DESCRIPTOR_OPERATION)
-        raise RouteNotServed()
-
-    def declares(self, method: str, path_template: str) -> bool:
-        return (method, path_template) == ("GET", DESCRIPTOR_PATH)
+class _FailingDescriptor(Handlers):
+    async def descriptor(self, request: Request) -> dict[str, str]:
+        raise LookupError("a secret detail of the failure")
 
 
 def test_a_public_handler_that_raises_is_a_signed_500_revealing_nothing(
-    tmp_path: Path, form: str, caller_signer: Signer, caplog: pytest.LogCaptureFixture
+    tmp_path: Path, caller_signer: Signer, caplog: pytest.LogCaptureFixture
 ) -> None:
     toy = Toy(migrated_database(tmp_path / "public.sqlite3"))
     authority = authority_signer()
     core = make_core(toy, caller=caller_signer, authority=authority)
-    app = FastAPI()
-
-    async def from_state(request: Request) -> PublicAdmitted:
-        return request.state.authenticated_request
-
-    admission = PublicAdmission(core, operation=DESCRIPTOR_OPERATION) if form == "dependency" else from_state
-
-    @app.get(DESCRIPTOR_PATH)
-    async def descriptor(admitted: PublicAdmitted = Depends(admission)) -> None:
-        raise LookupError("a secret detail of the failure")
-
     world = World(
-        toy=toy, core=core, caller_signer=caller_signer, authority=authority,
-        app=install(app, core, routes=_PublicOnly() if form == "middleware" else None),
+        toy=toy, core=core, app=build_app(toy, core, _FailingDescriptor(toy)), caller_signer=caller_signer,
+        authority=authority,
     )
 
     async def scenario(caller: Caller) -> None:

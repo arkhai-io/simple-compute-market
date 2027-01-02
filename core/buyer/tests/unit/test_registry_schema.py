@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 from market_identity import Ed25519Signer, TrustedIdentitySet
+from registry_client.fixtures.filter_specifications import build_filter_specification
 
 from core_buyer import registry_config
 from core_buyer.registry_config import (
@@ -30,10 +30,10 @@ class _FakeRegistryClient:
     def __exit__(self, *_exc):
         return None
 
-    def get_filter_spec(self):
+    def get_filter_spec_sync(self):
         if self.base_url in self.failures:
             raise OSError("refused")
-        return SimpleNamespace(schema_id=self.schemas.get(self.base_url))
+        return build_filter_specification(schema_id=self.schemas.get(self.base_url))
 
 
 @pytest.fixture(autouse=True)
@@ -69,7 +69,7 @@ def test_declared_id_is_read_with_buyer_signer_and_authority_pin():
     authority = _authority("registry-r", _signer(2))
     _FakeRegistryClient.schemas["http://r:8080"] = "compute.market"
 
-    with patch.object(registry_config, "SyncRegistryClient", _FakeRegistryClient):
+    with patch.object(registry_config, "signed_client", _FakeRegistryClient):
         assert registry_schema_id(
             "http://r:8080/",
             signer=buyer,
@@ -78,16 +78,15 @@ def test_declared_id_is_read_with_buyer_signer_and_authority_pin():
 
     call = _FakeRegistryClient.calls[0]
     assert call["signer"] is buyer
-    assert call["caller_role"] == "buyer"
-    assert call["expected_registries"] == authority.principals
-    assert call["registry_authority"] == authority.authority
+    assert call["role"] == "buyer"
+    assert call["trusted"] == authority.principals
 
 
 def test_undeclared_and_failed_signed_fetches_read_as_none():
     buyer = _signer(3)
     authority = _authority("registry", _signer(4))
     _FakeRegistryClient.failures.add("http://down:8080")
-    with patch.object(registry_config, "SyncRegistryClient", _FakeRegistryClient):
+    with patch.object(registry_config, "signed_client", _FakeRegistryClient):
         assert registry_schema_id(
             "http://undeclared:8080",
             signer=buyer,
@@ -105,7 +104,7 @@ def test_schema_id_cache_is_bound_to_url_and_authority():
     first = _authority("registry", _signer(6))
     second = _authority("registry", _signer(7))
     _FakeRegistryClient.schemas["http://r:8080"] = "compute.market"
-    with patch.object(registry_config, "SyncRegistryClient", _FakeRegistryClient):
+    with patch.object(registry_config, "signed_client", _FakeRegistryClient):
         registry_schema_id(
             "http://r:8080",
             signer=buyer,
@@ -141,7 +140,7 @@ def test_only_explicit_mismatch_drops_a_registry(capsys):
     _FakeRegistryClient.failures.add("http://down:8080")
 
     with (
-        patch.object(registry_config, "SyncRegistryClient", _FakeRegistryClient),
+        patch.object(registry_config, "signed_client", _FakeRegistryClient),
         patch.object(registry_config, "resolve_registry_api_keys", return_value={}),
     ):
         kept = resolve_indexer_urls_for_schema(
@@ -161,7 +160,7 @@ def test_api_key_is_additional_to_signed_identity():
     buyer = _signer(20)
     authorities = _authorities(urls)
     with (
-        patch.object(registry_config, "SyncRegistryClient", _FakeRegistryClient),
+        patch.object(registry_config, "signed_client", _FakeRegistryClient),
         patch.object(
             registry_config,
             "resolve_registry_api_keys",
@@ -178,13 +177,12 @@ def test_api_key_is_additional_to_signed_identity():
     first = _FakeRegistryClient.calls[0]
     assert first["api_key"] == "tok-1"
     assert first["signer"] is buyer
-    assert first["expected_registries"] == authorities["http://r:8080"].principals
-    assert first["registry_authority"] == "registry-0"
+    assert first["trusted"] == authorities["http://r:8080"].principals
 
 
 def test_singleton_registry_list_is_returned_without_fetching():
     urls = ["http://only:8080"]
-    with patch.object(registry_config, "SyncRegistryClient", _FakeRegistryClient):
+    with patch.object(registry_config, "signed_client", _FakeRegistryClient):
         kept = resolve_indexer_urls_for_schema(
             "compute.market",
             signer=_signer(30),

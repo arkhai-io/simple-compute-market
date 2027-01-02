@@ -25,10 +25,11 @@ lease releasing, the deal is torn down, which proves the release apart from
 the cases, the payer pays only what the part kept, and the seller's list shows
 the deal ended with both cases closed. The stages are the recurring purchase's
 through its accepted money, then ``rate_dispute_stages.py``'s. No published trace rules a
-stop on a part the payer stopped first, so the revision's reversal is the
-mediation double's stop rule over the payments engine, unqualified against the
-dispute authority. Lane-double evidence; mock delivery is never evidence of a
-real guest.
+stop on a part the payer stopped first; this row's live twin,
+``e2e_vm_live_dispute``'s ``test_site_end_unheard.py``, qualifies the mediation
+double's reversal there against the dispute authority, through the same
+assertion. Lane-double evidence; mock delivery is never evidence of a real
+guest.
 """
 
 from __future__ import annotations

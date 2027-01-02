@@ -1,21 +1,25 @@
 [project]
 name = "arkhai-compute-provisioning-ansible"
-version = "0.11.0"
+version = "0.12.0"
 license = "MIT"
 description = "Ansible implementation of compute provisioning execution: the ssh connection codec and Ansible job mechanics"
 requires-python = ">=3.12"
 dependencies = [
     # The failure envelope a classified run reports, and the endpoint identity a
     # create's interpretation carries.
-    "arkhai-compute-provisioning-contracts>=0.20.0",
+    "arkhai-compute-provisioning-contracts>=0.21.0",
     # ConfigurationRefusedError, the job authority's own failure classes, and the
     # job success carrying a create's endpoint identity.
-    "arkhai-compute-provisioning>=0.32.0",
+    "arkhai-compute-provisioning>=0.33.0",
     "arkhai-core>=0.4.0",
     "arkhai-kit-config>=0.2.0",
     # The ssh codec names Fernet's InvalidToken when a protected key does not
     # decrypt.
     "cryptography>=42.0",
+    # The host import's handler, whose upload the framework reads through
+    # python-multipart, which it does not declare.
+    "fastapi>=0.115.0",
+    "python-multipart>=0.0.20",
     "pydantic>=2",
 ]
 

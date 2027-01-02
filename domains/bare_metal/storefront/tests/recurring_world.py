@@ -25,7 +25,6 @@ import httpx
 from market_arkhai_mediation.contract import INTERFACE as MEDIATION_INTERFACE
 from market_arkhai_payments.fixtures import FakePaymentsClient, dispute_lifecycle
 from market_deal_lifecycle.configuration import DisputeConfig, DisputeEntry
-from market_deal_lifecycle_client import LifecycleClient
 from market_identity import Ed25519Signer, TrustedIdentitySet
 from market_settlement_runtime import SettlementPublicationClause
 from market_settlement_runtime.rate_publication import DEFAULT_PREMATURE_STOP_PENALTY_PERIODS
@@ -33,10 +32,8 @@ from market_settlement_runtime.rate_servicing import (
     RateServicing,
     RateServicingDeclaration,
 )
-from market_site_client import SiteCapacityClientError
 from market_storefront_kit.dispute_configuration import RegistryDisputePolicy
 from pytest import MonkeyPatch
-from storefront_client import StorefrontClient
 
 from arkhai_bare_metal_storefront.lifecycle_records import pool_bound_reader
 from arkhai_bare_metal_storefront.settlement_composition import (
@@ -47,6 +44,8 @@ from loopback import serving
 from test_http_settlement import _CapacityClient, _ProvisioningClient
 from test_http_system import ADMIN_SIGNER, SELLER_SIGNER, _admin_client, _app, _derivation_runtime
 from test_publication_cycle import Site, member, pool
+from bare_metal_storefront_client import BareMetalStorefrontClient, signed_client
+from served_storefront import reached, run_cycle, served
 
 MECHANISM = "arkhai.payments.v1"
 PAYEE = "22222222-2222-4222-8222-222222222222"
@@ -87,9 +86,11 @@ def payment_clause(
     *,
     recurring: Mapping[str, Any] | None = None,
     delivery_deadline_seconds: int | None = None,
+    dispute_window_seconds: int | None = 604800,
 ) -> dict[str, Any]:
     """One payments publication clause, recurring when ``recurring`` is given,
-    configuring ``delivery_deadline_seconds`` when it is given."""
+    configuring ``delivery_deadline_seconds`` when it is given, and stating no
+    dispute window when ``dispute_window_seconds`` is ``None``."""
     return {
         "mechanism": MECHANISM,
         "asset": "USD/6",
@@ -99,7 +100,8 @@ def payment_clause(
             "asset": "USD/6",
             "payee_account": PAYEE,
             "window": "PT5M",
-            "dispute_window_seconds": 604800,
+            **({"dispute_window_seconds": dispute_window_seconds}
+               if dispute_window_seconds is not None else {}),
             **({"delivery_deadline_seconds": delivery_deadline_seconds}
                if delivery_deadline_seconds is not None else {}),
         },
@@ -110,14 +112,13 @@ def payment_clause(
 _PAYER = {"period": PERIOD, "reserve_ahead_seconds": 1800}
 
 
-def payment_clauses(*, delivery_deadline_seconds: int | None = None) -> list[dict[str, Any]]:
-    """A once payment, an on-demand and a spot preset, each configuring
-    ``delivery_deadline_seconds`` when it is given."""
-    deadline = {"delivery_deadline_seconds": delivery_deadline_seconds}
+def payment_clauses(**stated: int | None) -> list[dict[str, Any]]:
+    """A once payment, an on-demand and a spot preset, each stating the delivery
+    deadline and dispute window ``payment_clause`` is given."""
     return [
-        payment_clause(**deadline),
-        payment_clause(recurring=_PAYER, **deadline),
-        payment_clause("1.5", recurring={**_PAYER, "payee_notice_seconds": 120}, **deadline),
+        payment_clause(**stated),
+        payment_clause(recurring=_PAYER, **stated),
+        payment_clause("1.5", recurring={**_PAYER, "payee_notice_seconds": 120}, **stated),
     ]
 
 
@@ -164,7 +165,7 @@ class WorldSite(_CapacityClient):
 
     async def reserve(self, **request: Any) -> dict[str, Any]:
         if self.unreachable:
-            raise SiteCapacityClientError("site unreachable")
+            raise httpx.ConnectError("site unreachable")
         return await super().reserve(**request)
 
 
@@ -183,16 +184,14 @@ class WorldProvisioning(_ProvisioningClient):
 
 @dataclass
 class RecurringWorld:
-    admin: StorefrontClient
-    buyer: StorefrontClient
+    admin: BareMetalStorefrontClient
+    buyer: BareMetalStorefrontClient
     db: Any
     #: The composition's declarations, by mechanism. Publication, acceptance and
     #: the payments stage read them at each door, so a test that changes them
     #: between publication and acceptance stands for a storefront restarted under
     #: a different declaration.
     declarations: dict[str, RateServicingDeclaration]
-    #: The buyer's typed client of the app's lifecycle routes.
-    buyer_lifecycle: LifecycleClient
     #: The site's capacity, where a deal's reservation is placed and activated.
     capacity: WorldSite
     #: The provisioning service's fulfillment surface at the site.
@@ -215,7 +214,7 @@ class RecurringWorld:
 
     async def publish(self) -> dict[str, Any]:
         """Run one publication cycle and return its report."""
-        return await self.admin.admin_run_lifecycle_cycle("publication")
+        return await run_cycle(self.admin, "publication")
 
 
 def undeclared(report: Mapping[str, Any]) -> list[Mapping[str, Any]]:
@@ -231,6 +230,7 @@ async def recurring_world(
     default_penalty_periods: int = DEFAULT_PREMATURE_STOP_PENALTY_PERIODS,
     pool_deadline: int | None = DELIVERY_DEADLINE_SECONDS,
     clause_deadline: int | None = None,
+    clause_dispute_window: int | None = 604800,
     payments: FakePaymentsClient | None = None,
     clock: Callable[[], int] | None = None,
     serve: bool = False,
@@ -249,7 +249,8 @@ async def recurring_world(
     composition's configured penalty multiple. ``pool_deadline`` is the pool's
     effective delivery deadline, ``None`` where the pool supplies none, as in a
     composition built with no pool port; ``clause_deadline`` is the one each
-    payment clause configures. ``projected`` instead wires the port as the
+    payment clause configures, and ``clause_dispute_window`` the dispute window
+    each states, ``None`` for none. ``projected`` instead wires the port as the
     storefront's runtime does, to its site projection state, and maps each pool
     the site projects, one machine each, to the ``delivery_deadline_seconds`` its
     metadata carries, ``None`` for none and any other value as written; the
@@ -330,7 +331,9 @@ async def recurring_world(
         )
         clauses = [
             *(clause.model_dump(mode="json", exclude_none=True) for clause in runtime.publication_clauses),
-            *(payment_clauses(delivery_deadline_seconds=clause_deadline) if payments_section else []),
+            *(payment_clauses(
+                delivery_deadline_seconds=clause_deadline, dispute_window_seconds=clause_dispute_window,
+            ) if payments_section else []),
         ]
         runtime = dataclasses.replace(
             runtime,
@@ -350,13 +353,16 @@ async def recurring_world(
         publisher = TrustedIdentitySet(identities=(SELLER_SIGNER.identity,))
         if serve:
             with serving(app) as url:
-                async with StorefrontClient(
-                    url, signer=ADMIN_SIGNER, caller_role="admin", expected_publishers=publisher,
-                ) as admin, StorefrontClient(
-                    url, signer=BUYER_SIGNER, caller_role="buyer", expected_publishers=publisher,
-                ) as buyer, LifecycleClient(url, BUYER_SIGNER, publisher) as buyer_lifecycle:
+                async with (
+                    signed_client(
+                        url, signer=ADMIN_SIGNER, role="admin", trusted=publisher, transport=reached(url)
+                    ) as admin,
+                    signed_client(
+                        url, signer=BUYER_SIGNER, role="buyer", trusted=publisher, transport=reached(url)
+                    ) as buyer,
+                ):
                     world = RecurringWorld(
-                        admin, buyer, runtime.db, declarations, buyer_lifecycle, capacity, provisioning, url,
+                        admin, buyer, runtime.db, declarations, capacity, provisioning, url,
                         registries=runtime.registry_configuration.recording,
                         runtime=runtime, app=app,
                     )
@@ -364,18 +370,14 @@ async def recurring_world(
                     yield world
             return
         async with app.router.lifespan_context(app):
-            async with _admin_client(app) as admin, StorefrontClient(
-                "http://seller",
-                signer=BUYER_SIGNER,
-                caller_role="buyer",
-                expected_publishers=publisher,
-                transport=httpx.ASGITransport(app=app),
-            ) as buyer, LifecycleClient(
-                "http://seller", BUYER_SIGNER, publisher,
-                transport=httpx.ASGITransport(app=app),
-            ) as buyer_lifecycle:
+            async with (
+                _admin_client(app) as admin,
+                signed_client(
+                    "http://seller", signer=BUYER_SIGNER, role="buyer", trusted=publisher, transport=served(app)
+                ) as buyer,
+            ):
                 world = RecurringWorld(
-                    admin, buyer, runtime.db, declarations, buyer_lifecycle, capacity, provisioning,
+                    admin, buyer, runtime.db, declarations, capacity, provisioning,
                     registries=runtime.registry_configuration.recording,
                     runtime=runtime, app=app,
                 )

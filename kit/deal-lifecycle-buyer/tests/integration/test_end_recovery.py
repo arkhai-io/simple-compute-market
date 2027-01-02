@@ -10,7 +10,8 @@ from market_deal_lifecycle.adapters import (
 )
 from market_deal_lifecycle.terms import DisputeAuthority
 from market_deal_lifecycle_contracts.models import (
-    Accepted, EndDeliveryAcknowledgement, LifecycleCommand, SignedEndDeliveryReceipt, SubmitResponse, Unknown, PaymentEvent,
+    Accepted, EndDeliveryAcknowledgement, LifecycleCommand, PaymentEvent, Pending, SignedEndDeliveryReceipt,
+    SubmitResponse, Unknown,
 )
 import pytest
 from market_identity import (
@@ -30,8 +31,9 @@ class Dispute:
     supported_commands = frozenset({"dispute"})
     supported_intents = frozenset({"delivery_end"})
 
-    def __init__(self):
+    def __init__(self, outcomes=()):
         self.commands = []
+        self.outcomes = list(outcomes)
 
     def sign_delivery_end(self, intent, signer):
         return {"claim": intent.model_dump(mode="json")}
@@ -52,7 +54,7 @@ class Dispute:
 
     async def submit(self, command, request, keys):
         self.commands.append(command)
-        return Accepted()
+        return self.outcomes.pop(0) if self.outcomes else Accepted()
 
 
 class Peer:
@@ -143,6 +145,19 @@ def test_lost_surrender_response_restarts_before_fixing_a_contested_claim(tmp_pa
             db.execute("UPDATE buyer_delivery_ends SET plan=?", (json.dumps(plan),))
         replayed = await half(tmp_path, peer, dispute).end_delivery("deal")
         assert replayed == recovered
+    asyncio.run(drive())
+
+
+def test_a_repeated_surrender_sends_its_one_pending_filing_until_the_authority_accepts_it(tmp_path):
+    async def drive():
+        peer, dispute = Peer(), Dispute([Pending(reason="the claimed end may not have come")])
+        first = await half(tmp_path, peer, dispute).end("deal")
+        assert (first.delivery.status, first.case.status) == ("accepted", "pending")
+        second = await half(tmp_path, peer, dispute).end("deal")
+        assert second.case.status == "accepted"
+        await half(tmp_path, peer, dispute).end("deal")
+        sent, resent = dispute.commands
+        assert sent == resent and len(peer.keys) == 1
     asyncio.run(drive())
 
 

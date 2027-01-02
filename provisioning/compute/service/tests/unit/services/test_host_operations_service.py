@@ -12,7 +12,8 @@ from compute_provisioning.hosts.service import HostNotFoundError
 from compute_provisioning.jobs.submission import JobSubmissionService
 from compute_provisioning_contracts import JobSubmitResponse
 from vm_provisioning_adapter.services.host_operations_service import HostOperationsService
-from vm_provisioning_operator.models import HostDiagnosticsRequest, VmActionRequest
+from vm_provisioning_adapter.models.host_diagnostics_model import HostDiagnosticsRequest
+from vm_provisioning_adapter.models.vm_request_model import VmActionRequest
 
 
 def _service(*registered: str) -> tuple[HostOperationsService, MagicMock]:

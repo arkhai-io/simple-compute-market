@@ -23,24 +23,23 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from unittest.mock import patch
 
-import httpx
 import pytest
+from apicredits_storefront_client import RefusalError, unsigned_client
 from market_alkahest import ReleaseModelError
 from market_alkahest.alkahest import get_recipient_arbiter
 from market_alkahest.dev_chain import anvil_address_book_path
 from market_config.config_loader import ChainConfig
-from market_identity import Ed25519Signer, TrustedIdentitySet
-from storefront_client import StorefrontClient
-from storefront_client.client import StorefrontClientError
+from market_identity import Ed25519Signer
 
 import apicredits_storefront.container as container
 import apicredits_storefront.server as server
 from apicredits_storefront.domain_runtime import get_market_domain_contract
-from apicredits_storefront.listing_publication import ApiCreditListingClient
 from apicredits_storefront.services import capacity_client as capacity_module
+from apicredits_storefront.startup_refusal import StorefrontStartupError
 from apicredits_storefront.utils import config as storefront_config
 from apicredits_storefront.utils import sqlite_client as sqlite_module
 from apicredits_storefront.utils.migrations import migrate_storefront_database
+from tests.admission import BASE_URL, client_of, served
 from tests.credential_files import credential_file
 from tests.integration.test_publish_reconcile import _QuotaRuntime
 
@@ -137,6 +136,10 @@ def storefront(tmp_path, monkeypatch):
         },
         wallet={"address": SELLER_WALLET, "private_key": SELLER_WALLET_KEY},
         db_path=str(db_path),
+        credits={
+            "service_url": "http://quota-site.invalid:8082",
+            "expected_authorities": {"identities": [ADMIN_SIGNER.identity.model_dump(mode="json")]},
+        },
         # A quota site the startup refusal can read; its runtime is the test's.
         capacity={
             "placement": "fill_first",
@@ -179,23 +182,13 @@ async def _started(settlement: dict, *, probed: bool = True, seams=None, migrate
             probe = container.resolved_alkahest_chain_probe
             if probe is not None and probed:
                 await probe.step()
-            transport = httpx.ASGITransport(app=app)
-            async with StorefrontClient(
-                "http://seller",
-                signer=SELLER_SIGNER,
-                caller_role="seller",
-                expected_publishers=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
-                transport=transport,
-            ) as seller, StorefrontClient(
-                "http://seller", transport=transport
-            ) as public, StorefrontClient(
-                "http://seller",
-                signer=ADMIN_SIGNER,
-                caller_role="admin",
-                expected_publishers=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
-                transport=transport,
-            ) as admin:
-                yield ApiCreditListingClient(seller), public, admin
+            transport, publisher = served(app), SELLER_SIGNER.identity
+            async with (
+                client_of(app, SELLER_SIGNER, "seller", publisher=publisher, transport=transport) as seller,
+                unsigned_client(BASE_URL, transport=transport) as public,
+                client_of(app, ADMIN_SIGNER, "admin", publisher=publisher, transport=transport) as admin,
+            ):
+                yield seller, public, admin
 
 
 def _supplied_escrows() -> dict:
@@ -204,6 +197,23 @@ def _supplied_escrows() -> dict:
         "service_name": "Acme Inference",
         "accepted_escrows": [dict(ESCROW)],
     }
+
+
+async def test_a_storefront_with_no_credits_authority_refuses_to_start_naming_it(storefront):
+    app = _app()
+    with _replaced(credits={"service_url": "http://quota-site.invalid:8082"}):
+        with pytest.raises(StorefrontStartupError, match=r"\[credits\.expected_authorities\] is not configured"):
+            async with app.router.lifespan_context(app):
+                pass
+    assert not storefront.exists()
+
+
+async def test_a_storefront_stating_a_shared_credits_key_starts(storefront):
+    """The key is ignored: every request to the service is signed."""
+    credits = {**storefront_config.settings.get("credits"), "admin_key": "unused", "admin_key_file": "/unused"}
+    with _replaced(credits=credits):
+        async with _started(_settlement()) as (_seller, public, _admin):
+            assert (await public.list_listings()).listings == []
 
 
 async def test_a_contradictory_release_model_refuses_startup(storefront):
@@ -231,7 +241,7 @@ async def test_a_published_listing_advertises_the_recipient_arbiter_paying_the_s
         listing = await public.get_listing(created.listing_id)
 
     assert created.status == "created"
-    assert listing.extra["demands"] == [
+    assert listing.demands == [
         {
             "chain_name": "anvil",
             "arbiter": get_recipient_arbiter(
@@ -269,7 +279,7 @@ async def test_a_seller_stating_only_a_key_publishes_the_keys_account_as_recipie
             listing = await public.get_listing(created.listing_id)
 
     assert created.status == "created"
-    assert [demand["demand_data"] for demand in listing.extra["demands"]] == [
+    assert [demand["demand_data"] for demand in listing.demands] == [
         {"recipient": SELLER_WALLET.lower()}
     ]
 
@@ -321,17 +331,16 @@ async def test_an_address_naming_another_account_leaves_alkahest_unready(storefr
     with _replaced(wallet={"address": ORACLE, "private_key": SELLER_WALLET_KEY}):
         async with _started(_settlement()) as (listings, _public, admin):
             status = await admin.get_system_status()
-            with pytest.raises(
-                StorefrontClientError, match="alkahest.wallet_address_mismatch"
-            ) as refused:
+            with pytest.raises(RefusalError) as refused:
                 await listings.publish_from_quota(_supplied_escrows())
 
-    (alkahest,) = [item for item in status.settlement if item["mechanism"] == "alkahest.v1"]
-    assert alkahest["ready"] is False
+    (alkahest,) = [item for item in status.settlement if item.mechanism == "alkahest.v1"]
+    assert alkahest.ready is False
     assert ("alkahest.wallet_address_mismatch", "configuration") in {
-        (b["code"], b["kind"]) for b in alkahest["blockers"]
+        (b.code, b.kind) for b in alkahest.blockers
     }
-    assert refused.value.status_code == 400
+    assert refused.value.status == 400
+    assert "alkahest.wallet_address_mismatch" in refused.value.body["detail"]
 
 
 @pytest.mark.parametrize("case", sorted(UNSETTLEABLE))
@@ -361,11 +370,11 @@ async def test_a_clause_create_before_the_chain_is_reached_answers_503(
 ):
     """A clause may name its mechanism by ID or by configuration key."""
     async with _started(_settlement(), probed=False) as (listings, _public, _admin):
-        with pytest.raises(StorefrontClientError) as refused:
+        with pytest.raises(RefusalError) as refused:
             await listings.publish_from_quota(_clause_request(mechanism))
 
-    assert refused.value.status_code == 503
-    assert "alkahest.v1 (chain anvil)" in str(refused.value)
+    assert refused.value.status == 503
+    assert "alkahest.v1 (chain anvil)" in refused.value.body["detail"]
 
 
 @pytest.mark.parametrize("case", sorted(UNSETTLEABLE))
@@ -400,17 +409,17 @@ async def test_a_create_before_the_chain_is_reached_answers_503_until_a_probe_re
     reached": the create is refused as retryable, naming Alkahest, and the same
     request succeeds once a stepped probe reaches the chain."""
     async with _started(_settlement(), probed=False) as (listings, public, admin):
-        with pytest.raises(StorefrontClientError, match="alkahest.v1") as refused:
+        with pytest.raises(RefusalError) as refused:
             await listings.publish_from_quota(_supplied_escrows())
         await admin.admin_run_lifecycle_cycle("alkahest-chain-probe")
         created = await listings.publish_from_quota(_supplied_escrows())
         listing = await public.get_listing(created.listing_id)
 
-    assert refused.value.status_code == 503
-    assert "alkahest.v1 (chain anvil)" in str(refused.value)
-    assert "retry" in str(refused.value)
+    assert refused.value.status == 503
+    assert "alkahest.v1 (chain anvil)" in refused.value.body["detail"]
+    assert "retry" in refused.value.body["detail"]
     assert created.status == "created"
-    assert [escrow["chain_name"] for escrow in listing.extra["accepted_escrows"]] == ["anvil"]
+    assert [escrow["chain_name"] for escrow in listing.accepted_escrows] == ["anvil"]
 
 
 SEED_LISTING = {
@@ -441,11 +450,11 @@ async def test_the_seed_waits_for_its_chain_and_publishes_once_a_probe_reaches_i
             waiting = await admin.admin_run_lifecycle_cycle("listing-seed")
             await admin.admin_run_lifecycle_cycle("alkahest-chain-probe")
             done = await admin.admin_run_lifecycle_cycle("listing-seed")
-            listing = await public.get_listing(done["listing_id"])
+            listing = await public.get_listing(done.to_dict()["listing_id"])
 
-    assert (waiting["state"], waiting["mechanisms"]) == ("waiting", ["alkahest.v1"])
-    assert done["state"] == "done"
-    assert [escrow["chain_name"] for escrow in listing.extra["accepted_escrows"]] == ["anvil"]
+    assert (waiting.to_dict()["state"], waiting.to_dict()["mechanisms"]) == ("waiting", ["alkahest.v1"])
+    assert done.to_dict()["state"] == "done"
+    assert [escrow["chain_name"] for escrow in listing.accepted_escrows] == ["anvil"]
     # Registered once: the ledger re-asserts a registration it already holds.
     assert [request["resource_id"] for request in registered] == ["svc-quota"]
 
@@ -478,7 +487,7 @@ class _Chains:
 
 
 def _alkahest_status(status) -> dict:
-    (alkahest,) = [item for item in status.settlement if item["mechanism"] == "alkahest.v1"]
+    (alkahest,) = [item for item in status.settlement if item.mechanism == "alkahest.v1"]
     return alkahest
 
 
@@ -501,8 +510,8 @@ async def test_the_composition_and_the_loop_share_one_probe_over_one_client_map(
         probe = container.resolved_alkahest_chain_probe
         composition = container.resolved_settlement_composition
 
-    assert [blocker["code"] for blocker in refused["blockers"]] == ["alkahest.chain_unreachable"]
-    assert reached["ready"] is True
+    assert [blocker.code for blocker in refused.blockers] == ["alkahest.chain_unreachable"]
+    assert reached.ready is True
     assert composition.mechanism_resources["clients"] is probe.clients
     assert probe.clients == {"anvil": "client:anvil"}
 
@@ -550,8 +559,8 @@ async def test_startup_does_not_wait_on_a_chain_whose_client_never_finishes_buil
     assert constructed_on and all(
         name.startswith("alkahest-client-") for name in constructed_on
     ), constructed_on
-    assert status["ready"] is False
-    assert [(b["code"], b["kind"]) for b in status["blockers"]] == [
+    assert status.ready is False
+    assert [(b.code, b.kind) for b in status.blockers] == [
         ("alkahest.chain_unreachable", "reachability")
     ]
 
@@ -568,10 +577,10 @@ async def test_status_reports_a_configured_chain_no_listing_publishes_on(storefr
         async with _started(settlement, seams=chains.seams()) as (_listings, _public, admin):
             status = _alkahest_status(await admin.get_system_status())
 
-    assert [blocker["code"] for blocker in status["blockers"]] == ["alkahest.chain_unreachable"]
-    assert status["public_details"]["chain_probe"]["anvil"]["result"] == "reachable"
+    assert [blocker.code for blocker in status.blockers] == ["alkahest.chain_unreachable"]
+    assert status.public_details["chain_probe"]["anvil"]["result"] == "reachable"
     assert (
-        status["public_details"]["chain_probe"]["base_sepolia"]["result"]
+        status.public_details["chain_probe"]["base_sepolia"]["result"]
         == "alkahest.chain_unreachable"
     )
 
@@ -596,7 +605,7 @@ async def test_a_restarted_storefront_finds_its_seeded_listing_and_creates_no_se
             again = await admin.admin_run_lifecycle_cycle("listing-seed")
             open_listings = await public.list_listings(status="open")
 
-    assert (first["state"], again["state"]) == ("done", "done")
-    assert again["listing_id"] == first["listing_id"]
+    assert (first.to_dict()["state"], again.to_dict()["state"]) == ("done", "done")
+    assert again.to_dict()["listing_id"] == first.to_dict()["listing_id"]
     assert len(registered) == 1
-    assert [listing.listing_id for listing in open_listings.listings] == [first["listing_id"]]
+    assert [listing.listing_id for listing in open_listings.listings] == [first.to_dict()["listing_id"]]

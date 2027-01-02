@@ -12,18 +12,18 @@ read their own ``[bare_metal]`` section from the buyer's configuration.
 
 from __future__ import annotations
 
-import asyncio
 import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from arkhai_bare_metal import derive_bare_metal_shape
-from market_pool_overrides import SyncPoolOverrideClient
 from market_resource_pools_contracts import PoolCreate
+from registry_client import RegistryClient
+from registry_client.generated.models import Listing
 
 from tests.e2e.roles.buyer_cli import BuyerCli
-from tests.e2e.roles.helpers.compute_deal import assert_storefront_loops_held
+from tests.e2e.roles.helpers.compute_deal import advance_storefront, assert_storefront_loops_held
 from tests.e2e.roles.helpers.hosts import register_e2e_host
 from tests.e2e.roles.helpers.introduction_stages import (
     BACKED_RATE,
@@ -31,6 +31,7 @@ from tests.e2e.roles.helpers.introduction_stages import (
     UNBACKED_RATE,
     SeededSupply,
 )
+from tests.helpers.provisioning import stated
 
 BARE_METAL = "bare_metal"
 PUBLICATION = "publication"
@@ -99,15 +100,15 @@ class BareMetalIntroductionDriver:
     storefront_public: Any
     site_operator: Any
     site_capacity: Any
-    registry: Any
-    #: The site's family client, which registers the hosts backed machines name.
+    registry: RegistryClient
+    #: The site's client, signed as its administrator, which registers the hosts backed machines name.
     provisioning: Any
 
     def assert_loops_held(self) -> None:
         assert_storefront_loops_held(self.storefront_admin)
 
     def retention_disclosure(self) -> dict[str, Any] | None:
-        return self.storefront_public.get_health().disclosures.get("introduction_retention")
+        return self.storefront_public.get_health_sync().disclosures.get("introduction_retention")
 
     def seed_supply(self, run: str) -> SeededSupply:
         pools = {
@@ -117,8 +118,8 @@ class BareMetalIntroductionDriver:
         }
         resources = {}
         for name, (pool_id, backed, rate) in pools.items():
-            self.site_operator.create_pool(
-                PoolCreate(
+            self.site_operator.create_pool_sync(
+                stated(PoolCreate(
                     id=pool_id,
                     label=pool_id,
                     # The bare-metal provider takes no provider configuration, as
@@ -127,33 +128,32 @@ class BareMetalIntroductionDriver:
                     provider="bare_metal.ansible",
                     policy_tags=_declarations(backed=backed, rate=rate),
                     provider_config={},
-                )
+                ))
             )
             resources[name] = (f"{pool_id}-machine", pool_id, backed)
 
-        async def declare() -> None:
-            for resource_id, pool_id, backed in resources.values():
-                if backed:
-                    # A backed machine is offered only while the host it names
-                    # is registered and enabled; nothing connects to it under
-                    # the mock profile.
-                    register_e2e_host(
-                        self.provisioning, name=f"host-{resource_id}", pool_id=pool_id
-                    )
-                await self.site_capacity.register_resource(
-                    resource_id,
-                    pool_id=pool_id,
+        for resource_id, pool_id, backed in resources.values():
+            if backed:
+                # A backed machine is offered only while the host it names
+                # is registered and enabled; nothing connects to it under
+                # the mock profile.
+                register_e2e_host(
+                    self.provisioning, name=f"host-{resource_id}", pool_id=pool_id
+                )
+            self.site_capacity.register_resource_sync(
+                resource_id,
+                {
+                    "pool_id": pool_id,
                     # The unbacked machine names no host: nothing connects to it.
                     **({"host_id": f"host-{resource_id}"} if backed else {}),
-                    capacity=dict(WHOLE_HOST_CAPACITY),
-                    attributes=_machine(resource_id, backed=backed),
-                )
-
-        asyncio.run(declare())
+                    "capacity": dict(WHOLE_HOST_CAPACITY),
+                    "attributes": _machine(resource_id, backed=backed),
+                },
+            )
         # The held poller does not see the new pools; one step of it does, and
         # an override is checked against the pools the storefront holds.
-        self.storefront_admin.admin_run_lifecycle_cycle(SITE_PROJECTIONS)
-        SyncPoolOverrideClient(self.storefront_admin).put_pool_override(
+        advance_storefront(self.storefront_admin, SITE_PROJECTIONS)
+        self.storefront_admin.put_pool_override_sync(
             {
                 "site_id": self.site_id,
                 "pool_id": pools["unbacked"][0],
@@ -168,7 +168,7 @@ class BareMetalIntroductionDriver:
             }
         )
 
-        report = self.storefront_admin.admin_run_lifecycle_cycle(PUBLICATION)
+        report = advance_storefront(self.storefront_admin, PUBLICATION)
 
         published = {
             item["source"]["physical_resource_id"]: str(item["listing_id"])
@@ -195,8 +195,8 @@ class BareMetalIntroductionDriver:
         assert listed.returncode == 0, listed.stdout()[-2000:] + listed.stderr()[-2000:]
         return _listing_ids(listed.stdout())
 
-    def listing(self, listing_id: str) -> Any:
-        return self.registry.get_listing(listing_id)
+    def listing(self, listing_id: str) -> Listing:
+        return self.registry.get_listing_sync(listing_id).listing
 
     def request_introduction_args(self, listing_id: str, option_id: str) -> list[str]:
         return [

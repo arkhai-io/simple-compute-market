@@ -21,7 +21,7 @@ from market_site.db import CapacityReservation
 from market_site.ledger import CapacityLedgerService
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from storefront_client import StorefrontClientError
+from vm_storefront_client import RefusalError
 
 from compute_provisioning_service.db.database import migrate_database
 from compute_provisioning_service.services.lease_end_reports import (
@@ -51,14 +51,14 @@ class ScriptedStorefront:
     def client(self):
         return self
 
-    def report_lease_ended(self, capacity_reservation_id, report, **_):
+    def report_lease_ended_sync_without_preload_content(self, capacity_reservation_id, report, **_):
         self.seen.append(json.dumps(report, sort_keys=True))
         answer = self.answers.pop(0) if self.answers else "accepted"
         if answer == "lost":
             raise ConnectionError("acknowledgement lost")
         if answer == 404:
-            raise StorefrontClientError("not found", status_code=404)
-        return {"status": answer}
+            raise RefusalError("not found", operation_id="report_lease_ended", status=404)
+        return SimpleNamespace(json=lambda: {"status": answer})
 
 
 async def main():

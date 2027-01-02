@@ -19,14 +19,12 @@ storefront's own deals, which its administrator may read.
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from typing import Any
 
-import httpx
 import pytest
 from market_core.schemas import ProvisionTerms
-from market_identity import EMPTY_BODY, Eip191Signer, TrustedIdentitySet
-from storefront_client import StorefrontClient, StorefrontClientError
+from market_identity import Eip191Signer, TrustedIdentitySet
 
 from arkhai_bare_metal_storefront.domain_runtime import get_market_domain_contract
 from arkhai_bare_metal_storefront.server import (
@@ -35,11 +33,13 @@ from arkhai_bare_metal_storefront.server import (
 )
 from held_loops import held_loop_controller
 from loopback import serving
+from signed_requests import send_signed
 from site_trust import seeded_sites
 from test_http_introductions import (
     _accept_typed,
     _insert_contact_listing,
     _introductions,
+    _start,
 )
 from test_http_introductions import _app as _introduction_app
 from test_http_introductions import _runtime as _introduction_runtime
@@ -51,6 +51,8 @@ from test_http_settlement import (
     _accepted_runtime,
     _app,
 )
+from bare_metal_storefront_client import BareMetalStorefrontClient, RefusalError, signed_client
+from served_storefront import reached, served
 
 ADMIN = ADMIN_SIGNER.identity
 _ADMIN_AS_BUYER = ADMIN.model_dump(mode="json")
@@ -60,18 +62,10 @@ _SITE = "site-a"
 _RESERVATION = "reservation-admin-reach"
 
 
-def _client(app_or_url, signer: Eip191Signer, role: str) -> StorefrontClient:
+def _client(app_or_url, signer: Eip191Signer, role: str) -> BareMetalStorefrontClient:
     if isinstance(app_or_url, str):
-        return StorefrontClient(
-            app_or_url, signer=signer, caller_role=role, expected_publishers=_PUBLISHERS
-        )
-    return StorefrontClient(
-        "http://seller",
-        signer=signer,
-        caller_role=role,
-        expected_publishers=_PUBLISHERS,
-        transport=httpx.ASGITransport(app=app_or_url),
-    )
+        return signed_client(app_or_url, signer=signer, role=role, trusted=_PUBLISHERS, transport=reached(app_or_url))
+    return signed_client("http://seller", signer=signer, role=role, trusted=_PUBLISHERS, transport=served(app_or_url))
 
 
 @pytest.fixture
@@ -121,7 +115,7 @@ async def test_the_administrator_reads_a_listings_negotiations_through_the_clien
 
     assert negotiation_id in {thread.negotiation_id for thread in listed.negotiations}
     assert detail.negotiation_id == negotiation_id
-    assert detail.buyer_principal == BUYER_SIGNER.identity
+    assert detail.buyer_principal == BUYER_SIGNER.identity.model_dump(mode="json")
 
 
 # -- the party routes ----------------------------------------------------------
@@ -137,7 +131,7 @@ class PartyRoute:
     role: str
     operation: str
     resource: str
-    body: Any = field(default=EMPTY_BODY)
+    body: Any = None
 
     @property
     def id(self) -> str:
@@ -245,6 +239,7 @@ ADMINISTRATOR_ROUTES = frozenset(
         ("GET", "/api/v1/admin/identity/status"),
         ("PUT", "/api/v1/admin/pool-overrides"),
         ("GET", "/api/v1/admin/pool-overrides"),
+        ("GET", "/api/v1/admin/pool-overrides/entry"),
         ("DELETE", "/api/v1/admin/pool-overrides"),
         ("POST", "/api/v1/admin/pause"),
         ("POST", "/api/v1/admin/resume"),
@@ -322,9 +317,7 @@ async def test_a_party_route_refuses_the_administrator(storefront, route):
     administrator as the buyer where the body names one: refused, no
     negotiation opened and the deal's thread unchanged.
 
-    A rejection-path test: the typed client signs a party's request only under
-    that party's role, so the request is sent through its generic signed
-    request, and only its status is asserted."""
+    Several of these bodies are ones no typed client builds, so each is signed by hand."""
     app, runtime, deal = storefront
     path = (
         route.path.replace("{listing_id}", _LISTING)
@@ -335,18 +328,20 @@ async def test_a_party_route_refuses_the_administrator(storefront, route):
     before = await runtime.db.load_negotiation_thread_row(negotiation_id=deal)
     threads = _thread_count(runtime.db.db_path)
 
-    async with _client(app, ADMIN_SIGNER, "admin") as admin:
-        with pytest.raises(StorefrontClientError) as refused:
-            await admin.authenticated_request(
-                route.method,
-                path,
-                role="admin",
-                operation=route.operation,
-                resource=_concrete(route.resource, deal),
-                body=_concrete(route.body, deal),
-            )
+    refused = await send_signed(
+        served(app),
+        path,
+        audience=SELLER_SIGNER,
+        refused=(403, None),
+        signer=ADMIN_SIGNER,
+        role="admin",
+        method=route.method,
+        operation=route.operation,
+        resource=_concrete(route.resource, deal),
+        body=_concrete(route.body, deal),
+    )
 
-    assert refused.value.status_code in {401, 403}, refused.value
+    assert refused.status_code == 403, refused.text
     assert await runtime.db.load_negotiation_thread_row(negotiation_id=deal) == before
     assert _thread_count(runtime.db.db_path) == threads
 
@@ -360,8 +355,7 @@ async def test_the_introduction_routes_refuse_the_administrator(tmp_path):
     """An accepted introduction's start, and its read and end once the buyer
     has started it, each signed under ``admin`` by the active administrator over the
     party's own operation and resource: refused, and the administrator's start
-    reveals nothing. Rejection-path requests, sent through the typed client's
-    generic signed request; only their status is asserted."""
+    reveals nothing."""
     runtime = _introduction_runtime(str(tmp_path / "storefront.db"))
     option = await _insert_contact_listing(runtime)
     app = _introduction_app(runtime)
@@ -373,31 +367,17 @@ async def test_the_introduction_routes_refuse_the_administrator(tmp_path):
             "contact_payload": {"email": "administrator@example.com"},
         }
         async with _client(base_url, ADMIN_SIGNER, "admin") as admin:
-            with pytest.raises(StorefrontClientError) as started:
-                await admin.authenticated_request(
-                    "POST", "/api/v1/introductions", role="admin",
-                    operation="introduction_start", resource=obligation_ref, body=start,
-                )
+            with pytest.raises(RefusalError) as started:
+                await admin.start_introduction(start)
             unrevealed = await runtime.settlement_runtime.get_status(negotiation_id)
             # A reveal is read only once its buyer has started it.
-            _introductions(base_url).start_introduction(
-                obligation_ref,
-                negotiation_id=negotiation_id,
-                contact_payload={"email": "buyer@example.com"},
-            )
-            with pytest.raises(StorefrontClientError) as read:
-                await admin.authenticated_request(
-                    "GET", f"/api/v1/introductions/{obligation_ref}", role="admin",
-                    operation="introduction_read", resource=obligation_ref,
-                )
-            with pytest.raises(StorefrontClientError) as ended:
-                await admin.authenticated_request(
-                    "POST", f"/api/v1/introductions/{obligation_ref}/end", role="admin",
-                    operation="introduction_end", resource=obligation_ref,
-                    body={"negotiation_id": negotiation_id},
-                )
+            _start(_introductions(base_url), negotiation_id, obligation_ref)
+            with pytest.raises(RefusalError) as read:
+                await admin.read_introduction(obligation_ref)
+            with pytest.raises(RefusalError) as ended:
+                await admin.end_introduction(obligation_ref, {"negotiation_id": negotiation_id})
 
     assert (
-        started.value.status_code, read.value.status_code, ended.value.status_code
+        started.value.status, read.value.status, ended.value.status
     ) == (403, 403, 403)
     assert unrevealed.status != "complete"

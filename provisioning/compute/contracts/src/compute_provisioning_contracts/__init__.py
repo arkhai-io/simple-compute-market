@@ -1,8 +1,6 @@
 """The compute provisioning family's wire contract.
 
-Versioned contract models, the host, job, relay, system, and mock-rule models, and the
-route contracts the provisioning service authenticates and every typed client
-signs from, the mock mechanism's as a template each compute domain mounts. A
+Versioned contract models, and the host, job, relay, system, and mock-rule models. A
 thin distribution: it carries no service code, so the family kit, the service,
 its adapters, and its clients all depend on it without depending on each other.
 """
@@ -31,7 +29,7 @@ from .contracts import (
     lease_state_for_reservation_state,
 )
 from .lease_ends import (
-    LEASE_ENDED_CALLBACK, LeaseEndedEvent, SignedLeaseEndedReport, sign_lease_end, verify_lease_end,
+    LeaseEndedEvent, SignedLeaseEndedReport, sign_lease_end, verify_lease_end,
 )
 from .endpoint_identity import (
     ENDPOINT_IDENTITY_KIND,
@@ -95,7 +93,6 @@ from .jobs import (
 )
 from .mock_rules import (
     MockJobEvaluation,
-    MockRouteMount,
     MockRuleAdded,
     MockRuleCreate,
     MockRuleDeleted,
@@ -131,23 +128,6 @@ from .system import (
     TimeSettingResponse,
     VersionResponse,
     WorkerPauseResponse,
-)
-from .routes import (
-    ADMIN_PROVISIONING_OPERATIONS,
-    PROVISIONING_ROLES,
-    PROVISIONING_TIME_OPERATION,
-    PROVISIONING_ROUTE_CONTRACTS,
-    PROVISIONING_ROUTE_TABLE,
-    ProvisioningRouteContract,
-    ProvisioningRouteMethodNotAllowed,
-    ProvisioningRouteNotFound,
-    ProvisioningRouteResolutionError,
-    ProvisioningRouteResourceUnbound,
-    ProvisioningRouteTable,
-    assemble_provisioning_route_table,
-    resolve_provisioning_route,
-    resolve_provisioning_route_contract,
-    route_contract_from_declaration,
 )
 
 __all__ = [
@@ -192,7 +172,7 @@ __all__ = [
     "LeaseTermination",
     "LeaseView",
     "LifecycleEvent",
-    "LEASE_ENDED_CALLBACK", "LeaseEndedEvent", "SignedLeaseEndedReport", "sign_lease_end", "verify_lease_end",
+    "LeaseEndedEvent", "SignedLeaseEndedReport", "sign_lease_end", "verify_lease_end",
     "ResultEnvelope",
     "SUPPORTED_COMPUTE_PROVISIONING_MAJOR_VERSIONS",
     "VersionedContractModel",
@@ -224,7 +204,6 @@ __all__ = [
     "JobSubmitResponse",
     "ProvisioningErrorEnvelope",
     "MockJobEvaluation",
-    "MockRouteMount",
     "MockRuleAdded",
     "MockRuleCreate",
     "MockRuleDeleted",
@@ -256,19 +235,4 @@ __all__ = [
     "ConvergenceStateCounts",
     "LeaseCheckResponse",
     "PrincipalRotationResponse",
-    "ADMIN_PROVISIONING_OPERATIONS",
-    "PROVISIONING_TIME_OPERATION",
-    "PROVISIONING_ROLES",
-    "PROVISIONING_ROUTE_CONTRACTS",
-    "PROVISIONING_ROUTE_TABLE",
-    "ProvisioningRouteContract",
-    "ProvisioningRouteMethodNotAllowed",
-    "ProvisioningRouteNotFound",
-    "ProvisioningRouteResolutionError",
-    "ProvisioningRouteResourceUnbound",
-    "ProvisioningRouteTable",
-    "assemble_provisioning_route_table",
-    "resolve_provisioning_route",
-    "resolve_provisioning_route_contract",
-    "route_contract_from_declaration",
 ]

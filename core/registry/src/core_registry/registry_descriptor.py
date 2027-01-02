@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from typing import Any
 
 from market_core import RegistryDescriptor
 from market_identity import AccountIssuer, Identity
@@ -10,6 +11,16 @@ from market_deal_lifecycle.configuration import DisputeEntry
 from market_introduction_custody import RetentionPolicy, retention_disclosure
 
 from core_registry.api.filter_spec import FilterSpec
+
+
+def _served_recommendation(item: Mapping[str, Any]) -> dict[str, Any]:
+    """An operator's recommendation as the descriptor serves it: validated as a
+    role's own entry is, with each optional key present only where it is stated."""
+
+    entry = DisputeEntry.model_validate(item).model_dump(
+        mode="json", exclude={"not_offered", "not_accepted"}
+    )
+    return {key: value for key, value in entry.items() if value is not None}
 
 
 def build_registry_descriptor(
@@ -73,9 +84,7 @@ def build_registry_descriptor(
     return RegistryDescriptor.model_validate(
         {
             "recommendedDisputeAuthorities": [
-                DisputeEntry.model_validate(item).model_dump(
-                    mode="json", exclude={"not_offered", "not_accepted"}
-                )
+                _served_recommendation(item)
                 for item in recommended_dispute_authorities or []
             ],
             "access": access,

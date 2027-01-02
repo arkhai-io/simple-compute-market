@@ -25,7 +25,7 @@ from market_identity.fixtures.messages import (
     development_authority,
     development_signer,
 )
-from registry_client import AdmissionRequiredError, NoCertificate, SyncRegistryClient
+from registry_client import AdmissionRequiredError, NoCertificate, RefusalError, signed_client
 
 from core_buyer.account_certificates import (
     REFRESH_MARGIN_SECONDS,
@@ -367,14 +367,14 @@ def test_a_gated_write_refused_for_want_of_a_grant_is_explained_with_the_remedy(
     source = MagicMock(spec=AccountCertificateSource)
     source.account = AccountBinding(issuer=_ISSUER, subject="7f3c2b9e", session=_SESSION)
     source.certificate.return_value = NoCertificate(reason)
-    client = SyncRegistryClient(
-        "http://registry.test", signer=development_signer("ed25519"), caller_role="buyer",
-        expected_registries=TrustedIdentitySet(identities=(_REGISTRY.identity,)),
-        registry_authority="test-registry", transport=httpx.MockTransport(registry),
+    client = signed_client(
+        "http://registry.test", signer=development_signer("ed25519"), role="buyer",
+        trusted=TrustedIdentitySet(identities=(_REGISTRY.identity,)),
+        transport=httpx.MockTransport(registry),
         certificates=source,
     )
     with pytest.raises(AdmissionRequiredError) as refused:
-        client.get_filter_spec()
+        client.get_filter_spec_sync()
 
     explained = RegistryAttachment(lambda: source).explain(refused.value)
     assert reason in explained
@@ -384,7 +384,7 @@ def test_a_gated_write_refused_for_want_of_a_grant_is_explained_with_the_remedy(
 
 def test_a_refusal_naming_only_the_write_key_names_no_login() -> None:
     error = AdmissionRequiredError(
-        "POST", "http://registry.test/listings", "{}",
+        RefusalError("answered HTTP 403", operation_id="publish_listing", status=403),
         accepts=("write_key",), certificate_sent=True, no_certificate=None,
     )
     explained = RegistryAttachment(lambda: None).explain(error)

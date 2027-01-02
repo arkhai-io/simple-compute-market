@@ -1,28 +1,27 @@
-"""The registry's admission core, through which every signed route admits its requests.
+"""The registry's admission core, and what a handler takes of the request it admitted.
 
-The registry authenticates inside its routes, in the core's dependency form: each
-route takes a :class:`~market_authenticated_requests.RouteAdmission` naming its
-operation, the roles it admits, how an exact retry is resolved, and, for an
-operation acting on one object, how that object's identifier is derived. The
-descriptor read is the one public operation.
+The core admits each signed request by what the registry's specification declares of
+its operation, before any handler runs. A handler takes the admitted request with
+:func:`admitted_request`.
 
-The core is built as the routes are imported, but the registry opens its database
-only once startup has found it compatible with the migrations, and loads its
-signing credential only then. So the signer and the replay store are bound at
-startup (:func:`bind`): the store over an engine of its own on the registry's
-database, since the application's SQLite engine shares one connection between its
-sessions, and a replay step's transaction must not interleave with a request's.
-The account issuers are bound with them, from the settings the registry validated
-as it loaded them.
+The core is built with the application, but the registry opens its database only once
+startup has found it compatible with the migrations, and loads its signing credential
+only then. So the signer and the replay store are bound at startup (:func:`bind`): the
+store over an engine of its own on the registry's database, since the application's
+SQLite engine shares one connection between its sessions, and a replay step's
+transaction must not interleave with a request's. The account issuers are bound with
+them, from the settings the registry validated as it loaded them.
 
-Trust admits any principal whose signature verifies, under any role a route
-admits: the registry is open to every publisher, and each write route checks that
+Trust admits any principal whose signature verifies, under any role an operation
+admits: the registry is open to every publisher, and each write's handler checks that
 the principal owns what it acts on. Who signed is authenticated by the core, the
-account a certificate binds to the signer included; what a write may do is decided
-in its route by :func:`admit_write`, one rule over the write gate, the operator's
-write keys and an authenticated account. The rule records its judgement of each
-write on the request's state, which the registry's write attribution reads to log
-the write once its route has answered (:mod:`core_registry.api.write_attribution`).
+account a certificate binds to the signer included; what a write may do is decided by
+:func:`admit_write`, one rule over the write gate, the operator's write keys and an
+authenticated account. A handler takes it as a dependency,
+:func:`require_write_access` or :func:`require_account_write_access`, which FastAPI
+runs before it judges the operation's own inputs. The rule records its judgement of
+each write on the request's state, which the registry's write attribution reads to log
+the write once its handler has answered (:mod:`core_registry.api.write_attribution`).
 """
 
 from __future__ import annotations
@@ -32,7 +31,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Literal
 
-from fastapi import HTTPException, Request
+from fastapi import Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from market_authenticated_requests import Admitted, AdmissionCore, AuthenticatedRequestsSettings
 from market_identity import AccountIssuer, AccountView, Identity, Signer, principal_text
@@ -41,10 +40,7 @@ from sqlalchemy.orm import Session
 
 from core_registry.api.api_key_auth import find_api_key
 from core_registry.config import settings
-
-#: The roles a read admits; a write admits only a seller.
-READ_ROLES = frozenset({"buyer", "seller", "service"})
-WRITE_ROLES = frozenset({"seller"})
+from core_registry.db.database import get_db
 
 
 class AnyVerifiedPrincipal:
@@ -130,6 +126,13 @@ registry_core = AdmissionCore(
     settings=AuthenticatedRequestsSettings.model_validate(settings.authenticated_requests.model_dump()),
     account_issuers=bound_account_issuers,
 )
+
+
+def admitted_request(request: Request) -> Admitted:
+    """The signed request the admission core admitted, as a handler's dependency."""
+
+    admitted: Admitted = request.state.authenticated_request
+    return admitted
 
 
 class RegistryRefusalCode(str, Enum):
@@ -277,6 +280,27 @@ def admit_write(admitted: Admitted, request: Request, db: Session, *, accounts: 
         return _admit(admitted, request, WriteAdmission(granted_by="account", account=account))
     _refuse(admitted, request, "no_grant", None)
     raise AdmissionRequired(("write_key", "account") if accounts else ("write_key",))
+
+
+# The key gates run on the event loop, as the handlers they stand before do: in a thread
+# pool their session's reads would interleave with another request's transaction on the
+# connection the application's SQLite sessions share.
+
+
+async def require_write_access(
+    request: Request, admitted: Admitted = Depends(admitted_request), db: Session = Depends(get_db)
+) -> None:
+    """Dependency for a write a gated registry grants only to an operator's write key."""
+
+    admit_write(admitted, request, db, accounts=False)
+
+
+async def require_account_write_access(
+    request: Request, admitted: Admitted = Depends(admitted_request), db: Session = Depends(get_db)
+) -> None:
+    """Dependency for a write a gated registry grants to an account too."""
+
+    admit_write(admitted, request, db, accounts=True)
 
 
 def _record(

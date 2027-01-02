@@ -1,10 +1,14 @@
 {{/*
 Helm test pod, one per agent whose tests.mediationOrigin names a dispute
 authority: `market-storefront check-mediation`, one authenticated respondent read
-at that authority with the agent's [[DisputeCredential]] for it, from the agent's
+at that authority with the agent's [[DisputeCredential]] for it, then a read of its
+public description for the rule system the agent's options name, from the agent's
 own image, configuration, Secret overlay holding that credential, identity
-credential, and CA bundle. Those come from the helpers the agent's Deployment
-renders them with, so a mount or variable the storefront lacks fails here too.
+credential, and CA bundle. Where the agent takes the authority from its registries'
+recommendation, the command reads them too, at the URLs and under the pins its
+configuration states, its requests signed with the identity credential. All of it
+comes from the helpers the agent's Deployment renders it with, so a mount or
+variable the storefront lacks fails here too.
 The credential lives in the Secret overlay, which the chart never reads, so the
 origin is what states the agent holds one; a credential missing from the overlay
 fails the check at its configuration step.

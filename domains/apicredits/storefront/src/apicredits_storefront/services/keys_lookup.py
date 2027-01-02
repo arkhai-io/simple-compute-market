@@ -8,15 +8,10 @@ the enforcement: issuance re-checks the claim authoritatively.
 
 from __future__ import annotations
 
-import logging
 from typing import Any
 
-from apicredits_storefront.services.credits_service_client import (
-    get_credits_service_client,
-)
-
-logger = logging.getLogger(__name__)
+from apicredits_storefront.services.credits_service_client import get_credits_service
 
 
 async def lookup_key_record(key_id: str) -> dict[str, Any] | None:
-    return await get_credits_service_client().get_key(key_id)
+    return await get_credits_service().get_key(key_id)

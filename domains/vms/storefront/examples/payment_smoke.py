@@ -30,21 +30,22 @@ from market_arkhai_mediation.fixtures.authority import MediationContractFake
 from market_core import ImmutableFulfillmentCapability
 from market_core.schemas import Agreement, SettlementOption, derive_settlement_option_id
 import market_storefront.admission as admission
-from market_deal_servicing import create_lifecycle_router, EndSession, PhysicalResult
+from market_deal_servicing import EndSession, PhysicalResult
 from market_deal_servicing.evidence import transaction
 from market_storefront_kit.dispute_configuration import RegistryDisputePolicy
 from market_storefront.deal_lifecycle import VmDealLifecycle
-from storefront_client import StorefrontClient
+from market_authenticated_requests import install_service
 from market_identity import Ed25519Signer, TrustedIdentitySet
+from vm_storefront_client import signed_client
 
 import market_storefront.container as container
-from market_storefront.controllers.settle_controller import router
 from market_storefront.domain_runtime import (
     build_vm_storefront_domain,
     build_vm_storefront_registry,
 )
 from market_storefront.payment_settlement import VmPaymentsCoordinator
 from market_storefront.publication_binding import prepare_vm_listing_binding
+from market_storefront.routes import storefront_routes
 from market_storefront.services.vm_fulfillment_planner import build_vm_fulfillment_plan
 from market_storefront.utils.migrations import migrate_storefront_database
 from market_storefront.utils.sqlite_client import SQLiteClient
@@ -202,21 +203,24 @@ async def main(*, end_before_delivery=False):
             arkhai_payments_stage=stage,
             lifecycle=lifecycle,
         )
-        app = FastAPI()
-        app.include_router(router)
-        app.include_router(create_lifecycle_router(lifecycle.routes, core=admission.core))
-        app = admission.install_admission(app)
+        app = install_service(
+            FastAPI(), storefront_routes(injected_time=False), admission=admission.core
+        )
         # The storefront's own seller principal is the demonstration's administrator.
         administrators = patch.object(admission, "administrator_configs", lambda: {
             "demo-admin": TrustedIdentitySet(identities=(seller.identity,)),
         })
         administrators.start()
         admission.initialize_administrator_identities(db.db_path)
-        async with StorefrontClient(
-            "http://storefront.local", signer=buyer, caller_role="buyer",
-            expected_publishers=TrustedIdentitySet(identities=(seller.identity,)),
-            transport=httpx.ASGITransport(app),
-        ) as buyer_client:
+
+        def client_as(signer, role):
+            return signed_client(
+                "http://storefront.local", signer=signer, role=role,
+                trusted=TrustedIdentitySet(identities=(seller.identity,)),
+                transport=httpx.ASGITransport(app),
+            )
+
+        async with client_as(buyer, "buyer") as buyer_client:
 
             async def settle():
                 return {"status": (await buyer_client.settle_agreement("payment-demo")).status}
@@ -230,18 +234,10 @@ async def main(*, end_before_delivery=False):
                 data = PaymentSettlementData.parse(settlement_data)
                 checked = await stage.check_receipt(json.loads(raw), data)
                 await coordinator._record_verified("payment-demo", raw, json.loads(raw), data, checked.receipt)
-                async with StorefrontClient(
-                    "http://storefront.local", signer=buyer, caller_role="buyer",
-                    expected_publishers=TrustedIdentitySet(identities=(seller.identity,)),
-                    transport=httpx.ASGITransport(app),
-                ) as client:
-                    receipt = await client.authenticated_request(
-                        "POST", "/api/v1/negotiations/payment-demo/lifecycle", role="buyer",
-                        operation="lifecycle_peer", resource="payment-demo",
-                        body={"kind": "end_delivery", "negotiation_id": "payment-demo", "operation_key": "demo-end"},
-                    )
-                    assert receipt["delivery"]["progress"] == "released"
-                    assert receipt["signed_delivery_end_claim"]["claim"]["delivered"] is True
+                ended = await buyer_client.lifecycle_end_delivery("payment-demo", operation_key="demo-end")
+                receipt = ended.to_dict()
+                assert receipt["delivery"]["progress"] == "released"
+                assert receipt["signed_delivery_end_claim"]["claim"]["delivered"] is True
                 assert (await settle())["status"] == "ended"
                 assert deliveries == []
                 assert await db.load_vm_delivery(negotiation_id="payment-demo") is None
@@ -260,15 +256,8 @@ async def main(*, end_before_delivery=False):
                 print("payment escrow rows:", escrow_count)
                 assert escrow_count == 0
             assert deliveries == ["payment-demo"]
-            async with StorefrontClient(
-                "http://storefront.local", signer=seller, caller_role="admin",
-                expected_publishers=TrustedIdentitySet(identities=(seller.identity,)),
-                transport=httpx.ASGITransport(app),
-            ) as administrator:
-                page = await administrator.authenticated_request(
-                    "GET", "/api/v1/admin/lifecycle", role="admin",
-                    operation="lifecycle_list",
-                )
+            async with client_as(seller, "admin") as administrator:
+                page = (await administrator.lifecycle_list()).to_dict()
                 assert [deal["negotiation_id"] for deal in page["deals"]] == ["payment-demo"]
                 print("lifecycle list:", page["deals"][0]["mechanism"])
             kind, outcome, progress = await lifecycle.interrupt(

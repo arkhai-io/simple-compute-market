@@ -1,27 +1,40 @@
 import logging
+from collections.abc import Mapping
 from contextlib import asynccontextmanager
 
 import injected_time
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from market_authenticated_requests import Unauthenticated, install
+from market_authenticated_requests import (
+    AuthenticatedApplication,
+    ServiceRoutes,
+    handlers_named,
+    install_service,
+    load_specification,
+)
 from market_authenticated_requests.sqlalchemy_support import sqlalchemy_replay_store
 from market_identity import Identity
 from market_identity.credential_file import load_credential_file
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
-from core_registry.api import admission
-from core_registry.api.admin_routes import make_time_router
-from core_registry.api.api_key_auth import ADMIN_BEARER_SCHEME, seed_bootstrap_key
-from core_registry.api.key_issuance_routes import router as key_issuance_router
-from core_registry.api.rfq_routes import rfq_refusal_response
-from core_registry.api.routes import router
+from core_registry.api import (
+    admin_routes,
+    admission,
+    descriptor_routes,
+    filter_spec,
+    key_issuance_routes,
+    listing_routes,
+    publisher_routes,
+    rfq_routes,
+    system_routes,
+    validate_routes,
+)
+from core_registry.api.api_key_auth import seed_bootstrap_key
 from core_registry.api.write_attribution import WriteAttribution
 from core_registry.config import settings
 from core_registry.custody import open_registry_custody
 from core_registry.db.database import SessionLocal, close_issuance_database, open_issuance_database
 from core_registry.db.migrations import require_compatible_database
-from core_registry.api.filter_spec import get_loaded_spec
 from core_registry.registry_descriptor import build_registry_descriptor
 from core_registry.rfq_declaration import current_rfq_declaration
 from core_registry.rfq_search import RfqSearch
@@ -101,7 +114,7 @@ async def lifespan(app: FastAPI):
         operator_identity=settings.registry_descriptor_operator_identity,
         authority_name=settings.registry_authority_id,
         authority_principal=registry_signer.identity,
-        filter_spec=get_loaded_spec(),
+        filter_spec=filter_spec.get_loaded_spec(),
         require_read_api_key=settings.require_read_api_key,
         acquisition_pointer=(settings.registry_descriptor_access_acquisition_pointer),
         account_issuers=settings.account_issuers,
@@ -181,98 +194,51 @@ async def lifespan(app: FastAPI):
     logger.info("Shutdown complete")
 
 
-# Create FastAPI app; ``app``, below, is the application the admission core wraps.
-api = FastAPI(
-    title="Listing Registry",
-    version="0.2.0",
-    lifespan=lifespan,
-    root_path=settings.root_path,
+SPECIFICATION = load_specification("core_registry")
+
+#: The function that handles each operation of the registry's specification, which says
+#: everything else about its route: the one of the operation's name in these modules.
+HANDLERS = handlers_named(
+    SPECIFICATION,
+    admin_routes,
+    descriptor_routes,
+    filter_spec,
+    key_issuance_routes,
+    listing_routes,
+    publisher_routes,
+    rfq_routes,
+    system_routes,
+    validate_routes,
 )
 
 
-# Add CORS middleware
-api.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+def create_application(conditions: Mapping[str, bool]) -> AuthenticatedApplication:
+    """The registry's application, serving the operations whose condition of the
+    specification holds, or none, as ``conditions`` says of each."""
 
-# Every signed write the write rule judges is logged once its route has
-# answered, with the status it answered; added inside the admission core's
-# wrapper, below, which signs and sends that answer.
-api.add_middleware(WriteAttribution)
-
-# Register routes
-api.include_router(router)
-# Issuing and withdrawing a key by its issuance id, behind the administrator key.
-api.include_router(key_issuance_router)
-
-# A gated write presenting no grant its route accepts is refused 403
-# ``admission_required``, naming what the route grants on; the admission core
-# signs the answer as it signs every answer a route gives.
-api.add_exception_handler(admission.AdmissionRequired, admission.admission_required_response)
-# An RFQ operation the registry refuses answers its code and detail, signed as
-# every answer is.
-api.add_exception_handler(RfqRefused, rfq_refusal_response)
-
-# The time-setting route, mounted only while the source installed above is
-# injected: a wall-time registry serves no such route, and its time is changed
-# only by reconfiguring and restarting it.
-if injected_time.TimeRouteService(injected_time.installed()).settable:
-    api.include_router(make_time_router())
-
-
-def _custom_openapi():
-    if api.openapi_schema:
-        return api.openapi_schema
-    from fastapi.openapi.utils import get_openapi
-
-    schema = get_openapi(
-        title=api.title,
-        version=api.version,
-        routes=api.routes,
+    api = FastAPI(title=SPECIFICATION.document["info"]["title"], lifespan=lifespan, root_path=settings.root_path)
+    api.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
     )
-    # The administrator key's dependency reads its header itself, so the routes
-    # declaring its bearer requirement name a scheme defined here.
-    schema.setdefault("components", {}).setdefault("securitySchemes", {})[
-        ADMIN_BEARER_SCHEME
-    ] = {"type": "http", "scheme": "bearer"}
-    # Inject gateway path prefix as the OpenAPI server URL so Swagger UI
-    # generates correct curl examples. The FastAPI app root_path above drives
-    # the docs page's OpenAPI URL; this servers block drives "try it out".
-    if settings.root_path:
-        schema["servers"] = [{"url": settings.root_path}]
-    api.openapi_schema = schema
-    return schema
+    # Every signed write the write rule judges is logged once its handler has
+    # answered, with the status it answered; added inside the admission core's
+    # wrapper, below, which signs and sends that answer.
+    api.add_middleware(WriteAttribution)
+    api.add_exception_handler(admission.AdmissionRequired, admission.admission_required_response)
+    api.add_exception_handler(RfqRefused, rfq_routes.rfq_refusal_response)
+    routes = ServiceRoutes(SPECIFICATION, HANDLERS, conditions=conditions)
+    return install_service(api, routes, admission=admission.registry_core)
 
 
-api.openapi = _custom_openapi
-
-# Every signed route admits its requests through the admission core, which signs
-# every answer naming a request, a path no route serves included, and refuses to
-# start over a route that neither admits through it nor is marked here. Health,
-# the OpenAPI document and the administrator routes, which take the shared
-# administrator key rather than a signature, are served unauthenticated.
-app = install(
-    api,
-    admission.registry_core,
-    unauthenticated=Unauthenticated.of(
-        "/health",
-        "/admin/api-keys",
-        "/admin/api-keys/{key_id}",
-        "/admin/api-keys/issuances/{issuance_id}",
-        "/admin/status",
-        "/admin/time",
-        "/admin/lifecycle/{loop}/pause",
-        "/admin/lifecycle/{loop}/resume",
-        "/admin/lifecycle/{loop}/run-cycle",
-        "/admin/lifecycle/{loop}/preview",
-        "/admin/introductions/{introduction_id}",
-        "/admin/rfqs/{rfq_id}",
-        "/admin/rfqs/{rfq_id}/takedown",
-    ),
+app = create_application(
+    {
+        "rfqs": settings.rfqs_enabled,
+        "injected-time": injected_time.TimeRouteService(injected_time.installed()).settable,
+    }
 )
 
 

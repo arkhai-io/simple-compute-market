@@ -8,8 +8,7 @@ from typing import Any
 
 import httpx
 import pytest
-from core_buyer.negotiation_client import AuthenticatedHTTPError
-from storefront_client import StorefrontClientError
+from market_signed_http import RefusalError, Unverified
 
 from tests.e2e.roles.helpers.payment_compensation import (
     Purchase,
@@ -266,8 +265,8 @@ def test_a_refund_failure_that_cannot_clear_still_names_the_payment(tmp_path: Pa
 
 def _answering(status_code: int, detail: str = "refused"):
     def read(_negotiation_id: str):
-        raise AuthenticatedHTTPError(
-            "refused", status_code=status_code, body={"detail": detail},
+        raise RefusalError(
+            "refused", operation_id="get_fulfillment_status", status=status_code, body={"detail": detail},
         )
     return read
 
@@ -289,18 +288,29 @@ def test_no_fulfillment_and_an_unverified_payment_read_as_no_host():
     ],
 )
 def test_a_host_the_route_cannot_read_is_not_taken_for_no_host(status_code: int, detail: str):
-    with pytest.raises(AuthenticatedHTTPError):
+    with pytest.raises(RefusalError):
         fulfillment_or_none(_answering(status_code, detail), "negotiation-1")
+
+
+def test_a_404_that_could_not_be_verified_is_not_taken_for_no_host():
+    def read(_negotiation_id: str):
+        raise RefusalError(
+            "proves nothing", operation_id="get_fulfillment_status", status=404,
+            unverified=Unverified.UNAUTHENTICATED,
+        )
+
+    with pytest.raises(RefusalError):
+        fulfillment_or_none(read, "negotiation-1")
 
 
 @pytest.mark.parametrize(
     ("error", "may_clear"),
     [
-        (StorefrontClientError("not verified", status_code=409), True),
-        (StorefrontClientError("payments unavailable", status_code=503), True),
+        (RefusalError("not verified", operation_id="refund_settlement", status=409), True),
+        (RefusalError("payments unavailable", operation_id="refund_settlement", status=503), True),
         (httpx.ConnectError("unreachable"), True),
-        (StorefrontClientError("forbidden", status_code=403), False),
-        (StorefrontClientError("operator action", status_code=500), False),
+        (RefusalError("forbidden", operation_id="refund_settlement", status=403), False),
+        (RefusalError("operator action", operation_id="refund_settlement", status=500), False),
         (ValueError("broken contract"), False),
     ],
 )

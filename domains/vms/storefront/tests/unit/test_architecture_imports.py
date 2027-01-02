@@ -36,7 +36,7 @@ ROLE_PACKAGE_PREFIXES = (
     "core_buyer",
     "core_storefront",
     "registry_client",
-    "storefront_client",
+    "vm_storefront_client",
 )
 
 # Role executables, which concept modules must not import either.

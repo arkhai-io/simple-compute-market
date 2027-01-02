@@ -3,10 +3,10 @@
 The shared half of a site-authority service
 (docs/development/ARCHITECTURE.md, "Site authority"):
 the unit-counted resource ledger, reservation holds with their lease
-tail, the anonymous versioned capacity-event feed, and the
-``/capacity`` router mirroring the ``SiteCapacityAuthority`` contract. A
-hosting service (the VM provisioning service; the API-credits service)
-mounts the tables on its engine and the router on its app.
+tail, the anonymous versioned capacity-event feed, and the capacity
+operations' handlers mirroring the ``SiteCapacityAuthority`` contract. A
+hosting service (the compute provisioning service; the API-credits service)
+mounts the tables on its engine and serves the handlers from its specification.
 """
 
 from .authority import (  # noqa: F401
@@ -53,4 +53,3 @@ from .capacity_definitions import (  # noqa: F401
     parse_capacity_definitions,
     reconcile_capacity_definitions_in_session,
 )
-from .router import make_capacity_router  # noqa: F401

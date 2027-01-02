@@ -23,9 +23,11 @@ from .ports import (
 )
 from .recovery import DeliveryDrive, DeliveryRecovery, recover_deliveries
 from .verification import DeliveryVerifier, VerificationResult, agreement_digest
+from .site_errors import SITE_ERRORS, site_reason
 from .window import AgreementWindow, TimingInvalid, agreement_window
 
 __all__ = [
+    "SITE_ERRORS",
     "AccessProbe",
     "AccessRefused",
     "AcceptedDeal",
@@ -55,4 +57,5 @@ __all__ = [
     "agreement_digest",
     "agreement_window",
     "recover_deliveries",
+    "site_reason",
 ]

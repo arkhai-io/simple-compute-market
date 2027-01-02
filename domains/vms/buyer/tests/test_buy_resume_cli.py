@@ -22,10 +22,10 @@ from __future__ import annotations
 import json
 import uuid
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from core_buyer.buyer_config import ResolvedBuyerIdentity
 from core_buyer.registry_config import RegistryAuthority
@@ -61,9 +61,8 @@ from market_deal_lifecycle_contracts.models import (
 )
 from identity_helpers import (
     BUYER_SIGNER,
+    in_turn,
     seller_principals,
-    signed_response_headers,
-    with_accepted_agreement,
 )
 from market_config.config_loader import ChainConfig
 from market_core.schemas import RateValue, derive_settlement_option_id
@@ -134,37 +133,6 @@ def _isolated_runs_dir(tmp_path, monkeypatch):
 @pytest.fixture
 def runner():
     return CliRunner()
-
-
-@dataclass
-class _MockResponse:
-    status: int
-    text: str
-    headers: dict[str, str] | None = None
-
-    def read(self):
-        return self.text.encode("utf-8")
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_):
-        pass
-
-
-def _urlopen_for(responses):
-    """Return a urlopen replacement that yields the given responses."""
-    it = iter(responses)
-
-    def _fn(req, timeout=None):
-        body = with_accepted_agreement(req, next(it))
-        return _MockResponse(
-            status=200,
-            text=json.dumps(body),
-            headers=signed_response_headers(req, body),
-        )
-
-    return _fn
 
 
 def _start_log(**fields):
@@ -247,21 +215,53 @@ def _seed_agreed_negotiation(seller_url: str, listing_id: str) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _refuses(_request):
+    return 409, {"detail": "the listing is closed"}
+
+
+def _answers_nothing(request):
+    raise httpx.ConnectError("no route to the seller", request=request)
+
+
+def _answers_no_action(_request):
+    return {"action": None}
+
+
+@pytest.mark.parametrize("command", ["negotiate", "buy"])
+@pytest.mark.parametrize(
+    ("answer", "stated"),
+    [
+        (_refuses, "the listing is closed"),
+        (_answers_nothing, "no route to the seller"),
+        (_answers_no_action, "invalid NegotiationAnswer: action"),
+    ],
+    ids=["refused", "unanswered", "misshapen"],
+)
+def test_a_continuation_that_fails_ends_the_run_with_its_reason(runner, seller, command, answer, stated):
+    run_id = _seed_partial_negotiation("http://seller:8001", "L-1")
+    seller.answer = answer
+
+    result = runner.invoke(app, [command, "--from", run_id])
+
+    assert result.exit_code == 3, result.output
+    assert stated in result.stderr
+    # A resumed negotiation logs a run of its own; a resumed buy carries its run on.
+    resumed = next((run.run_id for run in list_runs() if run.run_id != run_id), run_id)
+    ended = list(read_run(resumed, signer=BUYER_SIGNER))[-1]
+    assert (ended["event"], ended["status"]) == ("run_ended", "error")
+    assert stated in ended["error"]
+
+
 class TestNegotiateFrom:
     """Mid-negotiation resume via the negotiate command."""
 
-    def test_resume_round_loop_skips_negotiate_new(self, runner, monkeypatch):
+    def test_resume_round_loop_skips_negotiate_new(self, runner, monkeypatch, seller):
         """Round-0 /negotiate/new must not be called; the resume body
         starts straight at /negotiate/{id}."""
         run_id = _seed_partial_negotiation("http://seller:8001", "L-1")
 
         # Seller's accept response to our resumed continue.
-        monkeypatch.setattr(
-            "core_buyer.negotiation_client.urllib.request.urlopen",
-            _urlopen_for(
-                [{"action": "accept", "proposal": {"fields": {"amount": 70}}}]
-            ),
-        )
+        seller.answer = in_turn([{"action": "accept", "proposal": {"fields": {"amount": 70}}}])
         result = runner.invoke(
             app,
             [
@@ -277,6 +277,7 @@ class TestNegotiateFrom:
         self,
         runner,
         monkeypatch,
+        seller,
     ):
         run_id = _seed_partial_negotiation(
             "http://seller:8001",
@@ -284,29 +285,19 @@ class TestNegotiateFrom:
             initial_price=50_000_000,
             max_price=100_000_000,
         )
-        monkeypatch.setattr(
-            "core_buyer.negotiation_client.urllib.request.urlopen",
-            _urlopen_for(
-                [{"action": "accept", "proposal": {"fields": {"amount": 70}}}]
-            ),
-        )
+        seller.answer = in_turn([{"action": "accept", "proposal": {"fields": {"amount": 70}}}])
 
         result = runner.invoke(app, ["negotiate", "--from", run_id])
 
         assert result.exit_code == 0, result.output
         assert "100000000" in result.output
 
-    def test_resume_appends_resumed_from_to_new_log(self, runner, monkeypatch):
+    def test_resume_appends_resumed_from_to_new_log(self, runner, monkeypatch, seller):
         """Each `negotiate` invocation opens its own run-log; resume
         records the source run-id as `resumed_from` in run_started."""
         original_run = _seed_partial_negotiation("http://seller:8001", "L-1")
 
-        monkeypatch.setattr(
-            "core_buyer.negotiation_client.urllib.request.urlopen",
-            _urlopen_for(
-                [{"action": "accept", "proposal": {"fields": {"amount": 70}}}]
-            ),
-        )
+        seller.answer = in_turn([{"action": "accept", "proposal": {"fields": {"amount": 70}}}])
         result = runner.invoke(
             app,
             [
@@ -342,17 +333,13 @@ class TestBuyFrom:
         self,
         runner,
         monkeypatch,
+        seller,
     ):
         """Run-log has a counter mid-stream → buy --from continues
         the round loop, agrees, then invokes run_settle_from_log."""
         run_id = _seed_partial_negotiation("http://seller:8001", "L-1")
 
-        monkeypatch.setattr(
-            "core_buyer.negotiation_client.urllib.request.urlopen",
-            _urlopen_for(
-                [{"action": "accept", "proposal": {"fields": {"amount": 70}}}]
-            ),
-        )
+        seller.answer = in_turn([{"action": "accept", "proposal": {"fields": {"amount": 70}}}])
 
         settle_calls: list[dict] = []
 
@@ -388,21 +375,13 @@ class TestBuyFrom:
         assert agreed["status"] == "agreed"
         assert agreed["agreed_amount"] == 70
 
-    def test_buy_from_already_agreed_skips_negotiation(self, runner, monkeypatch):
+    def test_buy_from_already_agreed_skips_negotiation(self, runner, monkeypatch, seller):
         """If the run-log shows an agreed outcome, --from goes
         straight to settlement (no /negotiate/* HTTP)."""
         run_id = _seed_agreed_negotiation("http://seller:8001", "L-1")
 
-        # If urlopen is touched, the test fails — the agreed path
+        # If the seller is reached, the test fails — the agreed path
         # must not make any negotiation HTTP calls.
-        def _fail_urlopen(*a, **k):
-            raise AssertionError("urlopen called on already-agreed --from path")
-
-        monkeypatch.setattr(
-            "core_buyer.negotiation_client.urllib.request.urlopen",
-            _fail_urlopen,
-        )
-
         settle_calls: list[dict] = []
         monkeypatch.setattr(
             "arkhai_vms_buyer.buy_cli.run_settle_from_log",
@@ -426,16 +405,14 @@ class TestBuyFrom:
         self,
         runner,
         monkeypatch,
+        seller,
     ):
         """If the resumed negotiation exits (seller walks), settlement
         must NOT be invoked — there's nothing to settle."""
         run_id = _seed_partial_negotiation("http://seller:8001", "L-1")
 
         # Seller exits when we counter.
-        monkeypatch.setattr(
-            "core_buyer.negotiation_client.urllib.request.urlopen",
-            _urlopen_for([{"action": "exit", "reason": "price_unreasonable"}]),
-        )
+        seller.answer = in_turn([{"action": "exit", "reason": "price_unreasonable"}])
 
         settle_calls: list[dict] = []
 

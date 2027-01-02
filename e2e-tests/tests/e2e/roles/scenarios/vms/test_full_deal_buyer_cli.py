@@ -57,7 +57,7 @@ Phase 8 — Settlement pipeline (buyer driven by `market settle` background)
          (resource identity confirmed later, via admin introspection, at 09c)
 
 Phase 9 — Provisioning completion
-  09a  Release gate + job completes: resume_rule; wait_for_job → succeeded
+  09a  Release gate + job completes: resume_rule; drain; one convergence cycle → active
   09b  Buyer observes ready + clean subprocess exit + seller-side state:
          wait_for_event("settle_terminal", predicate=status=="ready")
          body.tenant_credentials present
@@ -131,13 +131,13 @@ from tests.e2e.roles.scenarios.vms.conftest import (
     capacity_source_for,
     one_site,
     require_state,
-    signed_listing_read_headers,
 )
 
 from tests.e2e.roles.scenarios.vms.lifecycle_deal import (
     CliLifecycleBuyer, Stage12a_SecondDealActive, Stage12b_BuyerSurrendersTwice,
     Stage12c_CapacityReleasedOnce,
 )
+from tests.helpers.provisioning import component, service_status
 
 
 @pytest.fixture(scope="module")
@@ -270,7 +270,7 @@ class TestStage00a_StorefrontHealth:
         Validates storefront process is up and SQLite is reachable before
         any state-changing call is made.
         """
-        health = storefront_admin_client.get_health()
+        health = storefront_admin_client.get_health_sync()
         assert health.status == "ok", f"Storefront health degraded before test run: {health}"
         db_check = (health.checks or {}).get("database", "absent")
         assert db_check == "ok", f"Storefront database check failed: checks.database={db_check!r}"
@@ -289,7 +289,7 @@ class TestStage00b_RegistryReachable:
         publish listings.
         """
         require_state(deal_state, "_storefront_healthy")
-        status = storefront_admin_client.get_system_status()
+        status = storefront_admin_client.get_system_status_sync()
         registry_check = (status.checks or {}).get("registry", "absent")
         assert registry_check == "ok", (
             f"Storefront cannot reach registry. checks.registry={registry_check!r}.\n"
@@ -311,8 +311,8 @@ class TestStage00c_ProvisioningHealth:
         cannot run.
         """
         require_state(deal_state, "_storefront_healthy", "_registry_reachable")
-        status = provisioning_client.get_system_status()
-        ansible = status.component("ansible")
+        status = service_status(provisioning_client)
+        ansible = component(status, "ansible")
         assert ansible is not None and ansible.ready, (
             f"Provisioning's Ansible component is not ready: {ansible!r}\n"
             "Ensure ACTIVE_PROFILES=mock is set on the provisioning container.\n"
@@ -336,7 +336,7 @@ class TestStage00d_NegotiationStrategy:
         in config.toml and restart the storefront.
         """
         require_state(deal_state, "_storefront_healthy", "_registry_reachable")
-        status = storefront_admin_client.get_system_status()
+        status = storefront_admin_client.get_system_status_sync()
         strat = (status.checks or {}).get("negotiation_strategy", "absent")
         assert strat != "absent", (
             "checks.negotiation_strategy missing from /api/v1/system/status. "
@@ -364,7 +364,7 @@ class TestStage00e_ProvisioningMockMode:
         provisioning container.
         """
         require_state(deal_state, "_provisioning_healthy")
-        execution = provisioning_client.get_system_status().execution
+        execution = service_status(provisioning_client).execution
         assert execution.mocked, (
             f"Provisioning executes jobs for real: {execution!r}.\n"
             "The e2e deal flow requires mock mode to avoid running real Ansible "
@@ -436,7 +436,7 @@ class TestStage00g_AlkahestConfigured:
         list of chain names; the test only requires that ``anvil`` is present.
         """
         require_state(deal_state, "_storefront_healthy")
-        status = storefront_admin_client.get_system_status()
+        status = storefront_admin_client.get_system_status_sync()
         alkahest_check = (status.checks or {}).get("alkahest", "absent")
         assert "anvil" in alkahest_check, (
             f"Storefront alkahest client is not configured for anvil: "
@@ -491,7 +491,7 @@ class TestStage00h_ProvisioningStorefrontLink:
         """
         require_state(deal_state, "_provisioning_healthy", "_storefront_healthy")
 
-        health = provisioning_client.get_system_status()
+        health = service_status(provisioning_client)
         checks = health.checks
 
         sf_check = checks.get("storefront", "absent")
@@ -541,13 +541,13 @@ class TestStage02b_CreateListingPaused:
         """
         require_state(deal_state, "_executor_host_registered", "_registry_reachable")
 
-        resp = storefront_seller_client.create_listing(
-            listing_resource=OFFER_RESOURCE,
-            capacity_source=capacity_source_for(OFFER_RESOURCE),
-            accepted_escrows=ACCEPTED_ESCROWS,
-            max_duration_seconds=DURATION_HOURS * 3600,
-            paused=True,
-        )
+        resp = storefront_seller_client.create_listing_sync({
+            "listing_resource": OFFER_RESOURCE,
+            "capacity_source": capacity_source_for(OFFER_RESOURCE),
+            "accepted_escrows": ACCEPTED_ESCROWS,
+            "max_duration_seconds": DURATION_HOURS * 3600,
+            "paused": True,
+        })
         listing_id = resp.listing_id
         assert listing_id, (
             f"No listing_id in response — listing-create returned no id.\n"
@@ -556,15 +556,15 @@ class TestStage02b_CreateListingPaused:
         )
 
         # Confirm locally visible with paused=True
-        listing = storefront_admin_client.get_listing(listing_id)
+        listing = storefront_admin_client.get_listing_sync(listing_id)
         assert listing.status == "open", f"Expected status=open, got {listing.status!r}"
         assert listing.paused is True, (
             f"Expected paused=True after paused create, got paused={listing.paused}"
         )
 
         # Confirm registry does NOT yet contain the listing
-        result = registry_client.list_listings(status="open", limit=200)
-        ids = {o.id for o in result.listings}
+        result = registry_client.list_listings_sync(status="open", limit=200)
+        ids = {o.listing_id for o in result.items}
         assert listing_id not in ids, (
             f"Listing {listing_id} found in registry before resume — "
             f"paused=True did not suppress the publish."
@@ -595,16 +595,13 @@ class TestStage03a_ValidatePublish:
         advertised so the dry-run matches the to-be-published shape.
         """
         require_state(deal_state, "seller_listing_id")
-        from registry_client import ValidatePublishRequest
-
-        req = ValidatePublishRequest(
-            listing_id=deal_state.seller_listing_id,
-            storefront_url="http://bob-storefront:8001/",
-            listing_resource=OFFER_RESOURCE,
-            accepted_escrows=ACCEPTED_ESCROWS,
-            max_duration_seconds=DURATION_HOURS * 3600,
-        )
-        result = registry_seller_client.validate_publish_listing(req)
+        result = registry_seller_client.validate_publish_listing_sync({
+            "listing_id": deal_state.seller_listing_id,
+            "storefront_url": "http://bob-storefront:8001/",
+            "listing_resource": OFFER_RESOURCE,
+            "accepted_escrows": ACCEPTED_ESCROWS,
+            "max_duration_seconds": DURATION_HOURS * 3600,
+        })
         assert result.valid, (
             f"Registry validate-publish returned valid=False for listing "
             f"{deal_state.seller_listing_id}.\n"
@@ -631,7 +628,7 @@ class TestStage03b_ResumePublishesToRegistry:
         """
         require_state(deal_state, "seller_listing_id", "_registry_validate_passed")
 
-        result = storefront_admin_client.resume_listing(deal_state.seller_listing_id)
+        result = storefront_admin_client.resume_listing_sync(deal_state.seller_listing_id)
         assert result.paused is False, f"Expected paused=False after resume, got: {result}"
         assert result.registry_status == "published", (
             f"Registry publish failed during resume. registry_status={result.registry_status!r}.\n"
@@ -641,14 +638,14 @@ class TestStage03b_ResumePublishesToRegistry:
         )
 
         # Confirm local paused flag cleared
-        listing = storefront_admin_client.get_listing(deal_state.seller_listing_id)
+        listing = storefront_admin_client.get_listing_sync(deal_state.seller_listing_id)
         assert listing.paused is False, (
             f"Local listing still shows paused=True after resume: {listing}"
         )
 
         # Confirm registry now contains the listing (synchronous — publish already committed)
-        reg_result = registry_client.list_listings(status="open", limit=200)
-        ids = {o.id for o in reg_result.listings}
+        reg_result = registry_client.list_listings_sync(status="open", limit=200)
+        ids = {o.listing_id for o in reg_result.items}
         assert deal_state.seller_listing_id in ids, (
             f"Listing {deal_state.seller_listing_id} absent from registry immediately after "
             f"resume.\nregistry_status was 'published' but listing not found — "
@@ -671,35 +668,20 @@ class TestStage03b_ResumePublishesToRegistry:
 # e2e tests.
 # ===========================================================================
 
-# Primary registry, reached directly from the buyer machine — the same URL
-# the seller publishes to. Under the docker profile (buyer running in-network)
-# this is the service DNS (http://registry:8080); host/local profiles resolve
-# it to the published port (http://localhost:8080).
-_REGISTRY_A = str(settings.REGISTRY.API_URL or "http://registry:8080")
-
-
 class TestStage04a_PrimaryRegistryPublish:
-    def test_04a_listing_appears_in_primary_registry(self, deal_state: DealState):
-        """The seller publishes the resumed listing to the primary registry."""
-        require_state(deal_state, "resume_confirmed", "seller_listing_id")
-        import httpx
+    def test_04a_listing_appears_in_primary_registry(
+        self, registry_client, deal_state: DealState
+    ):
+        """The seller publishes the resumed listing to the primary registry.
 
+        A listing the registry does not hold is refused, which fails this stage.
+        """
+        require_state(deal_state, "resume_confirmed", "seller_listing_id")
         listing_id = deal_state.seller_listing_id
-        for url in (_REGISTRY_A,):
-            resp = httpx.get(
-                f"{url}/listings/{listing_id}",
-                timeout=5.0,
-                headers=signed_listing_read_headers(listing_id),
-            )
-            assert resp.status_code == 200, (
-                f"{url} returned {resp.status_code} for listing "
-                f"{listing_id} — expected 200. Body: {resp.text[:200]}"
-            )
-            body = resp.json()
-            row = body.get("listing", body)
-            assert str(row.get("listing_id") or row.get("id")) == listing_id, (
-                f"{url} returned a listing with the wrong id: {row}"
-            )
+        listing = registry_client.get_listing_sync(listing_id).listing
+        assert listing.listing_id == listing_id, (
+            f"the registry returned a listing with the wrong id: {listing!r}"
+        )
         log.info("[04a] Listing %s present in primary registry", listing_id)
 
 
@@ -722,30 +704,32 @@ class TestStage05a_EvaluateNegotiate:
         require_state(deal_state, "seller_listing_id", "resume_confirmed")
 
         _option, escrow = alkahest_opening(
-            registry_client.get_listing(deal_state.seller_listing_id)
+            registry_client.get_listing_sync(deal_state.seller_listing_id).listing
         )
-        result = storefront_admin_client.evaluate_negotiate(
+        result = storefront_admin_client.evaluate_negotiation_sync(
             deal_state.seller_listing_id,
-            proposal={
-                **escrow,
-                "fields": {
-                    # Decimal-digit string: the request body is
-                    # canonicalized for signing, and a base-unit
-                    # amount has no JSON number form.
-                    "amount": str(BUYER_INITIAL_PRICE),
-                    "token": DEMAND_RESOURCE["token"]["contract_address"],
+            {
+                "proposal": {
+                    **escrow,
+                    "fields": {
+                        # Decimal-digit string: the request body is
+                        # canonicalized for signing, and a base-unit
+                        # amount has no JSON number form.
+                        "amount": str(BUYER_INITIAL_PRICE),
+                        "token": DEMAND_RESOURCE["token"]["contract_address"],
+                    },
+                    "expiration_unix": 2_000_000_000,
                 },
-                "expiration_unix": 2_000_000_000,
-            },
-            provision_terms={
-                "kind": "compute.v1",
-                "version": 1,
-                "payload": {
-                    "duration_seconds": DURATION_HOURS * 3600,
-                    "ssh_public_key": buyer_config["ssh_public_key"],
+                "provision_terms": {
+                    "kind": "compute.v1",
+                    "version": 1,
+                    "payload": {
+                        "duration_seconds": DURATION_HOURS * 3600,
+                        "ssh_public_key": buyer_config["ssh_public_key"],
+                    },
                 },
+                "buyer_principal": _buyer_signer().identity.model_dump(mode="json"),
             },
-            buyer_principal=_buyer_signer().identity,
         )
         assert result.would_negotiate, (
             f"Strategy would exit at round 0 for BUYER_INITIAL_PRICE={BUYER_INITIAL_PRICE}.\n"
@@ -862,7 +846,7 @@ class TestStage05b_BuyerCliDrivesNegotiation:
 
         # Seller-side sanity: the same round_decided event the synthetic
         # buyer relied on must surface for the real subprocess too.
-        events_result = storefront_admin_client.get_events(
+        events_result = storefront_admin_client.get_events_sync(
             stage="negotiation",
             negotiation_id=neg_id,
         )
@@ -999,10 +983,10 @@ class TestStage07b_VerifyEscrow:
             "_alkahest_configured",
         )
 
-        result = storefront_admin_client.verify_settle(
+        result = storefront_admin_client.verify_escrow_sync(
             deal_state.real_escrow_uid,
-            negotiation_id=deal_state.negotiation_id,
-        )
+            {"negotiation_id": deal_state.negotiation_id},
+        ).to_dict()
         assert result.get("valid") is True, (
             f"Storefront could not verify on-chain escrow {deal_state.real_escrow_uid}.\n"
             f"reason={result.get('reason')!r}\n"
@@ -1079,7 +1063,7 @@ class TestStage08b_SettlementSubmittedAndJobQueued:
             timeout=15.0,
         )
 
-        status_resp = storefront_client.get_settle_status(
+        status_resp = storefront_client.get_settle_status_sync(
             deal_state.real_escrow_uid,
         )
         # provisioning_job_id is always None for a fulfillment on the
@@ -1090,7 +1074,7 @@ class TestStage08b_SettlementSubmittedAndJobQueued:
             f"fulfillment_id absent from settle status after job_submitted event: {status_resp}"
         )
 
-        status = provisioning_client.get_fulfillment_status(fulfillment_id).model_dump(mode="json")
+        status = provisioning_client.get_fulfillment_status_sync(fulfillment_id).to_dict()
         assert status.get("state") == "dispatching", (
             f"Expected fulfillment dispatched but gated on the paused mock rule, got: {status}"
         )
@@ -1110,18 +1094,17 @@ class TestStage09a_ProvisioningCompletes:
         """Release the provisioning gate, then deterministically converge
         the fulfillment to a terminal state.
 
-        See ``test_full_deal.py``'s stage 09a docstring for why this can't
-        ``wait_for_job(<id>)`` the way the legacy direct-dispatch path
-        could, and why job completion and fulfillment convergence are two
-        separate things that must each be driven explicitly.
+        See ``test_full_deal.py``'s stage 09a docstring for why job completion
+        and fulfillment convergence are two separate things that must each be
+        driven explicitly.
         """
         require_state(deal_state, "fulfillment_id")
 
         provisioning_test_client.vm_rules.resume_rule(PROV_RULE_ID)
         provisioning_test_client.drain(timeout=30)
-        provisioning_client.advance_fulfillment_convergence_cycle()
+        provisioning_client.advance_fulfillment_convergence_cycle_sync()
 
-        status = provisioning_client.get_fulfillment_status(deal_state.fulfillment_id).model_dump(mode="json")
+        status = provisioning_client.get_fulfillment_status_sync(deal_state.fulfillment_id).to_dict()
         assert status.get("state") == "active", (
             f"Expected fulfillment to converge to active, got: {status}"
         )
@@ -1157,7 +1140,7 @@ class TestStage09a2_CapacityEventCycle:
         # Without this the stage could pass vacuously against a listing that
         # something else had already closed, and 09b would then agree for a
         # reason neither stage checked.
-        before = storefront_admin_client.get_listing(deal_state.seller_listing_id)
+        before = storefront_admin_client.get_listing_sync(deal_state.seller_listing_id)
         assert before.status == "open", (
             f"listing is {before.status!r} before the capacity cycle was "
             "advanced; something other than this stage reconciled it, and the "
@@ -1271,13 +1254,13 @@ class TestStage09b_BuyerObservesReadyAndCleanExit:
             f"stderr (tail): {run.stderr()[-1500:]}"
         )
 
-        listing = storefront_admin_client.get_listing(deal_state.seller_listing_id)
+        listing = storefront_admin_client.get_listing_sync(deal_state.seller_listing_id)
         assert listing.status == "closed", (
             f"Expected listing status=closed while capacity is held, got {listing.status!r}"
         )
 
         # The negotiation endpoint carries the canonical per-deal attestation.
-        detail = storefront_admin_client.get_negotiation(
+        detail = storefront_admin_client.get_negotiation_sync(
             deal_state.seller_listing_id,
             deal_state.negotiation_id,
         )
@@ -1452,13 +1435,13 @@ class TestStage10b_LeaseCycleBeginsTeardown:
         deal_state: DealState,
     ):
         require_state(deal_state, "_termination_requested", "deal_lease", "reserved_resource_id")
-        summary = provisioning_client.check_leases()
+        summary = provisioning_client.check_leases_sync()
         assert summary.checked >= 1, summary
         lease = deal_state.deal_lease.refresh()
         assert lease.get("status") == "releasing", lease
         fulfillment_id = lease.get("fulfillment_id")
         assert fulfillment_id, lease
-        fulfillment = provisioning_client.get_fulfillment_status(fulfillment_id).model_dump(mode="json")
+        fulfillment = provisioning_client.get_fulfillment_status_sync(fulfillment_id).to_dict()
         assert fulfillment.get("state") == "teardown_dispatch_pending", fulfillment
         assert deal_state.deal_lease.resource_consumed(
             storefront_admin_client, deal_state.reserved_resource_id
@@ -1480,8 +1463,8 @@ class TestStage11a_TeardownDispatch:
         deal_state: DealState,
     ):
         require_state(deal_state, "fulfillment_id", "reserved_resource_id")
-        provisioning_client.advance_fulfillment_convergence_cycle()
-        fulfillment = provisioning_client.get_fulfillment_status(deal_state.fulfillment_id).model_dump(mode="json")
+        provisioning_client.advance_fulfillment_convergence_cycle_sync()
+        fulfillment = provisioning_client.get_fulfillment_status_sync(deal_state.fulfillment_id).to_dict()
         assert fulfillment.get("state") == "tearing_down", fulfillment
         assert deal_state.deal_lease.resource_consumed(
             storefront_admin_client, deal_state.reserved_resource_id
@@ -1500,7 +1483,7 @@ class TestStage11b_TeardownCompletion:
         # The release below is this stage's own lease cycle, not the timer's.
         assert_lease_watchdog_held(provisioning_client)
         sync_stage, sync_event = deal_state.deal_lease.released_stage_event
-        existing = storefront_admin_client.get_events(limit=500, stage=sync_stage)
+        existing = storefront_admin_client.get_events_sync(limit=500, stage=sync_stage)
         since_id = max((ev.id for ev in existing.events), default=0)
 
         provisioning_test_client.vm_rules.resume_rule(REMOVE_RULE_ID)
@@ -1512,7 +1495,7 @@ class TestStage11b_TeardownCompletion:
             provisioning_client, deal_state.fulfillment_id, "torn_down",
         )
 
-        release_summary = provisioning_client.check_leases()
+        release_summary = provisioning_client.check_leases_sync()
         assert release_summary.released >= 1, release_summary
         lease = deal_state.deal_lease.refresh()
         assert lease.get("status") == "released", lease
@@ -1520,7 +1503,7 @@ class TestStage11b_TeardownCompletion:
         assert_event_delivery_held(provisioning_client)
         deliver_site_events(provisioning_client)
         released = [
-            event for event in storefront_admin_client.get_events(limit=500, stage=sync_stage).events
+            event for event in storefront_admin_client.get_events_sync(limit=500, stage=sync_stage).events
             if event.event == sync_event and event.id > since_id
         ]
         assert released, (
@@ -1531,8 +1514,8 @@ class TestStage11b_TeardownCompletion:
             storefront_admin_client, deal_state.reserved_resource_id
         )
 
-        reserved_again = storefront_admin_client.admin_reserve_capacity(
-            required_attributes={"resource_id": deal_state.reserved_resource_id, "gpu_count": 1},
+        reserved_again = storefront_admin_client.reserve_capacity_sync({
+            "required_attributes": {"resource_id": deal_state.reserved_resource_id, "gpu_count": 1},
             # The endpoint reserves *through a listing's durable capacity
             # binding*, not against a bare site, so the listing is required
             # rather than incidental -- it is what resolves which site the
@@ -1540,9 +1523,9 @@ class TestStage11b_TeardownCompletion:
             # is fine: closing never removes the binding, and the endpoint
             # reads open/closed state only to report which listings its
             # reservation closed.
-            listing_id=deal_state.seller_listing_id,
-            escrow_uid=f"{deal_state.real_escrow_uid}-reuse",
-        )
+            "listing_id": deal_state.seller_listing_id,
+            "escrow_uid": f"{deal_state.real_escrow_uid}-reuse",
+        })
         # The claim pinned the resource, so a reservation coming back *is*
         # the match: the capacity boundary strips physical identity from
         # every reservation response, and asserting it here was only ever
@@ -1555,10 +1538,10 @@ class TestStage11b_TeardownCompletion:
         # Released per reservation through the peer callback, which is how
         # provisioning releases one in production. `admin_release_reservations`
         # is fleet-wide and would clear other scenarios' holds.
-        storefront_service_client.notify_capacity_released(
-            reserved_again.capacity_reservation_id,
-            site_id=capacity_site_id(),
-        )
+        storefront_service_client.report_capacity_released_sync({
+            "capacity_reservation_id": reserved_again.capacity_reservation_id,
+            "site_id": capacity_site_id(),
+        }).to_dict()
         deal_state.lease_status = "released"
 
 

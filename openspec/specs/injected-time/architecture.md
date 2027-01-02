@@ -78,8 +78,9 @@ Its [README](../../../tools/injected-time/README.md) is its interface. It holds:
 - the time file's reader and writer, so the harness and the buyer share one
   definition of the file;
 - `TimeRouteService`, a framework-free route service answering a setting request
-  and the status time section, with `settable` telling a binding whether to mount
-  the setting route.
+  and the status time section, with `settable` telling a service whether to serve
+  the setting route, which its API specification declares under the condition
+  `injected-time`.
 
 Every published package that reads the time of the world, the doubles and the
 sample app depend on it
@@ -96,12 +97,11 @@ Each service's HTTP binding of the route service stays its own:
 | API-credits sample app | `APICREDITS_SAMPLE_APP_TIME_SOURCE` | `POST /test/time` | `GET /test/status` | control bearer token |
 | Buyer | `[time] source`, `[time] file` | none: the harness writes its time file | none | none |
 
-The storefronts bind one kit-owned route service,
+The storefronts take one handler from the storefront kit, over
 `market_storefront_kit.time_controls.StorefrontTimeRouteService`, at the same path,
-as they bind the trading pause, so one typed client drives all three. The
-services' typed clients — the storefront client, the provisioning client, the
-API-credits service's client and the registry client — each offer `set_time` and
-read the status time section; the doubles and the sample app are driven through
+as they take the trading pause's. Every service's specification declares the operation as
+`set_time`, served under its `injected-time` condition, so each generated client offers
+`set_time` and reads the status time section; the doubles and the sample app are driven through
 `lane-double-controls`' client. The metering middleware, which is published, has
 no control of its own: it reads the source its host installs.
 

@@ -18,9 +18,9 @@ from unittest.mock import patch
 
 import httpx
 import pytest
+from apicredits_service_client import RefusalError
 from market_config.config_loader import ChainConfig
 from market_identity import Ed25519Signer, TrustedIdentitySet, VerifiedRequest
-from market_site_client import SiteCapacityAdminClientError, SiteCapacityClientError
 
 from apicredits_storefront import listing_seed
 from apicredits_storefront.lifecycle_steps import api_credit_loop_controller
@@ -38,6 +38,7 @@ from apicredits_storefront.listing_seed import (
 from apicredits_storefront.services.listing_service import SettlementMechanismUnreachable
 from apicredits_storefront.utils import config as storefront_config
 from tests._settings_overrides import settings_overrides
+from tests.credits_authority import declared_resource
 from tests.site_authority import signed_site_answer, verified_site_request
 
 _SELLER_SIGNER = Ed25519Signer(bytes.fromhex("22" * 32))
@@ -88,7 +89,7 @@ async def test_the_quota_is_registered_through_the_typed_client():
         captured["principal"] = verified.principal
         captured["body"] = json.loads(request.content)
         return signed_site_answer(
-            verified, authority=_AUTHORITY_SIGNER, status=200, body={"resource_id": "demo-quota"}
+            verified, authority=_AUTHORITY_SIGNER, status=200, body=declared_resource("demo-quota", 100)
         )
 
     await _register(handle)
@@ -105,24 +106,26 @@ async def test_the_quota_is_registered_through_the_typed_client():
 async def test_a_ledger_refusal_raises_the_clients_error():
     def handle(request: httpx.Request) -> httpx.Response:
         return signed_site_answer(
-            _verified(request), authority=_AUTHORITY_SIGNER, status=409, body="pool mismatch"
+            _verified(request), authority=_AUTHORITY_SIGNER, status=409, body={"detail": "pool mismatch"}
         )
 
-    with pytest.raises(SiteCapacityAdminClientError) as refused:
+    with pytest.raises(RefusalError) as refused:
         await _register(handle)
 
-    assert refused.value.status_code == 409
+    assert refused.value.status == 409
 
 
 @pytest.mark.asyncio
-async def test_an_unanswering_ledger_raises_the_clients_error_with_no_status():
+async def test_an_unanswering_ledger_raises_its_transport_error():
     def handle(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("connection refused", request=request)
 
-    with pytest.raises(SiteCapacityAdminClientError) as unanswered:
+    with pytest.raises(httpx.ConnectError):
         await _register(handle)
 
-    assert unanswered.value.status_code is None
+
+def _refused(status: int) -> RefusalError:
+    return RefusalError("refused", operation_id="register_resource", status=status)
 
 
 class _Listings:
@@ -185,8 +188,8 @@ def _errors(caplog) -> list[logging.LogRecord]:
 @pytest.mark.parametrize(
     "unanswered",
     [
-        pytest.param(SiteCapacityAdminClientError("PUT failed"), id="no-response"),
-        pytest.param(SiteCapacityAdminClientError("PUT 503", status_code=503), id="5xx"),
+        pytest.param(httpx.ConnectError("PUT failed"), id="no-response"),
+        pytest.param(_refused(503), id="5xx"),
     ],
 )
 async def test_the_seed_waits_while_the_credits_service_does_not_answer_its_registration(
@@ -211,7 +214,7 @@ async def test_the_seed_waits_while_the_credits_service_does_not_answer_its_avai
     seeded, caplog
 ):
     registrations = _Registrations()
-    listings = _Listings(SiteCapacityClientError("GET failed"), {"listing_id": "L-1"})
+    listings = _Listings(httpx.ReadTimeout("GET failed"), {"listing_id": "L-1"})
     seed, controller = seeded(listings, register=registrations)
 
     waiting = await controller.run_cycle(LISTING_SEED_ROUTE)
@@ -254,9 +257,9 @@ async def test_the_seed_waits_while_a_mechanism_it_uses_is_unknown(seeded, caplo
             id="unready-for-configuration",
         ),
         pytest.param(
-            SiteCapacityAdminClientError("PUT 409", status_code=409),
+            _refused(409),
             None,
-            "SiteCapacityAdminClientError",
+            "RefusalError",
             id="ledger-refusal",
         ),
     ],

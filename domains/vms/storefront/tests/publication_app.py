@@ -1,8 +1,8 @@
 """The VM storefront app as its publication loop runs, for integration tests.
 
-The app is built from the routers under test with the container wired the way the
-composition root wires it, and it is driven only through the canonical
-``StorefrontClient``. Settlement is configured for real — ``[Settlement]`` and
+The app serves every operation of its specification with the container wired the way the
+composition root wires it, and it is driven only through its generated client, whose
+answers are held to that specification. Settlement is configured for real — ``[Settlement]`` and
 ``[pricing].settlements`` — so each publication cycle compiles its clauses through
 the request path a deployed storefront runs. The external boundaries are replaced
 where this codebase wraps them: the capacity site is the in-memory fake the other
@@ -28,19 +28,18 @@ from unittest.mock import patch
 import httpx
 from core_storefront import multi_registry_client
 from core_storefront.multi_registry_client import RegistryListings
-from fastapi import FastAPI
-from registry_client.models import ListingSummary
+from registry_client.fixtures.listings import build_listing
+from market_authenticated_requests import AuthenticatedApplication
 from market_config.config_loader import ChainConfig
 from market_capacity_publication import SiteDerivationLog
 from market_capacity_publication.capacity_remote import reset_site_event_cursors
-from market_site_client.fixtures.resource_pools import (
+from market_resource_pools_contracts.fixtures.resource_pools import (
     build_projected_resource,
     build_resource_pool_row,
 )
 import market_policy.negotiation_thread as thread_store
 from market_contact_exchange import MECHANISM as CONTACT_MECHANISM
 from market_contact_exchange import ContactExchangeClient
-from market_core.schemas import RateValue, derive_settlement_option_id
 from core_storefront.service_peers import ServicePeerTrust
 from market_identity import Ed25519Signer, TrustedIdentitySet
 from market_policy.identity import Identity as PolicyIdentity
@@ -51,7 +50,7 @@ from market_settlement_runtime import (
     SettlementRuntime,
     SettlementSQLiteRepository,
 )
-from storefront_client.client import StorefrontClient
+from vm_storefront_client import VmStorefrontClient
 
 from market_alkahest.dev_chain import anvil_address_book_path
 import market_storefront.container as container
@@ -66,17 +65,6 @@ from market_storefront.services.publication_terms import (
 )
 import market_storefront.negotiation_runtime as negotiation_runtime
 from market_storefront.contact_exchange import build_vm_contact_exchange
-from market_storefront.controllers.admin_controller import pool_overrides_router
-from market_storefront.controllers.admin_controller import router as admin_router
-from market_storefront.controllers.introductions_controller import (
-    router as introductions_router,
-)
-from market_storefront.controllers.listings_controller import (
-    admin_router as listings_admin_router,
-)
-from market_storefront.controllers.listings_controller import router as listings_router
-from market_storefront.controllers.negotiate_controller import router as negotiate_router
-from market_storefront.controllers.system_controller import router as system_router
 from market_storefront.services.listing_service import ListingService
 from market_storefront.services.publication_loop import wake_publication_loop
 from market_storefront.services.system_service import SystemService
@@ -86,6 +74,7 @@ from market_storefront.settlement_composition import (
 from market_storefront.utils import config as storefront_config
 from market_storefront.utils.migrations import migrate_storefront_database
 from market_storefront.utils.sqlite_client import SQLiteClient
+from tests.admission import application, client_of, served
 from tests._settings_overrides import replaced_setting, settings_overrides
 from tests.custody_keysets import keyset_text
 from tests.fake_site import (
@@ -107,7 +96,6 @@ REGISTRY_SIGNER = Ed25519Signer(b"\x73" * 32)
 #: The provisioning service's signer, for the capacity-released callback.
 SERVICE_SIGNER = Ed25519Signer(b"\x74" * 32)
 _ADMINISTRATORS = TrustedIdentitySet(identities=(ADMIN_SIGNER.identity,))
-_PUBLISHERS = TrustedIdentitySet(identities=(TEST_MARKETPLACE_SIGNER.identity,))
 #: The storefront's configured seller wallet; a development value, never used
 #: on a public network.
 SELLER_WALLET = "0x" + "33" * 20
@@ -363,8 +351,7 @@ class RecordingRegistries:
     Stands where ``MultiRegistryClient`` wraps the independently operated
     registries, so publication runs its real fan-out and result recording and
     every registry answers success. ``sent`` holds, in order,
-    ``(operation, registry_url, listing_id, request)`` with each request as the
-    JSON the client would serialize.
+    ``(operation, registry_url, listing_id, request)``.
 
     A registry's read of the storefront's open listings returns only what a
     test planted there with :meth:`plant` -- a listing the storefront did not
@@ -383,7 +370,7 @@ class RecordingRegistries:
         # (operation, registry_url) pairs that fail until removed; an update's
         # operation is the status it sets.
         self.failing: set[tuple[str, str]] = set()
-        self.planted: dict[str, list[ListingSummary]] = {url: [] for url in REGISTRY_URLS}
+        self.planted: dict[str, list[dict[str, Any]]] = {url: [] for url in REGISTRY_URLS}
         self.publisher_reads: list[Any] = []
         self.descriptors: dict[str, Any] = {url: None for url in REGISTRY_URLS}
         self.descriptor_reads: list[list[str]] = []
@@ -396,11 +383,7 @@ class RecordingRegistries:
     def plant(self, url: str, listing_id: str, *, offering_mode: str) -> None:
         """An open listing at ``url``, under the storefront's principal."""
         self.planted[url].append(
-            ListingSummary(
-                id=listing_id,
-                status="open",
-                listing_resource={"offering_mode": offering_mode},
-            )
+            build_listing(listing_id, listing_resource={"offering_mode": offering_mode}).to_dict()
         )
 
     async def list_publisher_listings_per_registry(self, principal):
@@ -416,10 +399,6 @@ class RecordingRegistries:
     async def __aexit__(self, *_exc: Any) -> bool:
         return False
 
-    @staticmethod
-    def _json(request: Any) -> dict[str, Any]:
-        return request.to_dict()
-
     def _result(self, operation: str, url: str) -> dict[str, Any]:
         if (operation, url) in self.failing:
             return {"registry_url": url, "success": False, "error": "unreachable"}
@@ -427,8 +406,7 @@ class RecordingRegistries:
 
     async def publish_listing_per_registry(self, *, payloads):
         results = []
-        for url, request in payloads.items():
-            body = self._json(request)
+        for url, body in payloads.items():
             self.sent.append(("publish", url, str(body.get("listing_id")), body))
             # Each result carries the payload sent, as the real client's does.
             results.append({**self._result("publish", url), "payload": body})
@@ -436,13 +414,12 @@ class RecordingRegistries:
 
     async def update_listing_per_registry(self, *, listing_id, payloads):
         results = []
-        for url, request in payloads.items():
-            body = self._json(request)
+        for url, body in payloads.items():
             self.sent.append(("update", url, listing_id, body))
             result = self._result(str(body.get("status")), url)
             if result["success"] and body.get("status") == "closed":
                 self.planted[url] = [
-                    item for item in self.planted[url] if item.id != listing_id
+                    item for item in self.planted[url] if item["listing_id"] != listing_id
                 ]
             results.append(result)
         return results
@@ -567,20 +544,20 @@ class HarnessProjectionSite(FakeProjectionSite):
 
 @dataclass
 class PublicationApp:
-    client: StorefrontClient
-    seller: StorefrontClient
+    client: VmStorefrontClient
+    seller: VmStorefrontClient
     db: SQLiteClient
     pools: list[dict[str, Any]]
     composition: SettlementCompositionDouble
     site: FakeSite
-    buyer: StorefrontClient | None = None
+    buyer: VmStorefrontClient | None = None
     registries: RecordingRegistries | None = None
     projection: HarnessProjectionSite | None = None
     site_b: FakeSite | None = None
     pools_b: list[dict[str, Any]] | None = None
     projection_b: HarnessProjectionSite | None = None
-    service: StorefrontClient | None = None
-    app: FastAPI | None = None
+    service: VmStorefrontClient | None = None
+    app: AuthenticatedApplication | None = None
     contact_exchange: Any = None
     site_projections: Any = None
     #: One entry per publication wake the projection state raised.
@@ -617,7 +594,7 @@ async def publication_app(
 
     ``mechanism_fulfillment`` defaults to the VM composition's own declaration,
     under which an unbacked listing has no settlement option it may publish.
-    ``negotiation`` adds the negotiation route, its runtime, and a buyer client,
+    ``negotiation`` adds the negotiation runtime and a buyer client,
     so a listing the loop published can be negotiated in the same app.
     Publication goes to two registries, recorded by ``RecordingRegistries``, as
     a storefront always publishes to every configured registry.
@@ -625,8 +602,7 @@ async def publication_app(
     pool list, and projection cache; ``SITE`` stays the home site.
     ``contacts`` composes contact exchange, keyed by site, as the lifespan composes
     it: the real registry builds its options and acceptance, a real settlement
-    runtime over the app's database drives its obligation, and the introduction
-    routes are mounted. Implies ``negotiation``. Its introductions are held in
+    runtime over the app's database drives its obligation. Implies ``negotiation``. Its introductions are held in
     custody under ``custody_keyset``, ``[introduction_custody] keyset``, or the
     harness's own keyset, which every app in the process shares so a restart
     reads what the first app stored.
@@ -781,7 +757,6 @@ async def publication_app(
             site_projections=site_projections,
             admissibility_default=container.resolved_admissibility_default,
         )
-        routers: tuple[Any, ...] = ()
         if negotiation:
             previous["resolved_negotiation_runtime"] = getattr(
                 container, "resolved_negotiation_runtime", None
@@ -811,7 +786,6 @@ async def publication_app(
                     },
                 )
             )
-            routers = (negotiate_router,)
         contact_exchange = None
         if contacts is not None:
             repository = SettlementSQLiteRepository(db.db_path)
@@ -826,7 +800,6 @@ async def publication_app(
                 delivery=None,
             )
             container.resolved_contact_exchange = contact_exchange
-            routers = (*routers, introductions_router)
         try:
             admission.initialize_administrator_identities(db.db_path)
             # The provisioning service's capacity-released callback authenticates
@@ -844,43 +817,20 @@ async def publication_app(
             )
             service_peer_trust.seed()
             container.resolved_service_peer_trust = service_peer_trust
-            app = FastAPI()
-            for router in (
-                system_router,
-                admin_router,
-                pool_overrides_router,
-                listings_router,
-                listings_admin_router,
-                *routers,
+            app = application()
+            transport = served(app)
+
+            def client_as(signer: Ed25519Signer, role: str) -> VmStorefrontClient:
+                return client_of(
+                    app, signer, role, publisher=TEST_MARKETPLACE_SIGNER.identity, transport=transport
+                )
+
+            async with (
+                client_as(ADMIN_SIGNER, "admin") as client,
+                client_as(TEST_MARKETPLACE_SIGNER, "seller") as seller,
+                client_as(BUYER_SIGNER, "buyer") as buyer,
+                client_as(SERVICE_SIGNER, "service") as service,
             ):
-                app.include_router(router)
-            app = admission.install_admission(app)
-            transport = httpx.ASGITransport(app=app)
-            async with StorefrontClient(
-                "http://test",
-                transport=transport,
-                signer=ADMIN_SIGNER,
-                caller_role="admin",
-                expected_publishers=_PUBLISHERS,
-            ) as client, StorefrontClient(
-                "http://test",
-                transport=transport,
-                signer=TEST_MARKETPLACE_SIGNER,
-                caller_role="seller",
-                expected_publishers=_PUBLISHERS,
-            ) as seller, StorefrontClient(
-                "http://test",
-                transport=transport,
-                signer=BUYER_SIGNER,
-                caller_role="buyer",
-                expected_publishers=_PUBLISHERS,
-            ) as buyer, StorefrontClient(
-                "http://test",
-                transport=transport,
-                signer=SERVICE_SIGNER,
-                caller_role="service",
-                expected_publishers=_PUBLISHERS,
-            ) as service:
                 yield PublicationApp(
                     client,
                     seller,

@@ -1,7 +1,7 @@
 """The storefront's administrator API, as its command line reaches it.
 
 A command that operates the running storefront calls its administrator API
-through the canonical storefront client and never reads or writes the
+through the storefront's own client and never reads or writes the
 storefront's database. An administrator command signs with the operator's
 credential where ``[Administrator.credential]`` names one, on an operator's
 machine, and otherwise as the storefront, from ``[Identity.principal]`` and the
@@ -20,9 +20,9 @@ from typing import Any
 
 import httpx
 import typer
+from bare_metal_storefront_client import BareMetalStorefrontClient, RefusalError, signed_client
 from core_storefront.administrator_signing import AdministratorSigningError
 from market_identity import TrustedIdentitySet
-from storefront_client import StorefrontClientError, SyncStorefrontClient
 
 from .config import (
     BareMetalConfigurationError,
@@ -63,49 +63,32 @@ def _signing(resolve: Callable[[], Any]) -> Any:
         ) from exc
 
 
-@contextlib.contextmanager
-def _storefront_client(
-    explicit_url: str | None, *, role: str, settings: Any, signer: Any, expected: Any
-) -> Iterator[Any]:
-    with SyncStorefrontClient(
-        storefront_url(explicit_url, settings.base_url),
-        signer=signer,
-        caller_role=role,
-        expected_publishers=expected,
-    ) as client:
-        yield client
-
-
-def storefront_admin_client(explicit_url: str | None) -> contextlib.AbstractContextManager[Any]:
+def storefront_admin_client(explicit_url: str | None) -> BareMetalStorefrontClient:
     """The storefront client, signing as the storefront's administrator: with the
     operator's credential ``[Administrator.credential]`` names, else as the
     storefront; either way accepting only the storefront's answers."""
     settings = _settings()
     signing = _signing(settings.administrator_signing)
-    return _storefront_client(
-        explicit_url,
-        role="admin",
-        settings=settings,
+    return signed_client(
+        storefront_url(explicit_url, settings.base_url),
         signer=signing.signer,
-        expected=signing.expected_publishers,
+        role="admin",
+        trusted=signing.expected_publishers,
     )
 
 
-def storefront_seller_client(
-    explicit_url: str | None, *, command: str
-) -> contextlib.AbstractContextManager[Any]:
+def storefront_seller_client(explicit_url: str | None, *, command: str) -> BareMetalStorefrontClient:
     """The storefront client, signing as the storefront's seller, for the seller
     command ``command``'s own routes; it exits, sending nothing, where
     ``[Administrator.credential]`` names an operator's credential, since a
     seller's act runs in the storefront's pod."""
     settings = _settings()
     signer = _signing(lambda: settings.seller_signer(command))
-    return _storefront_client(
-        explicit_url,
-        role="seller",
-        settings=settings,
+    return signed_client(
+        storefront_url(explicit_url, settings.base_url),
         signer=signer,
-        expected=TrustedIdentitySet(identities=(signer.identity,)),
+        role="seller",
+        trusted=TrustedIdentitySet(identities=(signer.identity,)),
     )
 
 
@@ -132,11 +115,15 @@ def reporting_failures() -> Iterator[None]:
     """Report a storefront's refusal, or its absence, on stderr and exit with status 1.
 
     A request no storefront answered is reported by the origin it was sent to
-    and the transport error's type, never a traceback.
+    and the transport error's type, never a traceback. A value the storefront's API
+    specification does not admit, sent or answered, is a ``ValueError``.
     """
     try:
         yield
-    except StorefrontClientError as exc:
+    except RefusalError as exc:
+        typer.secho(f"Storefront error: HTTP {exc.status}: {exc.reason}", err=True, fg=typer.colors.RED)
+        raise typer.Exit(code=1) from exc
+    except ValueError as exc:
         typer.secho(f"Storefront error: {exc}", err=True, fg=typer.colors.RED)
         raise typer.Exit(code=1) from exc
     except httpx.TransportError as exc:

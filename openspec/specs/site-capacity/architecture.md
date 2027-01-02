@@ -275,7 +275,7 @@ report having been recorded on entry.
 
 A first commit's signed answer states the deadline the site recorded, as
 `activation_deadline_utc` on the reservation view, through every client layer —
-`kit/site-client`'s reservation model and `CapacityEffects.commit`'s result — and the
+the hosting service's client and `CapacityEffects.commit`'s result — and the
 compute contract's `LeaseView` shows it beside `activated_at_utc`. That answer is the
 site's signed statement, in advance, of when it will reclaim an unactivated lease
 ([`adversarial-design.md`, "An authority's promise to act later is signed"](../../../docs/guidance/engineering/adversarial-design.md#an-authoritys-promise-to-act-later-is-signed)).
@@ -324,7 +324,7 @@ A change of a host's state — enabling, disabling, or registering it — change
 
 ## Typed site clients
 
-A site authority's client-facing surface is two separately typed clients, both in `kit/site-client`. `SiteCapacityClient` is the storefront's client for projections, probe, reserve, commit, release, lease truncation and activation, reservation reads, and the event feed, and is never used for operator writes. `SiteCapacityAdminClient` is the capacity-administration client: resource registration and listing, and capacity-definitions import. Each is built on the same authenticated transport, and neither depends on the other.
+A site authority has no client of its own: the service hosting it, compute provisioning or the API-credit service, declares the site's operations in its specification, and that service's one generated client calls them. The storefront's calls — projections, probe, reserve, commit, release, lease truncation and activation, reservation reads, and the event feed — and the operator's — resource registration and listing, and capacity-definitions import, which compute provisioning alone serves — are methods of that client.
 
 ## Site ranking
 

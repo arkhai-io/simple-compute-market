@@ -16,7 +16,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import pytest_asyncio
-from market_site_client import SiteCapacityClientError
+from market_signed_http import RefusalError
 
 
 @pytest.fixture
@@ -308,7 +308,7 @@ class TestEvaluateSettleDryRun:
         }
         site = MagicMock()
         site.get_reservation = AsyncMock(
-            side_effect=SiteCapacityClientError("not found", status_code=404)
+            side_effect=RefusalError("not found", operation_id="get_reservation", status=404)
         )
         runtime = MagicMock()
         runtime.site_client.return_value = site

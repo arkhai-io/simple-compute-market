@@ -8,20 +8,17 @@ import threading
 import time
 from types import SimpleNamespace
 
-import httpx
 import pytest
 from compute_provisioning_contracts.lease_ends import LeaseEndedEvent, sign_lease_end
 from market_arkhai_payments import PaymentSettlementData
 from market_arkhai_payments.fixtures import FakePaymentsClient
-from market_deal_lifecycle_client import LifecycleClient
-from market_deal_lifecycle_contracts.models import CommitMessage
+from market_deal_lifecycle_contracts.models import LifecycleDeliveryRead
 from market_deal_servicing import EndSession
 from market_deal_servicing.evidence import transaction
 from market_deal_servicing.journal import stable_ref
 from market_identity import Ed25519Signer, TrustedIdentitySet, canonical_json
 from settlement_compositions import ChainClient, EscrowOnChain
 from site_trust import seeded_sites
-from storefront_client import StorefrontClient, StorefrontClientError
 
 from integration.test_payment_settlement_client import BUYER, SELLER, harness, enabled, _runtime
 from integration.test_rate_delivery import PAYER as RATE_PAYER
@@ -29,6 +26,8 @@ from integration.test_rate_delivery import accepted_recurring_deal, approve
 from recurring_world import MECHANISM, PAYMENTS_SERVICE, recurring_world
 from test_alkahest_lifecycle import _record, _settled, _Site
 from test_http_system import SELLER_SIGNER
+from bare_metal_storefront_client import RefusalError, signed_client
+from served_storefront import buyer_read, open_negotiation, run_cycle, served
 
 # Public deterministic development identity; never use on a public network.
 SITE = Ed25519Signer(bytes.fromhex("44" * 32))
@@ -63,17 +62,17 @@ async def test_surrender_before_dispatch_correlates_direct_release_push_and_pull
     h.provisioning.schedule_resource = paused
     h.runtime.capacity_client.release = released
     trust = TrustedIdentitySet(identities=(SELLER.identity,))
-    transport = httpx.ASGITransport(app=h.app)
+    transport = served(h.app, base_url="http://test")
     bindings, peers = seeded_sites(h.runtime.db.db_path, {"site-a": SITE.identity})
     object.__setattr__(h.runtime, "site_bindings", bindings)
     object.__setattr__(h.runtime, "service_peer_trust", peers)
-    async with LifecycleClient("http://test", BUYER, trust, transport=transport) as buyer:
-        pending = asyncio.create_task(buyer.commit(CommitMessage(
+    async with signed_client("http://test", signer=BUYER, role="buyer", trusted=trust, transport=transport) as buyer:
+        pending = asyncio.create_task(buyer.lifecycle_commit(
             negotiation_id=h.negotiation_id, commitment_ref=h.data.transaction_id, operation_key="commit",
-        )))
+        ))
         try:
             await asyncio.wait_for(started.wait(), 5)
-            ack = await buyer.end_delivery(h.negotiation_id, operation_key="end")
+            ack = await buyer.lifecycle_end_delivery(h.negotiation_id, operation_key="end")
             assert ack.delivery.progress == "end_recorded"
         finally:
             release.set()
@@ -90,8 +89,9 @@ async def test_surrender_before_dispatch_correlates_direct_release_push_and_pull
             event_id="direct-release", capacity_reservation_id="reservation-pay", site_id="site-a",
             effective_at=ack.receipt_at, cause="release", source_state="leased", reason=command,
         ), SITE)
-        async with StorefrontClient("http://test", signer=SITE, caller_role="service",
-                                    expected_publishers=trust, transport=transport) as site:
+        async with signed_client(
+            "http://test", signer=SITE, role="service", trusted=trust, transport=transport
+        ) as site:
             for _ in range(2):
                 await site.report_lease_ended("reservation-pay", report.model_dump(mode="json"))
         async def lease(_):
@@ -99,10 +99,10 @@ async def test_surrender_before_dispatch_correlates_direct_release_push_and_pull
         h.provisioning.get_lease = lease
         await h.runtime.lifecycle.recover_site(h.negotiation_id)
         assert verification_threads and all(value != loop_thread for value in verification_threads)
-        read = await buyer.read(h.negotiation_id)
+        read = await buyer_read(buyer, h.negotiation_id)
         assert read.delivery.progress == "released"
         assert len(read.delivery.site_reports) == 1
-        assert read.delivery.site_reports[0].body == canonical_json(report)
+        assert json.loads(read.delivery.site_reports[0].body) == report.model_dump(mode="json")
         with transaction(h.runtime.db.db_path) as conn:
             end = EndSession(conn)
             source = "site-event:direct-release"
@@ -134,9 +134,14 @@ async def test_ambiguous_release_waits_for_lawful_controlling_evidence(harness):
         assert not [intent for intent in end.intents(h.negotiation_id) if intent.kind == "filing"]
     lifecycle.clock = lambda: now
     lifecycle.ingress.clock = lifecycle.clock
-    async with LifecycleClient("http://test", BUYER, TrustedIdentitySet(identities=(SELLER.identity,)),
-                               transport=httpx.ASGITransport(app=h.app)) as buyer:
-        await buyer.end_delivery(h.negotiation_id, operation_key="later-end")
+    async with signed_client(
+        "http://test",
+        signer=BUYER,
+        role="buyer",
+        trusted=TrustedIdentitySet(identities=(SELLER.identity,)),
+        transport=served(h.app),
+    ) as buyer:
+        await buyer.lifecycle_end_delivery(h.negotiation_id, operation_key="later-end")
     with transaction(lifecycle.path) as conn:
         end = EndSession(conn)
         lifecycle.resolve_site_corrections(end, h.negotiation_id, now=now)
@@ -175,10 +180,12 @@ async def push(world, report, *, site_id):
     object.__setattr__(world.runtime, "site_bindings", bindings)
     object.__setattr__(world.runtime, "service_peer_trust", peers)
     event = LeaseEndedEvent.model_validate_json(report.payload)
-    async with StorefrontClient(
-        "http://test", signer=SITE, caller_role="service",
-        expected_publishers=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
-        transport=httpx.ASGITransport(app=world.app),
+    async with signed_client(
+        "http://test",
+        signer=SITE,
+        role="service",
+        trusted=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
+        transport=served(world.app),
     ) as site:
         return await site.report_lease_ended(event.capacity_reservation_id, report.model_dump(mode="json"))
 
@@ -200,23 +207,28 @@ async def accepted_once_deal(world):
     """Publish, then negotiate the once-only payments option to acceptance through the buyer's typed client."""
     report = await world.publish()
     (listing_id,) = [item["listing_id"] for item in report["actions"] if item["action"] == "publish"]
-    options = (await world.admin.get_listing(listing_id)).extra["settlement_options"]
+    options = (await world.admin.get_listing(listing_id)).settlement_options
     once = next(
         option for option in options
         if option["settlement"]["schema"] == MECHANISM and "period" not in option["settlement"]
     )
-    reply = await world.buyer.negotiate_new(
+    reply = await open_negotiation(
+        world.buyer,
         listing_id=listing_id,
-        # The whole hour at the clause's 2.5 an hour, in base units.
         initial_amount=2_500_000,
-        provision_terms={"kind": "bare_metal.v2", "version": 1, "payload": {
-            "duration_seconds": 3600, "ssh_public_key": "ssh-ed25519 fixture", "access_method": "ssh",
-        }},
+        provision_terms={
+            "kind": "bare_metal.v2",
+            "version": 1,
+            "payload": {
+                "duration_seconds": 3600,
+                "ssh_public_key": "ssh-ed25519 fixture",
+                "access_method": "ssh",
+            },
+        },
         settlement_selection={
             "option_id": once["option_id"],
             "settlement": {"schema": MECHANISM, "payer_account": RATE_PAYER},
         },
-        selection_only=True,
     )
     assert reply["action"] == "accept"
     negotiation_id = reply["agreement"]["negotiation_id"]
@@ -239,7 +251,7 @@ async def test_a_delivered_rate_deal_buyer_stop_is_an_entitled_stop_that_dischar
         payments.engine.submit(data.transaction_id, {
             "account": RATE_PAYER, "requestId": "buyer-stop", "event": {"kind": "stop"},
         })
-        await world.admin.admin_run_lifecycle_cycle("deal-servicing")
+        await run_cycle(world.admin, "deal-servicing")
         stop, classification = recorded_end(world.db.db_path, negotiation_id)
         assert stop.cause == "payer"
         assert classification.kind == "entitled_stop"
@@ -264,7 +276,9 @@ async def test_a_once_only_deal_payment_term_end_is_the_term_end_and_a_later_wit
         await world.buyer.settle_agreement(negotiation_id)
         with transaction(world.db.db_path) as conn:
             record = EndSession(conn).read(negotiation_id)
-        delivery = await world.buyer_lifecycle.delivery_record(negotiation_id)
+        delivery = LifecycleDeliveryRead.model_validate(
+            (await world.buyer.lifecycle_buyer_delivery_read(negotiation_id)).to_dict()
+        )
         with sqlite3.connect(world.db.db_path) as conn:
             (agreement_bytes,) = conn.execute(
                 "SELECT agreement_bytes FROM negotiation_threads WHERE negotiation_id=?", (negotiation_id,),
@@ -278,7 +292,7 @@ async def test_a_once_only_deal_payment_term_end_is_the_term_end_and_a_later_wit
     at = record.term_end + 60
     payments.observed_at = at
     async with recurring_world(tmp_path, payments=payments, clock=lambda: at) as world:
-        await world.admin.admin_run_lifecycle_cycle("deal-servicing")
+        await run_cycle(world.admin, "deal-servicing")
         with transaction(world.db.db_path) as conn:
             end = EndSession(conn)
             ends = {request.source_ref: (request, end.classification(negotiation_id, request.source_ref))
@@ -328,17 +342,17 @@ async def test_a_report_of_a_reservation_outside_every_deal_is_acknowledged_and_
             site_id="site-elsewhere", effective_at=world.runtime.lifecycle.clock(), cause="release",
             source_state="leased",
         ), SITE)
-        with pytest.raises(StorefrontClientError) as refused:
+        with pytest.raises(RefusalError) as refused:
             await push(world, elsewhere, site_id=site_id)
 
-        read = await world.buyer_lifecycle.read(negotiation_id)
+        read = await buyer_read(world.buyer, negotiation_id)
         with sqlite3.connect(world.db.db_path) as conn:
             ends = conn.execute("SELECT count(*) FROM servicing_final_requests").fetchone()[0]
             evidence = conn.execute(
                 "SELECT count(*) FROM servicing_evidence_items WHERE evidence_id LIKE 'site-event:%'",
             ).fetchone()[0]
-    assert answer == {"status": "no_deal"}
-    assert refused.value.status_code == 403, refused.value
+    assert answer.status == "no_deal"
+    assert refused.value.status == 403, refused.value
     assert (ends, evidence) == (0, 0)
     assert read.delivery.recorded_end is None and read.delivery.site_reports == []
 
@@ -380,7 +394,7 @@ async def test_an_activation_lapse_and_its_release_failure_from_one_site_transac
 
         answers = [await push(world, report, site_id=site_id) for report in (lapse, failure)]
 
-        read = await world.buyer_lifecycle.read(negotiation_id)
+        read = await buyer_read(world.buyer, negotiation_id)
         with transaction(world.db.db_path) as conn:
             end = EndSession(conn)
             selected = end.selected_end(negotiation_id)
@@ -389,16 +403,16 @@ async def test_an_activation_lapse_and_its_release_failure_from_one_site_transac
             echoed = next(request for request in end.requests(negotiation_id)
                           if request.source_ref == "site-event:failure").controlling_source_ref
         filed = filings(world.db.db_path, negotiation_id)
-    assert answers == [{"status": "recorded"}] * 2
+    assert [answer.status for answer in answers] == ["recorded"] * 2
     assert selected.source_ref == "site-event:lapse"
     assert read.delivery.recorded_end is not None
     assert (read.delivery.recorded_end.source, read.delivery.recorded_end.cause,
             read.delivery.recorded_end.ended_at) == ("lease_ended", "activation_lapsed", at)
     assert kinds == {"site-event:lapse": "activation_lapse", "site-event:failure": "activation_lapse"}
     assert echoed == "site-event:lapse"
-    assert sorted(item.body for item in read.delivery.site_reports) == sorted(
-        canonical_json(report) for report in (lapse, failure)
-    )
+    reported = [json.loads(item.body) for item in read.delivery.site_reports]
+    assert len(reported) == 2
+    assert all(report.model_dump(mode="json") in reported for report in (lapse, failure))
     [filing] = filed
     assert filing.operation_key == stable_ref(negotiation_id, "filing", "site-event:lapse")
     assert len(read.filings) == 1

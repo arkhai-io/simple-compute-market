@@ -335,9 +335,9 @@ they are not optional.
 The shape of `deliverable_modes`, the presence and shape of both new
 declarations, the backed subset rule, and the unbacked empty-deliverable rule
 MUST be applied by one shared validation, identically for the typed
-administration models, the service, and authoritative document validation and
-import, so a typed client cannot construct a write the service would refuse for
-its declarations. Backing immutability is evaluated against stored state and MUST be reported
+administration models the service reads a write with, the service, and authoritative
+document validation and import, so no path stores a declaration another would refuse.
+Backing immutability is evaluated against stored state and MUST be reported
 as a structured problem on the validate-only path as well as refusing an import.
 
 A service that seeds Resource Pools at startup, whether from a definition document
@@ -548,27 +548,24 @@ projected verbatim. Values of `pricing` other than rate lists are unaffected.
 
 ### Requirement: The pool wire contract and client are thin distributions
 
-The resource-pool capability MUST own its pool wire models and pool route contracts in a
-contracts distribution that depends on no persistence or web-framework package, and its
-typed client in a separate client distribution depending only on those contracts. The
-client MUST offer async and sync variants with identical operations over any transport
-that provides authenticated requests, so it depends on no compute-provisioning package. The
-pool authority imports its models from the contracts distribution, and the provisioning
-service that hosts the pool routes assembles the capability's route contracts into its
-table without owning them. The reader of a site's projected pool declarations and the
+The resource-pool capability MUST own its pool wire models in a contracts distribution
+that depends on no persistence or web-framework package. The provisioning service, which
+hosts the pool routes, MUST declare them in its specification with their schemas mapped to
+those models, and its generated client MUST offer them, installing no pool authority. The
+pool authority imports its models from the contracts distribution. The reader of a site's projected pool declarations and the
 asking-rate resolution MUST live in the contracts distribution, so a consumer that only
 reads a site's pools installs no pool authority.
 
 #### Scenario: An operator administers pools
 
-- **WHEN** an operator creates or updates a pool through the resource-pool client
-- **THEN** the client signs the request from the resource-pool route contracts, and the
+- **WHEN** an operator creates or updates a pool through the provisioning client
+- **THEN** the request is signed as the service's specification declares it, and the
   operator's environment installs neither SQLAlchemy nor the compute provisioning kit
 
 #### Scenario: A compute domain hosts no pool model
 
 - **WHEN** the compute provisioning contracts distribution is inspected
-- **THEN** it declares no resource-pool model or pool route contract
+- **THEN** it declares no resource-pool model
 
 #### Scenario: A storefront reads a site's pool declarations
 
@@ -1134,7 +1131,7 @@ A Resource Pool's policy metadata MUST support an `unconfirmed_funding_seconds` 
 - Typed administrative API, `default` disabled like any pool and a document naming no `default` imported, canonical round trip, host assignment and a host registered with no pool, an execution-less pool advertising through a configuration-free provider, server-side refusal of invalid declarations, HTTP 422 for malformed hints with stored state unchanged, and HTTP 400 provider refusal with the member-migration message, preserved state and export, and the no-write equal-provider patch: `provisioning/compute/service/tests/integration/test_pools_api.py`.
 - Both declarations on every projected pool, each resolving through the shared resolver: `provisioning/compute/service/tests/integration/test_capacity_api.py`.
 - A freshly migrated database holding no pool, and the startup check refusing a database behind or ahead of the chain: `provisioning/compute/service/tests/integration/test_database.py`; the API-credit service's `default` pool seeded at startup and never by its migration: `domains/apicredits/service/tests/integration/test_migrations.py` and `test_default_pool.py`.
-- Optional host placement: a host created, imported, or updated with no pool, an explicit `null`, or an empty INI `pool_id=` through the typed clients, an unknown pool refused, and a relay hook refusing an unplacing rolling back the whole import: `provisioning/compute/service/tests/integration/test_hosts_api.py` (`TestHostPlacement`) and `test_host_pool_moves_api.py`; the authority's three inventory states and hook-run unplacing: `provisioning/compute/tests/integration/test_host_authority.py`; INI parsing of a pool, an empty value, and an absent key: `provisioning/compute/ansible/tests/unit/test_inventory.py`; the client sending an explicit `null`: `provisioning/compute/client/tests/unit/test_client.py`.
+- Optional host placement: a host created, imported, or updated with no pool, an explicit `null`, or an empty INI `pool_id=` through the typed clients, an unknown pool refused, and a relay hook refusing an unplacing rolling back the whole import: `provisioning/compute/service/tests/integration/test_hosts_api.py` (`TestHostPlacement`) and `test_host_pool_moves_api.py`; the authority's three inventory states and hook-run unplacing: `provisioning/compute/tests/integration/test_host_authority.py`; INI parsing of a pool, an empty value, and an absent key: `provisioning/compute/ansible/tests/unit/test_inventory.py`.
 - `listing_shapes` hint structure, including constraint mappings and a base shape stated twice with different constraints, validated identically on create, replace, patch, and bulk import: `kit/resource-pools-contracts/tests/unit/test_hints.py` (`TestListingShapesHint`) and `kit/resource-pools/tests/integration/test_resource_pool_service.py`; refused and projected verbatim by the provisioning service: `provisioning/compute/service/tests/integration/test_pools_api.py` and `test_capacity_api.py`.
 - `asking_rates` structure, including the unit-token period and a stated null: `kit/resource-pools-contracts/tests/unit/test_asking_rates.py`; its validation identically on every pool-write surface: `kit/resource-pools/tests/integration/test_resource_pool_service.py`; resolution through the contracts-owned entry check with exact matching, override precedence, and unreadable input: `kit/resource-pools-contracts/tests/unit/test_asking_rate_resolution.py`.
 - The reader of a pool's facts for the site authority — a provider needing a host, no requirement supplied, a provider the requirement does not name, a missing pool with and without a requirement, an unreadable deliverable declaration, and a read seeing the caller's own uncommitted write: `kit/resource-pools/tests/integration/test_pool_facts.py`; its values carrying every member of the site's port: `provisioning/compute/service/tests/unit/test_authority_composition.py`; the authority importing no site authority: `kit/resource-pools/tests/unit/test_import_boundaries.py`. The declaration and asking-rate readers through the contracts package alone: the moved `kit/resource-pools-contracts/tests/unit/test_site_declarations.py` and `test_asking_rate_resolution.py`, and the storefront suites that reach them.

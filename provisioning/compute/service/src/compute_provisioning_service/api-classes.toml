@@ -1,0 +1,38 @@
+# The classes written by hand that stand in for a schema of `openapi.json`, by import path.
+[classes]
+Principal = "market_identity.models.Identity"
+
+# The compute family's.
+ConnectionSubmission = "compute_provisioning_contracts.hosts.ConnectionSubmission"
+HostCreate = "compute_provisioning_contracts.hosts.HostCreate"
+HostUpdate = "compute_provisioning_contracts.hosts.HostUpdate"
+HostKeyCaptureRequest = "compute_provisioning_contracts.hosts.HostKeyCaptureRequest"
+HostDefinitionsImportRequest = "compute_provisioning_contracts.hosts.HostDefinitionsImportRequest"
+RelayCreate = "compute_provisioning_contracts.relays.RelayCreate"
+RelayUpdate = "compute_provisioning_contracts.relays.RelayUpdate"
+RelayTokenRotate = "compute_provisioning_contracts.relays.RelayTokenRotate"
+RelayGrantKeyActivate = "compute_provisioning_contracts.relays.RelayGrantKeyActivate"
+LeaseTermination = "compute_provisioning_contracts.contracts.LeaseTermination"
+LeaseRetryRelease = "compute_provisioning_contracts.contracts.LeaseRetryRelease"
+LeaseReleaseOversight = "compute_provisioning_contracts.contracts.LeaseReleaseOversight"
+LeaseForceRelease = "compute_provisioning_contracts.contracts.LeaseForceRelease"
+FulfillmentScheduleRequest = "compute_provisioning_contracts.contracts.FulfillmentScheduleRequest"
+MockRuleCreate = "compute_provisioning_contracts.mock_rules.MockRuleCreate"
+
+# The resource pools'.
+PoolImportRequest = "market_resource_pools_contracts.pools.PoolImportRequest"
+
+# The site authority's.
+CapacityDefinitionsImportRequest = "market_site.capacity_definitions.CapacityDefinitionsImportRequest"
+ResourceRegisterRequest = "market_site.http_models.ResourceRegisterRequest"
+ProbeRequest = "market_site.http_models.ProbeRequest"
+ReserveRequest = "market_site.http_models.ReserveRequest"
+CommitRequest = "market_site.http_models.CommitRequest"
+ReleaseRequest = "market_site.http_models.ReleaseRequest"
+TruncateLeaseRequest = "market_site.http_models.TruncateLeaseRequest"
+
+# Each domain's.
+CreateVmRequest = "vm_provisioning_adapter.models.vm_request_model.CreateVmRequest"
+VmActionRequest = "vm_provisioning_adapter.models.vm_request_model.VmActionRequest"
+VmJobTrial = "vm_provisioning_adapter.models.system_model.EvaluateJobRequest"
+BareMetalJobTrial = "bare_metal_provisioning_adapter.handlers.BareMetalEvaluateJobRequest"

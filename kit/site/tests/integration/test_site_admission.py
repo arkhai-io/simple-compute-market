@@ -1,9 +1,8 @@
 """Admission of the site's capacity routes under the admission core.
 
-Library integration: the capacity router over a real ledger, installed under the
-core in the middleware form with the site's route table and trust, over a real
-SQLite replay store, reached through the typed client wherever it constructs the
-request. A raw request appears only on a rejection path, and asserts the status
+Library integration: the site's handlers over a real ledger, served from a small
+specification through the core with the site's trust, over a real SQLite replay store,
+called through the authority's caller wherever that constructs the request. A raw request appears only on a rejection path, and asserts the status
 and whether the answer is the authority's signed answer, nothing of its body.
 """
 
@@ -15,15 +14,15 @@ from pathlib import Path
 import pytest
 from market_authenticated_requests import ROUTE_FAILURE_DETAIL
 from market_identity.wire import MARKET_OPERATION, MARKET_REQUEST_ID, SIGNATURE
-from market_site_client import SiteCapacityClientError
+from market_signed_http import RefusalError
 
 from .site_authority import (
     GATED,
     HOST_ID,
     IMPOSTOR,
     OPERATOR,
-    POOL_ID,
     SiteAuthority,
+    declare,
     migrated_ledger,
     migrated_replay_database,
     send_raw,
@@ -44,27 +43,26 @@ def authority(tmp_path: Path) -> SiteAuthority:
     )
 
 
-def _refused_with(error: SiteCapacityClientError, status: int) -> bool:
-    """Whether the typed client raised for a refusal it verified as the
-    authority's: an answer it cannot verify raises a subclass instead."""
+def _refused_with(error: RefusalError, status: int) -> bool:
+    """Whether the caller raised for a refusal it verified as the authority's."""
 
-    return type(error) is SiteCapacityClientError and error.status_code == status
+    return error.unverified is None and error.status == status
 
 
 async def test_a_signed_seller_request_is_served_and_its_answer_signed(authority: SiteAuthority):
-    # The typed client verifies every answer before it returns one.
-    await authority.admin_client().register_resource(HOST_ID, pool_id=POOL_ID, total_units=8, host_id=HOST_ID)
+    # The caller verifies every answer before it returns one.
+    await declare(authority.caller(), 8)
 
-    resources = await authority.client().snapshot()
+    answer = await authority.caller().call("snapshot")
 
-    assert [resource["resource_id"] for resource in resources] == [HOST_ID]
+    assert [resource["resource_id"] for resource in answer["resources"]] == [HOST_ID]
 
 
 async def test_an_unsigned_request_stating_a_request_identity_is_refused_signed(authority: SiteAuthority):
     """A request carrying no signature is of no protocol the site accepts, and the
     refusal is signed over the request identity it states."""
 
-    # Rejection path: the typed client signs every request.
+    # Rejection path: the caller signs every request.
     response = await send_raw(
         authority.app,
         "GET",
@@ -79,7 +77,7 @@ async def test_an_unsigned_request_stating_a_request_identity_is_refused_signed(
 async def test_a_request_stating_no_request_identity_is_answered_unsigned(authority: SiteAuthority):
     """No request identity is invented to sign over, so the refusal carries none."""
 
-    # Rejection path: the typed client states a request identity on every request.
+    # Rejection path: the caller states a request identity on every request.
     response = await send_raw(authority.app, "GET", "/api/v1/capacity/snapshot", headers={})
 
     assert response.status_code == 400
@@ -87,8 +85,8 @@ async def test_a_request_stating_no_request_identity_is_answered_unsigned(author
 
 
 async def test_an_untrusted_principal_is_refused(authority: SiteAuthority):
-    with pytest.raises(SiteCapacityClientError) as refused:
-        await authority.client(signer=IMPOSTOR).snapshot()
+    with pytest.raises(RefusalError) as refused:
+        await authority.caller(signer=IMPOSTOR).call("snapshot")
 
     assert _refused_with(refused.value, 403)
 
@@ -96,7 +94,7 @@ async def test_an_untrusted_principal_is_refused(authority: SiteAuthority):
 async def test_a_role_the_route_does_not_admit_is_refused(authority: SiteAuthority):
     """A principal trusted in a role no capacity route admits reaches none of them."""
 
-    # Rejection path: the typed client signs only as `seller` or `admin`.
+    # Rejection path: no hosting service's client signs in this role.
     response = await send_signed(
         authority.app,
         "GET",
@@ -112,9 +110,9 @@ async def test_a_role_the_route_does_not_admit_is_refused(authority: SiteAuthori
 
 
 async def test_admin_reaches_a_route_that_names_only_seller(authority: SiteAuthority):
-    resources = await authority.client(signer=OPERATOR, role="admin").snapshot()
+    answer = await authority.caller(signer=OPERATOR, role="admin").call("snapshot")
 
-    assert resources == []
+    assert answer["resources"] == []
 
 
 async def test_a_role_with_no_configured_principals_is_refused(
@@ -129,17 +127,17 @@ async def test_a_role_with_no_configured_principals_is_refused(
         identity=site_identity({"admin": [OPERATOR.identity.identifier]}),
     )
 
-    with caplog.at_level(logging.WARNING, logger="market_site.auth"), pytest.raises(
-        SiteCapacityClientError
+    with caplog.at_level(logging.WARNING, logger="market_site.identity"), pytest.raises(
+        RefusalError
     ) as refused:
-        await authority.client().snapshot()
+        await authority.caller().call("snapshot")
 
     assert _refused_with(refused.value, 403)
     assert "No trusted principals configured for role 'seller'" in caplog.text
 
 
-async def test_a_path_no_contract_names_is_answered_with_a_signed_404(authority: SiteAuthority):
-    # Rejection path: the typed client resolves only the routes the site serves.
+async def test_a_path_no_operation_names_is_answered_with_a_signed_404(authority: SiteAuthority):
+    # Rejection path: the caller sends only the operations the site serves.
     response = await send_signed(
         authority.app,
         "GET",
@@ -153,7 +151,7 @@ async def test_a_path_no_contract_names_is_answered_with_a_signed_404(authority:
 
 
 async def test_a_known_path_under_another_method_is_answered_with_a_signed_405(authority: SiteAuthority):
-    # Rejection path: the typed client resolves only the routes the site serves.
+    # Rejection path: the caller sends only the operations the site serves.
     response = await send_signed(
         authority.app,
         "DELETE",
@@ -173,8 +171,8 @@ async def test_a_release_naming_no_reservation_is_refused_signed(authority: Site
     """The release's resource is the reservation its body names; a body naming
     none binds no resource, and is refused before any handler runs."""
 
-    # Rejection path: the typed client refuses to build a release naming no
-    # reservation.
+    # Rejection path: the caller derives the release's resource from its body before
+    # it sends, and refuses one naming no reservation.
     response = await send_signed(
         authority.app,
         "POST",
@@ -202,9 +200,9 @@ async def test_a_route_failing_after_authentication_is_answered_with_a_signed_50
         get_ledger=unreadable_ledger,
     )
 
-    with caplog.at_level(logging.ERROR), pytest.raises(SiteCapacityClientError) as failed:
-        await authority.client().snapshot()
+    with caplog.at_level(logging.ERROR), pytest.raises(RefusalError) as failed:
+        await authority.caller().call("snapshot")
 
     assert _refused_with(failed.value, 500)
-    assert str(failed.value) == ROUTE_FAILURE_DETAIL
+    assert failed.value.reason == ROUTE_FAILURE_DETAIL
     assert "internal detail" in caplog.text

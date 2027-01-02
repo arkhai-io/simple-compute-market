@@ -33,7 +33,6 @@ from compute_provisioning_ansible.runner import (
 )
 from types import SimpleNamespace
 
-from vm_provisioning_operator.models import HOST_DIAGNOSTICS_RESULT_KIND
 
 from vm_provisioning_adapter.codec import (
     VM_ADDRESS_UNKNOWN,
@@ -716,8 +715,8 @@ class TestBuildResultPayload:
         payload = build_result_payload(_output(ansible_result={"action": "list", "vms": []}))
         assert not set(VM_DIAGNOSTICS_FIELDS) & set(payload)
 
-    def test_a_diagnosis_result_is_of_the_kind_the_operator_client_reads(self):
-        assert vm_result_kind("diagnose") == HOST_DIAGNOSTICS_RESULT_KIND
+    def test_a_diagnosis_result_states_its_kind(self):
+        assert vm_result_kind("diagnose") == "vm_diagnose"
 
 
 class TestCredentials:

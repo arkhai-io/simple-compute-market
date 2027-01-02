@@ -114,6 +114,10 @@ The paths this change creates, each marked possible where its design decides whe
 
 ## Dependencies and Related Changes
 
+- **`establish-shared-sdk-contract`** converts both compute storefronts to a specification
+  and a generated client each. After it, this change merges two specifications and two
+  client packages into one, moves the provisioning service off using the VM storefront's
+  client for both, and its design reverifies against that change.
 - **Recorded as depending on `kit-owned-storefront-shell`**, gating implementation.
   That is the default order; the order against that change is settled in this
   change's design session (D4, Q1).

@@ -1,4 +1,4 @@
-"""API-credit agreement settlement and refunds through the canonical typed client.
+"""API-credit agreement settlement and refunds through the storefront's client.
 
 Routes, the admission core, SQLite persistence, the
 payment settlement service and the failure policy are real. The credits issuance
@@ -15,9 +15,8 @@ import json
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
-import httpx
 import pytest
-from fastapi import FastAPI
+from apicredits_storefront_client import RefusalError
 from market_arkhai_payments import (
     ARKHAI_PAYMENTS_MECHANISM,
     ArkhaiPaymentsConfig,
@@ -26,12 +25,10 @@ from market_arkhai_payments import (
 )
 from market_arkhai_payments.fixtures import FakePaymentsClient, build_signed_receipt, dispute_lifecycle
 from market_core.schemas import Agreement, SettlementOption, derive_settlement_option_id
-from market_identity import Ed25519Signer, TrustedIdentitySet
-from storefront_client import StorefrontClient, StorefrontClientError
+from market_identity import Ed25519Signer
 
 import apicredits_storefront.container as _container
-from apicredits_storefront.controllers.settle_controller import router, settlements_router
-from tests.admission import admitted
+from tests.admission import application, client_of
 from apicredits_storefront.services.fulfillment_service import build_api_credit_failure_policy
 from apicredits_storefront.services.payment_settlement_service import (
     ApiCreditPaymentSettlementService,
@@ -177,20 +174,16 @@ async def harness(tmp_path):
         _container.resolved_sqlite_client = db
         _container.resolved_marketplace_signer = SELLER
         _container.resolved_settlement_composition = composition
-        app = FastAPI()
-        app.include_router(router)
-        app.include_router(settlements_router)
-        transport = httpx.ASGITransport(app=admitted(app))
-        publishers = TrustedIdentitySet(identities=(SELLER.identity,))
+        app = application()
         built = SimpleNamespace(
+            app=app,
             db=db,
             data=data,
             payments=payments,
+            composition=composition,
             issuer=issuer,
-            buyer=StorefrontClient("http://test", signer=BUYER, caller_role="buyer",
-                                   expected_publishers=publishers, transport=transport),
-            seller=StorefrontClient("http://test", signer=SELLER, caller_role="seller",
-                                    expected_publishers=publishers, transport=transport),
+            buyer=client_of(app, BUYER, "buyer", publisher=SELLER.identity),
+            seller=client_of(app, SELLER, "seller", publisher=SELLER.identity),
         )
         built.serve = lambda signer=SERVICE: payments.serve(
             build_signed_receipt(signer=signer, mandate=data.mandate)
@@ -216,15 +209,15 @@ async def harness(tmp_path):
 
 
 async def _status_code(call) -> int:
-    with pytest.raises(StorefrontClientError) as exc:
+    with pytest.raises(RefusalError) as exc:
         await call()
-    return exc.value.status_code
+    return exc.value.status
 
 
 async def test_a_verified_receipt_issues_credits_once(harness):
     h = await harness()
     pending = await h.buyer.settle_agreement(NEGOTIATION)
-    assert pending.pending and pending.retryable
+    assert pending.status == "pending" and pending.retryable
     assert h.issuer.issued == []
     assert await h.db.load_settlement_evidence(negotiation_id=NEGOTIATION) is None
     assert await h.db.load_issuance_progress(reference=NEGOTIATION) is None

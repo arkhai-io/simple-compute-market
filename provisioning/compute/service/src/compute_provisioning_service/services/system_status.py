@@ -23,6 +23,7 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
 
+import httpx
 import injected_time
 
 from compute_provisioning import JobExecutorTable
@@ -39,7 +40,7 @@ from compute_provisioning_contracts import (
 from market_core import envelope
 from market_identity import TrustedIdentitySet
 from sqlalchemy import text
-from storefront_client import StorefrontClient, StorefrontClientError
+from vm_storefront_client import RefusalError, signed_client, unsigned_client
 
 #: The kind of the detail a component carries when its provider failed.
 COMPONENT_FAILURE_KIND = "compute_provisioning.status.component_failure"
@@ -109,7 +110,8 @@ class SystemStatusService:
     principal it trusts, raising ``RuntimeError`` when they are misconfigured.
     ``components`` are the readiness components composition contributed.
     ``event_delivery`` and ``capacity_reservation_watchdog`` report whether
-    each worker's timer is paused.
+    each worker's timer is paused. ``storefront_transport`` replaces the network
+    to the storefront for a test.
     """
 
     def __init__(
@@ -124,6 +126,7 @@ class SystemStatusService:
         identity_resolver: Callable[[], Any],
         event_delivery: Any,
         capacity_reservation_watchdog: Any,
+        storefront_transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self._settings = settings
         self._session_factory = session_factory
@@ -134,6 +137,7 @@ class SystemStatusService:
         self._job_executors = job_executors
         self._components = tuple(components)
         self._identity_resolver = identity_resolver
+        self._storefront_transport = storefront_transport
 
     def version(self) -> VersionResponse:
         """The service version and the configuration profiles it loaded."""
@@ -240,18 +244,22 @@ class SystemStatusService:
 
         Authentication uses the service's own signer under the ``service``
         role and verifies the response against the storefront principal this
-        service pins.
+        service pins. Both reads go through the VM storefront's client, for a
+        bare-metal storefront too: neither answer is read into the VM's class.
         """
         storefront_url = str(getattr(self._settings, "storefront_url", "") or "").rstrip("/")
         if not storefront_url:
             return {"storefront": "unconfigured", "storefront_auth": "unconfigured"}
 
         try:
-            async with StorefrontClient(base_url=storefront_url) as storefront:
-                await storefront.get_health()
+            async with unsigned_client(
+                storefront_url, transport=self._storefront_transport
+            ) as storefront:
+                health = await storefront.get_health_without_preload_content()
+                health.json()  # A 200 that is not JSON is some other server's.
             reachable = "ok"
-        except StorefrontClientError as exc:
-            reachable = f"http_{exc.status_code}" if exc.status_code else "error"
+        except RefusalError as exc:
+            reachable = f"http_{exc.status}"
         except Exception as exc:
             reachable = _transport_failure(exc)
         if reachable != "ok":
@@ -262,21 +270,17 @@ class SystemStatusService:
         except RuntimeError:
             return {"storefront": "ok", "storefront_auth": "configuration_error"}
         try:
-            async with StorefrontClient(
-                base_url=storefront_url,
+            async with signed_client(
+                storefront_url,
                 signer=identity.signer,
-                caller_role="service",
-                expected_publishers=TrustedIdentitySet(
-                    identities=(identity.storefront_principal,)
-                ),
+                role="service",
+                trusted=TrustedIdentitySet(identities=(identity.storefront_principal,)),
+                transport=self._storefront_transport,
             ) as storefront:
-                await storefront.get_system_status()
+                await storefront.get_system_status_without_preload_content()
             authenticated = "ok"
-        except StorefrontClientError as exc:
-            if exc.status_code in (401, 403):
-                authenticated = "unauthorized"
-            else:
-                authenticated = f"http_{exc.status_code}" if exc.status_code else "error"
+        except RefusalError as exc:
+            authenticated = "unauthorized" if exc.status in (401, 403) else f"http_{exc.status}"
         except Exception as exc:
             authenticated = f"error: {type(exc).__name__}"
         return {"storefront": "ok", "storefront_auth": authenticated}

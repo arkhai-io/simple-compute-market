@@ -26,15 +26,11 @@ from datetime import datetime, timedelta, timezone
 import httpx
 import pytest
 from compute_delivery import ProbeObservation
-from core_buyer.negotiation_client import AuthenticatedHTTPError
 from core_storefront import StorefrontFulfillmentContext, StorefrontFulfillmentPorts
-from loopback import serving
 from market_deal_lifecycle_contracts.models import Rejected
 from market_deal_servicing import Classification, EndSession, FinalRequest
 from market_deal_servicing.evidence import EvidenceSession, transaction
 from market_identity import TrustedIdentitySet, canonical_json
-from market_site_client import SiteCapacityClientError
-from storefront_client import StorefrontClient
 from test_http_settlement import (
     ADMIN_SIGNER,
     BUYER_SIGNER,
@@ -43,9 +39,9 @@ from test_http_settlement import (
     _accepted_runtime,
     _app,
     _CapacityClient,
-    _fulfillment_client,
     _payment_deal,
     _ProvisioningClient,
+    _buying,
     _settle_body,
 )
 from market_arkhai_payments.fixtures import build_signed_receipt
@@ -55,6 +51,8 @@ from arkhai_bare_metal_storefront.fulfillment_service import (
     fulfill_bare_metal,
 )
 from arkhai_bare_metal_storefront.models import BareMetalSettleRequest
+from bare_metal_storefront_client import RefusalError, request_identity, signed_client
+from served_storefront import run_cycle, served
 
 BUYER = BUYER_SIGNER.identity
 
@@ -191,10 +189,12 @@ async def _administrator(runtime):
     """The served storefront's administrator, its timers held for the test."""
     app = _app(runtime)
     async with app.router.lifespan_context(app):
-        async with StorefrontClient(
-            "http://seller", signer=ADMIN_SIGNER, caller_role="admin",
-            expected_publishers=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
-            transport=httpx.ASGITransport(app=app),
+        async with signed_client(
+            "http://seller",
+            signer=ADMIN_SIGNER,
+            role="admin",
+            trusted=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
+            transport=served(app),
         ) as admin:
             await admin.admin_pause_lifecycle_loops()
             yield admin
@@ -221,7 +221,7 @@ async def test_a_deal_waiting_for_its_start_is_claimed_re_checked_and_driven_at_
     object.__setattr__(runtime, "escrow_verifier", counted)
     provisioning.begin_fulfillment = observed_begin
     async with _administrator(runtime) as admin:
-        stepped = await admin.admin_run_lifecycle_cycle("delivery-recovery")
+        stepped = await run_cycle(admin, "delivery-recovery")
 
     assert stepped["redriven"] == 1
     # The escrow was read from the chain again before anything was begun —
@@ -239,7 +239,7 @@ async def test_a_deal_another_drive_holds_is_skipped(tmp_path) -> None:
 
     async with _administrator(runtime) as admin:
         async with runtime.lifecycle.lock(negotiation_id):
-            stepped = await admin.admin_run_lifecycle_cycle("delivery-recovery")
+            stepped = await run_cycle(admin, "delivery-recovery")
 
     assert stepped["redriven"] == 0
     assert runtime.fulfillment_client.begin_calls == []
@@ -255,7 +255,7 @@ async def test_a_deal_whose_escrow_does_not_verify_is_not_driven(tmp_path, caplo
     object.__setattr__(runtime, "escrow_verifier", reclaimed)
     with caplog.at_level(logging.WARNING):
         async with _administrator(runtime) as admin:
-            stepped = await admin.admin_run_lifecycle_cycle("delivery-recovery")
+            stepped = await run_cycle(admin, "delivery-recovery")
 
     assert stepped["redriven"] == 0
     assert [
@@ -277,7 +277,7 @@ async def test_an_end_recorded_while_a_deal_waits_is_never_re_driven(tmp_path) -
     assert _record(runtime, negotiation_id).progress == "end_recorded"
 
     async with _administrator(runtime) as admin:
-        stepped = await admin.admin_run_lifecycle_cycle("delivery-recovery")
+        stepped = await run_cycle(admin, "delivery-recovery")
 
     assert stepped["redriven"] == 0
     assert runtime.fulfillment_client.begin_calls == []
@@ -292,7 +292,7 @@ async def test_a_lost_reserve_acknowledgement_is_replayed_by_its_placement_key(
         async def reserve(self, **request):
             reserved = await super().reserve(**request)
             if len(self.reserve_calls) == 1:
-                raise SiteCapacityClientError("connection reset", status_code=None)
+                raise httpx.ReadError("connection reset")
             return reserved
 
     runtime, negotiation_id = await _verified(tmp_path, capacity=LostAcknowledgement())
@@ -396,23 +396,23 @@ def _end_recorded(runtime, negotiation_id) -> None:
 
 
 async def test_an_exact_access_retry_after_an_end_reads_again_and_is_refused(tmp_path) -> None:
-    """The buyer's transport repeats one request identity: the exact retry
+    """The buyer repeats one request exactly: the exact retry
     reads access again, and once an end is journaled it is refused rather
     than replayed. The route re-runs, so its reservation records no body."""
     runtime, negotiation_id = await _verified(tmp_path)
     await _deliver(runtime, negotiation_id)
     request_id = "access-retry-1"
-    with serving(_app(runtime)) as base_url:
-        buyer = _fulfillment_client(base_url)
-        first = buyer.access(negotiation_id, request_id=request_id)
-        retried = buyer.access(negotiation_id, request_id=request_id)
+    repeated = request_identity(request_id=request_id, origin=int(time.time()))
+    async with _buying(_app(runtime)) as buyer:
+        first = await buyer.get_fulfillment_access(negotiation_id, _headers=repeated)
+        retried = await buyer.get_fulfillment_access(negotiation_id, _headers=repeated)
         _end_recorded(runtime, negotiation_id)
-        with pytest.raises(AuthenticatedHTTPError) as refused:
-            buyer.access(negotiation_id, request_id=request_id)
+        with pytest.raises(RefusalError) as refused:
+            await buyer.get_fulfillment_access(negotiation_id, _headers=repeated)
 
     assert first == retried
-    assert (first["method"], first["username"]) == ("ssh", "tenant-a")
-    assert refused.value.status_code == 410
+    assert (first.method, first.username) == ("ssh", "tenant-a")
+    assert refused.value.status == 410
     with sqlite3.connect(runtime.db.db_path) as conn:
         resolution, status, body = conn.execute(
             "SELECT resolution, outcome_status, outcome_body FROM authenticated_request_replay "

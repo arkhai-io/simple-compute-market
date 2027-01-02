@@ -13,10 +13,8 @@ import dataclasses
 import sqlite3
 from datetime import datetime, timezone
 
-import httpx
 import pytest
 from market_identity import TrustedIdentitySet
-from storefront_client import StorefrontClient
 
 from arkhai_bare_metal_storefront.domain_runtime import get_market_domain_contract
 from arkhai_bare_metal_storefront.publication import BareMetalPublicationCycle
@@ -38,6 +36,8 @@ from test_publication_cycle import (
     member,
     pool,
 )
+from bare_metal_storefront_client import BareMetalStorefrontClient, signed_client, unsigned_client
+from served_storefront import run_cycle, served
 
 pytestmark = pytest.mark.asyncio
 
@@ -97,13 +97,13 @@ def _publishing_runtime(tmp_path, monkeypatch):
     )
 
 
-def _admin(app) -> StorefrontClient:
-    return StorefrontClient(
+def _admin(app) -> BareMetalStorefrontClient:
+    return signed_client(
         "http://seller",
         signer=ADMIN_SIGNER,
-        caller_role="admin",
-        expected_publishers=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
-        transport=httpx.ASGITransport(app=app),
+        role="admin",
+        trusted=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
+        transport=served(app),
     )
 
 
@@ -112,19 +112,17 @@ async def test_a_buyer_reads_the_release_condition_an_alkahest_listing_advertise
 ):
     app = _app(_publishing_runtime(tmp_path, monkeypatch))
     async with app.router.lifespan_context(app):
-        async with _admin(app) as admin, StorefrontClient(
-            "http://seller", transport=httpx.ASGITransport(app=app)
-        ) as public:
-            report = await admin.admin_run_lifecycle_cycle("publication")
+        async with _admin(app) as admin, unsigned_client("http://seller", transport=served(app)) as public:
+            report = await run_cycle(admin, "publication")
             (published,) = [
                 item for item in report["actions"] if item["action"] == "publish"
             ]
             listing = await public.get_listing(str(published["listing_id"]))
 
-    assert [escrow["chain_name"] for escrow in listing.extra["accepted_escrows"]] == [
+    assert [escrow["chain_name"] for escrow in listing.to_dict()["accepted_escrows"]] == [
         "anvil"
     ]
-    assert listing.extra["demands"] == [RECIPIENT_CONDITION]
+    assert listing.to_dict()["demands"] == [RECIPIENT_CONDITION]
 
 
 async def test_a_published_listing_holds_the_injected_instant(
@@ -136,7 +134,7 @@ async def test_a_published_listing_holds_the_injected_instant(
     app = _app(runtime)
     async with app.router.lifespan_context(app):
         async with _admin(app) as admin:
-            report = await admin.admin_run_lifecycle_cycle("publication")
+            report = await run_cycle(admin, "publication")
     (published,) = [item for item in report["actions"] if item["action"] == "publish"]
 
     instant = datetime.fromtimestamp(injected_source.now(), timezone.utc).isoformat()

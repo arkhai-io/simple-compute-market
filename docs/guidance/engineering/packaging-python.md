@@ -18,7 +18,9 @@ Every distribution builds its wheel from exactly one import package, at
 
 Nothing in the build configuration remaps, includes, or excludes files, so a module
 added under `src/<package>` ships without a packaging edit, and the installed name is
-the directory name.
+the directory name. The one thing it may name is a folder of
+[generated code](generated-code.md) inside the package, which a build backend that leaves
+out what version control ignores would otherwise omit.
 
 ## Data files live inside the package
 

@@ -28,6 +28,7 @@ from market_storefront.domain_runtime import (
 from market_storefront.utils import config as storefront_config
 from market_storefront.utils import sqlite_client as sqlite_module
 from market_storefront.utils.migrations import migrate_storefront_database
+from tests.admission import run_cycle, system_status
 from tests._settings_overrides import replaced_setting
 from tests.credential_files import credential_file
 from tests.integration.test_degraded_startup import (
@@ -106,8 +107,8 @@ async def test_a_seller_trading_on_two_chains_uses_each_chains_own_book(
         async with app.router.lifespan_context(app):
             async with _admin(app) as admin:
                 await admin.admin_pause_lifecycle_loops()
-                probed = await admin.admin_run_lifecycle_cycle("alkahest-chain-probe")
-                status = await admin.get_system_status()
+                probed = await run_cycle(admin, "alkahest-chain-probe")
+                status = await system_status(admin)
 
     (policy,) = chains.policies
     assert {chain.name: chain.address_book for chain in policy.chains} == {

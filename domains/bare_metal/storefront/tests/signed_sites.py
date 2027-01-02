@@ -3,12 +3,12 @@
 A storefront verifies each site's responses against the site's service-peer
 principals, so a test that follows a rotation needs a site whose signing
 principal it can change between calls. Each :class:`SignedSite` answers the
-resource-pool projection and its version, as the capacity client reads them,
-and a lease read, as the provisioning client does. It admits a request as the
-site's admission core does, under ``kit/identity``'s version 3 profile: verified
-over the exact query and body bytes received, stating the route's own operation
-and resource, and addressed to the site's current ``signer``; and it signs every
-answer, a refusal included, as that signer over the request.
+resource-pool projection, its version, a capacity-bucket projection of no bucket,
+and a lease read. It admits a request as the site's admission core does, under
+``kit/identity``'s version 3 profile: verified over the exact query and body bytes
+received, stating the route's own operation and resource, and addressed to the
+site's current ``signer``; and it signs every answer, a refusal included, as that
+signer over the request.
 :class:`SignedSites` serves several by host through one transport, and builds
 the storefront's site clients over it, the production clients with only their
 transport replaced.
@@ -25,8 +25,9 @@ from typing import Any
 
 import httpx
 import injected_time
-from compute_provisioning_client import ComputeProvisioningClient
-from compute_provisioning_contracts import PROVISIONING_ROUTE_TABLE
+from compute_provisioning_client import ProvisioningSite
+from compute_provisioning_client.fixtures.service import build_answer, requested_operation
+from compute_provisioning_contracts import COMPUTE_PROVISIONING_CONTRACT_VERSION
 from market_identity import (
     RequestBinding,
     Signer,
@@ -34,10 +35,8 @@ from market_identity import (
     stated_request_binding,
     verify_market_request,
 )
-from market_site_client import SiteCapacityClient
-from market_site_client.client import resolve_capacity_route
 
-from arkhai_bare_metal_storefront.site_clients import SiteClientFactories
+from arkhai_bare_metal_storefront.site_clients import SiteClientFactories, SiteTrust
 from source_sites import listing_source_projection
 
 _CAPACITY_PREFIX = "/api/v1/capacity/"
@@ -52,28 +51,33 @@ class SignedSite:
 
     def answer(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
-        sent = json.loads(request.content) if request.content else None
+        operation, resource = requested_operation(request)
         if path.startswith(_CAPACITY_PREFIX):
             if path.endswith("/version"):
                 body: Any = {
                     "revision": self.projection["revision"],
                     "digest": self.projection["digest"],
                 }
+            elif path.endswith("/site-capacity-buckets"):
+                body = {
+                    "revision": self.projection["revision"],
+                    "digest": self.projection["digest"],
+                    "capacity_buckets": [],
+                }
             else:
                 body = self.projection
-            operation, resource = resolve_capacity_route(request.method, path, sent)
         else:
             reservation = path.rstrip("/").rsplit("/", 1)[-1]
-            body = {
-                "capacity_reservation_id": reservation,
-                "deal_ref": {"negotiation_id": "negotiation-1"},
-                "offering_mode": "bare_metal",
-                "executor_target": "machine-1",
-                "lease_end_utc": "2030-01-01T00:00:00+00:00",
-                "status": "active",
-            }
-            contract, resource = PROVISIONING_ROUTE_TABLE.resolve(request.method, path, sent)
-            operation = contract.operation
+            body = build_answer(
+                "Lease",
+                contract_version=COMPUTE_PROVISIONING_CONTRACT_VERSION,
+                capacity_reservation_id=reservation,
+                deal_ref={"negotiation_id": "negotiation-1"},
+                offering_mode="bare_metal",
+                executor_target="machine-1",
+                lease_end_utc="2030-01-01T00:00:00+00:00",
+                status="active",
+            )
         stated = stated_request_binding(method=request.method, headers=request.headers)
         if stated is None:
             return httpx.Response(400, json={"detail": "no request identity"})
@@ -127,15 +131,8 @@ class SignedSites:
     def factories(self) -> SiteClientFactories:
         """The storefront's production site clients, over this transport."""
         transport = self.transport()
-        return SiteClientFactories(
-            capacity=lambda url, signer, authorities: SiteCapacityClient(
-                url, signer, authorities, transport=transport
-            ),
-            fulfillment=lambda url, signer, authorities: ComputeProvisioningClient(
-                url,
-                signer=signer,
-                caller_role="seller",
-                expected_authorities=authorities,
-                transport=transport,
-            ),
-        )
+
+        def site(url: str, signer: Signer, authorities: SiteTrust) -> ProvisioningSite:
+            return ProvisioningSite(url, signer=signer, trusted=authorities, transport=transport)
+
+        return SiteClientFactories(capacity=site, fulfillment=site)

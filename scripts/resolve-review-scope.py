@@ -60,12 +60,6 @@ PROJECTS: dict[str, Project] = {
     "kit/site": Project(
         "kit/site", "arkhai-kit-site", ("kit/site/tests",), ("dist-kits",)
     ),
-    "kit/site-client": Project(
-        "kit/site-client",
-        "arkhai-kit-site-client",
-        ("kit/site-client/tests",),
-        ("dist-kits",),
-    ),
     "kit/resource-pools": Project(
         "kit/resource-pools",
         "arkhai-kit-resource-pools",
@@ -95,12 +89,6 @@ PROJECTS: dict[str, Project] = {
         "arkhai-core-registry",
         ("core/registry/tests",),
         ("dist-arkhai-core-registry",),
-    ),
-    "core/storefront-client": Project(
-        "core/storefront-client",
-        "arkhai-core-storefront-client",
-        ("core/storefront-client/tests",),
-        ("dist-storefront-client",),
     ),
     "core/buyer": Project(
         "core/buyer",
@@ -150,6 +138,30 @@ PROJECTS: dict[str, Project] = {
         ("domains/apicredits/service/tests",),
         ("dist",),
     ),
+    "domains/apicredits/storefront-client": Project(
+        "domains/apicredits/storefront-client",
+        "arkhai-apicredits-storefront-client",
+        ("domains/apicredits/storefront-client/tests",),
+        ("dist",),
+    ),
+    "domains/apicredits/service-client": Project(
+        "domains/apicredits/service-client",
+        "arkhai-apicredits-service-client",
+        ("domains/apicredits/service-client/tests",),
+        ("dist",),
+    ),
+    "domains/vms/storefront-client": Project(
+        "domains/vms/storefront-client",
+        "arkhai-vms-storefront-client",
+        ("domains/vms/storefront-client/tests",),
+        ("dist",),
+    ),
+    "domains/bare_metal/storefront-client": Project(
+        "domains/bare_metal/storefront-client",
+        "arkhai-bare-metal-storefront-client",
+        ("domains/bare_metal/storefront-client/tests",),
+        ("dist",),
+    ),
     "domains/vms/storefront": Project(
         "domains/vms/storefront",
         "arkhai-vms-storefront",
@@ -192,7 +204,6 @@ PROJECTS: dict[str, Project] = {
         ("provisioning/compute/service/tests",),
         (
             "dist-compute-provisioning-service",
-            "dist-storefront-client",
             "dist-core",
         ),
         (
@@ -217,16 +228,18 @@ IMPACT_EXPANSION: dict[str, tuple[str, ...]] = {
         "core/registry",
         "core/buyer",
         "core/storefront",
-        "core/storefront-client",
         "kit/settlement-runtime",
         "kit/config",
         "kit/policy",
-        "kit/site-client",
         "domains/vms/buyer",
         "domains/apicredits/buyer",
         "domains/vms/domain",
         "domains/apicredits",
         "domains/apicredits/service",
+        "domains/apicredits/service-client",
+        "domains/apicredits/storefront-client",
+        "domains/vms/storefront-client",
+        "domains/bare_metal/storefront-client",
         "domains/vms/storefront",
         "domains/apicredits/storefront",
         "domains/bare_metal/storefront",
@@ -244,17 +257,14 @@ IMPACT_EXPANSION: dict[str, tuple[str, ...]] = {
         "domains/vms/storefront",
         "e2e-tests",
     ),
-    "core/storefront-client": (
+    "domains/vms/storefront-client": (
+        "domains/vms/buyer",
         "domains/vms/storefront",
-        "domains/vms/provisioning/adapter",
-        "domains/bare_metal/provisioning/adapter",
         "provisioning/compute/service",
         "e2e-tests",
     ),
-    "kit/site-client": (
-        "domains/apicredits/storefront",
-        "domains/vms/storefront",
-        "domains/bare_metal/provisioning/adapter",
+    "domains/bare_metal/storefront-client": (
+        "domains/bare_metal/storefront",
         "provisioning/compute/service",
         "e2e-tests",
     ),

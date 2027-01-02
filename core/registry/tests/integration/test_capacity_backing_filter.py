@@ -1,4 +1,4 @@
-"""Capacity backing through the canonical `RegistryClient` and the real app.
+"""Capacity backing through the registry's client and the real app.
 
 A compute listing publishes whether an admission authority stands behind it,
 and a buyer can filter on it exactly: a listing that does not publish the field
@@ -9,19 +9,19 @@ from __future__ import annotations
 
 import pytest
 
-from registry_client import ListingRequest
+from tests.integration.conftest import publication, read_listing, search_listings
 
 pytestmark = pytest.mark.asyncio
 
 
 def _listing(
     listing_id: str, backing: str | None, *, offering_mode: str = "vm"
-) -> ListingRequest:
+) -> dict:
     resource = {"gpu_model": "H200", "region": "us-west", "offering_mode": offering_mode}
     if backing is not None:
         resource["capacity_backing"] = backing
-    return ListingRequest(
-        listing_id=listing_id,
+    return publication(
+        listing_id,
         listing_resource=resource,
         accepted_escrows=[
             {
@@ -36,8 +36,7 @@ def _listing(
 
 
 async def _ids(registry_client, **filters) -> set[str]:
-    page = await registry_client.list_listings(limit=100, **filters)
-    return {str(row.id) for row in page.listings}
+    return {listing["listing_id"] for listing in await search_listings(registry_client, limit=100, filters=filters)}
 
 
 async def test_backed_and_unbacked_listings_share_one_catalogue(registry_client):
@@ -70,9 +69,9 @@ async def test_a_bare_metal_listing_is_found_by_its_own_backing_alone(registry_c
 async def test_the_published_value_round_trips(registry_client):
     await registry_client.publish_listing(_listing("unbacked-2", "unbacked"))
 
-    fetched = await registry_client.get_listing("unbacked-2")
+    fetched = await read_listing(registry_client, "unbacked-2")
 
-    assert fetched.listing_resource["capacity_backing"] == "unbacked"
+    assert fetched["listing_resource"]["capacity_backing"] == "unbacked"
 
 
 async def test_a_listing_republished_with_its_backing_becomes_findable(

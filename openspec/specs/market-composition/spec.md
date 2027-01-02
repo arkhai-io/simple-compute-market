@@ -1118,6 +1118,9 @@ implementation of a control it binds. The stage-event read's route service MUST 
 one page of the log and MUST NOT serve an event stream: it MUST refuse, with 400 after
 admission and before reading the log, a request whose `stream` parameter is other than
 `false`, and MUST choose the page from the signed query alone, reading no request header.
+A read whose page is empty MUST be held for the seconds its signed `wait_seconds` states,
+none by default and at most 30, and answered as soon as the storefront's process writes an
+event the read's filters match; one still empty when they end MUST be answered empty.
 Force-accept MUST answer a listing-source refusal as every negotiation route does: 409
 for a declared mismatch or taken capacity, 503 for a source that cannot be confirmed.
 
@@ -1131,8 +1134,8 @@ for a declared mismatch or taken capacity, 503 for a source that cannot be confi
 #### Scenario: A domain gains a control
 
 - **WHEN** a storefront that lacked a deal control needs it
-- **THEN** it binds the kit route service and reaches it through the canonical client
-  method every other domain uses
+- **THEN** it binds the kit route service, and its client reaches it by the method name every
+  other domain's client has
 
 #### Scenario: An event read carries a parameter the signature does not bind
 
@@ -1144,6 +1147,13 @@ for a declared mismatch or taken capacity, 503 for a source that cannot be confi
 
 - **WHEN** an administrator's signed stage-event read carries `stream=true`
 - **THEN** every storefront refuses it with a signed 400 before reading the log
+
+#### Scenario: An event read waits for its event
+
+- **WHEN** an administrator's signed stage-event read finds no event after its `since_id`
+  and carries `wait_seconds=30`, and the storefront writes a matching event two seconds
+  later
+- **THEN** every storefront answers the read with that event then, not when the wait ends
 
 #### Scenario: An event read carries a Last-Event-ID header
 
@@ -1313,7 +1323,7 @@ MUST remain distinguishable from a running loop whose last cycle failed.
 
 ### Requirement: Storefront time is configured and set through one kit route service
 
-Every storefront MUST install its process time source from `[Time] source`, `"wall"` by default or `"injected"`. Under injected time, every storefront MUST bind one framework-free route service from the storefront kit at `POST /api/v1/admin/time`, behind its administrator authentication, taking `{"now": <Unix seconds>}` and answering `{"source": "injected", "now": <Unix seconds>}`, refusing an earlier instant with `409 time_moves_forward` and an invalid body with `422 invalid_time`. Every storefront's signed system status, `GET /api/v1/system/status`, MUST carry the time section. The canonical storefront client MUST offer the setting call and read the time section through its system status read for every domain.
+Every storefront MUST install its process time source from `[Time] source`, `"wall"` by default or `"injected"`. Under injected time, every storefront MUST bind one framework-free route service from the storefront kit at `POST /api/v1/admin/time`, behind its administrator authentication, taking `{"now": <Unix seconds>}` and answering `{"source": "injected", "now": <Unix seconds>}`, refusing an earlier instant with `409 time_moves_forward` and an invalid body with `422 invalid_time`. Every storefront's signed system status, `GET /api/v1/system/status`, MUST carry the time section. Every storefront's client MUST offer the setting call, `set_time`, and read the time section through its system status read.
 
 #### Scenario: A lane sets a storefront's time
 
@@ -1322,7 +1332,7 @@ Every storefront MUST install its process time source from `[Time] source`, `"wa
 
 #### Scenario: Both compute storefronts bind one route
 
-- **WHEN** the harness sets time on the VM and the bare-metal storefront through the canonical client
+- **WHEN** the harness sets time on the VM and the bare-metal storefront through each one's client
 - **THEN** both answer at the same path with the same shape
 
 #### Scenario: A wall-time storefront

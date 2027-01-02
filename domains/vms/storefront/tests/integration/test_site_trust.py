@@ -31,11 +31,9 @@ from typing import Any
 
 import httpx
 import pytest
-from compute_provisioning_client import (
-    ComputeProvisioningAuthenticationError,
-    ComputeProvisioningClient,
-)
-from compute_provisioning_contracts import PROVISIONING_ROUTE_TABLE, LeaseState
+from compute_provisioning_client import ProvisioningSite, RefusalError, Unverified
+from compute_provisioning_client.fixtures.service import build_answer, requested_operation
+from compute_provisioning_contracts import COMPUTE_PROVISIONING_CONTRACT_VERSION, LeaseState
 from core_storefront.identity_authority import SERVICE_PEER_AUTHORITY
 from core_storefront.service_peers import ServicePeerTrust
 from fastapi import FastAPI
@@ -54,12 +52,9 @@ from market_identity import (
     sign_rotation,
     verify_market_request,
 )
-from market_site_client import SiteCapacityClient
-from storefront_client.client import StorefrontClient, StorefrontClientError
+from vm_storefront_client import RefusalError, VmStorefrontClient, request_identity
 
 import market_storefront.container as container
-from market_storefront.admission import install_admission
-from market_storefront.controllers.admin_controller import router as admin_router
 from market_storefront.domain_runtime import (
     build_vm_storefront_domain,
     build_vm_storefront_registry,
@@ -69,6 +64,7 @@ from market_storefront.services import capacity_client
 from market_storefront.services.fulfillment_service import terminate_vm_lease
 from market_storefront.utils.migrations import migrate_storefront_database
 from market_storefront.utils.sqlite_client import SQLiteClient
+from tests.admission import application, client_of, retire, rotate, run_cycle, send_signed, served
 from tests._settings_overrides import replaced_setting, settings_overrides
 from tests.fake_site import FakeSite
 
@@ -110,10 +106,10 @@ class _FulfillmentSurface:
         path = request.url.path
         sent = json.loads(request.content) if request.content else None
         signer = self.site.signer
-        contract, resource = PROVISIONING_ROUTE_TABLE.resolve(request.method, path, sent)
+        operation, resource = requested_operation(request)
         binding = RequestBinding(
             method=request.method,
-            operation=contract.operation,
+            operation=operation,
             resource=resource,
             request_id=request.headers["Market-Request-ID"],
         )
@@ -127,27 +123,31 @@ class _FulfillmentSurface:
         verified = verification.request
         if verified is None:
             return _signed(signer, binding, 401, {"detail": verification.code.value})
-        if (verified.operation, verified.resource) != (contract.operation, resource):
+        if (verified.operation, verified.resource) != (operation, resource):
             return _signed(signer, binding, 400, {"code": "operation_mismatch"})
         if not verified.addressed_to(signer.identity):
             return _signed(signer, binding, 421, {"code": "audience_mismatch"})
         if path.endswith("/terminate"):
             reservation = path.split("/")[-2]
             self.terminations.append((reservation, sent.get("reason")))
-            body = {
-                "capacity_reservation_id": reservation,
-                "deal_ref": {"negotiation_id": "negotiation-1"},
-                "offering_mode": "vm",
-                "executor_target": "host-1",
-                "lease_end_utc": "2030-01-01T00:00:00+00:00",
-                "status": "releasing",
-            }
+            body = build_answer(
+                "Lease",
+                contract_version=COMPUTE_PROVISIONING_CONTRACT_VERSION,
+                capacity_reservation_id=reservation,
+                deal_ref={"negotiation_id": "negotiation-1"},
+                offering_mode="vm",
+                executor_target="host-1",
+                lease_end_utc="2030-01-01T00:00:00+00:00",
+                status="releasing",
+            )
         else:
-            body = {
-                "fulfillment_id": path.split("/")[-2],
-                "capacity_reservation_id": "reservation-1",
-                "state": "active",
-            }
+            body = build_answer(
+                "FulfillmentStatus",
+                contract_version=COMPUTE_PROVISIONING_CONTRACT_VERSION,
+                fulfillment_id=path.split("/")[-2],
+                capacity_reservation_id="reservation-1",
+                state="active",
+            )
         return _signed(signer, binding, 200, body)
 
 
@@ -172,7 +172,7 @@ def _signed(
 
 @dataclass
 class World:
-    admin: StorefrontClient
+    admin: VmStorefrontClient
     app: FastAPI
     runtime: Any
     fulfillment: Any
@@ -219,19 +219,18 @@ async def world(tmp_path) -> AsyncIterator[World]:
     saved = {name: getattr(container, name) for name in _CONTAINER_FIELDS}
 
     def site_client(site, signer):
-        return SiteCapacityClient(
+        return ProvisioningSite(
             site.url,
             signer=signer,
-            expected_authorities=site.expected_authorities,
+            trusted=site.expected_authorities,
             transport=sites[site.site_id].transport(),
         )
 
     def provisioning_client(site_id, url, signer, authorities):
-        return ComputeProvisioningClient(
+        return ProvisioningSite(
             url,
             signer=signer,
-            caller_role="seller",
-            expected_authorities=authorities,
+            trusted=authorities,
             transport=surfaces[site_id].transport(),
         )
 
@@ -272,16 +271,8 @@ async def world(tmp_path) -> AsyncIterator[World]:
             fulfillment = capacity_client.build_fulfillment_client(
                 runtime.client(), client_factory=provisioning_client
             )
-            app = FastAPI()
-            app.include_router(admin_router)
-            app = install_admission(app)
-            async with StorefrontClient(
-                "http://test",
-                transport=httpx.ASGITransport(app=app),
-                signer=_ADMIN,
-                caller_role="admin",
-                expected_publishers=_pins(_STOREFRONT),
-            ) as admin:
+            app = application()
+            async with client_of(app, _ADMIN, "admin", publisher=_STOREFRONT.identity) as admin:
                 yield World(
                     admin=admin,
                     app=app,
@@ -300,7 +291,7 @@ async def _responses_verify(world: World, site_id: str, signer: Ed25519Signer) -
     ``signer``, verify: the cycle reports the site's resource-pool projection
     `loaded` only when the poll's response verified."""
     world.sites[site_id].signer = signer
-    cycle = await world.admin.admin_run_lifecycle_cycle("site-projections")
+    cycle = await run_cycle(world.admin, "site-projections")
     family = cycle["sites"][site_id]["resource_pool"]
     return family["state"] == "loaded" and family["last_error"] is None
 
@@ -312,7 +303,8 @@ async def _fulfillment_verifies(
     world.sites[site_id].signer = signer
     try:
         status = await world.fulfillment.get_fulfillment_status("fulfillment-1", site_id=site_id)
-    except ComputeProvisioningAuthenticationError:
+    except RefusalError as refusal:
+        assert refusal.unverified is Unverified.PROOF_FAILED
         return False
     assert status.state == "active"
     return True
@@ -321,20 +313,16 @@ async def _fulfillment_verifies(
 async def _callback_accepted(world: World, signer: Ed25519Signer, reservation: str) -> bool:
     """Whether the home site's ``capacity_released`` callback, signed by
     ``signer``, is authenticated and applied."""
-    async with StorefrontClient(
-        "http://test",
-        transport=httpx.ASGITransport(app=world.app),
-        signer=signer,
-        caller_role="service",
-        expected_publishers=_pins(_STOREFRONT),
-    ) as service:
+    async with client_of(world.app, signer, "service", publisher=_STOREFRONT.identity) as service:
         try:
-            released = await service.notify_capacity_released(reservation, site_id="home")
-        except StorefrontClientError as exc:
+            released = await service.report_capacity_released(
+                {"capacity_reservation_id": reservation, "site_id": "home"}
+            )
+        except RefusalError as exc:
             # Refused before any handler: a signed 403 the client reports.
-            assert exc.status_code == 403, exc
+            assert exc.status == 403, exc
             return False
-    assert released["state"] == "released"
+    assert released.state == "released"
     return True
 
 
@@ -372,11 +360,12 @@ async def test_a_sites_responses_and_callbacks_follow_its_rotation(world: World)
     assert not await _fulfillment_verifies(world, "home", _HOME_NEXT)
 
     expires_at = int(time.time()) + 300
-    await world.admin.admin_initiate_identity_rotation(
+    await rotate(
+        world.admin,
         authority=SERVICE_PEER_AUTHORITY,
         subject="home-peer",
-        current_signer=_HOME,
-        replacement_signer=_HOME_NEXT,
+        current=_HOME,
+        replacement=_HOME_NEXT,
         nonce=_NONCE,
         overlap_seconds=_OVERLAP_SECONDS,
         expires_at=expires_at,
@@ -387,7 +376,7 @@ async def test_a_sites_responses_and_callbacks_follow_its_rotation(world: World)
     assert await _responses_verify(world, "home", _HOME)
     assert await _fulfillment_verifies(world, "home", _HOME)
 
-    await world.admin.admin_complete_identity_rotation(rotation=_rotation(expires_at))
+    await retire(world.admin, _rotation(expires_at))
     # The overlap has ended: only the replacement verifies, through the same
     # runtime and clients, nothing reconfigured or restarted.
     assert await _responses_verify(world, "home", _HOME_NEXT)
@@ -436,10 +425,11 @@ async def test_a_lease_terminates_only_at_its_sites_and_verifies_against_its_pee
 
     # The home site's principal does not verify the away site's answer.
     world.sites["away"].signer = _HOME
-    with pytest.raises(ComputeProvisioningAuthenticationError):
+    with pytest.raises(RefusalError) as unverified:
         await terminate_vm_lease(
             world.fulfillment, capacity_reservation_id="reservation-9", site_id="away"
         )
+    assert unverified.value.unverified is Unverified.PROOF_FAILED
 
 
 async def test_a_capacity_released_notification_resent_hours_later_converges(world: World):
@@ -459,59 +449,38 @@ async def test_a_capacity_released_notification_resent_hours_later_converges(wor
         )
         reservation = str(reserved["capacity_reservation_id"])
         origin = source.now()
-        async with StorefrontClient(
-            "http://test",
-            transport=httpx.ASGITransport(app=world.app),
-            signer=_HOME,
-            caller_role="service",
-            expected_publishers=_pins(_STOREFRONT),
-        ) as service:
-            first = await service.notify_capacity_released(
-                reservation, site_id="home", request_id="release-once", origin=origin
+        async with client_of(world.app, _HOME, "service", publisher=_STOREFRONT.identity) as service:
+            first = await service.report_capacity_released(
+                {"capacity_reservation_id": reservation, "site_id": "home"},
+                _headers=request_identity(request_id="release-once", origin=origin)
             )
             source.set(origin + 4 * 3600)
-            resent = await service.notify_capacity_released(
-                reservation, site_id="home", request_id="release-once", origin=origin
+            resent = await service.report_capacity_released(
+                {"capacity_reservation_id": reservation, "site_id": "home"},
+                _headers=request_identity(request_id="release-once", origin=origin)
             )
     finally:
         injected_time.install(previous)
 
-    assert first["state"] == resent["state"] == "released"
+    assert first.state == resent.state == "released"
 
 
 async def test_a_malformed_callback_is_refused_signed(world: World):
     """A provisioning callback naming no site is refused with an answer the
-    sender can verify. A rejection-path test: the typed client builds no such
-    body, so it is sent through its generic signed request, status asserted."""
-    answers: list[httpx.Response] = []
-
-    class Recording(httpx.ASGITransport):
-        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-            answers.append(await super().handle_async_request(request))
-            return answers[-1]
-
-    async with StorefrontClient(
-        "http://test",
-        transport=Recording(app=world.app),
+    sender can verify. The typed client builds no such body."""
+    answer = await send_signed(
+        served(world.app),
+        "POST",
+        "/api/v1/admin/fulfillment/events/capacity-released",
         signer=_HOME,
-        caller_role="service",
-        expected_publishers=_pins(_STOREFRONT),
-    ) as service:
-        with pytest.raises(StorefrontClientError) as refused:
-            await service.authenticated_request(
-                "POST",
-                "/api/v1/admin/fulfillment/events/capacity-released",
-                role="service",
-                operation="fulfillment_capacity_released",
-                resource="reservation-1",
-                body={"capacity_reservation_id": "reservation-1"},
-            )
-
-    assert refused.value.status_code == 422
-    # The client judges a signed answer's status only once it verified, so a
-    # signed refusal names its status without calling the answer unsigned.
-    assert "Signature" in answers[-1].headers
-    assert "unsigned" not in str(refused.value).lower()
+        role="service",
+        operation="fulfillment_capacity_released",
+        resource="reservation-1",
+        audience=_STOREFRONT.identity,
+        body={"capacity_reservation_id": "reservation-1"},
+        refused=(422, None),
+    )
+    assert answer.status_code == 422
 
 
 async def test_a_capacity_released_notification_retried_after_a_later_hold_changes_nothing(
@@ -538,26 +507,23 @@ async def test_a_capacity_released_notification_retried_after_a_later_hold_chang
         with sqlite3.connect(tmp_path / "storefront.db") as conn:
             return sqlite_snapshot(conn, exclude={REPLAY_TABLE, "stage_events"})
 
-    async with StorefrontClient(
-        "http://test",
-        transport=httpx.ASGITransport(app=world.app),
-        signer=_HOME,
-        caller_role="service",
-        expected_publishers=_pins(_STOREFRONT),
-    ) as service:
-        async def released(request_id: str | None) -> str:
-            answer = await service.notify_capacity_released(
-                reservation, site_id="home", request_id=request_id
+    once = request_identity(request_id="release-once", origin=injected_time.now())
+
+    async with client_of(world.app, _HOME, "service", publisher=_STOREFRONT.identity) as service:
+        async def released(headers: dict[str, str] | None = None) -> str:
+            answer = await service.report_capacity_released(
+                {"capacity_reservation_id": reservation, "site_id": "home"},
+                _headers=headers,
             )
-            return answer["state"]
+            return answer.state
 
         await run_double_dispatch(
             DoubleDispatchCase(
                 operation="fulfillment_capacity_released",
-                request=lambda: released("release-once"),
+                request=lambda: released(once),
                 later_write=lambda: reserve("neg-2:hold"),
-                exact_retry=lambda: released("release-once"),
-                current_answer=lambda: released(None),
+                exact_retry=lambda: released(once),
+                current_answer=released,
             ),
             snapshot=snapshot,
         )
@@ -580,18 +546,27 @@ class _Rotations:
         self.previous = injected_time.installed()
         self.source = injected_time.install(injected_time.InjectedTime(int(time.time())))
         self.expires_at = self.source.now() + 300
+        self.identities: dict = {}
 
     async def rotate(self, current, replacement, nonce, request_id=None, *, expires_at=None):
-        return await self.world.admin.admin_initiate_identity_rotation(
-            authority=SERVICE_PEER_AUTHORITY, subject="home-peer",
-            current_signer=current, replacement_signer=replacement, nonce=nonce,
+        return await rotate(
+            self.world.admin, authority=SERVICE_PEER_AUTHORITY, subject="home-peer",
+            current=current, replacement=replacement, nonce=nonce,
             overlap_seconds=_OVERLAP_SECONDS, expires_at=expires_at or self.expires_at,
-            request_id=request_id,
+            headers=self._identity(request_id),
         )
 
     async def retire(self, request_id=None):
-        return await self.world.admin.admin_complete_identity_rotation(
-            rotation=_rotation(self.expires_at), request_id=request_id
+        return await retire(
+            self.world.admin, _rotation(self.expires_at), headers=self._identity(request_id)
+        )
+
+    def _identity(self, request_id):
+        """Each request ID's identity, its origin the instant it was first sent at."""
+        if request_id is None:
+            return None
+        return self.identities.setdefault(
+            request_id, request_identity(request_id=request_id, origin=injected_time.now())
         )
 
     def expire(self) -> None:

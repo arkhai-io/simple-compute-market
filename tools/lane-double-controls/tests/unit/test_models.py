@@ -21,6 +21,8 @@ from lane_double_controls.models import (
 )
 
 _REVERSE = {"kind": "reverse", "part": 0, "amount": "500"}
+# A public test key, never for a public network.
+_ADJUDICATOR = {"id": "contested-payer-end", "key": "ed25519:" + "A" * 43}
 
 
 def _rule(**fields: Any) -> Rule:
@@ -132,6 +134,40 @@ def test_a_basis_outside_the_contract_is_refused() -> None:
     with pytest.raises(ValidationError, match="not a contract RulingBasis"):
         Ruling.model_validate({"basis": "mechanical", "delivery_end": True, "effects": [],
                                "close": True})
+
+
+def test_an_adjudicators_ruling_states_its_id_and_key() -> None:
+    ruling = Ruling(basis="adjudicator", delivery_end=True, effects=[_REVERSE], close=True,
+                    adjudicator=_ADJUDICATOR)
+
+    assert ruling.adjudicator == _ADJUDICATOR
+
+
+@pytest.mark.parametrize(("basis", "stated"), [
+    ("adjudicator", {}),
+    ("operator", {"adjudicator": _ADJUDICATOR}),
+    ("payee_filed", {"adjudicator": _ADJUDICATOR}),
+    ("payee_signed", {"adjudicator": _ADJUDICATOR}),
+])
+def test_a_ruling_whose_basis_and_adjudicator_disagree_is_refused(
+    basis: str, stated: dict[str, Any],
+) -> None:
+    with pytest.raises(ValidationError, match="with basis adjudicator, and with no other"):
+        Ruling.model_validate({"basis": basis, "delivery_end": True, "effects": [],
+                               "close": True, **stated})
+
+
+@pytest.mark.parametrize("adjudicator", [
+    {"id": _ADJUDICATOR["id"]},
+    {"key": _ADJUDICATOR["key"]},
+    {"id": "Contested Payer End", "key": _ADJUDICATOR["key"]},
+    {"id": _ADJUDICATOR["id"], "key": "contested-payer-end"},
+    _ADJUDICATOR | {"name": "extra"},
+], ids=["no key", "no id", "malformed id", "malformed key", "extra field"])
+def test_an_adjudicator_outside_the_contract_is_refused(adjudicator: dict[str, str]) -> None:
+    with pytest.raises(ValidationError, match="not a contract AdjudicatorIdentity"):
+        Ruling(basis="adjudicator", delivery_end=True, effects=[], close=True,
+               adjudicator=adjudicator)
 
 
 @pytest.mark.parametrize("answer", [

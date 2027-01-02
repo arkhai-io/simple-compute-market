@@ -1,9 +1,8 @@
 """API-credits storefront FastAPI application.
 
-Mirrors the VM storefront's shape: ``FastAPI(lifespan=lifespan)``
-resolves singletons and starts the background tasks; controllers mount
-after the module-level app exists; every authenticated route admits through
-the storefront's admission core, which wraps the whole application.
+The lifespan resolves singletons and starts the background tasks. The routes are the
+storefront's specification's, and every signed operation admits through the storefront's
+admission core, which wraps the whole application.
 """
 
 from __future__ import annotations
@@ -35,7 +34,7 @@ from market_storefront_kit import (
     AlkahestChain,
     AlkahestClientPolicy,
     StorefrontComposition,
-    StorefrontRouteHooks,
+    StorefrontOperations,
     StorefrontServiceHooks,
     StorefrontTimeRouteService,
     alkahest_client_constructor,
@@ -54,10 +53,13 @@ from apicredits_storefront.domain_runtime import (
 )
 from apicredits_storefront.listing_binding import api_credit_registration
 from apicredits_storefront.listing_seed import configured_listing_seed
-from apicredits_storefront.admission import UNAUTHENTICATED_PATHS, storefront_core
+from apicredits_storefront.admission import storefront_core
 from apicredits_storefront.negotiation_runtime import (
     build_api_credit_negotiation_runtime,
 )
+from apicredits_storefront.routes import SPECIFICATION, storefront_routes
+from apicredits_storefront.services.capacity_client import close_capacity_runtime
+from apicredits_storefront.services.credits_service_client import close_credits_service, get_credits_service
 from apicredits_storefront.services.fulfillment_service import (
     build_api_credit_failure_policy,
 )
@@ -205,7 +207,7 @@ def _build_api_credit_services(
     refuse_retired_signing_variable()
     # Before anything is constructed: a renamed or removed setting (the
     # retired credits-service preflight settings among them), an unset
-    # `[credits].service_url`, a capacity configuration that cannot be read,
+    # `[credits].service_url` or `[credits.expected_authorities]`, a capacity configuration that cannot be read,
     # or an Alkahest section, enabled or not, listing a release model this
     # storefront cannot deliver stops startup.
     require_startable_storefront()
@@ -246,6 +248,7 @@ def _build_api_credit_services(
     set_stage_event_db_path(sqlite_client.db_path)
     failure_policy = build_api_credit_failure_policy()
     settlement_composition = build_api_credit_settlement_composition(
+        credits_client=get_credits_service(),
         domain=domain,
         sqlite_client=sqlite_client,
         alkahest_clients=alkahest_clients,
@@ -365,39 +368,9 @@ async def _stop_api_credit_services(
 ) -> None:
     _container.clear_lifespan_state(domain=services.domain)
     _container.resolved_negotiation_runtime = None
+    await close_credits_service()
+    await close_capacity_runtime()
     logger.info("[SHUTDOWN] API-credits storefront shutting down")
-
-
-from apicredits_storefront.controllers.lifecycle_controller import (  # noqa: E402
-    router as lifecycle_router,
-)
-from apicredits_storefront.controllers.listings_controller import (  # noqa: E402
-    router as listings_router,
-)
-from apicredits_storefront.controllers.negotiate_controller import (  # noqa: E402
-    router as negotiate_router,
-)
-from apicredits_storefront.controllers.negotiations_controller import (  # noqa: E402
-    router as negotiations_router,
-)
-from apicredits_storefront.controllers.settle_controller import (  # noqa: E402
-    admin_settle_router,
-)
-from apicredits_storefront.controllers.settle_controller import (  # noqa: E402
-    router as settle_router,
-)
-from apicredits_storefront.controllers.settle_controller import (  # noqa: E402
-    settlements_router,
-)
-from apicredits_storefront.controllers.system_controller import (  # noqa: E402
-    router as system_router,
-)
-from apicredits_storefront.controllers.trading_pause_controller import (  # noqa: E402
-    router as trading_pause_router,
-)
-from apicredits_storefront.controllers.time_controller import (  # noqa: E402
-    router as time_router,
-)
 
 
 def build_api_credits_storefront_registry(
@@ -417,7 +390,7 @@ def build_api_credits_storefront_app(
     """Build the API-credit app from one frozen domain registration.
 
     ``seams`` defaults to production's Alkahest client construction and chain
-    transport. The time-setting route is mounted only when the process's
+    transport. The time-setting operation is served only when the process's
     installed source is injected time.
     """
 
@@ -437,14 +410,9 @@ def build_api_credits_storefront_app(
             binding=registration.binding,
             domain=domain,
             app=StorefrontAppConfig(
-                title="Arkhai API-Credits Storefront",
-                description=(
-                    "Seller-side storefront for the Arkhai API-credits "
-                    "marketplace.\n\n"
-                    "Admin and authenticated endpoints require the marketplace "
-                    "request signature, version 3."
-                ),
-                version="1.0.0",
+                title=SPECIFICATION.document["info"]["title"],
+                description=SPECIFICATION.document["info"]["description"],
+                version=SPECIFICATION.document["info"]["version"],
                 root_path=settings.gateway.root_path,
                 swagger_ui_parameters={"persistAuthorization": True},
             ),
@@ -453,21 +421,9 @@ def build_api_credits_storefront_app(
                 start=_start_api_credit_services,
                 stop=_stop_api_credit_services,
             ),
-            routes=StorefrontRouteHooks(
-                routers=(
-                    system_router,
-                    listings_router,
-                    negotiate_router,
-                    negotiations_router,
-                    settle_router,
-                    settlements_router,
-                    admin_settle_router,
-                    lifecycle_router,
-                    trading_pause_router,
-                    *((time_router,) if StorefrontTimeRouteService().mounted else ()),
-                ),
+            routes=StorefrontOperations(
+                routes=storefront_routes(injected_time=StorefrontTimeRouteService().mounted),
                 admission=storefront_core,
-                unauthenticated=UNAUTHENTICATED_PATHS,
             ),
         )
     )
@@ -475,7 +431,7 @@ def build_api_credits_storefront_app(
 
 # The process's time source is installed here, before the application is built
 # and before anything reads the time: `[Time] source` decides whether the
-# time-setting route is mounted, and a value other than "wall" or "injected"
+# time-setting operation is served, and a value other than "wall" or "injected"
 # refuses startup naming it.
 install_time_source(configured_time_source())
 app = build_api_credits_storefront_app(

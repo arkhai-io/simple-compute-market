@@ -10,8 +10,12 @@ from types import SimpleNamespace
 
 import pytest
 import yaml
+from bare_metal_storefront_client import BareMetalStorefrontClient
 from eth_account import Account
-from market_identity import IdentityScheme, create_signer
+from market_identity import Identity, IdentityScheme, TrustedIdentitySet, create_signer
+from compute_provisioning_client import ComputeProvisioningClient
+from registry_client import RegistryClient
+from vm_storefront_client import VmStorefrontClient
 
 from e2e_harness import settings as settings_module
 
@@ -75,6 +79,15 @@ def _client(fixture):
         generator.close()
 
 
+def _signs_and_trusts(
+    client: RegistryClient | ComputeProvisioningClient | VmStorefrontClient | BareMetalStorefrontClient,
+) -> tuple[Identity, TrustedIdentitySet]:
+    """The principal a client signs as, and those it trusts to answer."""
+    transport = client.api_client.rest_client.pool_manager._transport
+    signing = transport._signing if isinstance(client, RegistryClient) else transport
+    return signing._signer.identity, signing._trusted
+
+
 def test_vm_typed_clients_share_profile_signers_and_exact_publisher_pins(configured):
     buyer = create_signer("ed25519", BUYER_SEED).identity
     seller = create_signer("ed25519", SELLER_SEED).identity
@@ -86,14 +99,13 @@ def test_vm_typed_clients_share_profile_signers_and_exact_publisher_pins(configu
             (vm.storefront_service_client, create_signer("eip191", configured.PROVISIONING.SERVICE_CREDENTIAL).identity),
         ):
             client = stack.enter_context(_client(fixture))
-            assert client._signer.identity == principal
-            assert client._expected_publishers.identities == (seller,)
+            assert _signs_and_trusts(client) == (principal, TrustedIdentitySet(identities=(seller,)))
         for fixture, principal in ((vm.registry_client, buyer), (vm.registry_seller_client, seller)):
             client = stack.enter_context(_client(fixture))
-            assert client._signer.identity == principal
-            assert client._expected_registries.identities == (create_signer("ed25519", AUTHORITY_SEED).identity,)
-    assert vm.site_capacity_admin_client.__wrapped__()._signer.identity == seller
-    assert vm.signed_listing_read_headers("offline-listing")
+            assert _signs_and_trusts(client) == (principal, vm._registry_trust())
+        site = stack.enter_context(_client(vm.site_capacity_admin_client))
+        assert _signs_and_trusts(site) == (seller, vm._provisioning_authority_trust())
+    assert vm._registry_trust().identities == (create_signer("ed25519", AUTHORITY_SEED).identity,)
 
 
 def test_vm_wallet_stays_evm_while_marketplace_identity_is_ed25519(configured):
@@ -106,13 +118,9 @@ def test_vm_wallet_stays_evm_while_marketplace_identity_is_ed25519(configured):
 
 def test_multi_registry_typed_client_and_authority_preserve_scheme(configured):
     url = configured.REGISTRY.API_URL
-    client = multi._registry_client(url)
-    try:
-        assert client._signer.identity == vm._buyer_signer().identity
-        assert client._expected_registries.identities == vm._registry_trust().identities
-        assert multi._registry_authority(url).principals == vm._registry_trust()
-    finally:
-        client.close()
+    with multi._registry_client(url) as client:
+        assert _signs_and_trusts(client) == (vm._buyer_signer().identity, vm._registry_trust())
+    assert multi._registry_authority(url).principals == vm._registry_trust()
 
 
 def test_bare_metal_mock_and_real_wallets_do_not_reuse_ed25519_seed(configured):
@@ -124,12 +132,12 @@ def test_bare_metal_mock_and_real_wallets_do_not_reuse_ed25519_seed(configured):
     assert actual["private_key"] == configured.BUYER.PRIVATE_KEY != BUYER_SEED
     assert Account.from_key(actual["private_key"]).address.lower() == actual["wallet_address"].lower()
     assert actual["rpc_url"] == configured.BUYER.CHAIN_RPC_URL
-    with _client(bm.storefront_client) as client:
-        assert client._signer.identity == buyer
-        assert client._expected_publishers.identities == (create_signer("ed25519", SELLER_SEED).identity,)
+    with _client(bm.bare_metal_storefront_buyer) as client:
+        assert _signs_and_trusts(client) == (buyer, TrustedIdentitySet(
+            identities=(create_signer("ed25519", SELLER_SEED).identity,)))
     with _client(bm.bare_metal_registry) as client:
-        assert client._signer.identity == buyer
-        assert client._expected_registries.identities == (create_signer("ed25519", AUTHORITY_SEED).identity,)
+        assert _signs_and_trusts(client) == (buyer, TrustedIdentitySet(
+            identities=(create_signer("ed25519", AUTHORITY_SEED).identity,)))
 
 
 @pytest.mark.parametrize("profile", ["local", "docker"])

@@ -1,13 +1,13 @@
 [project]
 name = "lane-double-controls"
-version = "0.3.0"
+version = "0.4.0"
 license = "MIT"
 description = "The control contract of the end-to-end lanes' payments, mediation and account doubles and the API-credit sample app: models, routes, typed client, time control and transport-fault middleware"
 readme = "README.md"
 requires-python = ">=3.12,<3.14"
 dependencies = [
     # Rulings and effects are validated against its vendored contract.
-    "arkhai-kit-arkhai-mediation>=0.2.0",
+    "arkhai-kit-arkhai-mediation>=0.5.0",
     # The time control wraps the component's route service, and the time view
     # reads an instant by its one rule.
     "arkhai-injected-time>=0.1.0",
@@ -28,6 +28,11 @@ dev = [
     # server's behaviour, which an in-process transport does not have.
     "uvicorn~=0.34.0",
 ]
+
+[tool.uv]
+# The kits reach the identity kit through a range; hold it to the version this
+# tree builds, so a newer release on the index never replaces the tree's wheel.
+constraint-dependencies = ["arkhai-kit-identity==0.10.0"]
 
 [build-system]
 requires = ["hatchling"]

@@ -34,7 +34,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import yaml
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy.orm import Session
 
 from .declarations import CapacityDeclaration
@@ -75,6 +75,8 @@ class CapacityDefinitionsDiff(BaseModel):
 
 
 class CapacityDefinitionsImportRequest(BaseModel):
+    model_config = ConfigDict(strict=True)
+
     yaml_text: str = Field(
         description="Capacity-definitions YAML with a top-level 'resources' list."
     )

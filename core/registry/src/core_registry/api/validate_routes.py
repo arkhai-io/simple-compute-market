@@ -1,37 +1,25 @@
-"""Dry-run validation routes for the registry service.
+"""Whether a listing is one the registry would publish, and the handler of the dry run
+that answers it.
 
-POST /api/v1/listings/validate-publish
-    Admits a signed marketplace request, then checks whether
-    a listing payload would be structurally accepted by POST /listings without
-    writing listing or publisher state. Used by composition smoke tests before
-    a storefront attempts publication.
-
-Validation is driven by the registry's filter-spec ``listing_shape``
-(JSON Schema, draft 2020-12) — the same schema buyers see at
-GET /filter-spec and the publication route uses at admission.
+A listing is judged by the JSON Schema of the filter specification the registry serves,
+its ``listing_shape``, on the dry run and on a publication alike.
 """
 
 from __future__ import annotations
 
-import json
 from functools import lru_cache
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Request
+from fastapi import Depends, HTTPException
+from fastapi.responses import JSONResponse
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError
+from pydantic import MISSING
+from market_authenticated_requests import answer
 
-from market_authenticated_requests import Admitted, RouteAdmission
-from market_identity import ExactRetry
-
-from core_registry.api.admission import READ_ROLES, registry_core
-from core_registry.api.filter_spec import compute_etag, get_loaded_spec
-from core_registry.api.validate_model import ValidatePublishRequest, ValidatePublishResponse
 from core_registry.api.api_key_auth import require_read_access
-from core_registry.db.database import get_db
-from sqlalchemy.orm import Session
-
-router = APIRouter(prefix="/api/v1/listings", tags=["validate"])
+from core_registry.api.filter_spec import compute_etag, get_loaded_spec
+from core_registry.generated.models import ListingCandidate, ListingValidation
 
 
 @lru_cache(maxsize=1)
@@ -163,40 +151,17 @@ def _format_path(err: ValidationError) -> str:
     return "".join(parts)
 
 
-@router.post(
-    "/validate-publish",
-    response_model=ValidatePublishResponse,
-    summary="Validate a listing payload without writing (dry-run)",
-    description=(
-        "Validates a listing body against the registry's ``listing_shape`` "
-        "JSON Schema (the same one served at GET /filter-spec). Authenticated "
-        "through the ordinary registry exchange, without listing or publisher "
-        "mutations. Returns valid=True when the complete payload satisfies "
-        "publication's structural checks; ownership is checked at publication."
-    ),
-)
-async def validate_publish(
-    request: Request,
-    admitted: Admitted = Depends(
-        RouteAdmission(registry_core, operation="listing.validate", roles=READ_ROLES, exact_retry=ExactRetry.RERUN)
-    ),
-    body: ValidatePublishRequest = Body(...),
-    db: Session = Depends(get_db),
-):
-    # Validation reads the caller's complete document as it sent it;
-    # materializing model defaults would change what was admitted.
-    require_read_access(request, db)
-    errors = listing_validation_errors(_wire_document(admitted.body))
-    return ValidatePublishResponse(
-        valid=not errors,
-        listing_id=body.listing_id,
-        accepted_escrows_count=len(body.accepted_escrows),
-        settlement_options_count=len(body.settlement_options),
-        errors=errors,
-    ).model_dump(mode="json")
-
-
-def _wire_document(raw: bytes) -> Any:
-    """The body as the caller sent it, which the model has already parsed."""
-
-    return json.loads(raw)
+async def validate_publish_listing(
+    body: ListingCandidate, _access: None = Depends(require_read_access)
+) -> JSONResponse:
+    # The caller's document as it sent it: a member it left out is not judged as null.
+    errors = listing_validation_errors(body.model_dump(exclude_unset=True))
+    return answer(
+        ListingValidation(
+            valid=not errors,
+            listing_id=body.listing_id,
+            accepted_escrows_count=0 if body.accepted_escrows is MISSING else len(body.accepted_escrows),
+            settlement_options_count=0 if body.settlement_options is MISSING else len(body.settlement_options),
+            errors=errors,
+        )
+    )

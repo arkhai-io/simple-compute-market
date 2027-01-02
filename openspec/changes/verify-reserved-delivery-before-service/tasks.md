@@ -195,7 +195,8 @@ Delivers the `compute.endpoint-identity` record, schema version 1, and its read 
 identity"), with the version 1 access delivery unchanged. Touches the provisioning
 contracts (`provisioning/compute/contracts/src/compute_provisioning_contracts/delivery.py`,
 `routes.py`), the typed client
-(`provisioning/compute/client/src/compute_provisioning_client/client.py`) and the
+(`provisioning/compute/client/`, whose methods the build now writes from the service's
+`openapi.json`; the hand-written client and route table were removed by the base) and the
 service (`provisioning/compute/service/src/compute_provisioning_service/`). This
 section and section 17 edit the same service as the provisioning callback-retry pull
 request (#426); keep its retry contract.
@@ -916,7 +917,9 @@ the paid-term fields as those deals come to exist. Touches:
 - `kit/deal-lifecycle-contracts/src/market_deal_lifecycle_contracts/models.py` and
   `routes.py`;
 - `kit/deal-servicing/src/market_deal_servicing/routes.py` and its projection;
-- `kit/deal-lifecycle-client/src/market_deal_lifecycle_client/client.py`;
+- the compute storefront clients (the hand-written lifecycle client was removed by the
+  base: the read is now an operation of each storefront's `openapi.json`, called through
+  `domains/vms/storefront-client/` and `domains/bare_metal/storefront-client/`);
 - the buyer kit (`kit/deal-lifecycle-buyer`);
 - both storefronts' route declarations.
 
@@ -1391,7 +1394,8 @@ the site's own clock" and "A reserve may admit a preparation window before the l
 start"; `compute-provisioning-contract`, "A lease view shows a preparation start".)
 Touches:
 - `kit/site/src/market_site/ledger.py`, `http_models.py` and `projections.py`;
-- `kit/site-client/src/market_site_client/client.py`;
+- the provisioning service's `openapi.json` and `provisioning/compute/client/` (the
+  separate site client was removed by the base);
 - `provisioning/compute/contracts/src/compute_provisioning_contracts/contracts.py`.
 
 The capacity-probe pull request (#335) touches the same site code; keep its contract.

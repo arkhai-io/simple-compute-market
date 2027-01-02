@@ -53,8 +53,8 @@ from dataclasses import dataclass
 from typing import Optional
 
 import pytest
+from compute_provisioning_client import HostDiagnostics
 from market_arkhai_payments import ARKHAI_PAYMENTS_MECHANISM, ArkhaiPaymentsConfig
-from vm_provisioning_operator import HostDiagnostics
 
 from e2e_harness.real_provisioning_target import SECTION
 from e2e_harness.settings import settings
@@ -122,6 +122,7 @@ from tests.e2e.roles.scenarios.vms.real_compute_deal_driver import (
     vm_executor_is_real,
 )
 from tests.e2e.roles.scenarios.vms.real_purchase_driver import RealVmPurchaseDriver
+from tests.helpers.provisioning import service_status
 
 log = logging.getLogger(__name__)
 
@@ -182,7 +183,7 @@ def real_vm_target():
 def real_vm_execution(real_vm_target, provisioning_client):
     """The service's VM executor, required real, and the target's relay
     configured, before anything is written."""
-    executor = vm_executor_is_real(provisioning_client.get_system_status().execution)
+    executor = vm_executor_is_real(service_status(provisioning_client).execution)
     configured_relay(provisioning_client, real_vm_target)
     return executor
 
@@ -245,7 +246,7 @@ def offer_resource(real_vm_target) -> dict:
 
 @pytest.fixture(scope="module")
 def deal_driver(
-    real_vm_target, buyer_key, offer_resource, provisioning_client, vm_operator_client,
+    real_vm_target, buyer_key, offer_resource, provisioning_client,
     storefront_client, storefront_admin_client, storefront_service_client,
     site_capacity_admin_client, site_capacity, registry_client,
 ) -> RealVmPurchaseDriver:
@@ -257,7 +258,6 @@ def deal_driver(
         site_capacity_admin_client=site_capacity_admin_client,
         site_capacity=site_capacity,
         site_id=capacity_site_id(),
-        vm_operator_client=vm_operator_client,
         target=real_vm_target,
         buyer_public_key=buyer_key.public_line,
         listing_shape=capacity_source_for(offer_resource)["listing_shape"],
@@ -298,7 +298,7 @@ def purchase_cleanup(
                       lambda state=state: state.purchase_run and state.purchase_run.terminate()))
         compensation = PurchaseCompensation(
             run_dir=cli.run_dir, status=driver.purchase_status,
-            refund=storefront_seller_client.refund_settlement,
+            refund=storefront_seller_client.refund_settlement_sync,
             release=lambda negotiation_id, status, driver=driver, state=state: (
                 driver.end_purchase(negotiation_id, status, state)),
             retryable=refund_may_clear,
@@ -312,13 +312,13 @@ def purchase_cleanup(
     run_cleanup(steps)
 
 
-def _read_diagnostics(vm_operator_client, driver: RealVmPurchaseDriver, label: str,
+def _read_diagnostics(provisioning_client, driver: RealVmPurchaseDriver, label: str,
                       *, first_guest_running: bool) -> DiagnosticsRead:
     """One host diagnostics job on the target, waited for and parsed, beside a
     check of the service's management connection."""
     driver.assert_management_connected()
     target = driver.target
-    submitted = vm_operator_client.diagnose_host(target.host_id, management_unit=target.management_unit)
+    submitted = provisioning_client.diagnose_host_sync(target.host_id, management_unit=target.management_unit)
     job = driver.jobs.until_succeeded(submitted.job_id, describe="host diagnostics job")
     diagnostics = HostDiagnostics.from_job_result(job.result)
     management = diagnostics.management
@@ -387,7 +387,7 @@ class TestStage00e1_VmExecutionIsReal:
         self, provisioning_client, deal_state: VmQualificationState,
     ):
         require_state(deal_state, "_provisioning_healthy")
-        executor = vm_executor_is_real(provisioning_client.get_system_status().execution)
+        executor = vm_executor_is_real(service_status(provisioning_client).execution)
         deal_state._provisioning_execution_confirmed = True
         log.info("[00e1] VM execution is real: %s", executor)
 
@@ -438,22 +438,22 @@ class TestStage03b_ListingPublished:
         self, storefront_admin_client, registry_client, deal_state: VmQualificationState,
     ):
         require_state(deal_state, "seller_listing_id")
-        result = storefront_admin_client.resume_listing(deal_state.seller_listing_id)
+        result = storefront_admin_client.resume_listing_sync(deal_state.seller_listing_id)
         assert result.paused is False and result.registry_status == "published", result
-        published = registry_client.get_listing(deal_state.seller_listing_id)
-        assert str(published.id) == deal_state.seller_listing_id, published
+        published = registry_client.get_listing_sync(deal_state.seller_listing_id).listing
+        assert published.listing_id == deal_state.seller_listing_id, published
         deal_state.listing_published = True
         log.info("[03b] Listing %s published", deal_state.seller_listing_id)
 
 
 class TestStage03c_DiagnosticsBeforeAnyGuest:
     def test_03c_the_hosts_diagnostics_before_the_purchases(
-        self, vm_operator_client, deal_driver: RealVmPurchaseDriver, diagnostics,
+        self, provisioning_client, deal_driver: RealVmPurchaseDriver, diagnostics,
         deal_state: VmQualificationState,
     ):
         require_state(deal_state, "_target_host_confirmed")
         diagnostics.append(_read_diagnostics(
-            vm_operator_client, deal_driver, "03c before", first_guest_running=False,
+            provisioning_client, deal_driver, "03c before", first_guest_running=False,
         ))
 
 
@@ -550,14 +550,14 @@ class TestStage09e2_FirstGrantAdmitted:
 
 class TestStage09f_HeartbeatOpened:
     def test_09f_keep_a_session_open_on_the_first_guest(
-        self, ssh, buyer_key, vm_operator_client, deal_driver: RealVmPurchaseDriver,
+        self, ssh, buyer_key, provisioning_client, deal_driver: RealVmPurchaseDriver,
         diagnostics, deal_state: VmQualificationState,
     ):
         require_state(deal_state, "delivered_access")
         deal_state.heartbeat = ssh.heartbeat(deal_state.delivered_access, buyer_key)
         deal_state.heartbeat.assert_alive()
         diagnostics.append(_read_diagnostics(
-            vm_operator_client, deal_driver, "09f first guest running", first_guest_running=True,
+            provisioning_client, deal_driver, "09f first guest running", first_guest_running=True,
         ))
 
 
@@ -678,7 +678,7 @@ class TestStage09k_SecondGuestAccessibleAndAdmitted:
 
 class TestStage09l_HeartbeatSurvivedSecondCreate:
     def test_09l_the_first_session_survived_the_second_create(
-        self, vm_operator_client, deal_driver: RealVmPurchaseDriver, diagnostics,
+        self, provisioning_client, deal_driver: RealVmPurchaseDriver, diagnostics,
         deal_state: VmQualificationState, second_state: VmQualificationState,
     ):
         require_state(deal_state, "heartbeat")
@@ -687,7 +687,7 @@ class TestStage09l_HeartbeatSurvivedSecondCreate:
         log.info("[09l] First session survived the second create; longest gap %.3fs",
                  deal_state.heartbeat.longest_gap)
         diagnostics.append(_read_diagnostics(
-            vm_operator_client, deal_driver, "09l second guest created", first_guest_running=True,
+            provisioning_client, deal_driver, "09l second guest created", first_guest_running=True,
         ))
 
 
@@ -734,10 +734,10 @@ class TestStage09o_SecondGuestReleased:
                       "deal_lease", "settlement_ref")
         lease = second_state.deal_lease
         sync_stage, sync_event = lease.released_stage_event
-        existing = storefront_admin_client.get_events(limit=500, stage=sync_stage)
+        existing = storefront_admin_client.get_events_sync(limit=500, stage=sync_stage)
         since = max((event.id for event in existing.events), default=0)
         advance_fulfillment_to(provisioning_client, second_state.teardown_fulfillment_id, "torn_down")
-        summary = provisioning_client.check_leases()
+        summary = provisioning_client.check_leases_sync()
         assert summary.released >= 1, summary
         assert lease.refresh().get("status") == "released", lease.refresh()
         wait_for_stage_event(storefront_admin_client, sync_stage, sync_event,
@@ -759,7 +759,7 @@ class TestStage09o_SecondGuestReleased:
 
 class TestStage09p_HeartbeatSurvivedSecondRemoval:
     def test_09p_the_first_session_survived_the_second_removal(
-        self, vm_operator_client, deal_driver: RealVmPurchaseDriver, diagnostics,
+        self, provisioning_client, deal_driver: RealVmPurchaseDriver, diagnostics,
         deal_state: VmQualificationState, second_state: VmQualificationState,
     ):
         require_state(deal_state, "heartbeat")
@@ -769,7 +769,7 @@ class TestStage09p_HeartbeatSurvivedSecondRemoval:
                  deal_state.heartbeat.longest_gap)
         deal_state.heartbeat.close()
         diagnostics.append(_read_diagnostics(
-            vm_operator_client, deal_driver, "09p second guest removed", first_guest_running=True,
+            provisioning_client, deal_driver, "09p second guest removed", first_guest_running=True,
         ))
 
 
@@ -831,7 +831,7 @@ class TestStage11c_FirstGuestGoneFromHost:
 
 class TestStage11d_FirstAccessEnded:
     def test_11d_the_first_guests_access_no_longer_connects(
-        self, ssh, buyer_key, vm_operator_client, deal_driver: RealVmPurchaseDriver,
+        self, ssh, buyer_key, provisioning_client, deal_driver: RealVmPurchaseDriver,
         diagnostics, deal_state: VmQualificationState,
     ):
         require_state(deal_state, "delivered_access", "_teardown_job_completed")
@@ -839,7 +839,7 @@ class TestStage11d_FirstAccessEnded:
         deal_driver.assert_relay_released(deal_state.fulfillment_id, deal_state.delivered_access)
         log.info("[11d] The first guest's access no longer connects: %s", reason)
         diagnostics.append(_read_diagnostics(
-            vm_operator_client, deal_driver, "11d after", first_guest_running=False,
+            provisioning_client, deal_driver, "11d after", first_guest_running=False,
         ))
 
 

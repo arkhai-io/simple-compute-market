@@ -74,13 +74,13 @@ DOMAIN_STAGES = [
         SCENARIOS / "vms" / "rate_servicing" / "stages.py",
         SCENARIOS / "bare_metal" / "rate_servicing" / "stages.py",
         HELPERS / "rate_dispute_stages.py",
-        SCENARIOS / "vms" / "live" / "stages.py",
+        HELPERS / "live_stages.py",
     )
     for node in classes(tree(path))
     if is_stage(node)
 ]
 RATE_DISPUTE_TREE = tree(HELPERS / "rate_dispute_stages.py")
-LIVE_TREE = tree(SCENARIOS / "vms" / "live" / "stages.py")
+LIVE_TREE = tree(HELPERS / "live_stages.py")
 #: The domain's identity and the other fields a scenario's state is built
 #: with, which a stage may read without any stage writing them.
 DOMAIN_DEAL_FIELDS = fields(class_named(tree(HELPERS / "domain_deal.py"), "DomainDealState"))
@@ -332,6 +332,22 @@ CONTESTED_EVIDENCE_ORDER = [
 #: dispute authority and whose output they assert on; no shared stage after it,
 #: and no reservation, since the authority's own scheduler reserves.
 LIVE_ORDER = [*READINESS, *PURCHASE, *DELIVERY]
+#: The live undelivered deal: the purchase through its mandate, the create job
+#: never released, so no delivery stage, and the teardown gate armed before
+#: its own stages file.
+LIVE_UNDELIVERED_ORDER = [
+    *(name for name in [*READINESS, *PURCHASE] if name != "Stage08b2_ReleaseCreateGateAndDrain"),
+    "Stage09c2_ArmTeardownGate",
+]
+#: The live contested case carrying the buyer's watchdog's observation:
+#: delivered while the in-process ``buy`` waits at the harness's gate, so with
+#: neither the purchase command's end nor its accepted money, and the teardown
+#: gate armed after its own watchdog stages and before the rest of them.
+LIVE_CONTESTED_EVIDENCE_ORDER = [
+    *READINESS, *PURCHASE,
+    *(name for name in DELIVERY
+      if name not in ("Purchase09_PurchaseRunEnded", "Recurring07_AcceptedMoneyShown")),
+]
 #: Each stage, shared or a domain's own, that sets lane time past the part's
 #: first reservation, which the reservation must precede in its module.
 SETS_PAST_THE_FIRST_RESERVATION = (
@@ -394,8 +410,17 @@ ORDERS = {
     **{
         SCENARIOS / "vms" / "live" / module: LIVE_ORDER
         for module in ("test_buyer_stop.py", "test_funds_exhausted.py", "test_preemption.py",
-                       "test_term_end.py", "test_seller_filing.py",
-                       "test_buyer_contested_case.py", "test_earlier_evidence.py")
+                       "test_term_end.py", "test_notice_buyer_stop.py",
+                       "test_maximum_term_late_start.py", "test_seller_filing.py",
+                       "test_buyer_contested_case.py", "test_earlier_evidence.py",
+                       "test_setup_alone_held.py", "test_site_end_unheard.py",
+                       "test_paid_out_case.py")
+    },
+    SCENARIOS / "vms" / "live" / "test_undelivered.py": LIVE_UNDELIVERED_ORDER,
+    SCENARIOS / "vms" / "live" / "test_contested_evidence.py": LIVE_CONTESTED_EVIDENCE_ORDER,
+    **{
+        SCENARIOS / "bare_metal" / "live" / module: LIVE_ORDER
+        for module in ("test_buyer_stop.py", "test_preemption.py")
     },
 }
 
@@ -515,6 +540,33 @@ def test_the_bare_metal_lane_runs_rate_dispute_twins():
 @pytest.mark.parametrize("scenario", BARE_METAL_DISPUTE_ROWS, ids=_label)
 def test_a_bare_metal_rate_dispute_row_runs_its_vm_twins_stages(scenario: Path):
     assert twin_faults(scenario, SCENARIOS / "vms" / "rate_dispute" / scenario.name) == []
+
+
+#: The bare-metal live modules, each the VM live module of its name on the
+#: same stages but for the domain's listing stages, and the shared live stages
+#: each declares after them that its namesake does not: the buyer's stop, on a
+#: setup-priced option where its VM namesake's is setup-free, also holds its
+#: setup part.
+BARE_METAL_LIVE_MODULES = sorted((SCENARIOS / "bare_metal" / "live").glob("test_*.py"))
+BARE_METAL_LIVE_ADDED = {"test_buyer_stop.py": ["LiveSetupBaseline_SetupChargeKept"]}
+
+
+def test_the_bare_metal_live_modules_are_in_the_orders():
+    assert BARE_METAL_LIVE_MODULES
+    assert set(BARE_METAL_LIVE_MODULES) == {
+        path for path in ORDERS if path.parent == SCENARIOS / "bare_metal" / "live"}
+
+
+@pytest.mark.parametrize("scenario", BARE_METAL_LIVE_MODULES, ids=_label)
+def test_a_bare_metal_live_module_runs_its_vm_twins_shared_live_stages(scenario: Path):
+    """A bare-metal live module declares its VM namesake's shared live
+    stages, bare metal's listing stages in place of VM's, and after them the
+    shared stages its own option adds: the buyer's stop's setup-priced
+    option adds ``LiveSetupBaseline_SetupChargeKept``."""
+    expected = [BARE_METAL_LISTING_STAGES.get(name, name)
+                for name in run_names(SCENARIOS / "vms" / "live" / scenario.name)]
+    expected += BARE_METAL_LIVE_ADDED.get(scenario.name, [])
+    assert run_names(scenario) == expected
 
 
 def test_a_bare_metal_row_whose_dispute_stages_differ_from_its_twins_is_refused(tmp_path):
