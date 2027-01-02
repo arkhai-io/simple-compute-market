@@ -4,19 +4,31 @@
 Only added text, filenames and commit messages are inspected. Diagnostics omit
 matched values. Unknown operational identifiers require a private local denylist;
 this check supplements review rather than proving the absence of secrets.
+
+A binary file's content cannot be read here, so an added or changed one is refused
+unless `scripts/reviewed-binaries.toml` lists its path and the SHA-256 of its
+content. The list is the one the checked index or commit itself holds, never the
+worktree's: a commit adding a binary lists it, and still passes once a later commit
+replaces the file and its entry. Deleting a binary file publishes nothing and passes.
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import re
 import subprocess
 import sys
+import tomllib
+from collections.abc import Mapping
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 HOME = re.compile(r"(?:/(?:home|Users)/|[A-Za-z]:[\\/]+Users[\\/]+)([^/\\\s\"'<>{}$]+)")
 # These are explicit fixture names or accounts used by repository-owned images.
 PUBLIC_USERS = frozenset({'example-user', 'appuser', 'ubuntu', 'you'})
+REVIEWED = 'scripts/reviewed-binaries.toml'
+INDEX = re.compile(r'index [0-9a-f]+\.\.([0-9a-f]+)')
+SHA256 = re.compile(r'[0-9a-f]{64}')
 PRIVATE_PLAN = re.compile(r"[/.](?:hermes|codex)/(?:plans|sessions)/")
 
 
@@ -45,6 +57,43 @@ def denylist(root: Path) -> tuple[str, ...]:
                  if line.strip() and not line.lstrip().startswith('#'))
 
 
+def reviewed_binaries(root: Path, tree: str) -> dict[str, str]:
+    """Each reviewed binary's SHA-256 by its path, as `tree` lists them: a commit,
+    or '' for the index. No list admits no binary."""
+    listing = ['ls-tree', '--name-only', tree] if tree else ['ls-files', '--cached']
+    if not git(root, *listing, '--', REVIEWED):
+        return {}
+    try:
+        entries = tomllib.loads(git(root, 'cat-file', 'blob', f'{tree}:{REVIEWED}'))
+    except tomllib.TOMLDecodeError as exc:
+        raise ValueError(f'{REVIEWED} is not TOML') from exc
+    listed: dict[str, str] = {}
+    binaries = entries.get('binary', [])
+    if entries.keys() - {'binary'} or not isinstance(binaries, list):
+        raise ValueError(f'{REVIEWED} holds something other than [[binary]] tables')
+    for entry in binaries:
+        if (not isinstance(entry, dict) or entry.keys() != {'path', 'sha256', 'reason'}
+                or not all(isinstance(value, str) and value.strip() for value in entry.values())
+                or not SHA256.fullmatch(entry['sha256']) or entry['path'] in listed):
+            raise ValueError(f'{REVIEWED} has a [[binary]] table that is not one path, '
+                             'its lowercase sha256 and its reason')
+        listed[entry['path']] = entry['sha256']
+    return listed
+
+
+def is_reviewed(root: Path, line: str, blob: str, reviewed: Mapping[str, str]) -> bool:
+    """Whether a patch's `Binary files` line, its new content `blob`, is of a listed
+    path holding exactly the listed bytes."""
+    path = next((path for path in reviewed
+                 if line in (f'Binary files /dev/null and b/{path} differ',
+                             f'Binary files a/{path} and b/{path} differ')), None)
+    if path is None or not blob:
+        return False
+    content = subprocess.run(['git', 'cat-file', 'blob', blob], cwd=root, capture_output=True)
+    return (content.returncode == 0
+            and hashlib.sha256(content.stdout).hexdigest() == reviewed[path])
+
+
 def reasons(text: str, denied: tuple[str, ...]) -> list[str]:
     found = []
     if any(m.group(1) not in PUBLIC_USERS for m in HOME.finditer(text)):
@@ -56,12 +105,18 @@ def reasons(text: str, denied: tuple[str, ...]) -> list[str]:
     return found
 
 
-def inspect_diff(diff: str, denied: tuple[str, ...]) -> list[str]:
-    """Read a zero-context Git patch without printing the patch or its values."""
+def inspect_diff(root: Path, diff: str, denied: tuple[str, ...],
+                 reviewed: Mapping[str, str]) -> list[str]:
+    """Read a zero-context, full-index Git patch without printing the patch or its
+    values."""
     findings = []
+    blob = ''
     path = '<file>'
     number = 0
-    for line in diff.splitlines():
+    # Git ends a patch's line at a newline alone. `splitlines` would also end one at a
+    # carriage return or a Unicode separator inside an added line, whose rest, with no
+    # `+` of its own, would go unread.
+    for line in diff.split('\n'):
         if line.startswith('diff --git '):
             # Filenames may themselves contain private values. Never echo a
             # suspicious header, including Git's quoted/escaped filenames.
@@ -71,6 +126,9 @@ def inspect_diff(diff: str, denied: tuple[str, ...]) -> list[str]:
             if reasons(decoded, denied):
                 findings.append('<filename>: private path or identifier')
             path = '<file>'
+            blob = ''
+        elif match := INDEX.match(line):
+            blob = match[1]
         elif line.startswith('+++ b/'):
             candidate = line[6:]
             matched = reasons(candidate, denied)
@@ -84,7 +142,10 @@ def inspect_diff(diff: str, denied: tuple[str, ...]) -> list[str]:
                 findings.append(f'{path}:{number}: {reason}')
             number += 1
         elif line.startswith('Binary files ') or line == 'GIT binary patch':
-            findings.append('<binary file>: content requires explicit review; automatic scan unavailable')
+            deleted = bool(blob) and not blob.strip('0')
+            if not deleted and not is_reviewed(root, line, blob, reviewed):
+                findings.append('<binary file>: content requires explicit review; '
+                                f'automatic scan unavailable, and {REVIEWED} does not list it')
     return findings
 
 
@@ -92,8 +153,9 @@ def scan(root: Path, *, staged: bool = False, base: str | None = None,
          remote: str | None = None, tip: str = "HEAD") -> list[str]:
     denied = denylist(root)
     if staged:
-        return inspect_diff(git(root, 'diff', '--cached', '--no-ext-diff',
-                                '--no-textconv', '--no-renames', '--unified=0'), denied)
+        return inspect_diff(root, git(root, 'diff', '--cached', '--no-ext-diff', '--full-index',
+                                      '--no-textconv', '--no-renames', '--unified=0'),
+                            denied, reviewed_binaries(root, ''))
     tip = git(root, 'rev-parse', '--verify', tip + '^{commit}').strip()
     if base:
         base = git(root, 'rev-parse', '--verify', base + '^{commit}').strip()
@@ -113,8 +175,9 @@ def scan(root: Path, *, staged: bool = False, base: str | None = None,
         # Compare every parent, including merges, and inspect each intermediate
         # commit: removing a leak later does not remove it from public history.
         patch = git(root, 'diff-tree', '--root', '-m', '-p', '--no-ext-diff',
-                    '--no-textconv', '--no-renames', '--unified=0', commit)
-        findings.extend(f'{commit[:12]}:{f}' for f in inspect_diff(patch, denied))
+                    '--full-index', '--no-textconv', '--no-renames', '--unified=0', commit)
+        findings.extend(f'{commit[:12]}:{f}' for f in inspect_diff(
+            root, patch, denied, reviewed_binaries(root, commit)))
     return findings
 
 

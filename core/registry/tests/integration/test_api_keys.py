@@ -3,16 +3,26 @@ gate it protects.
 
 Mints + revokes happen via httpx against the FastAPI app over the
 ASGITransport, just like every other integration test in this
-suite. Uses ``monkeypatch`` to flip ``settings.admin_api_key`` and
-the ``settings.require_read_api_key`` / ``require_write_api_key``
-toggles per test so each gate's on-vs-off branches are exercised.
+suite, on SQLite and on PostgreSQL. Uses ``monkeypatch`` to flip
+``settings.admin_api_key`` and the ``settings.require_read_api_key`` /
+``require_write_api_key`` toggles per test so each gate's on-vs-off
+branches are exercised. A revoke and its repeat keep the first
+revocation time, and a revoke stating another registry's authority is
+refused, revoking nothing.
 """
 from __future__ import annotations
+
+import logging
 import uuid
+from datetime import UTC, datetime
 
 import httpx
+import injected_time
 import pytest
 import pytest_asyncio
+from injected_time import InjectedTime
+from market_identity import principal_text
+
 from core_registry.config import settings
 from core_registry.main import app
 
@@ -254,3 +264,122 @@ class TestHealthAlwaysOpen(_GateBase):
         monkeypatch.setattr(settings, "require_write_api_key", True)
         resp = await raw_client.get("/health")
         assert resp.status_code == 200
+
+
+# ---------------------------------------------------------------------------
+# The exact-key revoke
+# ---------------------------------------------------------------------------
+
+ADMIN = {"Authorization": "Bearer admin-token"}
+
+
+@pytest.fixture
+def clock():
+    """The process time source, injected and moved by the test, so a later
+    revocation's time differs from the first's."""
+    before = injected_time.installed()
+    installed = InjectedTime(start=1_797_000_000)
+    injected_time.install(installed)
+    yield installed
+    injected_time.install(before)
+
+
+@pytest.fixture
+def authority(registry_authority) -> str:
+    return principal_text(registry_authority.identity)
+
+
+class TestExactKeyRevoke:
+    """``DELETE /admin/api-keys/{key_id}``: one conditional write, so a repeat
+    keeps the first revocation time; and an optional authority precondition."""
+
+    @pytest.fixture(autouse=True)
+    def _admin(self, monkeypatch):
+        monkeypatch.setattr(settings, "admin_api_key", "admin-token")
+
+    async def _issued(self, raw_client, authority) -> dict:
+        answer = await raw_client.put(
+            "/admin/api-keys/issuances/case-revoke-01",
+            json={"name": "storefront-a", "scope": "write"},
+            headers={**ADMIN, "Expected-Registry-Authority": authority},
+        )
+        assert answer.status_code == 201, answer.text
+        return answer.json()
+
+    async def test_a_revoke_and_its_repeat_keep_the_first_revocation_time(
+        self, raw_client, authority, clock, caplog
+    ):
+        caplog.set_level(logging.INFO, logger="core_registry.api.api_key_auth")
+        issued = await self._issued(raw_client, authority)
+        first_time = clock.now()
+
+        first = await raw_client.delete(f"/admin/api-keys/{issued['id']}", headers=ADMIN)
+        clock.set(first_time + 60)
+        repeat = await raw_client.delete(f"/admin/api-keys/{issued['id']}", headers=ADMIN)
+
+        assert (first.status_code, repeat.status_code) == (204, 204)
+        assert first.content == repeat.content == b""
+        listed = (await raw_client.get("/admin/api-keys", headers=ADMIN)).json()
+        receipt = (
+            await raw_client.put(
+                "/admin/api-keys/issuances/case-revoke-01",
+                json={"name": "storefront-a", "scope": "write"},
+                headers={**ADMIN, "Expected-Registry-Authority": authority},
+            )
+        ).json()
+        assert _utc(listed[0]["revoked_at"]) == _utc(receipt["revoked_at"]) == _at(first_time)
+        assert [record.getMessage() for record in caplog.records if "revoked key" in record.getMessage()] == [
+            f"[API_KEY] revoked key id={issued['id']} name=storefront-a"
+        ]
+
+    async def test_an_unknown_key_answers_404(self, raw_client, authority):
+        answer = await raw_client.delete(
+            "/admin/api-keys/9999", headers={**ADMIN, "Expected-Registry-Authority": authority}
+        )
+        assert answer.status_code == 404
+
+    async def test_the_registrys_own_authority_or_none_revokes(self, raw_client, authority):
+        first = await self._mint(raw_client)
+        second = await self._mint(raw_client)
+
+        stated = await raw_client.delete(
+            f"/admin/api-keys/{first}", headers={**ADMIN, "Expected-Registry-Authority": authority}
+        )
+        unstated = await raw_client.delete(f"/admin/api-keys/{second}", headers=ADMIN)
+
+        assert (stated.status_code, unstated.status_code) == (204, 204)
+        listed = (await raw_client.get("/admin/api-keys", headers=ADMIN)).json()
+        assert all(row["revoked_at"] is not None for row in listed)
+
+    async def test_another_registrys_authority_is_refused_revoking_nothing(self, raw_client, authority):
+        key_id = await self._mint(raw_client)
+
+        refused = await raw_client.delete(
+            f"/admin/api-keys/{key_id}",
+            headers={**ADMIN, "Expected-Registry-Authority": "ed25519:" + "A" * 43},
+        )
+
+        assert refused.status_code == 412, refused.text
+        assert refused.json() == {
+            "code": "authority_mismatch",
+            "detail": refused.json()["detail"],
+            "registry_authority": authority,
+        }
+        listed = (await raw_client.get("/admin/api-keys", headers=ADMIN)).json()
+        assert listed[0]["revoked_at"] is None
+
+    async def _mint(self, raw_client) -> int:
+        answer = await raw_client.post("/admin/api-keys", headers=ADMIN, json={"name": "manual"})
+        return answer.json()["id"]
+
+
+
+def _utc(value: str) -> datetime:
+    """An answer's or the list's time as an aware UTC instant: the list states
+    no zone, its times being UTC."""
+    parsed = datetime.fromisoformat(value)
+    return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed
+
+
+def _at(instant: int) -> datetime:
+    return datetime.fromtimestamp(instant, UTC)

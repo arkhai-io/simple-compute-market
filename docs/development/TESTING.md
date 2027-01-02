@@ -606,7 +606,7 @@ just-dispatched run to be listed. Matching the commit is what makes it safe
 straight after `make run-e2e`: the new run may not be listed yet, and the branch's
 previous run tested a different commit. `E2E_COMMIT` may be a short ID or a ref.
 With `E2E_AFTER_RUN` naming a run ID, it takes only a later run, so a commit's
-earlier run is not taken while its new one is still unlisted. Logs live under `.snapshot/e2e-logs/<run-id>/`:
+earlier run is not taken while its new one is still unlisted. Logs live under `.artifacts/e2e-logs/<run-id>/`:
 `actions.log`, `e2e-vm-logs/compose-logs.txt`,
 `e2e-bare-metal-logs/compose-logs.txt`, and
 `e2e-apicredits-logs/compose-logs.txt`. `E2E_LOG_DIR` overrides the root
@@ -618,7 +618,7 @@ fetch means diagnostics were retrieved; it does not mean the tests passed.
 With `COMMIT=<commit>`, as validation's pipeline evidence kind collects it, the
 fetch keeps the commit's run as that commit's evidence instead: the same logs and a
 `summary.json` naming the run and its conclusion under
-`.snapshot/evidence/<commit>/pipeline/<attempt>/`, the attempt named by the UTC
+`.artifacts/evidence/<commit>/pipeline/<attempt>/`, the attempt named by the UTC
 time it started, with no ZIP; it then fails unless the run concluded `success`.
 
 #### Lane time
@@ -632,11 +632,12 @@ harness's own signing clients. Each service's time source is configuration
 Compose lane states `"injected"` for each of its parties in configuration only the
 lanes load: the registries' lane profile (`dev-env/registry/config-payments-lane.env`),
 the provisioning services' (`dev-env/provisioning/config-lane-time.yml`, layered
-through `ACTIVE_PROFILES`), each storefront's lane configuration
-(`storefront.*.lane.toml`, and the bare-metal lane's `storefront.dev.toml`), and
-the environment of the services configured by it — the credits service, the
-sample app and the doubles — in the lanes' own overlays. The full local stack
-stays on wall time, as does the local Helm release.
+through `ACTIVE_PROFILES`), the credits service's
+(`dev-env/apicredits/config-lane-time.yml`, layered the same way), each storefront's
+lane configuration (`storefront.*.lane.toml`, and the bare-metal lane's
+`storefront.dev.toml`), and the environment of the services configured by it — the
+sample app and the doubles — in the lanes' own overlays. A local run
+outside the lanes stays on wall time, as does the local Helm release.
 
 The lane's runner profile (`e2e-tests/config/config-<lane>-lane.yml`, its
 `lane_time` section) names the run's mode and every party, each with what reaches
@@ -808,7 +809,7 @@ lane target, through `scripts/release_images.py`:
    run whatever holds the bare tag;
 2. builds, then brings the stack up;
 3. **records**, once the stack is up, each release image its running containers run in
-   `.snapshot/e2e-release-images-<lane>.json`, by published name and manifest digest,
+   `.artifacts/e2e-release-images-<lane>.json`, by published name and manifest digest,
    read from the image's repo digest from a registry (one in the local `arkhai`
    repository names no registry and is not counted). It writes no record, and fails
    the lane, for an image with no such repo digest or two different ones, for a release

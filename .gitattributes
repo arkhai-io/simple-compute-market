@@ -11,3 +11,4 @@
 *.ico binary
 *.whl binary
 *.pyc binary
+*.tar.gz binary

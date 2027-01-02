@@ -251,7 +251,7 @@ def test_record_names_each_release_image_running_by_its_published_name_and_manif
     expected = {"lane": "bare-metal", "image_suffix": SUFFIX,
                 "images": {"registry": REGISTRY_DIGEST, "provisioning": PROVISIONING_DIGEST}}
     written = record_path(root, "bare-metal")
-    assert written == root / ".snapshot" / "e2e-release-images-bare-metal.json"
+    assert written == root / ".artifacts" / "e2e-release-images-bare-metal.json"
     assert json.loads(written.read_text(encoding="utf-8")) == expected
     assert json.loads(capsys.readouterr().out) == expected
     # No registry's name reaches the record.

@@ -64,7 +64,7 @@ changes is the commit, or another namespace.
 Each part stops at its first failure, except that the `ci` part goes on past a
 baseline it could not read, since the run's own evidence is still worth keeping.
 Each part keeps each attempt's output apart, under
-`.snapshot/evidence/<tree>/<kind>/<attempt>/` — `<commit>/ci-<workflow>/` for the
+`.artifacts/evidence/<tree>/<kind>/<attempt>/` — `<commit>/ci-<workflow>/` for the
 `ci` part, one directory per workflow owed — so a rerun never overwrites the
 evidence of the run before it. An attempt is named by the UTC time it started, to
 the microsecond and of fixed width, so path order is time order and the last
@@ -106,7 +106,7 @@ from workflow_command import WorkflowRefused, found_change
 ROOT = Path(__file__).resolve().parents[1]
 # Where every kind's evidence is kept, under its tree or commit; Git ignores it, so
 # no attempt changes the tree it describes.
-EVIDENCE_ROOT = Path(".snapshot/evidence")
+EVIDENCE_ROOT = Path(".artifacts/evidence")
 TREE, COMMIT = "tree", "commit"
 # What each part's evidence describes, as its kind's pattern in
 # .agents/workflow.toml keys it.

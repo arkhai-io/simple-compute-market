@@ -25,6 +25,10 @@ spec:
         checksum/config:  {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
         checksum/secrets: {{ include (print $.Template.BasePath "/secrets.yaml") . | sha256sum }}
     spec:
+      # Kubernetes would otherwise inject variables naming each Service in the
+      # namespace, and those of one named `provisioning…`, this chart's own
+      # included, land in the service's `PROVISIONING_` override layer.
+      enableServiceLinks: false
       # fsGroup matches the container's appuser (UID 1000); without it
       # the data volume's mount root is root-owned and SQLite can't write.
       securityContext:

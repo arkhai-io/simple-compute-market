@@ -53,3 +53,45 @@ Prefer:
 # over-refund and settles it a day later, too late to reverse.
 # See the payments specification, "Refund limits".
 ```
+
+## Comments do not repeat the specification or the handbook
+
+The system's requirements and guarantees are written in its specification. How something
+is run is described in its handbook. A comment or documentation string repeats neither.
+
+A comment or documentation string describes the code it is written beside. A sentence
+about a function is written beside that function, a sentence about a class beside that
+class, and a sentence about a module in that module's documentation string. A sentence
+about an operator's steps belongs in the handbook. A sentence about a requirement that
+several modules meet together belongs in the specification.
+
+A module's documentation string says what the module is for. It does not list the
+operations, parameters, defaults and refusals of the capability the module implements.
+Those are the specification's, and nothing checks a copy against the specification when
+the specification changes.
+
+Where a line of code enforces one requirement and the code alone does not show why, a
+comment states that requirement in a sentence and names the specification heading it
+comes from, as "State the rule locally" says. It does not copy the requirements around
+it.
+
+A documentation string that says what an exported name takes, returns and raises
+describes that name. It is not a copy of the specification.
+
+Avoid:
+
+```python
+"""The refund service.
+
+A refund is refused when it exceeds the captured amount, when the payment is disputed,
+when the order is older than 90 days, and when the provider is unreachable, each with
+its own code. An operator retries a refused refund with `make refund ORDER=<id>`.
+"""
+```
+
+Prefer:
+
+```python
+"""The refund service: decides whether a refund is allowed and records it in the
+ledger."""
+```

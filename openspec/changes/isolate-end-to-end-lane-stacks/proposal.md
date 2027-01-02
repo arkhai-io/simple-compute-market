@@ -42,7 +42,7 @@ changes, and adds a delta and clears `skip_specs` if it does.
 ## Non-Goals
 
 - Do not change what any lane composes or runs, or the pipeline's one job per lane.
-- Do not change the full local stack's ports, which local tooling and the
+- Do not change a local run's ports, which local tooling and the
   validation runbook address directly.
 
 ## Open questions

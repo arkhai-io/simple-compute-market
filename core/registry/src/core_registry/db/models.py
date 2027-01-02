@@ -429,3 +429,20 @@ class ApiKey(Base):
     revoked_at = Column(UtcDateTime(), nullable=True)
 
     __table_args__ = (Index("idx_api_keys_revoked_at", "revoked_at"),)
+
+
+class ApiKeyIssuance(Base):
+    """An issuance id a caller named, and the one key it minted, if any.
+
+    The record holds no secret, hash, name, scope or copy of the request; the
+    key it names holds those. ``key_id`` is unique, so a key belongs to at most
+    one issuance, and null for an id withdrawn before it minted. ``withdrawn_at``
+    is the id's withdrawal time, null until it is withdrawn.
+    """
+
+    __tablename__ = "api_key_issuances"
+
+    issuance_id = Column(String(128), primary_key=True)
+    key_id = Column(Integer, ForeignKey("api_keys.id"), nullable=True, unique=True)
+    created_at = Column(UtcDateTime(), nullable=False)
+    withdrawn_at = Column(UtcDateTime(), nullable=True)

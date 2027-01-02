@@ -573,9 +573,9 @@ tested; check packaging and the change's architecture exceptions before the arch
 and declare the evidence kinds `local`, `helm` after it with a cleanup recording the
 capacity measured and removing the change's namespace and images, `pipeline`, and
 owed `ci`, each with its guide under `.agents/evidence/`; `local` and `helm` keep
-their evidence under `.snapshot/evidence/{tree}/`, and `pipeline` and `ci`, whose
+their evidence under `.artifacts/evidence/{tree}/`, and `pipeline` and `ci`, whose
 runs MCW-zk52 and MCW-7hr1 tie to the commit under validation and whose baseline
-MCW-2lzw chooses by its ancestry, under `.snapshot/evidence/{commit}/`, `ci`'s per
+MCW-2lzw chooses by its ancestry, under `.artifacts/evidence/{commit}/`, `ci`'s per
 owed workflow; each attempt is a directory named by its UTC start time.
 
 #### Scenario: Validation runs this repository's kinds

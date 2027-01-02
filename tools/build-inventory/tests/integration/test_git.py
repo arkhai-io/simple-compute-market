@@ -64,6 +64,13 @@ def test_paths_are_judged_by_name_relative_to_the_chart(chart_dir: Path) -> None
     assert ignored([]) == set()
 
 
+def test_a_path_beginning_with_a_colon_is_judged_as_a_path(chart_dir: Path) -> None:
+    (chart_dir / ".gitignore").write_text(":notes\n*.local\n", "utf-8")
+
+    assert ignored_under(chart_dir)([":notes", ":!x.local", ":kept", ":!kept"]) == {
+        ":notes", ":!x.local"}
+
+
 def test_a_chart_directory_outside_any_repository_is_refused(tmp_path: Path,
                                                             monkeypatch: pytest.MonkeyPatch
                                                             ) -> None:

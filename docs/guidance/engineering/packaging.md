@@ -50,13 +50,22 @@ artifact and absent from the tree. An ignored-file check asks the version contro
 system about each of the package's member paths, such as with `git check-ignore` over
 them, never lists the tree's ignored files.
 
+An image's members do not keep the paths they were copied from, so its ignored-file
+check asks about the paths its build copies from the tree, before building, and
+refuses an ignored one, since a status report that omits ignored files calls that
+tree clean. A build from a snapshot of the version control system's own file list,
+such as the tree `git add -A` would stage, extracted with `git archive`, copies no
+ignored path from the tree, and so meets the check. Built packages the build installs
+by a locked digest are outside it.
+
 ## Internal packages are consumed as built artifacts
 
 Internal distributions are built as artifacts into one store of built packages, and
 every project consumes them from there; a project never resolves a sibling through the
 sibling's source path. A distribution is *internal* to a project when the project's
 lock resolves it from that store. A lock that resolves anything from another local
-directory is an error.
+directory is an error, except from a folder that holds
+[another repository's vendored artifacts](cross-repository.md#another-repositorys-artifacts-are-vendored-by-one-target).
 
 ## Packaging checks run before a commit
 

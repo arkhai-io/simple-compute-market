@@ -29,3 +29,16 @@ storefront_site_id: "bare-metal-e2e"
 admin_identity:
   scheme: "eip191"
   identifier: "0x9965507d1a55bcc2695c58ba16fb37d819b0a4dc"
+
+# The container's database, in the volume mounted at its data directory.
+database_url: "sqlite:////app/data/provisioning.db"
+
+# The bare-metal storefront, by its Compose service name and port: the service
+# reports its leases' ends and freed capacity there.
+storefront_url: "http://bare-metal-storefront:8000"
+
+# The site's pool and host definition documents, at the paths
+# compose.bare-metal-local.yml mounts them. Each is reconciled at startup
+# whenever it changes, the pools first, since the hosts' entries name them.
+pool_definitions_path: "/run/config/resource-pools.yaml"
+host_definitions_path: "/run/config/host-definitions.yaml"

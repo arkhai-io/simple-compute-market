@@ -16,12 +16,19 @@ from __future__ import annotations
 import base64
 import json
 from dataclasses import dataclass
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
 
-from market_policy.negotiation_middleware import load_negotiation_chain
+from market_policy import negotiation_middleware
+from market_policy.negotiation_middleware import (
+    NegotiationContext,
+    NegotiationRound,
+    load_negotiation_chain,
+    run_negotiation_chain,
+)
 from market_policy.scalar_policies import parse_wire_amount
 
 from market_core.schemas import (
@@ -32,7 +39,17 @@ from market_core.schemas import (
     derive_settlement_option_id,
 )
 from market_identity import principal_text
-from arkhai_vms_buyer.buyer_client import NegotiationOutcome, negotiate_with_seller
+from arkhai_vms_buyer.buyer_client import (
+    NegotiationOutcome,
+    _rl_policy_settings,
+    load_buyer_chain,
+    negotiate_with_seller,
+)
+from arkhai_vms_negotiation.rl.settings import (
+    DEFAULT_BUYER_MODEL_PATH,
+    RL_DIRECTORY,
+    RlPolicySettings,
+)
 from arkhai_vms import VmProvisionTerms, make_vm_provision_terms
 from identity_helpers import (
     BUYER_SIGNER,
@@ -993,3 +1010,59 @@ def test_outcome_to_dict_shape():
         "reason": "max_rounds",
         "rounds": 10,
     }
+
+
+# ---------------------------------------------------------------------------
+# The RL policy's settings, read from the buyer's environment
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("stated", "count"),
+    [(None, 5), ("3", 3), ("0", 1), ("-2", 1), ("three", 5), ("", 5)],
+)
+def test_the_buyers_rl_node_type_count_falls_back_rather_than_refusing(
+    monkeypatch, stated, count
+):
+    monkeypatch.delenv("ARKHAI_NEGOTIATOR_BUYER_MODEL_PATH", raising=False)
+    monkeypatch.delenv("ARKHAI_NODE_TYPES", raising=False)
+    if stated is not None:
+        monkeypatch.setenv("ARKHAI_NODE_TYPES", stated)
+    assert _rl_policy_settings() == RlPolicySettings(node_types=count)
+
+
+@pytest.mark.parametrize(
+    ("stated", "path"),
+    [
+        (None, DEFAULT_BUYER_MODEL_PATH),
+        (" ", DEFAULT_BUYER_MODEL_PATH),
+        ("/models/buyer.pt", Path("/models/buyer.pt")),
+        ("models/other.pt", RL_DIRECTORY / "models" / "other.pt"),
+    ],
+)
+def test_the_buyers_rl_checkpoint_resolves_against_the_package(monkeypatch, stated, path):
+    monkeypatch.delenv("ARKHAI_NODE_TYPES", raising=False)
+    monkeypatch.delenv("ARKHAI_NEGOTIATOR_BUYER_MODEL_PATH", raising=False)
+    if stated is not None:
+        monkeypatch.setenv("ARKHAI_NEGOTIATOR_BUYER_MODEL_PATH", stated)
+    assert _rl_policy_settings() == RlPolicySettings(buyer_model_path=path)
+
+
+def test_an_rl_policy_in_the_buyers_chain_runs_with_the_buyers_settings(monkeypatch, tmp_path):
+    """The core loader calls the registrar this package installs, and the
+    registered policy looks for the checkpoint the variable names."""
+    pytest.importorskip("torch")
+    monkeypatch.setattr(
+        negotiation_middleware, "_REGISTRY", dict(negotiation_middleware._REGISTRY)
+    )
+    monkeypatch.setenv("ARKHAI_NEGOTIATOR_BUYER_MODEL_PATH", str(tmp_path / "missing.pt"))
+    chain = load_buyer_chain(policies=["rl"], chain_config_paths={})
+    proposal = _seller_proposal(9_500)
+    decision = run_negotiation_chain(
+        chain,
+        [NegotiationRound(round_number=0, sender="them", action="initial", proposal=proposal)],
+        NegotiationContext(
+            direction="minimize", our_reference_amount=10_000, our_escrow_proposal=proposal
+        ),
+    )
+    assert decision.reason == "rl_model_unavailable"

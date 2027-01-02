@@ -10,8 +10,8 @@ from pathlib import Path
 
 DIST_NAME = "alkahest-py"
 PACKAGE_NAME = "alkahest_py"
-OUTPUT_ROOT = Path(".snapshot/alkahest-runtime")
-ARCHIVE_PATH = Path(".snapshot/alkahest-runtime.tar.gz")
+OUTPUT_ROOT = Path(".artifacts/alkahest-runtime")
+ARCHIVE_PATH = Path(".artifacts/alkahest-runtime.tar.gz")
 
 
 def package_root() -> Path:

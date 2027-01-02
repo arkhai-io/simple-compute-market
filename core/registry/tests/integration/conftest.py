@@ -40,6 +40,7 @@ from market_identity import (
     MarketRequest,
     TrustedIdentitySet,
     build_public_request,
+    principal_text,
     sign_market_request,
 )
 from sqlalchemy import Engine, create_engine, inspect, make_url, text
@@ -56,7 +57,7 @@ from core_registry.api.descriptor_routes import DESCRIPTOR_OPERATION
 from core_registry.api.rfq_routes import router as rfq_router
 from core_registry.config import INTRODUCTION_CUSTODY_KEYSET_SETTING, settings
 from core_registry.custody import open_registry_custody
-from core_registry.db.database import get_db
+from core_registry.db.database import close_issuance_database, get_db, open_issuance_database
 from core_registry.db.migrations import migrate_database
 from core_registry.main import api, app
 
@@ -383,6 +384,18 @@ def serve_requests_from_the_test_database(db_sessions):
 
 
 @pytest.fixture(autouse=True)
+def serve_issuances_from_the_test_database(registry_database: str):
+    """Open the engine of the key issuance routes and the exact-key revoke over
+    the test's database, as startup opens it over the registry's, so those
+    routes run on the served wiring: on SQLite a connection of each session's
+    own to the database file, never the per-session connections the suite gives
+    the other routes. Yields the engine opened."""
+
+    yield open_issuance_database(registry_database)
+    close_issuance_database()
+
+
+@pytest.fixture(autouse=True)
 def sign_raw_marketplace_requests(monkeypatch, registry_authority):
     """Sign a test's raw request as a seller would, under the version 3 profile.
 
@@ -457,6 +470,97 @@ async def registry_client(
         registry_authority="test-registry",
     ) as client:
         yield client
+
+
+class Registry:
+    """One served registry: its signer, which its descriptor names, and its
+    database."""
+
+    def __init__(self, signer: Ed25519Signer, database: str) -> None:
+        self.signer = signer
+        self.database = database
+        self.authority = principal_text(signer.identity)
+
+    def rows(self) -> dict[str, list[tuple]]:
+        engine = create_engine(self.database)
+        try:
+            with engine.connect() as connection:
+                return {
+                    table: [
+                        tuple(row)
+                        for row in connection.execute(
+                            text(f"SELECT * FROM {table} ORDER BY 1")
+                        )
+                    ]
+                    for table in ("api_keys", "api_key_issuances")
+                }
+        finally:
+            engine.dispose()
+
+
+@pytest.fixture
+def other_database(dialect: str, tmp_path: Path, request: pytest.FixtureRequest) -> Iterator[str]:
+    """A second registry's database, built by the chain."""
+    if dialect == "sqlite":
+        url = f"sqlite:///{tmp_path / 'other-registry.db'}"
+        migrate_database(url)
+        yield url
+        return
+    with request.getfixturevalue("postgres_server").database(migrated=True) as url:
+        yield url
+
+
+@pytest.fixture
+def registry_pair(registry_authority, registry_database, other_database):
+    """The suite's registry and a second of another authority, with a context
+    manager under which the application serves one of them: its signer bound
+    and its issuance engine opened over its own database, as its startup binds
+    them, and its descriptor naming its principal. The suite's registry is
+    served again once the test ends."""
+    registries = (
+        Registry(registry_authority, registry_database),
+        Registry(Ed25519Signer(bytes(range(2, 34))), other_database),
+    )
+    descriptor = api.state.registry_descriptor
+    stores = []
+
+    @contextmanager
+    def serving(registry: Registry):
+        store_engine = create_engine(registry.database)
+        stores.append(store_engine)
+        admission.bind(
+            signer=registry.signer,
+            store=sqlalchemy_replay_store(store_engine),
+            account_issuers=(),
+        )
+        open_issuance_database(registry.database)
+        api.state.registry_descriptor = RegistryDescriptor.model_validate(
+            descriptor.to_wire()
+            | {
+                "authority": {
+                    "name": "test-registry",
+                    "principals": [registry.signer.identity.model_dump(mode="json")],
+                }
+            }
+        )
+        yield
+
+    yield registries, serving
+    with serving(registries[0]):
+        pass
+    for store_engine in stores:
+        store_engine.dispose()
+
+
+async def signed_descriptor_principal() -> str:
+    """The authority principal the served registry's descriptor names, read
+    and verified as a caller reads it: signed by a key the descriptor names."""
+    descriptor = await RegistryClient.bootstrap_registry_descriptor(
+        "http://test", allow_insecure_http=True, transport=httpx.ASGITransport(app=app)
+    )
+    (principal,) = descriptor.authority.principals
+    named = principal.model_dump(mode="json")
+    return f"{named['scheme']}:{named['identifier']}"
 
 
 def _make_publisher(db_session, signer, storefront_url: str):

@@ -36,6 +36,7 @@ from market_storefront.domain_runtime import (
     build_vm_storefront_domain,
     build_vm_storefront_registry,
 )
+from arkhai_vms_negotiation.rl.settings import RlPolicySettings
 from arkhai_vms_negotiation.storefront_round import SellerRoundResult
 from market_storefront.negotiation_runtime import (
     _decode_vm_terms,
@@ -43,7 +44,7 @@ from market_storefront.negotiation_runtime import (
     build_vm_negotiation_runtime,
 )
 from market_storefront.utils.migrations import migrate_storefront_database
-from tests._settings_overrides import replaced_setting
+from tests._settings_overrides import replaced_setting, settings_overrides
 from tests.fake_site import FakeProjectionSite, site_projection_state
 
 _BUYER_SIGNER = Ed25519Signer(b"\x41" * 32)
@@ -653,7 +654,10 @@ def test_default_policy_is_resolved_from_the_injected_contract(
             run_negotiation_policy=policy,
         ),
     )
-    assert _default_seller_round_hook(domain) is seller_hook
+    with settings_overrides(**{"negotiation.rl": {"node_types": 3}}):
+        assert _default_seller_round_hook(domain) is seller_hook
+    # Read for each round, as the rest of the negotiation settings are.
+    assert policy.call_args.kwargs["rl_settings"] == RlPolicySettings(node_types=3)
     # The policy is given no source check and no capacity client: the
     # runtime checks the listing against its source and hands each round
     # the verdict.

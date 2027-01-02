@@ -38,12 +38,9 @@ RUN useradd --create-home --uid 1000 --shell /bin/bash appuser && \
 
 COPY --from=builder --chown=appuser:appuser /app/.venv ./.venv
 ENV PATH="/app/.venv/bin:$PATH"
-# Persist the SQLite DB on the named volume mounted at /app/data.
-ENV APICREDITS_DATABASE_URL="sqlite:////app/data/apicredits.db"
 USER appuser
 
 ARG PORT=8082
-ENV APICREDITS_PORT=${PORT}
 EXPOSE ${PORT}
 
 HEALTHCHECK --interval=10s --timeout=5s --retries=6 --start-period=10s \

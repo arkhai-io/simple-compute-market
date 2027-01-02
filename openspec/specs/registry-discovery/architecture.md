@@ -306,7 +306,12 @@ bootstrap key, log its id and name on `core_registry.api.api_key_auth`
 (`[API_KEY] minted key id=… name=… scope=…`, `[API_KEY] revoked key id=… name=…`,
 `[BOOTSTRAP] seeded api_keys with the env-provided write key id=… name=…`) and not on
 `core_registry.writes`: the administrator routes are authenticated by the one shared
-administrator key, so they have no caller to attribute.
+administrator key, so they have no caller to attribute. A mint under an
+[issuance id](#recovering-a-key-issuance) adds `issuance=…` to its line, and the
+issuance routes log there `[API_KEY] issuance repeated issuance=… key id=…`,
+`[API_KEY] issuance withdrawn issuance=… key id=…` or `key none`, and
+`[API_KEY] issuance refused issuance=… reason=conflict`, `withdrawn` or `busy`. Only
+the revocation that set a key's revocation time logs its line.
 
 The attribution is the operator's own record, kept as long as the deployment keeps the
 registry's logs; the registry stores no record of the key that admitted a write. What
@@ -325,6 +330,157 @@ signed-outcome hook, which fires for reads too and whose records do not hold the
 nor is it written as `key=value` pairs, whose quoting of free text is an encoding of
 its own, or by a whole-line JSON handler, which would put two formats in one
 process's output.
+
+## Recovering a key issuance
+
+The contract of the administrator key routes is the specification's: issuing, listing
+and revoking keys
+(["Administrator keys are issued, listed and revoked behind the administrator key"](spec.md#requirement-administrator-keys-are-issued-listed-and-revoked-behind-the-administrator-key)),
+issuance under an id
+(["A key issuance is recovered by its issuance id without a second key"](spec.md#requirement-a-key-issuance-is-recovered-by-its-issuance-id-without-a-second-key)),
+withdrawal
+(["An issuance id is withdrawn without minting"](spec.md#requirement-an-issuance-id-is-withdrawn-without-minting))
+and the recorded artifacts
+(["The key issuance contract is recorded in versioned artifacts"](spec.md#requirement-the-key-issuance-contract-is-recorded-in-versioned-artifacts)).
+This section explains its shape.
+
+A caller can name one issuance with an identifier of its choosing, its **issuance
+id**, and mint under it with `PUT /admin/api-keys/issuances/{issuance_id}`, behind the
+administrator key. A caller whose reply was lost repeats the request while it still
+holds approval to create the key: the repeat is answered from the key the id minted,
+or mints it if the first request never arrived, so the caller never needs a second key
+to find out what happened to the first.
+The manual `POST /admin/api-keys` mints without an id, and nothing it answers can be
+recovered.
+
+Issuance has a path of its own, rather than a field or a header on the manual route,
+because a registry that serves no issuance refuses an unknown path before any handler
+runs. A registry ignores a field or header it does not know, so a caller repeating
+against one would mint a second key whose predecessor it could never name. For the same
+reason the issuance and withdrawal routes never answer 404 themselves: to a
+well-formed issuance id, a 404 means only that the registry serves no issuance.
+
+### Meant for one registry
+
+An issuance id and a key id mean something only inside the registry that recorded
+them, and two registries can hold a key of the same id. A recovery request therefore
+states the authority it is meant for in `Expected-Registry-Authority`, the principal
+that registry's signed descriptor names. The issuance and the withdrawal require it;
+the exact-key revoke accepts it, and without it checks no authority. The
+registry compares it with its own principal, exactly, before any database work, and
+refuses another's `412 authority_mismatch`. The check is at the point of effect
+because a descriptor read and a later write are separate requests, which routing can
+send to different registries.
+
+Two limits follow. A registry that serves no issuance ignores the header, so an
+exact-key revoke misrouted to one that accepts the same administrator key would revoke
+there: no two registries share an administrator key, and that is the revoke's only
+guard against it. And the authority principal comes from the registry's signing
+credential, so replacing the credential changes it: every open issuance's repeat,
+withdrawal and authority-stating revoke is then refused 412 naming the new principal,
+and the registry honours no former one. A caller verifies the new descriptor before it
+binds an issuance to the new principal. The records are unchanged, so where a `201` was
+lost, an authorized withdrawal stating the new principal, sent once the registry is
+confirmed to be the same one with only its credential replaced, names exactly the key the
+issuance minted
+([operator handbook, "Issuing a registry key by its issuance id"](../../../docs/operator-handbook.md#issuing-a-registry-key-by-its-issuance-id)).
+
+### The request
+
+An issuance takes `name` and `scope` alone. `scope` has no default, `name` is 1 to 128
+characters once its surrounding whitespace is stripped, and an unknown field is refused
+422, so a repeat's input hides no default and nothing the registry did not compare.
+
+### The answers
+
+The request that mints is answered `201` with the key's secret. A repeat of an id
+that minted, with the same name and scope, is answered `200` with a receipt whose type
+has no secret field: the key's exact id, its name and scope, its creation time and its
+revocation time. A repeat with another name or scope is refused
+`409 issuance_conflict`, and a `PUT` under an id withdrawn with no key
+`409 issuance_withdrawn`; neither writes anything. A repeat also meets the refusals any
+request does, the authority's `412` and the busy `503` among them. Of the two successful
+statuses, `201` alone means the caller holds the only copy of the secret. A secret
+whose reply was lost is gone, since the registry keeps only its hash; the caller retires
+that key by its exact id and, while its approval holds, issues a replacement under a new
+issuance id.
+
+The `201`, the `200` answers and the `412` carry `registry_authority`, derived from the
+signer the descriptor is built from, so a caller checks that an answer came from its
+registry before it uses a key id in it. No other answer carries it: none returns a
+key. The administrator routes answer unsigned: the signed descriptor is the proof
+a caller binds to, and the field shows a request that reached the wrong registry. No
+route reads an issuance back, since a read finding no key cannot rule out an issuance
+still in flight; a repeat of the `PUT`, or a withdrawal, resolves it.
+
+### The record
+
+`api_key_issuances` holds the issuance id, the id of the key it minted if any, its
+creation time and its withdrawal time: no secret, no hash and no copy of the request.
+A repeat's input is compared with the key row's own name and scope, which no route
+changes, so there is one source of truth for what the id minted. An id stays bound to
+its key, revoked or not, or to its withdrawal, for the life of the registry's records;
+an id that expired would let a late request mint again.
+
+### Serialization
+
+Requests under one issuance id, and revocations of one key, serialize through the
+database's own lock, on an engine of their own over the registry's database. On SQLite
+each transaction opens with `BEGIN IMMEDIATE` on a connection of its own, never the
+application's shared connection, so a second writer waits and then reads the committed
+record. On PostgreSQL a second writer waits on the first's uncommitted issuance row,
+and on its unique violation rolls back only its own transaction and answers from the
+committed record; a second revocation waits on the key row. The engine holds at most
+five connections, with no overflow, so a replica's recovery requests hold no more than
+five beside the application's own pool.
+
+A wait beyond five seconds, for the lock or for a connection, rolls back only its own
+transaction and is answered `503`, `issuance_busy` or `revocation_busy`, with
+`Retry-After`. It is an uncertain outcome, as a lost reply is, resolved by repeating
+the same request; an issuance `PUT` is repeated only while the caller still holds
+approval to create the key, and once that lapses the caller withdraws the id instead.
+A duplicate in flight is otherwise never refused for being in flight,
+which would turn a concurrent lost reply back into an unknown outcome.
+
+### Revocation and withdrawal
+
+`DELETE /admin/api-keys/{key_id}` sets a key's revocation time only while it has none,
+in one conditional write in a transaction of its own, so the time a caller reads back
+is the first one and never changes, and only the revocation that set it logs a line.
+A transaction on a connection another session shares could read that session's
+uncommitted time, answer `204` having written nothing, and leave the key usable once
+the other rolled back.
+
+`DELETE /admin/api-keys/issuances/{issuance_id}` withdraws an id without minting or
+revoking:
+it reports the key the id minted, leaving it as it is, or records the id withdrawn so
+that nothing mints under it. It gives a caller that may no longer create a key, whose
+approval has lapsed, a certain answer without a `PUT`.
+
+### Schema
+
+The table arrives by one revision that needs no backfill: a key with no issuance
+record is one minted manually or at bootstrap. Its downgrade refuses, naming the backup
+to restore, since dropping the table would let a withdrawn id mint again.
+
+### The recorded contract
+
+The registry package carries, under `core_registry/contract_data/`, the contract of the
+three recovery operations — the issuance, the withdrawal and the exact-key revoke — for
+a consumer that calls them over HTTP:
+
+- `api-key-issuance.v1.openapi.json`, their OpenAPI, every answer with its schema;
+- `api-key-issuance.v1.cases.json`, requests with their expected or lost answers, which
+  a consumer replays against its double. Its `vocabulary` states what each step says,
+  which values the replayer supplies and what state a case starts from;
+- `api-key-issuance.served.json`, the versions the package serves.
+
+The registry's tests hold the served application to each served version. What a later
+version must preserve is
+[the specification's](spec.md#requirement-the-key-issuance-contract-is-recorded-in-versioned-artifacts):
+a breaking change takes a path of its own, which a registry serving only v1 refuses
+before any handler runs, and v1 stays served while it is supported, so that an issuance
+made through it can still be repeated and withdrawn.
 
 ## Publisher principal rotation
 

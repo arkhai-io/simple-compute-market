@@ -25,9 +25,11 @@ def _configure(monkeypatch: pytest.MonkeyPatch, **environment: str) -> None:
     service's modules read."""
     for name, value in environment.items():
         monkeypatch.setenv(name, value)
-    monkeypatch.setattr(
-        settings, "_source", config_module._load_bootstrap(os.environ).settings
+    bootstrap = config_module._load_bootstrap(
+        config_directory=os.environ.get("CONFIG_DIRECTORY"),
+        active_profiles=os.environ.get("ACTIVE_PROFILES", ""),
     )
+    monkeypatch.setattr(settings, "_source", bootstrap.settings)
 
 
 @pytest.mark.asyncio
