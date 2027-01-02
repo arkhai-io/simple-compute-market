@@ -1132,7 +1132,7 @@ overrides = [
 
 [[package]]
 name = "arkhai-vms-negotiation"
-version = "0.7.2"
+version = "0.8.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -1144,7 +1144,7 @@ dependencies = [
     { name = "arkhai-vms-listings" },
 ]
 wheels = [
-    { path = "arkhai_vms_negotiation-0.7.2-py3-none-any.whl" },
+    { path = "arkhai_vms_negotiation-0.8.0-py3-none-any.whl" },
 ]
 
 [[package]]

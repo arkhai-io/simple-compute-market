@@ -27,7 +27,11 @@ from dataclasses import asdict
 
 import pytest
 
-from arkhai_vms import make_vm_provision_terms
+from arkhai_vms import (
+    make_vm_provision_terms,
+    normalize_vm_provision_terms,
+    vm_listing_resource_shape,
+)
 from arkhai_vms_buyer.buyer_client import negotiate_with_seller
 from arkhai_vms_buyer.evidence import evidence_store
 from arkhai_vms_buyer.pricing_record import (
@@ -41,7 +45,11 @@ from arkhai_vms_buyer.settlement_composition import (
     buyer_settlement_registry,
     buyer_stage,
 )
-from arkhai_vms_negotiation.amounts import rate_structure_digest
+from arkhai_vms_negotiation.amounts import (
+    quote_from_multiplier,
+    rate_structure_digest,
+    selected_billing_basis,
+)
 from core_buyer.profile_service import PROFILE_STORE_ENV
 from core_buyer.settlement import SelectedSettlementOption
 from market_alkahest.dev_chain import anvil_address_book_path
@@ -53,7 +61,8 @@ from storefront_client import StorefrontClientError
 from tests._settings_overrides import settings_overrides, replaced_setting
 from market_storefront.utils import config as storefront_config
 from tests.fake_site import TEST_MARKETPLACE_SIGNER
-from tests.introduction_deals import publish
+from tests.integration.test_publication_approval import _approve
+from tests.introduction_deals import publish, vm_provision
 from tests.loopback import serving
 from tests.publication_app import BUYER_SIGNER, pool, publication_app, settlement_clause
 from tests.recurring_world import (
@@ -478,3 +487,200 @@ async def test_a_horizon_leaving_no_runway_is_refused_naming_the_minimum_that_pa
     assert refused_rows == before
     assert reply["action"] == "accept"
     assert reply["agreement"]["duration_seconds"] == _MINIMUM_HORIZON
+
+
+# A family-priced listing's rates changing while a negotiation is open: the
+# negotiation stays priced, and verifiable, on the publication it opened on.
+
+def _families(gpu: str = "60", cpu: str | None = "5") -> dict:
+    asset = "0x" + "22" * 20
+    gpu_rates = {"rates": [{"asset": asset, "rate": gpu, "per": "hour"}]}
+    return {
+        "gpu": {"H100": gpu_rates},
+        **({"cpu": {"rates": [{"asset": asset, "rate": cpu, "per": "hour"}]}}
+           if cpu is not None else {}),
+    }
+
+
+@contextlib.asynccontextmanager
+async def _family_priced_world(tmp_path, mode: str, pricing: dict):
+    """A storefront in ``mode`` publishing one family-priced listing over a pool
+    whose shape a buyer may shrink. Yields the world, the published listing and
+    a step that republishes it under other family rates."""
+    book = json.loads(anvil_address_book_path().read_text())
+    # Deterministic local contract fixture; never used on a public network.
+    book["arbiters_addresses"]["erc20_splitter"] = "0x" + "44" * 20
+    address_book = tmp_path / "alkahest.json"
+    address_book.write_text(json.dumps(book))
+    with replaced_setting("capacity.publication_approval", mode):
+        async with publication_app(
+            tmp_path, mechanism_fulfillment=_ALKAHEST_PUBLISHABLE, negotiation=True
+        ) as world:
+            clause = settlement_clause()
+            clause.pop("rate")
+            clause.pop("per")
+            world.set_settlement_clauses([clause])
+            world.pools.append(pool(
+                "broker-a", backing="unbacked",
+                capacity={"gpu_count": 1, "vcpu_count": 8},
+                pricing=pricing,
+                listing_shapes={"vm": [{
+                    "gpu": {"model": "H100", "count": 1},
+                    "cpu": {"count": {"offer": 8, "min": 2}},
+                }]},
+            ))
+            configured = storefront_config.settlement_config_mapping()
+            configured["alkahest"].update(address_books={"anvil": str(address_book)})
+            world.composition.settlement_config = (
+                world.composition.configuration_registry.resolve(configured, role="seller")
+            )
+
+            async def cycle() -> None:
+                await world.client.admin_run_lifecycle_cycle("site-projections")
+                report = await world.client.admin_run_lifecycle_cycle("publication")
+                awaiting = [
+                    entry for entry in report["actions"]
+                    if entry["action"] == "awaiting_approval"
+                ]
+                for entry in awaiting:
+                    await _approve(world, entry)
+                if awaiting:
+                    await world.client.admin_run_lifecycle_cycle("publication")
+
+            async def reprice(families: dict) -> None:
+                world.pools[0]["pool_metadata"]["policy_tags"]["pricing"] = families
+                await cycle()
+
+            with replaced_setting("settlement", configured):
+                await cycle()
+                (summary,) = (await world.client.list_listings(status="open")).listings
+                listing = await world.db.load_listing(listing_id=summary.listing_id)
+                yield world, listing, reprice
+
+
+def _selection_of(listing: dict) -> dict:
+    (option,) = _alkahest_options(listing)[:1]
+    return {
+        "option_id": option["option_id"],
+        "settlement": {"schema": "alkahest.v1"},
+        "expiration_unix": 1_900_000_000,
+    }
+
+
+async def _open_below_the_floor(world, listing: dict) -> dict:
+    opened = await world.buyer.negotiate_new(
+        listing_id=listing["listing_id"],
+        initial_amount=9000,
+        provision_terms=vm_provision(),
+        settlement_selection=_selection_of(listing),
+        selection_only=True,
+        buyer_agent_url="https://buyer.invalid",
+    )
+    assert opened["action"] == "counter", opened
+    return opened
+
+
+_SMALLER = {"gpu": {"model": "H100", "count": 1}, "cpu": {"count": 2}}
+
+
+def _revision(listing: dict, multiplier: int) -> dict:
+    return {
+        "fields": {"amount": str(multiplier)},
+        "settlement_selection": _selection_of(listing),
+        "provision_terms": {"kind": "compute.v1", "version": 1, "payload": _SMALLER},
+    }
+
+
+def _payment(record: dict, agreement: Agreement, multiplier: int) -> int:
+    """What ``multiplier`` costs for the smaller shape at ``record``'s rates."""
+    proposal = {"settlement_selection": _selection_of(record)}
+    return quote_from_multiplier(
+        record, proposal, multiplier, agreement.duration_seconds,
+        vm_listing_resource_shape(
+            normalize_vm_provision_terms(agreement.provision_terms).compute_resource
+        ),
+        price_basis=selected_billing_basis(
+            record, proposal, buyer_settlement_registry().project_billing,
+        ),
+    )
+
+
+@pytest.mark.parametrize("taken_by", ["seller", "administrator"])
+@pytest.mark.parametrize("mode", ["automatic", "operator"])
+async def test_a_family_rate_change_prices_an_open_negotiation_at_its_opening(
+    tmp_path, mode, taken_by
+) -> None:
+    async with _family_priced_world(tmp_path, mode, _families()) as (world, listing, reprice):
+        record = retained_pricing_record(
+            domain_listing_record(_registry_listing(world, listing["listing_id"]))
+        )
+        opened = await _open_below_the_floor(world, record)
+        await reprice(_families(gpu="90", cpu="1"))
+        current = await world.db.load_listing(listing_id=listing["listing_id"])
+        assert current["rate_structure"] != record["rate_structure"]
+
+        multiplier = 11_000 if taken_by == "seller" else 12_000
+        if taken_by == "seller":
+            reply = await world.buyer.negotiate_continue(
+                opened["negotiation_id"], action="counter",
+                proposal=_revision(record, multiplier),
+            )
+            assert reply["action"] == "accept", reply
+        else:
+            # The revised shape is the buyer's counter, which the seller
+            # answers before the administrator takes a multiplier.
+            countered = await world.buyer.negotiate_continue(
+                opened["negotiation_id"], action="counter",
+                proposal=_revision(record, 9_500),
+            )
+            assert countered["action"] == "counter", countered
+            await world.client.force_accept_negotiation(
+                listing["listing_id"], opened["negotiation_id"], amount=multiplier
+            )
+        row = await world.db.load_negotiation_thread_row(
+            negotiation_id=opened["negotiation_id"]
+        )
+
+    agreement = Agreement.model_validate_json(row["agreement_bytes"])
+    assert int(row["negotiated_scalar"]) == multiplier
+    assert agreement.amount == _payment(record, agreement, multiplier)
+    assert agreement.amount != _payment(
+        {**record, "rate_structure": current["rate_structure"],
+         "listing_resource": current["listing_resource"]},
+        agreement, multiplier,
+    )
+    if taken_by == "seller":
+        assert reply["pricing_pin"] == {
+            "multiplier": str(multiplier),
+            "rate_structure_digest": rate_structure_digest(record),
+        }
+        # The buyer's own check, against the publication it opened on.
+        verify_pricing_acceptance(
+            record, Agreement.model_validate(reply["agreement"]), reply,
+            multiplier=multiplier,
+            project_billing=buyer_settlement_registry().project_billing,
+        )
+
+
+@pytest.mark.parametrize(
+    "before, after",
+    [(_families(cpu=None), _families()), (_families(), _families(cpu=None))],
+    ids=["family-added", "family-removed"],
+)
+@pytest.mark.parametrize("mode", ["automatic", "operator"])
+async def test_a_family_added_or_removed_refuses_an_open_negotiation(
+    tmp_path, mode, before, after
+) -> None:
+    async with _family_priced_world(tmp_path, mode, before) as (world, listing, reprice):
+        opened = await _open_below_the_floor(world, listing)
+        await reprice(after)
+        current = await world.db.load_listing(listing_id=listing["listing_id"])
+        assert set(current["rate_structure"]) != set(listing["rate_structure"])
+
+        with pytest.raises(StorefrontClientError) as refused:
+            await world.buyer.negotiate_continue(
+                opened["negotiation_id"], action="accept"
+            )
+
+    assert refused.value.status_code == 409
+    assert "rate_structure_changed_reopen" in str(refused.value)

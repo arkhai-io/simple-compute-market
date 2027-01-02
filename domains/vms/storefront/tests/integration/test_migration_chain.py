@@ -358,6 +358,63 @@ def test_a_rerun_changes_nothing(tmp_path) -> None:
     assert path.read_bytes() == before
 
 
+_OPENING_LISTINGS = "20261202_001_vm_opening_listings"
+
+
+def _rows_by_table(path: Path) -> dict:
+    connection = sqlite3.connect(path)
+    try:
+        return {
+            name: connection.execute(f"SELECT * FROM {name} ORDER BY rowid").fetchall()
+            for (name,) in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table' "
+                "AND name NOT LIKE 'sqlite_%' AND name != 'schema_migrations' "
+                "AND sql NOT LIKE '%WITHOUT ROWID%'"
+            ).fetchall()
+        }
+    finally:
+        connection.close()
+
+
+@pytest.mark.parametrize("start", ["floor", "head-before"])
+def test_the_opening_listing_table_is_created_empty(tmp_path, start) -> None:
+    """No earlier opening was recorded, so nothing is backfilled."""
+    path = create_floor_database(tmp_path / "floor.db")
+    if start == "head-before":
+        ids = [migration.id for migration in CHAIN.migrations]
+        earlier = dataclasses.replace(
+            CHAIN, migrations=CHAIN.migrations[: ids.index(_OPENING_LISTINGS)]
+        )
+        connection = sqlite3.connect(path)
+        try:
+            migrate(earlier, SqliteMigrationConnection(connection))
+        finally:
+            connection.close()
+    connection = sqlite3.connect(path)
+    with connection:
+        connection.execute(
+            "INSERT INTO stage_events (ts, stage, event, data) "
+            "VALUES ('t', 'kept', 'kept', '{}')"
+        )
+    connection.close()
+    assert "vm_opening_listings" not in _snapshot(path)["tables"]
+    before = _rows_by_table(path)
+
+    report = migrate_storefront_database(path)
+
+    assert _OPENING_LISTINGS in report.applied
+    after = _rows_by_table(path)
+    assert after["vm_opening_listings"] == []
+    assert after["stage_events"] == before["stage_events"]
+    if start == "head-before":
+        assert report.applied == (_OPENING_LISTINGS,)
+        del after["vm_opening_listings"]
+        assert after == before
+    migrated = path.read_bytes()
+    assert migrate_storefront_database(path).applied == ()
+    assert path.read_bytes() == migrated
+
+
 def test_a_floor_database_that_never_opened_a_store_gains_its_tables(tmp_path) -> None:
     """No deal was ever delivered, so no deal-servicing table exists."""
     path = create_floor_database(tmp_path / "quiet.db")

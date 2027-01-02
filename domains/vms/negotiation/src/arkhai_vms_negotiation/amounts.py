@@ -39,14 +39,52 @@ def has_rate_structure(listing: Any) -> bool:
 def rate_structure_digest(listing: Any) -> str | None:
     """The SHA-256 of the listing's rate structure as canonical JSON, or None.
 
-    Covers the family rates alone, so a negotiation pinned to it is refused
-    once any rate changes, and only then. None for a listing that is not
+    Covers the family rates alone. A negotiation is pinned to its opening's
+    digest, and its replies and agreement carry it: a continuation keeps the
+    opening's structure while only rate numbers have changed
+    (:func:`same_rate_structure_terms`). None for a listing that is not
     shape-priced.
     """
     structure = _rate_structure(listing)
     if not structure:
         return None
     return hashlib.sha256(canonical_json(structure)).hexdigest()
+
+
+def _terms_beside_rates(listing: Any) -> dict[str, list[bytes]] | None:
+    """A rate structure with each entry's ``rate`` set aside, or None where it
+    cannot be read. Empty for a listing that is not shape-priced."""
+    try:
+        structure = _rate_structure(listing)
+        if not structure:
+            return {}
+        terms: dict[str, list[bytes]] = {}
+        for family, entries in structure.items():
+            if not isinstance(entries, list):
+                return None
+            if not all(
+                isinstance(entry, Mapping) and {"asset", "per", "rate"} <= entry.keys()
+                for entry in entries
+            ):
+                return None
+            terms[family] = sorted(
+                canonical_json({k: v for k, v in entry.items() if k != "rate"})
+                for entry in entries
+            )
+        return terms
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
+def same_rate_structure_terms(opened: Any, current: Any) -> bool:
+    """Whether two listings' rate structures differ in rate numbers at most.
+
+    The same families, each with entries of the same assets and units. Two
+    flat-priced listings agree; a flat and a shape-priced one do not, and a
+    structure nobody can read agrees with none.
+    """
+    opening_terms = _terms_beside_rates(opened)
+    return opening_terms is not None and opening_terms == _terms_beside_rates(current)
 
 
 def multiplier_floor(config: Any = None) -> int:

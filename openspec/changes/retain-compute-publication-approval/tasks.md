@@ -2125,7 +2125,7 @@ Delivers D16 in the VM storefront, flat and family-priced, in both modes (112 F2
 `domains/vms/storefront`. `arkhai-vms-negotiation` takes its first bump of this change,
 0.8.0, and the VM storefront's lower bound moves to it.
 
-- [ ] 6l.1 In `domains/vms/storefront/src/market_storefront/utils/migrations.py`, append a VM
+- [x] 6l.1 In `domains/vms/storefront/src/market_storefront/utils/migrations.py`, append a VM
   migration creating the opening-listing table empty: the negotiation's ID as its key, the
   listing record as JSON, and when it was written, as `bare_metal_opening_listings` has.
   In `utils/sqlite_client.py` add its write, which keeps the first record of a negotiation,
@@ -2135,7 +2135,7 @@ Delivers D16 in the VM storefront, flat and family-priced, in both modes (112 F2
   Verify in `domains/vms/storefront/tests/integration/test_migration_chain.py`, from a floor
   database and from one at the chain's head before it: the table is created empty, no other
   row changes, and a rerun changes nothing; and with the store-open and chain tests passing.
-- [ ] 6l.2 In `domains/vms/negotiation/src/arkhai_vms_negotiation/amounts.py`, add the
+- [x] 6l.2 In `domains/vms/negotiation/src/arkhai_vms_negotiation/amounts.py`, add the
   comparison of two rate structures with each entry's `rate` set aside: the same families,
   and each entry's asset and unit (D16 "What is rate-only"). Correct the docstring of
   `rate_structure_digest`, which says any change of a rate refuses a pinned negotiation.
@@ -2143,7 +2143,7 @@ Delivers D16 in the VM storefront, flat and family-priced, in both modes (112 F2
   `domains/vms/storefront/tests/unit/test_vm_multiplier.py`: one and several numbers changed;
   a family or an entry added or removed; an asset or unit changed; structure to flat and flat
   to structure; and an unreadable structure.
-- [ ] 6l.3 In `negotiation_runtime.py`, have `resolve_continuation` return one listing that
+- [x] 6l.3 In `negotiation_runtime.py`, have `resolve_continuation` return one listing that
   every reader takes: the current listing with the opening's rates put back. The opening
   option stands in place of its counterpart (6k.1); for an escrow proposal naming no
   selection, the entry 6k.2 matches takes the opening entry's rates; and the opening's rate
@@ -2162,7 +2162,7 @@ Delivers D16 in the VM storefront, flat and family-priced, in both modes (112 F2
   structural divergence; an unknown accepted payload; a family added and removed; no
   recorded opening, flat and family-priced, refused at unchanged rates too; and exit in each.
   Replace `test_negotiate_controller.py`'s repriced-option refusal likewise.
-- [ ] 6l.4 In `services/publication_permissions.py`, have the guard match an opening's
+- [x] 6l.4 In `services/publication_permissions.py`, have the guard match an opening's
   acceptance by option ID and mechanism, and any other by the counterpart, in the stored
   listing, of the recorded opening's option; name that counterpart's current ID to the
   judgement; and refuse `pinned_option_withdrawn` where there is none (D16 "At acceptance").
@@ -2172,7 +2172,7 @@ Delivers D16 in the VM storefront, flat and family-priced, in both modes (112 F2
   option accepted; repriced and then ruled out before a cycle, refused; repriced after the
   continuation resolved and before the record, accepted; and, in `operator` mode, an option
   repriced while its opening is decided, refused. Replace `test_a_repriced_option_refuses`.
-- [ ] 6l.5 Prove the outcomes both storefronts share in the same file, in both modes, each
+- [x] 6l.5 Prove the outcomes both storefronts share in the same file, in both modes, each
   change of rate made by the listing's ordinary publication, under the names 6m.3 uses (D14
   "It proves D16 last"):
   - an open negotiation's later round at its opening rate, after one change, after two, and
@@ -2187,7 +2187,7 @@ Delivers D16 in the VM storefront, flat and family-priced, in both modes (112 F2
     `operator` mode; another option of other terms withdrawn beside a repriced one, refusing
     nothing; and a repriced option's rate-only sibling withdrawn, refused;
   - an accepted rental unchanged, delivered and ended after a later rate change.
-- [ ] 6l.6 Prove what VM has alone. In the same file: the selected option's payee, setup
+- [x] 6l.6 Prove what VM has alone. In the same file: the selected option's payee, setup
   amount, asset, unit or lifecycle terms changed, each refused in both modes; the selected
   option removed beside one differing in rate alone, and two such options both repriced, each
   refused. Over a family-priced listing, in
@@ -2196,13 +2196,56 @@ Delivers D16 in the VM storefront, flat and family-priced, in both modes (112 F2
   recorded multiplier and the payment derived at the opening's rates; a shape revised after
   the change priced at the opening's rates; a family added or removed refused; and the
   accepted reply verified by the buyer's own check against the publication it opened on.
-- [ ] 6l.7 Verification point: `make -C domains/vms/storefront test` (unit, library
+- [x] 6l.7 Verification point: `make -C domains/vms/storefront test` (unit, library
   integration, application integration through the typed client) and `make -C
   domains/vms/buyer test` pass, no test asserting the refusal of a rate-only change remains,
   and `change-workflow run pre-commit` reports no failure. Show with `change-workflow run
   test-before` that the shared cases of a repriced option fail without this section.
   End-to-end: the VM lane's deals negotiate over listings whose rates do not change, so they
   show the recorded opening changes no ordinary deal; none changes a rate during a
+  negotiation, and none is owed (D14).
+
+### 6l notes
+
+- The opening record is `vm_opening_listings` (migration `20261202_001_vm_opening_listings`).
+  `resolve_continuation` returns the listing at the opening's rates (`_at_opening_rates`);
+  `validate_continuation` reads the stored listing and the registries' structures again to
+  judge it. A thread with no recorded opening is refused by validation, not resolution, so
+  it can be exited.
+- `market_negotiation_runtime` calls validation before every round and acceptance, so a
+  removed or otherwise changed option is now refused `pinned_option_withdrawn` on a buyer's
+  accept and a force-accept too, where released code answered
+  `settlement_selection_not_exact`.
+- A VM opening may carry both a settlement selection and escrow fields; the guard then
+  matches the counterpart and still holds the escrow entry, as before.
+- `arkhai-vms-negotiation` is 0.8.0; the relock moved the VM buyer's, the e2e tests' and the
+  buyer binary's locks with the storefront's.
+- Evidence: `test_migration_chain.py` (library integration) from a floor database and from the
+  previous head; the two comparisons exhaustively in `test_vm_multiplier.py` (unit) and 6k's
+  counterpart tests; `test_sync_negotiation_seller_round_hook.py` (the runtime over its real
+  store, no application) for divergence, structure changes and missing openings;
+  `test_publication_permissions.py` and `test_buyer_selection_negotiation.py` (application
+  integration through the typed client) for 6l.4 to 6l.6, in both modes where the case
+  exists in both. Changes a publication cannot make (payee, setup amount, asset, unit,
+  lifecycle) are written to the stored listing. The restart case restarts the storefront
+  over its database.
+- `change-workflow run test-before … test_publication_permissions.py --at` 6k's commit:
+  64 failed, 94 passed, the shared repriced-option cases among the failures.
+- `change-workflow run pre-commit --base feat/improve-seller-quickstarts` passed the relock,
+  the packaging check and `make test` (VM storefront unit 1245 passed and 1 skipped,
+  integration 1093 passed; VM buyer among the rest) and every check but history wording, on
+  two phrases in comments; reworded, and `make check-repository` then passed. The suites
+  were not run again after those comment edits.
+- Fresh-context check: found no migration test, no escrow-thread-without-selection case,
+  divergence proven for a counter alone, publication tests that never saw the listing
+  change, and stale comments; each fixed. Declined: moving the sync hook's SQLite tests
+  out of `tests/unit/`, which this section extends where 6l.3 names them. Its two stale
+  locks were settled by the relock.
+- Left for closeout: `negotiation-protocol`'s companion, the roadmap's repriced-continuation
+  gap and the operator handbook's upgrade condition still describe the released behaviour
+  (D16's destinations).
+- End-to-end: the VM lane's deals negotiate over listings whose rates do not change, so
+  they show the recorded opening changes no ordinary deal; none changes a rate during a
   negotiation, and none is owed (D14).
 
 ## 6m. Bare metal refuses a removed escrow, and both storefronts end alike

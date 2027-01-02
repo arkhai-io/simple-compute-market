@@ -320,11 +320,11 @@ async def _run_default_seller_round_policy(
         and any(item.sender == "us" for item in history)
         and _selected_option(listing, pinned) is None
     ):
-        # A continuation is resolved against the listing as it now stands, and
-        # a publication cycle that repriced the opening's option changed its
-        # identity. Pricing it from no option would hand a decider a zero
-        # reference, so the round is refused naming why; the opening guards
-        # refuse an opening selecting nothing for their own reasons.
+        # A continuation is resolved against the listing as it now stands, which
+        # may not offer what the opening selected. Pricing it from no
+        # option would hand a decider a zero reference, so the round is refused
+        # naming why; the opening guards refuse an opening selecting nothing for
+        # their own reasons.
         return SellerRoundResult(
             our_amount=0,
             strategy_label=strategy_label,

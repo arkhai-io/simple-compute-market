@@ -200,6 +200,23 @@ def _drop_frozen_inventory(connection: sqlite3.Connection) -> None:
         connection.execute(f"DROP TABLE IF EXISTS {table}")
 
 
+def _create_opening_listings(connection: sqlite3.Connection) -> None:
+    """The listing record each negotiation's opening was priced against.
+
+    Created empty: no record of an earlier opening was kept.
+    """
+    connection.execute(
+        """
+        CREATE TABLE vm_opening_listings (
+          negotiation_id TEXT PRIMARY KEY,
+          listing_json TEXT NOT NULL CHECK (json_valid(listing_json)),
+          created_at TEXT NOT NULL
+            DEFAULT (STRFTIME('%Y-%m-%dT%H:%M:%fZ', 'now'))
+        )
+        """
+    )
+
+
 def _drop_derived_listings(connection: sqlite3.Connection) -> None:
     """Drop the listing-to-site mapping earlier releases kept, where present.
 
@@ -278,6 +295,8 @@ CHAIN: Chain[sqlite3.Connection] = Chain(
         PUBLICATION_APPROVALS,
         # Each listing a registry accepted before accepted payloads were kept.
         PUBLICATION_ACCEPTANCES,
+        # What each negotiation opened on, whose rates its continuation keeps.
+        Migration("20261202_001_vm_opening_listings", _create_opening_listings),
     ),
     floor=Floor("marketplace 0.3.0", FLOOR_IDS),
 )

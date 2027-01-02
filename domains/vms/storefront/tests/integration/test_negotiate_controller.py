@@ -844,12 +844,11 @@ class TestCounterNamingAnotherOption:
                 "WHERE agreement_bytes IS NOT NULL OR settlement_plan IS NOT NULL"
             ).fetchone()[0] == 0
 
-    async def test_a_continuation_after_its_option_is_repriced_is_refused_naming_it(
+    async def test_a_continuation_after_its_option_is_repriced_keeps_its_opening_rate(
         self, client, db
     ):
         """A publication cycle repricing the opening's option changes its
-        identity, so the round is refused by name rather than decided against a
-        zero reference."""
+        identity, and the round is still decided against the opening's rate."""
         c, db = client
         await _upsert_bound_listing(db, "neg-repriced", demand_amount=5000)
         opened = await c.negotiate_new(
@@ -893,8 +892,9 @@ class TestCounterNamingAnotherOption:
             proposal={"fields": {"amount": "4500"}},
         )
 
-        assert countered["action"] == "reject"
-        assert countered["reason"].startswith("pinned_option_withdrawn")
+        # Midway to the opening's 5000; midway to 6000 would be 5250.
+        assert countered["action"] == "counter", countered
+        assert countered["proposal"]["fields"]["amount"] == "4750"
 
 
 class TestUnbackedListingNegotiation:

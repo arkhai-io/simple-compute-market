@@ -15,6 +15,7 @@ import asyncio
 import json
 import logging
 import sqlite3
+from collections.abc import Mapping
 from typing import Any
 
 from core_storefront.domain_registry import StorefrontDomainRegistry
@@ -86,6 +87,56 @@ class SQLiteClient(VmSettlementRepository, CoreSQLiteClient):
             return out
 
         return await asyncio.to_thread(_load)
+
+    async def save_vm_opening_listing(
+        self, *, negotiation_id: str, listing_record: Mapping[str, Any]
+    ) -> None:
+        """Record the listing record a negotiation's opening was priced against.
+
+        Written once: a repeated write for the same negotiation keeps the first.
+        """
+        encoded = json.dumps(
+            dict(listing_record),
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+            allow_nan=False,
+            default=str,
+        )
+
+        def _save() -> None:
+            conn = sqlite3.connect(self.db_path)
+            try:
+                with conn:
+                    conn.execute(
+                        "INSERT OR IGNORE INTO vm_opening_listings("
+                        "negotiation_id, listing_json) VALUES (?, ?)",
+                        (negotiation_id, encoded),
+                    )
+            finally:
+                conn.close()
+
+        await asyncio.to_thread(_save)
+
+    async def load_vm_opening_listing(
+        self, *, negotiation_id: str
+    ) -> dict[str, Any] | None:
+        """The listing record the negotiation's opening was priced against."""
+
+        def _load() -> str | None:
+            conn = sqlite3.connect(self.db_path)
+            try:
+                row = conn.execute(
+                    "SELECT listing_json FROM vm_opening_listings "
+                    "WHERE negotiation_id = ?",
+                    (negotiation_id,),
+                ).fetchone()
+            finally:
+                conn.close()
+            return None if row is None else str(row[0])
+
+        raw = await asyncio.to_thread(_load)
+        return None if raw is None else json.loads(raw)
 
     async def bind_escrow_obligation(
         self,

@@ -9,6 +9,7 @@ from arkhai_vms_negotiation.amounts import (
     multiplier_floor,
     quote_from_multiplier,
     rate_structure_digest,
+    same_rate_structure_terms,
     selected_billing_basis,
 )
 from market_core.schemas import PriceBasis, derive_settlement_option_id
@@ -54,6 +55,44 @@ def test_the_rate_pin_digests_the_canonical_rate_structure_alone():
     assert rate_structure_digest({"rate_structure": {**structure, "cpu": []}}) != digest
     assert rate_structure_digest({"listing_id": "L-1"}) is None
     assert rate_structure_digest({"rate_structure": {}}) is None
+
+
+def _entry(rate: str = "60", *, asset: str = fixture._TOKEN, per: str = "hour") -> dict:
+    return {"asset": asset, "rate": rate, "per": per}
+
+
+_OPENED = {"gpu": [_entry("60")], "cpu": [_entry("10")]}
+
+
+@pytest.mark.parametrize(
+    "current, same",
+    [
+        pytest.param({"gpu": [_entry("80")], "cpu": [_entry("10")]}, True, id="one number"),
+        pytest.param({"gpu": [_entry("80")], "cpu": [_entry("5")]}, True, id="several"),
+        pytest.param({**_OPENED, "ram": [_entry("1")]}, False, id="family added"),
+        pytest.param({"gpu": [_entry()]}, False, id="family removed"),
+        pytest.param(
+            {**_OPENED, "cpu": [_entry("10"), _entry("1", asset="other")]},
+            False,
+            id="entry added",
+        ),
+        pytest.param({**_OPENED, "cpu": []}, False, id="entry removed"),
+        pytest.param({**_OPENED, "cpu": [_entry("10", asset="other")]}, False, id="asset"),
+        pytest.param({**_OPENED, "cpu": [_entry("10", per="day")]}, False, id="unit"),
+        pytest.param(None, False, id="structure to flat"),
+        pytest.param({**_OPENED, "cpu": "10"}, False, id="unreadable entries"),
+        pytest.param({**_OPENED, "cpu": [{"asset": "a"}]}, False, id="unreadable entry"),
+        pytest.param("not json", False, id="unreadable text"),
+    ],
+)
+def test_a_rate_structure_differs_in_numbers_alone(current, same):
+    opened = {"rate_structure": _OPENED}
+    assert same_rate_structure_terms(opened, {"rate_structure": current}) is same
+    assert same_rate_structure_terms({"rate_structure": current}, opened) is same
+
+
+def test_two_flat_listings_agree_on_their_rate_structure():
+    assert same_rate_structure_terms({}, {"rate_structure": None})
 
 
 def _priced_listing(hourly: int) -> tuple[dict, dict]:

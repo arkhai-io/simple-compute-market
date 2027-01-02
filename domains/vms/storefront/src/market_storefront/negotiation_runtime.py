@@ -34,6 +34,7 @@ from arkhai_vms_negotiation.amounts import (
     multiplier_floor,
     quote_from_multiplier,
     rate_structure_digest,
+    same_rate_structure_terms,
     selected_billing_basis,
 )
 from arkhai_vms_negotiation.storefront_round import SellerRoundHook
@@ -81,6 +82,12 @@ from market_negotiation_runtime import (
 )
 from market_policy.negotiation_middleware import NegotiationDecision
 from market_policy.listing_source import ListingSourceVerdict
+from market_policy.scalar_policies import (
+    is_escrow_proposal,
+    match_accepted_escrow_entry,
+    selected_settlement_artifact,
+    settlement_option_counterpart,
+)
 from market_resource_pools_contracts.hints import capped_hold_seconds
 from market_storefront.lifecycle import trading_pause
 from market_storefront.services.listing_source_check import check_listing_source
@@ -104,6 +111,12 @@ AcceptedObligationDispatch = Mapping[
 ]
 
 
+#: A continuation whose opening selected an option the listing does not offer,
+#: or of which no opening record is kept.
+PINNED_OPTION_WITHDRAWN = (
+    "pinned_option_withdrawn: the listing no longer offers the option the "
+    "opening selected"
+)
 #: A requested shape asking more of some quantity than the listing advertises.
 #: Nothing checks a larger shape against capacity, so the advertised shape is
 #: the most a negotiation may ask for.
@@ -124,6 +137,94 @@ def _published_rate_structure(payload: Mapping[str, Any]) -> Any:
     return structure or None
 
 
+async def _published_structures(
+    repository: Any, listing_id: str
+) -> tuple[dict[str | None, Any], set[str]]:
+    """The distinct rate structures the configured registries last accepted,
+    by digest, and the registries the listing was sent to whose accepted
+    payload is not retained."""
+    configured = {str(url) for url in (settings.get("registry.urls") or ())}
+    payloads = await repository.load_published_payloads(listing_id=listing_id)
+    sent_to = {
+        str(row["registry_url"])
+        for row in await repository.load_publications(listing_id=listing_id)
+    }
+    published: dict[str | None, Any] = {}
+    for registry_url, payload in payloads.items():
+        if registry_url not in configured:
+            continue
+        structure = _published_rate_structure(payload)
+        published[rate_structure_digest({"rate_structure": structure})] = structure
+    return published, (sent_to & configured) - payloads.keys()
+
+
+async def _diverging_in_rates_alone(
+    repository: Any, opened: Mapping[str, Any]
+) -> bool:
+    """Whether every configured registry the listing was sent to is known to
+    hold the opening's rate structure, rate numbers aside. Registries that
+    disagree only so price no open negotiation differently."""
+    published, unseen = await _published_structures(
+        repository, str(opened["listing_id"])
+    )
+    return not unseen and all(
+        same_rate_structure_terms(opened, {"rate_structure": structure})
+        for structure in published.values()
+    )
+
+
+def _entries(listing: Mapping[str, Any], field: str) -> list[Any]:
+    value = listing.get(field)
+    if isinstance(value, str):
+        value = json.loads(value)
+    return list(value or [])
+
+
+def _at_opening_rates(
+    current: Mapping[str, Any],
+    opened: Mapping[str, Any],
+    pinned: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """The current listing with the opening's rates put back.
+
+    Where the opening's option has a counterpart (the option itself, or the one
+    differing from it in rate numbers alone), the opening's option stands in its
+    place; for an escrow proposal naming no option, the entry it matches takes
+    the opening entry's rates; and a rate structure changed in its numbers alone
+    is the opening's. Every other term is the current listing's, and what was
+    changed otherwise is left for the continuation's checks to refuse.
+    """
+    record = dict(current)
+    selection = pinned.get("settlement_selection") if pinned else None
+    if isinstance(selection, Mapping):
+        counterpart = settlement_option_counterpart(opened, current, selection)
+        option = selected_settlement_artifact(opened, pinned)
+        if counterpart is not None and option is not None:
+            record["settlement_options"] = [
+                option if item == counterpart else item
+                for item in _entries(current, "settlement_options")
+            ]
+    elif pinned is not None and is_escrow_proposal(pinned):
+        entry = match_accepted_escrow_entry(current, pinned).entry
+        priced = match_accepted_escrow_entry(opened, pinned).entry
+        if entry is not None and priced is not None:
+            record["accepted_escrows"] = [
+                {**item, "rates": priced.get("rates")} if item == entry else item
+                for item in _entries(current, "accepted_escrows")
+            ]
+    if has_rate_structure(opened) and same_rate_structure_terms(opened, current):
+        record["rate_structure"] = opened["rate_structure"]
+    return record
+
+
+def _pinned_of(thread: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The buyer's opening proposal as the negotiation thread records it."""
+    value = thread.get("buyer_escrow_proposal")
+    if isinstance(value, str):
+        value = json.loads(value)
+    return dict(value) if isinstance(value, Mapping) else None
+
+
 async def _as_last_published(
     repository: Any, record: Mapping[str, Any]
 ) -> tuple[dict[str, Any], str | None]:
@@ -139,7 +240,9 @@ async def _as_last_published(
     reaches nor repairs it. With nothing published, a flat-priced record is
     returned as stored, while a shape-priced one is refused until its first
     successful publish. Registries holding different structures are refused
-    until convergence resends the listing to the ones that diverged.
+    until convergence resends the listing to the ones that diverged; a
+    continuation whose registries differ from its opening's structure in rate
+    numbers alone is not (``_diverging_in_rates_alone``).
 
     A configured registry the listing was sent to but whose accepted payload is
     not retained may be serving rates the seller cannot see: a publication row
@@ -149,23 +252,12 @@ async def _as_last_published(
     accepts a publish. A registry the listing was never sent to serves none, and
     is ignored.
     """
-    configured = {str(url) for url in (settings.get("registry.urls") or ())}
-    listing_id = str(record["listing_id"])
-    payloads = await repository.load_published_payloads(listing_id=listing_id)
-    sent_to = {
-        str(row["registry_url"])
-        for row in await repository.load_publications(listing_id=listing_id)
-    }
-    published: dict[str | None, Any] = {}
-    for registry_url, payload in payloads.items():
-        if registry_url not in configured:
-            continue
-        structure = _published_rate_structure(payload)
-        published[rate_structure_digest({"rate_structure": structure})] = structure
+    published, unseen = await _published_structures(
+        repository, str(record["listing_id"])
+    )
     if not published:
         refusal = RATE_STRUCTURE_UNPUBLISHED if has_rate_structure(record) else None
         return dict(record), refusal
-    unseen = (sent_to & configured) - payloads.keys()
     shape_priced = has_rate_structure(record) or any(
         structure is not None for structure in published.values()
     )
@@ -1152,7 +1244,19 @@ def build_vm_negotiation_runtime(
         # Not refused here: a buyer may exit whatever the listing's rates now
         # are. Every validated round and acceptance refuses in
         # validate_continuation instead.
-        record, _refusal = await _as_last_published(repository, record)
+        record, refusal = await _as_last_published(repository, record)
+        # Every reader of the continuation takes this one listing, so a
+        # republication that changed only rate numbers reprices nothing the
+        # negotiation opened on.
+        opened = await repository.load_vm_opening_listing(
+            negotiation_id=negotiation_id
+        )
+        if opened is not None:
+            if refusal == RATE_STRUCTURE_DIVERGENT and await _diverging_in_rates_alone(
+                repository, opened
+            ):
+                record = {**record, "rate_structure": opened.get("rate_structure")}
+            record = _at_opening_rates(record, opened, _pinned_of(thread))
         return ResolvedNegotiation(
             listing_id=listing_id,
             listing=Listing.model_validate(record),
@@ -1287,11 +1391,35 @@ def build_vm_negotiation_runtime(
         revised_terms: NegotiationTerms | None,
     ) -> None:
         listing_id = str(listing_record["listing_id"])
-        # ``listing_record`` already carries the last published rates; reading
-        # them again finds what resolving the thread did not refuse.
-        _published, refusal = await _as_last_published(repository, listing_record)
+        # ``listing_record`` is the listing the continuation resolved, at the
+        # opening's rates where an opening is recorded. What the listing and its
+        # registries hold now is read again to judge it, and never put back over
+        # it.
+        stored = await repository.load_listing(listing_id=listing_id)
+        current, refusal = await _as_last_published(repository, stored)
+        opened = await repository.load_vm_opening_listing(
+            negotiation_id=thread["negotiation_id"]
+        )
+        if refusal == RATE_STRUCTURE_DIVERGENT and opened is not None:
+            if await _diverging_in_rates_alone(repository, opened):
+                refusal = None
         if refusal is not None:
             raise OfferUnfulfillableError(refusal, listing_id=listing_id)
+        if opened is None:
+            raise OfferUnfulfillableError(
+                RATE_STRUCTURE_CHANGED_REOPEN
+                if has_rate_structure(listing_record)
+                else PINNED_OPTION_WITHDRAWN,
+                listing_id=listing_id,
+            )
+        pinned = _pinned_of(thread)
+        selection = pinned.get("settlement_selection") if pinned else None
+        if isinstance(selection, Mapping) and (
+            settlement_option_counterpart(opened, current, selection) is None
+        ):
+            raise OfferUnfulfillableError(
+                PINNED_OPTION_WITHDRAWN, listing_id=listing_id
+            )
         pin = await repository.load_domain_artifact(
             negotiation_id=thread["negotiation_id"],
             artifact_slot="message:rate-structure-pin",
@@ -1321,6 +1449,10 @@ def build_vm_negotiation_runtime(
         require_binding_identity(
             opening.binding,
             site_id=copied.site_id,
+        )
+        await repository.save_vm_opening_listing(
+            negotiation_id=opening.negotiation_id,
+            listing_record=opening.listing_record,
         )
         await repository.save_domain_artifact(
             negotiation_id=opening.negotiation_id,

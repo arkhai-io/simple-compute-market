@@ -1,11 +1,15 @@
-"""What the storefront permits of a listing now, in ``operator`` mode.
+"""What the storefront permits of a listing now, and what a change of its rates
+leaves an open negotiation.
 
 Application integration: a buyer negotiates through the typed storefront client
 against ``tests.publication_app``, with the acceptance guard composed as the
 composition root composes it, and a seller resumes through the typed client.
 Negotiations are opened before the change they meet. A change no cycle has
 applied is made to the held site projections, the composition's readiness or the
-stored listing without stepping publication.
+stored listing without stepping publication. Cases parametrized by mode run in
+``operator`` and ``automatic`` mode. A changed rate reaches a listing by its
+ordinary publication; a change no publication makes is written to the stored
+listing.
 
 Every key, address and account here is a deterministic development value; none
 may be used on a public network.
@@ -27,6 +31,7 @@ import pytest
 from arkhai_vms import make_vm_provision_terms
 from market_arkhai_payments import PaymentSettlementData
 from market_capacity_publication import ListingLocks
+from market_core.schemas import derive_settlement_option_id
 from market_deal_servicing import EndSession
 from market_deal_servicing.evidence import transaction
 from storefront_client import StorefrontClientError
@@ -55,7 +60,7 @@ from tests.publication_app import (
     publication_app,
     settlement_clause,
 )
-from tests.recurring_world import MECHANISM, recurring_world, settlement
+from tests.recurring_world import MECHANISM, clauses, recurring_world, settlement
 
 pytestmark = pytest.mark.asyncio
 
@@ -72,17 +77,14 @@ _LISTED = "100"
 #: An opening below the listed rate, which the seller counters.
 _LOW = 95
 _PATHS = ("counter", "accept", "force")
-#: A withdrawn option, as the check each path already makes names it.
-_GONE = {
-    "counter": _WITHDRAWN,
-    "accept": "settlement_selection_not_exact",
-    "force": "settlement_selection_not_exact",
-}
+_MODES = ("automatic", "operator")
 
 
 @contextlib.asynccontextmanager
-async def _storefront(tmp_path, *, contacts: bool = False, **changes: Any):
-    """An ``operator`` storefront with a buyer, publishing one Alkahest option,
+async def _storefront(
+    tmp_path, *, contacts: bool = False, mode: str = "operator", **changes: Any
+):
+    """A storefront in ``mode`` with a buyer, publishing one Alkahest option,
     and an introduction beside it with ``contacts``."""
     if contacts:
         changes["contacts"] = {SITE: SITE_CONTACTS[SITE]}
@@ -90,7 +92,7 @@ async def _storefront(tmp_path, *, contacts: bool = False, **changes: Any):
         "mechanism_fulfillment",
         {**_UNBACKED_PUBLISHABLE, "contact-exchange.v1": False},
     )
-    with replaced_setting("capacity.publication_approval", "operator"):
+    with replaced_setting("capacity.publication_approval", mode):
         async with publication_app(tmp_path, negotiation=True, **changes) as world:
             yield world
 
@@ -113,9 +115,7 @@ async def _published(
     else:
         world.set_settlement_clauses(clauses)
         world.pools.append(_pool())
-    (awaiting,) = _of(await _cycle(world), "awaiting_approval")
-    await _approve(world, awaiting)
-    await _cycle(world)
+    await _approve_change(world)
     (listing_id,) = await _listings(world)
     return listing_id
 
@@ -125,23 +125,31 @@ def _pool(pricing: dict | None = None, **changes: Any) -> dict:
 
 
 async def _approve_change(world: PublicationApp) -> None:
+    """Publish what is configured, approving it where approval is asked."""
     for entry in _of(await _cycle(world), "awaiting_approval"):
         await _approve(world, entry)
     await _cycle(world)
 
 
+def _alkahest_option(listing: dict, rate: str | None = None) -> dict:
+    """The listing's Alkahest option, the one at ``rate`` where it has several."""
+    (option,) = [
+        option for option in listing["settlement_options"]
+        if option["settlement"]["schema"] == "alkahest.v1"
+        and (rate is None or option["price"]["rates"][0]["value"] == rate)
+    ]
+    return option
+
+
 async def _open(
     world: PublicationApp, listing_id: str, *, amount: int = _LOW,
-    selected: bool = True, seen: dict | None = None,
+    selected: bool = True, seen: dict | None = None, rate: str | None = None,
 ) -> dict:
     """A buyer's opening on the listing's Alkahest option, as ``seen`` or else
     as stored now."""
     listing = seen or await world.db.load_listing(listing_id=listing_id)
-    (escrow,) = listing["accepted_escrows"]
-    (option,) = [
-        option for option in listing["settlement_options"]
-        if option["settlement"]["schema"] == "alkahest.v1"
-    ]
+    option = _alkahest_option(listing, rate)
+    escrow = option["settlement"]["accepted_escrow"]
     return await world.buyer.negotiate_new(
         listing_id=listing_id,
         initial_amount=amount,
@@ -160,9 +168,11 @@ async def _open(
     )
 
 
-async def _countered(world: PublicationApp, listing_id: str) -> dict:
+async def _countered(
+    world: PublicationApp, listing_id: str, *, rate: str | None = None
+) -> dict:
     """An open thread the seller has countered."""
-    reply = await _open(world, listing_id)
+    reply = await _open(world, listing_id, rate=rate)
     assert reply["action"] == "counter", reply
     return reply
 
@@ -382,18 +392,7 @@ async def test_a_narrowing_a_cycle_applied_refuses(tmp_path, path):
 
         narrowed = await world.db.load_listing(listing_id=listing_id)
         assert narrowed["status"] == "open" and narrowed["accepted_escrows"] == []
-        await _refused_for_good(world, listing_id, countered, path, _GONE[path])
-
-
-@pytest.mark.parametrize("path", _PATHS)
-async def test_a_repriced_option_refuses(world, path):
-    listing_id = await _published(world)
-    countered = await _countered(world, listing_id)
-
-    world.set_settlement_clauses([settlement_clause(rate="250")])
-    await _approve_change(world)
-
-    await _refused_for_good(world, listing_id, countered, path, _GONE[path])
+        await _refused_for_good(world, listing_id, countered, path, _WITHDRAWN)
 
 
 async def _restate_escrow(world: PublicationApp, listing_id: str, **changes: Any) -> None:
@@ -619,6 +618,329 @@ async def test_the_recorded_acceptance_matches_the_listing_as_then_stored(
     assert reason in str(refused.value)
 
 
+async def _restate_option(
+    world: PublicationApp, listing_id: str, change: Callable[[dict], None]
+) -> None:
+    """Restate the stored listing's Alkahest option and its escrow entry, under
+    the option's new ID."""
+    listing = await world.db.load_listing(listing_id=listing_id)
+    option = json.loads(json.dumps(_alkahest_option(listing)))
+    change(option)
+    option.pop("option_id")
+    option = {"option_id": derive_settlement_option_id(**option), **option}
+    await world.db.update_listing(
+        listing_id=listing_id,
+        settlement_options=[option],
+        accepted_escrows=[option["settlement"]["accepted_escrow"]],
+    )
+
+
+def _reprice_option(option: dict) -> None:
+    option["price"]["rates"][0]["value"] = "250"
+    option["settlement"]["accepted_escrow"]["rates"][0]["value"] = "250"
+
+
+@pytest.mark.parametrize("mode", _MODES)
+async def test_an_escrow_thread_naming_no_option_keeps_its_entrys_rate(tmp_path, mode):
+    """The entry the proposal matches takes the opening entry's rates."""
+    async with _storefront(tmp_path, mode=mode) as world:
+        listing_id = await _published(world)
+        countered = await _open(world, listing_id, selected=False)
+        assert countered["action"] == "counter", countered
+        await _republish(world, settlement_clause(rate="250"))
+
+        await _later_round(world, countered)
+
+
+@pytest.mark.parametrize("path", _PATHS)
+async def test_an_option_repriced_after_the_continuation_resolved_is_accepted(
+    world, path
+):
+    """The guard matches the counterpart in the listing as then stored."""
+    listing_id = await _published(world)
+    countered = await _countered(world, listing_id)
+    locks = container.resolved_listing_locks = _Watched()
+
+    async with locks.state(listing_id):
+        locks.asked.clear()
+        accepting = asyncio.create_task(_accept(world, listing_id, countered, path))
+        await asyncio.wait_for(locks.asked.wait(), _BOUND)
+        await _restate_option(world, listing_id, _reprice_option)
+    await asyncio.wait_for(accepting, _BOUND)
+
+    assert _agreed(world, countered["negotiation_id"])[0] is not None
+
+
+async def test_an_option_repriced_while_its_opening_is_decided_is_refused(world):
+    """An opening is not yet an open negotiation: its selection is matched by ID."""
+    listing_id = await _published(world)
+
+    refused = await _while_waiting_to_record(
+        world, listing_id, None, "opening",
+        partial(_restate_option, world, listing_id, _reprice_option),
+    )
+
+    assert _WITHDRAWN in str(refused.value)
+
+
+# -- a change of rates meeting an open negotiation, in both modes -------------
+
+@contextlib.asynccontextmanager
+async def _published_in(
+    tmp_path, mode: str, *clauses: dict, contacts: bool = False
+):
+    """A storefront in ``mode`` and its one published listing under ``clauses``."""
+    async with _storefront(tmp_path, contacts=contacts, mode=mode) as world:
+        yield world, await _published(world, clauses=list(clauses) or None)
+
+
+async def _republish(world: PublicationApp, *clauses: dict) -> None:
+    """Publish ``clauses``, and see that the listing offers exactly their terms."""
+    world.set_settlement_clauses(list(clauses))
+    await _approve_change(world)
+    (listing_id,) = await _listings(world)
+    stored = await world.db.load_listing(listing_id=listing_id)
+    offered = sorted(
+        option["price"]["rates"][0]["value"]
+        if option["settlement"]["schema"] == "alkahest.v1"
+        else option["settlement"]["schema"]
+        for option in stored["settlement_options"]
+    )
+    assert offered == sorted(
+        clause["rate"] if clause["mechanism"] == "alkahest.v1" else clause["mechanism"]
+        for clause in clauses
+    )
+
+
+async def _later_round(world: PublicationApp, countered: dict) -> None:
+    """A further counter is decided against the opening's rate: midway to it
+    from 96, where midway to 250 would be 173."""
+    later = await _counter(world, countered, 96)
+    assert (later["action"], later["proposal"]["fields"]["amount"]) == ("counter", "98")
+
+
+@pytest.mark.parametrize("changes", ["once", "twice", "restart"])
+@pytest.mark.parametrize("mode", _MODES)
+async def test_an_open_negotiation_keeps_its_opening_rate(tmp_path, mode, changes):
+    async with _published_in(tmp_path, mode) as (world, listing_id):
+        countered = await _countered(world, listing_id)
+        await _republish(world, settlement_clause(rate="250"))
+        if changes == "twice":
+            await _republish(world, settlement_clause(rate="400"))
+        if changes != "restart":
+            await _later_round(world, countered)
+            return
+    async with _storefront(tmp_path, mode=mode) as restarted:
+        restarted.set_settlement_clauses([settlement_clause(rate="250")])
+        restarted.pools.append(_pool())
+        await restarted.client.admin_run_lifecycle_cycle("site-projections")
+        stored = await restarted.db.load_listing(listing_id=listing_id)
+        assert _alkahest_option(stored)["price"]["rates"][0]["value"] == "250"
+        await _later_round(restarted, countered)
+
+
+@pytest.mark.parametrize("mode", _MODES)
+async def test_a_new_negotiation_is_priced_at_the_new_rate_once_it_takes_effect(
+    tmp_path, mode
+):
+    async with _published_in(tmp_path, mode) as (world, listing_id):
+        world.set_settlement_clauses([settlement_clause(rate="250")])
+        if mode == "operator":
+            for entry in _of(await _cycle(world), "awaiting_approval"):
+                await _approve(world, entry)
+            # Approved, and the loops held: the listing still offers the old rate.
+            held = await _open(world, listing_id)
+            assert held["proposal"]["fields"]["amount"] == "97"
+        await _cycle(world)
+
+        new = await _open(world, listing_id, amount=237)
+
+        assert (new["action"], new["proposal"]["fields"]["amount"]) == (
+            "counter", "243",
+        )
+
+
+@pytest.mark.parametrize("named_by", ["buyer", "administrator", "accept"])
+@pytest.mark.parametrize("mode", _MODES)
+async def test_the_amount_named_across_a_rate_change_is_the_one_agreed(
+    tmp_path, mode, named_by
+):
+    """The new rate's amount named by the buyer and taken by the seller, another
+    force-accepted, and the buyer's accept of the seller's last counter."""
+    async with _published_in(tmp_path, mode) as (world, listing_id):
+        countered = await _countered(world, listing_id)
+        await _republish(world, settlement_clause(rate="250"))
+        negotiation_id = countered["negotiation_id"]
+
+        if named_by == "buyer":
+            agreed, expected = await _counter(world, countered, 250), 250
+            assert agreed["action"] == "accept", agreed
+        elif named_by == "administrator":
+            await world.client.force_accept_negotiation(
+                listing_id, negotiation_id, amount=150
+            )
+            expected = 150
+        else:
+            await world.buyer.negotiate_continue(negotiation_id, action="accept")
+            expected = 97
+
+        agreed_at, price, _state = _agreed(world, negotiation_id)
+        assert agreed_at is not None and int(price) == expected
+
+
+@pytest.mark.parametrize("path", _PATHS)
+@pytest.mark.parametrize("mode", _MODES)
+async def test_a_removed_option_refuses_a_thread_opened_on_it(tmp_path, mode, path):
+    async with _published_in(
+        tmp_path, mode, settlement_clause(), contact_clause(), contacts=True
+    ) as (world, listing_id):
+        countered = await _countered(world, listing_id)
+
+        await _republish(world, contact_clause())
+
+        await _refused_for_good(world, listing_id, countered, path, _WITHDRAWN)
+
+
+@pytest.mark.parametrize("path", _PATHS)
+@pytest.mark.parametrize("change", ["closed", "ruled-out"])
+async def test_a_repriced_thread_is_refused_what_no_cycle_has_applied(
+    tmp_path, change, path
+):
+    """``operator`` mode alone judges a close and a ruling-out at acceptance."""
+    async with _published_in(
+        tmp_path, "operator", settlement_clause(), contact_clause(), contacts=True
+    ) as (world, listing_id):
+        countered = await _countered(world, listing_id)
+        await _republish(world, settlement_clause(rate="250"), contact_clause())
+
+        if change == "closed":
+            await world.seller.close_listing(listing_id)
+        else:
+            world.composition.alkahest_blocker = _RULED_OUT
+
+        await _refused_for_good(
+            world, listing_id, countered, path,
+            "listing_not_open" if change == "closed" else _WITHDRAWN,
+        )
+
+
+@pytest.mark.parametrize("path", _PATHS)
+@pytest.mark.parametrize("mode", _MODES)
+async def test_withdrawing_an_option_of_other_terms_refuses_nothing(
+    tmp_path, mode, path
+):
+    async with _published_in(
+        tmp_path, mode, settlement_clause(), contact_clause(), contacts=True
+    ) as (world, listing_id):
+        countered = await _countered(world, listing_id)
+
+        await _republish(world, settlement_clause(rate="250"))
+        await _take(world, listing_id, countered, path)
+
+        assert _agreed(world, countered["negotiation_id"])[0] is not None
+
+
+@pytest.mark.parametrize("path", _PATHS)
+@pytest.mark.parametrize("mode", _MODES)
+async def test_withdrawing_a_repriced_options_rate_only_sibling_refuses(
+    tmp_path, mode, path
+):
+    async with _published_in(
+        tmp_path, mode, settlement_clause(), settlement_clause(rate="200")
+    ) as (world, listing_id):
+        countered = await _countered(world, listing_id, rate=_LISTED)
+
+        await _republish(world, settlement_clause(rate="300"))
+
+        await _refused_for_good(world, listing_id, countered, path, _WITHDRAWN)
+
+
+@pytest.mark.parametrize("path", _PATHS)
+@pytest.mark.parametrize(
+    "after", [("200",), ("300", "400")],
+    ids=["selected-removed-beside-a-sibling", "both-repriced"],
+)
+@pytest.mark.parametrize("mode", _MODES)
+async def test_options_differing_in_rate_alone_cannot_be_told_apart(
+    tmp_path, mode, after, path
+):
+    async with _published_in(
+        tmp_path, mode, settlement_clause(), settlement_clause(rate="200")
+    ) as (world, listing_id):
+        countered = await _countered(world, listing_id, rate=_LISTED)
+
+        await _republish(world, *(settlement_clause(rate=rate) for rate in after))
+
+        await _refused_for_good(world, listing_id, countered, path, _WITHDRAWN)
+
+
+def _set(*path_and_value: Any) -> Callable[[dict], None]:
+    def change(option: dict) -> None:
+        *path, key, value = path_and_value
+        target = option
+        for part in path:
+            target = target[part]
+        target[key] = value
+
+    return change
+
+
+def _per_day(option: dict) -> None:
+    option["price"]["rates"][0]["per"] = "day"
+    option["settlement"]["accepted_escrow"]["rates"][0]["per"] = "day"
+
+
+@pytest.mark.parametrize("path", _PATHS)
+@pytest.mark.parametrize(
+    "change",
+    [
+        _set("settlement", "payee_account", "acct_other"),
+        _set("settlement", "setup_amount", "5"),
+        _set("price", "asset", "0x" + "99" * 20),
+        _per_day,
+        _set("lifecycle", {"cancel": "buyer"}),
+    ],
+    ids=["payee", "setup-amount", "asset", "unit", "lifecycle"],
+)
+@pytest.mark.parametrize("mode", _MODES)
+async def test_an_option_changed_beyond_its_rate_refuses(tmp_path, mode, change, path):
+    async with _published_in(tmp_path, mode) as (world, listing_id):
+        countered = await _countered(world, listing_id)
+
+        await _restate_option(world, listing_id, change)
+
+        await _refused_for_good(world, listing_id, countered, path, _WITHDRAWN)
+
+
+@pytest.mark.parametrize("mode", _MODES)
+async def test_an_accepted_rental_is_unchanged_by_a_later_rate_change(tmp_path, mode):
+    with replaced_setting("capacity.publication_approval", mode):
+        async with recurring_world(tmp_path) as world, settlement(world) as settled:
+            app = world.app
+            await _approve_change(app)
+            (listing,) = (await _listings(app)).values()
+            option = _on_demand(listing)
+            negotiation_id, data = await _rented(app, listing, option)
+            agreed = await app.db.load_negotiation_thread_row(
+                negotiation_id=negotiation_id
+            )
+
+            repriced = clauses()
+            repriced[2] = {**repriced[2], "rate": "5"}
+            app.set_settlement_clauses(repriced)
+            await _approve_change(app)
+
+            (current,) = (await _listings(app)).values()
+            assert option["option_id"] not in {
+                item["option_id"] for item in current["settlement_options"]
+            }
+            after = await app.db.load_negotiation_thread_row(
+                negotiation_id=negotiation_id
+            )
+            assert after["agreement_bytes"] == agreed["agreement_bytes"]
+            await _delivered_and_ended(app, settled, negotiation_id, data)
+
+
 # -- what the guard leaves alone ----------------------------------------------
 
 
@@ -720,6 +1042,50 @@ async def test_automatic_mode_accepts_a_thread_as_without_approval(tmp_path):
         assert _agreed(world, countered["negotiation_id"])[0] is not None
 
 
+async def _rented(app: PublicationApp, listing: dict, option: dict) -> tuple:
+    """An on-demand rental accepted at the listed rate, and its settlement data."""
+    reply = await app.buyer.negotiate_new(
+        listing_id=listing["listing_id"],
+        # One period at the clause's 2.5 an hour, in base units.
+        initial_amount=625_000,
+        provision_terms=make_vm_provision_terms(
+            duration_seconds=3600, ssh_public_key="ssh-ed25519 test",
+        ).model_dump(mode="json"),
+        settlement_selection={
+            "option_id": option["option_id"],
+            "expiration_unix": 2_147_483_647,
+            "settlement": {"schema": MECHANISM, "payer_account": PAYER},
+        },
+        selection_only=True,
+    )
+    assert reply["action"] == "accept", reply
+    negotiation_id = reply["agreement"]["negotiation_id"]
+    thread = await app.db.load_negotiation_thread_row(negotiation_id=negotiation_id)
+    raw = thread["settlement_data"]
+    return negotiation_id, PaymentSettlementData.parse(
+        json.loads(raw) if isinstance(raw, str) else raw
+    )
+
+
+async def _delivered_and_ended(
+    app: PublicationApp, settled: Any, negotiation_id: str, data: Any
+) -> None:
+    """The accepted rental is delivered, and the buyer's stop at the payment
+    authority ends it at a servicing pass."""
+    approve(settled, data)
+    await app.buyer.settle_agreement(negotiation_id)
+    await settled.delivered(negotiation_id)
+    settled.payments.observed_at = int(time.time())
+    settled.payments.engine.submit(data.transaction_id, {
+        "account": PAYER, "requestId": "buyer-stop", "event": {"kind": "stop"},
+    })
+    await app.client.admin_run_lifecycle_cycle("deal-servicing")
+    read = await settled.buyer_lifecycle.read(negotiation_id)
+    assert read.delivery.recorded_end.cause == "payer"
+    with transaction(app.db.db_path) as conn:
+        assert EndSession(conn).read(negotiation_id).available_at is not None
+
+
 def _unread_registry(composition: Any) -> None:
     """One registry whose recommended authorities the storefront has not read."""
     disputes = composition.disputes
@@ -751,29 +1117,7 @@ async def test_an_accepted_rental_outlives_its_option_and_listing(tmp_path):
             option = _on_demand(listing)
             _unread_registry(app.composition)
 
-            reply = await app.buyer.negotiate_new(
-                listing_id=listing["listing_id"],
-                # One period at the clause's 2.5 an hour, in base units.
-                initial_amount=625_000,
-                provision_terms=make_vm_provision_terms(
-                    duration_seconds=3600, ssh_public_key="ssh-ed25519 test",
-                ).model_dump(mode="json"),
-                settlement_selection={
-                    "option_id": option["option_id"],
-                    "expiration_unix": 2_147_483_647,
-                    "settlement": {"schema": MECHANISM, "payer_account": PAYER},
-                },
-                selection_only=True,
-            )
-            assert reply["action"] == "accept", reply
-            negotiation_id = reply["agreement"]["negotiation_id"]
-            thread = await app.db.load_negotiation_thread_row(
-                negotiation_id=negotiation_id
-            )
-            raw = thread["settlement_data"]
-            data = PaymentSettlementData.parse(
-                json.loads(raw) if isinstance(raw, str) else raw
-            )
+            negotiation_id, data = await _rented(app, listing, option)
 
             world.declare(frozenset({"charged"}))
             await _cycle(app)
@@ -783,22 +1127,8 @@ async def test_an_accepted_rental_outlives_its_option_and_listing(tmp_path):
             }
             await app.seller.close_listing(listing["listing_id"])
             assert await _listings(app) == {}
-            approve(settled, data)
-            await app.buyer.settle_agreement(negotiation_id)
-            await settled.delivered(negotiation_id)
-            # The buyer stops at the payment authority, and a servicing pass
-            # reads that end.
-            settled.payments.observed_at = int(time.time())
-            settled.payments.engine.submit(data.transaction_id, {
-                "account": PAYER, "requestId": "buyer-stop", "event": {"kind": "stop"},
-            })
-            await app.client.admin_run_lifecycle_cycle("deal-servicing")
-            read = await settled.buyer_lifecycle.read(negotiation_id)
-
-            assert read.delivery.recorded_end.cause == "payer"
+            await _delivered_and_ended(app, settled, negotiation_id, data)
             assert await _listings(app) == {}
-            with transaction(app.db.db_path) as conn:
-                assert EndSession(conn).read(negotiation_id).available_at is not None
 
 
 # -- a seller's resume and reopen ----------------------------------------------

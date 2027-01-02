@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from dataclasses import replace
 from datetime import datetime
 from unittest.mock import AsyncMock, Mock
@@ -432,9 +433,25 @@ async def _round(db, negotiation_id, action, hook):
     )
 
 
+async def _refuses(db, negotiation_id, action, hook, reason) -> None:
+    """The round or acceptance is refused naming ``reason``, before any
+    decision, and the thread is left to be exited."""
+    hook.reset_mock()
+    with pytest.raises(OfferUnfulfillableError, match=reason):
+        await _round(db, negotiation_id, action, hook)
+    hook.assert_not_awaited()
+    thread = await db.load_negotiation_thread_row(negotiation_id=negotiation_id)
+    assert thread["terminal_state"] is None
+    exited = await _round(db, negotiation_id, "exit", hook)
+    assert exited["action"] == "exit"
+
+
+_ACTIONS = ["counter", "accept", "admin_accept"]
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize("action", ["counter", "accept", "admin_accept", "exit"])
-async def test_a_published_repricing_refuses_even_with_unchanged_listing_total(db, action):
+@pytest.mark.parametrize("action", [*_ACTIONS, "exit"])
+async def test_a_published_repricing_continues_at_the_opening_s_rates(db, action):
     advertised = {"gpu": {"count": 1, "model": "H200"}, "cpu": {"count": 4}}
     revised = {"gpu": {"count": 1, "model": "H200"}, "cpu": {"count": 2}}
 
@@ -444,23 +461,91 @@ async def test_a_published_repricing_refuses_even_with_unchanged_listing_total(d
         ).amount
 
     assert price(advertised, _BEFORE) == price(advertised, _AFTER) == "100"
-    assert price(revised, _BEFORE) == "80"
-    assert price(revised, _AFTER) == "90"
+    assert price(revised, _BEFORE) != price(revised, _AFTER)
     await _reprice(db, _structure(_BEFORE))
     hook = _countering_hook()
     opened = await _open_shape_priced(db, hook)
     await _reprice(db, _structure(_AFTER))
     hook.reset_mock()
+
+    response = await _round(db, opened["negotiation_id"], action, hook)
+
     if action == "exit":
-        response = await _round(db, opened["negotiation_id"], action, hook)
         assert response["action"] == "exit"
-        hook.assert_not_awaited()
-        return
-    with pytest.raises(OfferUnfulfillableError, match="rate_structure_changed_reopen"):
-        await _round(db, opened["negotiation_id"], action, hook)
-    hook.assert_not_awaited()
-    thread = await db.load_negotiation_thread_row(negotiation_id=opened["negotiation_id"])
-    assert thread["terminal_state"] is None
+    elif action == "counter":
+        assert response["action"] == "counter"
+        assert hook.await_args.kwargs["listing"]["rate_structure"] == _structure(_BEFORE)
+        assert response["rate_structure_digest"] == opened["rate_structure_digest"]
+    else:
+        assert response["agreement"] is not None
+        assert response["rate_structure_digest"] == opened["rate_structure_digest"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", _ACTIONS)
+@pytest.mark.parametrize(
+    "after",
+    [{**_BEFORE, "ram": "1"}, {"gpu": "60"}],
+    ids=["family-added", "family-removed"],
+)
+async def test_a_structure_changed_beyond_its_numbers_refuses(db, after, action):
+    await _reprice(db, _structure(_BEFORE))
+    hook = _countering_hook()
+    opened = await _open_shape_priced(db, hook)
+    await _reprice(db, _structure(after))
+
+    await _refuses(
+        db, opened["negotiation_id"], action, hook, "rate_structure_changed_reopen"
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", _ACTIONS)
+async def test_a_registry_whose_accepted_payload_is_unknown_refuses(db, action):
+    """It may serve anything, so it is not one differing in numbers alone."""
+    await _reprice(db, _structure(_BEFORE), registries=_REGISTRIES[:1])
+    hook = _countering_hook()
+    opened = await _open_shape_priced(db, hook)
+    await db.upsert_publication(
+        listing_id="L-hook", registry_url=_REGISTRIES[1],
+        payload={"listing_id": "L-hook"}, status="published",
+    )
+
+    await _refuses(
+        db, opened["negotiation_id"], action, hook, "^rate_structure_divergent$"
+    )
+
+
+def _forget_opening(db, negotiation_id: str) -> None:
+    """Leave the thread as one whose opening was not recorded."""
+    with sqlite3.connect(db.db_path) as connection:
+        removed = connection.execute(
+            "DELETE FROM vm_opening_listings WHERE negotiation_id = ?",
+            (negotiation_id,),
+        ).rowcount
+    assert removed == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", _ACTIONS)
+@pytest.mark.parametrize(
+    "structure, reason",
+    [
+        (None, "pinned_option_withdrawn"),
+        (_BEFORE, "rate_structure_changed_reopen"),
+    ],
+    ids=["flat", "family-priced"],
+)
+async def test_a_thread_with_no_recorded_opening_refuses_at_unchanged_rates(
+    db, structure, reason, action
+):
+    if structure is not None:
+        await _reprice(db, _structure(structure))
+    hook = _countering_hook()
+    opened = await _open_shape_priced(db, hook)
+    _forget_opening(db, opened["negotiation_id"])
+
+    await _refuses(db, opened["negotiation_id"], action, hook, reason)
 
 
 @pytest.mark.asyncio
@@ -559,7 +644,8 @@ async def test_a_registry_never_sent_the_listing_does_not_block_negotiation(db):
 
 
 @pytest.mark.asyncio
-async def test_registries_holding_different_rates_refuse_until_the_resend_converges(db):
+@pytest.mark.parametrize("action", _ACTIONS)
+async def test_registries_holding_different_rates_refuse_openings_alone(db, action):
     await _reprice(db, _structure(_BEFORE))
     hook = _countering_hook()
     opened = await _open_shape_priced(db, hook)
@@ -570,18 +656,32 @@ async def test_registries_holding_different_rates_refuse_until_the_resend_conver
 
     with pytest.raises(OfferUnfulfillableError, match="^rate_structure_divergent$"):
         await _open_shape_priced(db, hook)
-    with pytest.raises(OfferUnfulfillableError, match="^rate_structure_divergent$"):
-        await _round(db, opened["negotiation_id"], "counter", hook)
     hook.assert_not_awaited()
-    thread = await db.load_negotiation_thread_row(negotiation_id=opened["negotiation_id"])
-    assert thread["terminal_state"] is None
+    response = await _round(db, opened["negotiation_id"], action, hook)
+    assert response["rate_structure_digest"] == opened["rate_structure_digest"]
+    if action == "counter":
+        assert hook.await_args.kwargs["listing"]["rate_structure"] == _structure(_BEFORE)
 
     # Convergence resends the listing to the registry that diverged.
     await _record_publish(db, _structure(_AFTER), registries=_REGISTRIES[1:])
-    reopened = await _open_shape_priced(db, hook)
-    assert reopened["action"] == "counter"
-    with pytest.raises(OfferUnfulfillableError, match="rate_structure_changed_reopen"):
-        await _round(db, opened["negotiation_id"], "counter", hook)
+    assert (await _open_shape_priced(db, hook))["action"] == "counter"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", _ACTIONS)
+async def test_registries_holding_different_structures_refuse(db, action):
+    await _reprice(db, _structure(_BEFORE))
+    hook = _countering_hook()
+    opened = await _open_shape_priced(db, hook)
+    added = _structure({**_BEFORE, "ram": "1"})
+    await _reprice(db, added, registries=_REGISTRIES[:1])
+    await _record_publish(db, added, accepted=False, registries=_REGISTRIES[1:])
+
+    with pytest.raises(OfferUnfulfillableError, match="^rate_structure_divergent$"):
+        await _open_shape_priced(db, hook)
+    await _refuses(
+        db, opened["negotiation_id"], action, hook, "^rate_structure_divergent$"
+    )
 
 
 @pytest.mark.asyncio
