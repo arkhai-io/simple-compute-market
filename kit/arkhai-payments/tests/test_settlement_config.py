@@ -219,13 +219,16 @@ def test_an_unread_registry_is_a_public_detail_and_no_blocker() -> None:
     assert (without.ready, dict(without.public_details)) == (True, {})
 
 
-def test_preflight_names_both_key_forms_when_neither_is_stated() -> None:
-    readiness = asyncio.run(arkhai_payments_preflight(_config(api_key_env=None), {}, "seller"))
+@pytest.mark.parametrize("role, form", [
+    ("seller", "api_key in the secret overlay"),
+    ("buyer", "api_key_env naming the variable that holds it"),
+])
+def test_preflight_names_the_roles_own_key_form_when_none_is_stated(role: str, form: str) -> None:
+    readiness = asyncio.run(arkhai_payments_preflight(_config(api_key_env=None), {}, role))
     assert [(blocker.code, blocker.kind) for blocker in readiness.blockers] == [
         ("arkhai_payments.api_key_missing", "configuration")
     ]
-    message = readiness.blockers[0].message
-    assert "api_key" in message and "api_key_env" in message
+    assert readiness.blockers[0].message == f"a payments key is required: {form}"
 
 
 def test_preflight_checks_configured_environment_name_without_exposing_secret(

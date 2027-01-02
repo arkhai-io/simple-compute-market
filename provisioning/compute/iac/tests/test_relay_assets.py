@@ -209,7 +209,10 @@ def test_family_roles_are_available_in_repository_and_image():
     assert (repository / "domains/vms/provisioning/iac/ansible" / relative).resolve() == ROLES
     dockerfile = (repository / "provisioning/compute/service/Dockerfile").read_text()
     assert "provisioning/compute/iac /opt/provisioning/compute/iac" in dockerfile
-    assert 'ANSIBLE_ROLES_PATH="/opt/provisioning/compute/iac/ansible/roles"' in dockerfile
+    settings = tomllib.loads((
+        repository / "provisioning/compute/service/src/compute_provisioning_service/settings.toml"
+    ).read_text())
+    assert settings["ansible_roles_path"] == "/opt/provisioning/compute/iac/ansible/roles"
 
 
 def test_a_proxy_is_added_only_after_the_read_only_client_check():

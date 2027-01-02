@@ -172,10 +172,12 @@ _FILE_DISCOVERY_TRIGGERED = False
 
 
 def _discover_file_middlewares() -> None:
-    """One-shot hook for local extension discovery.
+    """Run once before the first chain resolves; registers nothing.
 
-    File discovery is still a follow-up. Entry points and explicit imports
-    cover current in-repo policy packages.
+    A middleware is registered by ``register_negotiation_middleware`` when
+    its module is imported, or found by ``load_negotiation_chain`` in the
+    ``market_policy.negotiation_middlewares`` entry-point group. Policy
+    files are discovered by the VM storefront, not by this kit.
     """
 
     global _FILE_DISCOVERY_TRIGGERED

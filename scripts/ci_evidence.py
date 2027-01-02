@@ -19,7 +19,7 @@ which the change workflow's engine keeps from a `start`'s last line.
 
 The rest is the comparison validation's `ci` kind makes as it collects
 (`validate_slice.py ci`), keeping the run's evidence under
-`.snapshot/evidence/<commit>/ci-<workflow>/`: a dispatched run describes the commit
+`.artifacts/evidence/<commit>/ci-<workflow>/`: a dispatched run describes the commit
 it was dispatched for, and its baseline is chosen by that commit's ancestry.
 A workflow may fail on `dev` in jobs no change owes, so a run's conclusion says
 little; every failure of a job is compared instead with the same job in a

@@ -1,7 +1,7 @@
 # Registry filter spec for the API-credits schema.
 #
 # Mounted into the shared `arkhai:registry` image and selected via the
-# REGISTRY_FILTER_SPEC_PATH env var (see docker-compose.yml's
+# REGISTRY_FILTER_SPEC_PATH env var (see domains/apicredits/compose.yml's
 # api-credits-registry service). The schema.id here is `api_credits`,
 # which is what `arkhai-apicredits-buyer` declares — so with both
 # registries configured, the buyer plugin's discovery only queries this

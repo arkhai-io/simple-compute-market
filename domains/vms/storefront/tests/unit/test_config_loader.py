@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 import tomllib
+from arkhai_vms_negotiation.rl.settings import RlPolicySettings
 from dynaconf import Dynaconf
 from market_identity import TrustedIdentitySet, create_signer
 
@@ -320,6 +321,63 @@ def test_a_default_penalty_multiple_that_is_not_a_positive_integer_is_refused_by
     ) as refused:
         agent_config.default_premature_stop_penalty_periods(source)
     assert refused.value.__context__ is None
+
+
+def _negotiation(**values) -> Dynaconf:
+    source = Dynaconf(environments=False)
+    source.set("negotiation", values)
+    return source
+
+
+@pytest.mark.parametrize(
+    "stated",
+    [{}, {"rl": {}}, {"rl": {"seller_model_path": ""}}],
+    ids=["no section", "an empty section", "an empty path"],
+)
+def test_the_rl_policy_runs_the_packaged_checkpoint_unless_configured(stated):
+    assert agent_config.negotiation_rl_settings(_negotiation(**stated)) == RlPolicySettings()
+
+
+def test_the_packaged_settings_state_the_rl_policys_defaults():
+    packaged = tomllib.loads(agent_config._DEFAULTS_FILE.read_text())["negotiation"]
+    assert packaged["rl"] == {"node_types": 5, "seller_model_path": ""}
+    assert "seller_model_path" not in packaged
+    assert "buyer_model_path" not in packaged
+
+
+@pytest.mark.parametrize("keys", [("node_types", "seller_model_path"),
+                                  ("NODE_TYPES", "SELLER_MODEL_PATH")])
+def test_the_rl_policys_settings_are_read_from_their_section(keys, tmp_path):
+    """The file need not exist: the policy itself reports a missing checkpoint."""
+    count, path = keys
+    checkpoint = tmp_path / "seller.pt"
+    source = _negotiation(rl={count: 3, path: str(checkpoint)})
+    assert agent_config.negotiation_rl_settings(source) == RlPolicySettings(
+        node_types=3, seller_model_path=checkpoint
+    )
+
+
+@pytest.mark.parametrize("value", [0, -1, 1.5, "5", "", True, None])
+def test_an_rl_node_type_count_that_is_not_a_positive_integer_is_refused_by_its_key(value):
+    with pytest.raises(ValueError, match=r"^\[negotiation\.rl\]\.node_types must be"):
+        agent_config.negotiation_rl_settings(_negotiation(rl={"node_types": value}))
+
+
+@pytest.mark.parametrize("value", ["models/seller.pt", " ", 5, True, None])
+def test_an_rl_checkpoint_path_that_is_not_absolute_is_refused_by_its_key(value):
+    with pytest.raises(ValueError, match=r"^\[negotiation\.rl\]\.seller_model_path must be"):
+        agent_config.negotiation_rl_settings(_negotiation(rl={"seller_model_path": value}))
+
+
+@pytest.mark.parametrize("key", ["buyer_model_path", "gpu_slot_map"])
+def test_any_other_key_of_the_rl_section_is_refused_by_name(key):
+    with pytest.raises(ValueError, match=rf"^\[negotiation\.rl\]\.{key} is not a setting"):
+        agent_config.negotiation_rl_settings(_negotiation(rl={key: "x"}))
+
+
+def test_an_rl_section_that_is_not_a_table_is_refused():
+    with pytest.raises(ValueError, match=r"^\[negotiation\.rl\] must be a table"):
+        agent_config.negotiation_rl_settings(_negotiation(rl="seller.pt"))
 
 
 # ---------------------------------------------------------------------------

@@ -77,9 +77,9 @@ a reader meeting a version it does not know routes and renders the event from it
 envelope alone
 ([`eventing.md`, "The envelope only gains optional fields"](../../../docs/guidance/engineering/eventing.md#the-envelope-only-gains-optional-fields)).
 
-A minimal envelope with everything else in `details` was rejected: every router,
-filter and cursor would have to learn each kind. CloudEvents 1.0 as the stored form
-was rejected too: its extensions must be flat scalars, which pushes `related`,
+The envelope is not a minimal one with everything else in `details`, since every
+router, filter and cursor would then have to learn each kind. Nor is CloudEvents 1.0
+the stored form: its extensions must be flat scalars, which pushes `related`,
 `attributes` and `source` back into its `data`. No CloudEvents rendering exists; one
 at a destination's edge needs no change to the stored form.
 
@@ -119,10 +119,10 @@ depends.
 On SQLite, which serializes writers anyway, the lock costs nothing. On PostgreSQL,
 transactions that record events queue on the row from their record call to their
 commit, negligible at the volumes of this repository's services; a service recording
-events at rates where that queue is measurable revisits the allocation. A
-free-running sequence was rejected: its consumers would stop at a gap until it is
-proven unused, which needs PostgreSQL's transaction snapshots in a component meant
-to be portable, or, judged by a time horizon, still loses an event whose transaction
+events at rates where that queue is measurable revisits the allocation. The
+sequence is not free-running, since its consumers would then stop at a gap until it
+is proven unused, which needs PostgreSQL's transaction snapshots in a component meant
+to be portable, or, judged by a time horizon, would lose an event whose transaction
 outlives the horizon.
 
 ## Dedup keys
@@ -207,11 +207,11 @@ two provisioning processes against one site's database would break that assumpti
 and its processes would need distinct identities for the hold to keep them apart.
 
 One mechanism covers registering and reading as well as delivering, at a throughput of
-one runner per consumer, ample at these volumes. A claim per destination was rejected:
-it lets several runners serve one consumer's destinations at once, but leaves
-concurrent registering and reading to fail on their keys. Leaving the rule to each
-deployment — one replica, a process-local lock — was rejected because a second
-process, or a cycle run by hand, breaks it silently.
+one runner per consumer, ample at these volumes. The hold is not a claim per
+destination: that would let several runners serve one consumer's destinations at
+once, but leave concurrent registering and reading to fail on their keys. Nor is the
+rule left to each deployment — one replica, a process-local lock — since a second
+process, or a cycle run by hand, would break it silently.
 
 ## Routes
 
@@ -231,12 +231,12 @@ ran longer than half an hour, every event naming one host among its references �
 which routes by kind and severity alone cannot express, and SQL is a language
 operators already read, with subqueries for the references. Predicates of the
 component's own, an expression language of its own, and an adopted language that is
-not SQL (CEL) were rejected for that. sqlglot because it parses into a tree whose
+not SQL (CEL) would not offer that. sqlglot because it parses into a tree whose
 node types can be checked, so a statement such as `DROP` is refused by what it is
 rather than by matching text; it executes over Python rows without a database; and it
-transpiles the same condition into a database's dialect. No routing at all was
-rejected, which floods every sink, and so were throttling and digests, which nothing
-yet needs.
+transpiles the same condition into a database's dialect. Sinks receive events through
+routes, since no routing at all would flood every sink. The component offers no
+throttling or digests, which nothing needs.
 
 sqlglot's executor is not built for speed: a route costs about 4 ms per event, and
 every route is evaluated for every event. At the provisioning service's volumes that
@@ -282,15 +282,16 @@ park that peer until an administrator resumes it. Starting a first destination a
 latest committed event instead would drop the first report after an upgrade, which
 the migration's registration exists to deliver.
 
-Four alternatives were rejected. Binding each report to its peer when it is recorded
-puts domain state in the report table and still leaves the departing peer's unread
-work. Storing the route set at registration, so a departing sink is judged by its
-former routes, is exact but adds selection state the generic consumer keeps without
-understanding it, and an interface to carry it. Recording each event's chosen sinks
-when it is recorded couples recording to the delivery configuration. Marking whether
-a consumer has been registered with a configuration, so a first destination of one
-that ran empty starts at the latest committed event, is exact for the restart window
-but keeps state in the generic component for that window alone.
+Four other approaches each carry a cost the consumer avoids. Binding each report to
+its peer when it is recorded would put domain state in the report table and leave the
+departing peer's unread work besides. Storing the route set at registration, so a
+departing sink is judged by its former routes, would be exact but add selection state
+the generic consumer keeps without understanding it, and an interface to carry it.
+Recording each event's chosen sinks when it is recorded would couple recording to the
+delivery configuration. Marking whether a consumer has been registered with a
+configuration, so a first destination of one that ran empty starts at the latest
+committed event, would be exact for the restart window but keep state in the generic
+component for that window alone.
 
 ## Failed delivery
 
@@ -315,10 +316,10 @@ carrying the envelope and the last error. The provisioning service's peer consum
 retry without limit, park on a peer's "unsupported", and abandon a capacity-released
 callback the storefront refuses; its event-sink consumer retries each sink up to a
 maximum age, then hands the event to the finally sink, the log or a sink instance named
-for it. Parking on a permanent refusal was rejected, since resuming sends the same head
-again and stalls on it; so was a maximum age for the peers, which would block every
-later delivery until it passed; and so was retrying operator sinks forever, which
-leaves a dead sink silent.
+for it. A permanent refusal does not park its destination, since resuming would send
+the same head again and stall on it; the peers have no maximum age, since one would
+block every later delivery until it passed; and operator sinks are not retried
+forever, since that would leave a dead sink silent.
 
 No event is recorded when a delivery is abandoned: the finally sink is its only
 report, so an abandonment is seen only where the finally sink is watched.
@@ -345,15 +346,15 @@ A parked destination does not hold an event back either. This is an accepted ris
 a current limitation: a destination parked longer than the events' retention receives,
 on resume, only the events still retained, and those pruned meanwhile are lost to it.
 For the signed lease-end report, what a resumed peer misses stays readable through the
-authenticated lease read. A parked destination holding back every event it would
-receive, until resumed or abandoned, was rejected: it keeps the resume guarantee whole
-but lets a long park grow the events table without bound.
+authenticated lease read. Holding back every event a parked destination would
+receive, until it is resumed or abandoned, would keep the resume guarantee whole but
+let a long park grow the events table without bound.
 
 Pruning leaves no reference dangling. An event's references and deliveries go with
 it, and a row a record-time hook wrote that names its event is kept, whatever its own
 table's retention, while that event is, so a retained event's delivery always finds
-it; a hook's row naming no event goes by time alone. Expiring a delivery together with
-its hook row was rejected, as it would narrow what a delivery promises to recover.
+it; a hook's row naming no event goes by time alone. A hook row's expiry never takes a
+delivery with it, as that would narrow what a delivery promises to recover.
 
 ## Schema steps
 

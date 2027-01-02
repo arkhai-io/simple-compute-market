@@ -224,7 +224,7 @@ configuration, rotation — for a control present only under injected time.
 ### D6 — The time source is a standalone component
 
 The source is generic infrastructure, so it is a standalone component
-([`implementation.md`, "Generic infrastructure is a standalone component"](../../../docs/guidance/engineering/implementation.md#generic-infrastructure-is-a-standalone-component)):
+([`implementation.md`, "Generic infrastructure is a standalone component"](../../../../docs/guidance/engineering/implementation.md#generic-infrastructure-is-a-standalone-component)):
 under `tools/`, the standard library only, naming no market concept, published, its
 boundary held by a structure test of its own, as `tools/frp-grant-admission` is. It
 holds:

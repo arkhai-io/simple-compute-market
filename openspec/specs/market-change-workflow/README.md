@@ -86,8 +86,8 @@ what a plan names for it — where the scenarios are named, which CI workflows m
 owed, and the owed line's form. The guides restate none of the configuration.
 
 `local` and `helm` describe the Git tree they ran on, and keep their evidence under
-`.snapshot/evidence/<tree>/<kind>/`; `pipeline` and `ci` describe the commit, under
-`.snapshot/evidence/<commit>/pipeline/` and `.snapshot/evidence/<commit>/ci-<workflow>/`,
+`.artifacts/evidence/<tree>/<kind>/`; `pipeline` and `ci` describe the commit, under
+`.artifacts/evidence/<commit>/pipeline/` and `.artifacts/evidence/<commit>/ci-<workflow>/`,
 since the run each collects is the one dispatched for that commit (MCW-zk52, MCW-7hr1)
 and the CI kind's baseline is chosen by the commit's ancestry (MCW-2lzw), so neither
 may stand for another commit sharing its tree. Each attempt is a directory named by
@@ -141,8 +141,9 @@ alone does not isolate images: every image the chart deploys is pulled
 builds every image under a tag fixed per change, the bare tag with `-<change>`
 appended, and deploys those tags. A tag per change, never per commit: a rebuilt image
 under a fixed tag rolls out by restarting pods, and two changes never write one tag,
-so no build lock is needed. A namespace per validated commit was rejected because
-they accumulate; one per change is bounded by the active changes.
+so no build lock is needed. A namespace is per change, never per validated commit:
+namespaces per commit would accumulate, and one per change is bounded by the active
+changes.
 
 The release is replaced by upgrading it from zero rather than uninstalling it
 (MCW-a0hu): the kind scales the release's workloads to zero if a crashed run left any
@@ -168,7 +169,7 @@ memory with the active changes. Without a change named, the kind's target deploy
 `make validate-parallel CLONES="<clone> <clone>"` checks that isolation on the
 development cluster: it runs two clones' Helm validations at the same moment and reports
 whether each kept to its own namespace, tags, and scenario pod, and left the other's
-release, volumes, and pods untouched, under `.snapshot/parallel-validation/<time>/`.
+release, volumes, and pods untouched, under `.artifacts/parallel-validation/<time>/`.
 It deploys two changes' releases, so it is a check of the tooling run by hand, not
 part of any change's validation.
 
@@ -195,8 +196,8 @@ The Helm targets carry the namespace and the tags:
   instead runs a release candidate's release images under its `-<rev9>` suffix
   ([`TESTING.md`, "Release-image mode"](../../../docs/development/TESTING.md#release-image-mode)).
   A suffixed build writes no commit tag; a bare build still writes
-  `arkhai:<tag>-<rev9>`, the nine-character revision, which `make push-images` and
-  `make load-candidate` read.
+  `arkhai:<tag>-<rev9>`, the nine-character revision, beside its bare tag. A load
+  builds under its own suffix, `-<rev9>[-dirty]`, and reads neither.
 - **The upgrade.** The volumes deleted are the release's volume claims and the deal
   test's `arkhai-buyer-profiles`; `topology-secrets` creates the namespace's Secrets;
   `helm upgrade --install` runs with `local-values.yaml` and the change's image
@@ -237,8 +238,8 @@ The figure, in `helm/validation-capacity.toml`, is written by the Helm kind's
 cleanup before archive cleanup's session, from the current Helm attempt of the tree
 the change's latest validation names, and only when that attempt measured memory, so
 a cluster with no metrics source leaves it absent and the preflight warns that it
-skipped its check; installing a metrics source cluster-wide for an advisory check
-was rejected. The cleanup also removes the change's namespace and images
+skipped its check; the repository installs no metrics source cluster-wide for an advisory
+check. The cleanup also removes the change's namespace and images
 (MCW-7ts3), and archive cleanup commits the figure alone, as the Helm guide says. The figure is advisory and expected to be overwritten often — no
 branch's measurement is of the merged code, branches differ little, and it creeps
 up as the code grows — so a merge conflict over it keeps the later measurement.
@@ -346,6 +347,7 @@ workflow's or the engineering guidance's.
 | `make check-architecture` (its parts `layers`, `scope`, `dependencies`, `kinds`) | the package layer, scope, and kind rules ([`package-layers.md`](../../../docs/guidance/repository/package-layers.md)); its `dependencies` part also a package's declaring what it imports ([`dependencies.md`, "Declare what you import"](../../../docs/guidance/engineering/dependencies.md#declare-what-you-import)) | repository; its `dependencies` part engineering too | `make check-packaging`, wherever it runs; CI's `tests.yml`, on pushes and pull requests to `dev` and `staging` |
 | `make check-architecture-change` | a change owns no architecture exception or override row when archived ([`package-layers.md`, "Where the current tree diverges"](../../../docs/guidance/repository/package-layers.md#where-the-current-tree-diverges)) | repository | the pre-archive hook; the packaging closeout part |
 | `make check-uv-version` | the installed uv meets the minimum that writes the locks ([`packaging-uv.md`, "Locks are written by a stated minimum uv"](../../../docs/guidance/engineering/packaging-uv.md#locks-are-written-by-a-stated-minimum-uv)), the minimum itself in [`locks.md`](../../../docs/guidance/repository/locks.md#locks) | engineering; the minimum the repository's | `make lock`; validation's preflight |
+| `make check-environment-reads` | a service reads its environment only for its resolver variables and the reads its package declares ([`service-configuration.md`, "Application settings stay out of the environment"](../../../docs/guidance/repository/service-configuration.md#application-settings-stay-out-of-the-environment)) | repository | `make check-packaging`; `tests.yml`'s `check · environment reads` job |
 | Public content (`scripts/check_public_content.py`; `make check-public-content`, with the secret scan) | no recognizable private content in what is published ([`repository-content.md`, "In a public repository"](../../../docs/guidance/engineering/repository-content.md#in-a-public-repository), selected in [`AGENTS.md`, "Exceptions to shared guidance"](../../../AGENTS.md#exceptions-to-shared-guidance)), by the patterns of [Public repository content checks](#public-repository-content-checks) | engineering; the patterns the repository's | the Git pre-commit hook, over staged additions; `make pre-push`; CI's `public-content.yml` |
 | Secret scan (`scripts/check_secrets.py`, gitleaks; `make check-secrets`) | no private key or provider credential ([`repository-content.md`, "No credentials"](../../../docs/guidance/engineering/repository-content.md#no-credentials)) | engineering | the Git pre-commit hook; `make pre-push`; CI's `public-content.yml` |
 | `make pre-push` | the two rows above, over what a push would send | as the two rows above | the Git pre-push hook (`scripts/hooks/pre-push`) and the guarded push (`[hooks].pre-push`) |
@@ -458,9 +460,9 @@ no version, and the lock check asked only whether a lock satisfied its project. 
 minimum is therefore the first release that writes the repository's revision, and the
 repository's relock and environment refresh commands refuse an older uv before
 running it; a plain `uv run` that relocks a changed project is not guarded, and the
-revision check fails on what it writes before it lands. Making every `uv run` pass
-`--locked` was rejected: it would touch most Makefiles and need a check of its own,
-and still leave a hand-typed `uv run` unguarded. The check is a minimum, not an exact
+revision check fails on what it writes before it lands. The repository does not make
+every `uv run` pass `--locked`: that would touch most Makefiles and need a check of its
+own, and leave a hand-typed `uv run` unguarded all the same. The check is a minimum, not an exact
 pin, so a newer uv still runs; the revision check stops its rewrite landing unseen.
 The minimum, and how to bring a lock to the running uv's revision, are in
 [`locks.md`](../../../docs/guidance/repository/locks.md#locks).
@@ -487,8 +489,13 @@ planning/session paths. `example-user` is the synthetic fixture username;
 example placeholder. These names do not authorize publishing actual operator
 paths. Machine-specific names, addresses and other operational identifiers require
 a private local literal denylist; arbitrary identifiers, and secrets in no format
-the secret scan recognizes, are not automatically recognizable. Binary additions
-are refused because this text scanner cannot inspect them. Review remains required.
+the secret scan recognizes, are not automatically recognizable. A binary file added
+or changed is refused, because this text scanner cannot inspect it, unless
+`scripts/reviewed-binaries.toml` lists its path, the SHA-256 of its content and why it
+is there. Each commit is held to the list it holds itself, so a binary is committed
+with its entry or after it, and any other file, or other bytes at a listed path, is
+refused. An entry is made only on the owner's word, since it stands for the review the
+scan cannot make. Deleting a binary passes. Review remains required.
 Diagnostics report location and rule without echoing matched content.
 
 Enable the repository-owned hooks in each checkout with
@@ -606,9 +613,9 @@ before validation and cleanup before archive cleanup are all it needs around a s
 
 | Role | Provided by |
 |---|---|
-| Local validation of a commit: the repository's own checks and suites against the commit, built from it | the configuration's validation preflight, then its `local` evidence kind, which `pre-commit-functional` also runs, and its guide `.agents/evidence/local.md`; `scripts/validate_slice.py`, which runs the local and Helm kinds against the tree, clearing the wheelhouse first, and writes their evidence under `.snapshot/evidence/`; the family `make validate-*` the steps that fix code run |
+| Local validation of a commit: the repository's own checks and suites against the commit, built from it | the configuration's validation preflight, then its `local` evidence kind, which `pre-commit-functional` also runs, and its guide `.agents/evidence/local.md`; `scripts/validate_slice.py`, which runs the local and Helm kinds against the tree, clearing the wheelhouse first, and writes their evidence under `.artifacts/evidence/`; the family `make validate-*` the steps that fix code run |
 | Validation in a deployed environment: the change's services built and run as the repository deploys them | the configuration's `helm` kind, after `local`, and its guide `.agents/evidence/helm.md`; `make validate-parallel*`, and the chart's render checks `make -C helm test-render`, in the change's own namespace, within the capacity `helm/validation-capacity.toml` records |
-| The end-to-end pipeline: a run whose head is the commit, its logs fetched | the configuration's `pipeline` kind, dispatching the run and collecting its logs into `.snapshot/evidence/`, and its guide `.agents/evidence/pipeline.md`; the scenarios under `e2e-tests/`; `make run-e2e*`, which the steps that fix code leave to validation's gathering |
+| The end-to-end pipeline: a run whose head is the commit, its logs fetched | the configuration's `pipeline` kind, dispatching the run and collecting its logs into `.artifacts/evidence/`, and its guide `.agents/evidence/pipeline.md`; the scenarios under `e2e-tests/`; `make run-e2e*`, which the steps that fix code leave to validation's gathering |
 | CI evidence only a push produces: the workflows validation may dispatch, from a fixed list | the configuration's owed `ci` kind, dispatching only the workflows `scripts/ci_evidence.py` lists, and its guide `.agents/evidence/ci.md` |
 | Removing a change's validation resources, and recording what they used, at archive cleanup | the `helm` kind's `cleanup`, recording the capacity measured into `helm/validation-capacity.toml`, then removing the change's namespace and images |
 | The repository's tests and environments: the suites, locks, builds, and environment refreshes a change's work runs | the configuration's `after-functional-change`, `make lock`, and `pre-commit-functional`, `make validate-local`, which clears the wheelhouse, checks packaging, and runs every suite; and its `[sandbox]`, whose `writable.common` gives every step, the review included, the tool state those write outside the checkout: uv's `~/.local/share/uv`, the cluster client's `~/.kube/cache`, the cloud CLI's `~/.config/gcloud`, Docker's `~/.docker`, and npm's `~/.npm`, the cache of the OpenSpec command `scripts/openspec` runs through `npx`. The steps that fix code write the whole checkout, where they run `make test`, the scripts' suite as `make test-release-tooling` (`make test-release-tooling TESTS=*`, one failing test run alone), a project's tests as `make -C <package> test` or `uv run --directory <package> pytest`, `make lock`, `make dist`, `make init`, `make reinit`, and a project's own `make -C <package> typecheck` and `make -C <package> first-use`; `uv lock --directory <package>`, a new project's first lock; a section's local bring-up, `make -C <package> migrate`, `docker run --rm`, and `docker compose -p` under a project name of the session's own; `make build-*`, the images a lane runs, `make -C e2e-tests e2e-*-down`, a lane's teardown, and `make -C e2e-tests e2e-*-logs`, its containers' logs; `make helm-values-schema`; internal dependencies from wheels and locks through `scripts/uv_project.py` |

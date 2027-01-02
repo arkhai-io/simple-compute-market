@@ -6,7 +6,7 @@
 the account service contract as `marketplace-identity`'s requirements and the identity
 kit's vectors. Everything it proved, it proved against `tools/account-lane-double`, which
 mirrored that contract because no producer then existed to mirror
-([`lane-doubles.md`, "A double mirrors its producer"](../../../docs/guidance/repository/lane-doubles.md#a-double-mirrors-its-producer));
+([`lane-doubles.md`, "A double mirrors its producer"](../../../../docs/guidance/repository/lane-doubles.md#a-double-mirrors-its-producer));
 the hosted account service now exists, and where its behaviour is known the double mirrors it (D16).
 The VM lane's `e2e_account_login`
 (`e2e-tests/tests/e2e/roles/scenarios/vms/test_account_login.py`) programs an account at
@@ -52,7 +52,7 @@ identity kit verifies a kept version 3 request or response record offline
 
 The newest release, `marketplace-v0.4.0`, carries neither version 3 requests nor account
 login, so nothing this change alters has been deployed, and before 1.0.0 no interface owes
-compatibility ([`package-versions.md`, "Before 1.0.0"](../../../docs/guidance/repository/package-versions.md#before-100)).
+compatibility ([`package-versions.md`, "Before 1.0.0"](../../../../docs/guidance/repository/package-versions.md#before-100)).
 
 ## Decisions
 
@@ -60,7 +60,7 @@ compatibility ([`package-versions.md`, "Before 1.0.0"](../../../docs/guidance/re
 
 The live scenario, `e2e_account_login_live`, is an external-topology scenario in the live
 verification form
-([`system-tests.md`, "Locally verifiable and external-topology scenarios"](../../../docs/guidance/engineering/system-tests.md#locally-verifiable-and-external-topology-scenarios)),
+([`system-tests.md`, "Locally verifiable and external-topology scenarios"](../../../../docs/guidance/engineering/system-tests.md#locally-verifiable-and-external-topology-scenarios)),
 extending `e2e_account_login`. The lane already proves the market's side of the login:
 the CLI's handling of what the account service answers and the registry's verification of
 a certificate. What remains unproven is only whether the hosted account service, and the
@@ -132,7 +132,7 @@ test; and the root `Makefile`'s e2e target. None is code a deployed service runs
 `kit/identity` and `kit/authenticated-requests`, from which the corpus is generated, are
 unchanged between them, so the services the run observed and the corpus it verified are
 those the source revision would deploy and generate. The summary records the difference
-([`live-verification.md`](../../../docs/attachments/qualify-account-login-against-the-hosted-service/live-verification.md)).
+([`live-verification.md`](../../../../docs/attachments/qualify-account-login-against-the-hosted-service/live-verification.md)).
 The topology requirement stays one revision: the admission rests on that file-by-file
 comparison, which a stated allowance could not carry to a later run.
 
@@ -223,7 +223,7 @@ record the issuer signs as the effect of the scenario's own request, verified ag
 pinned issuer entry, so a stage reaches the instant through `LaneTime.reach` as one an
 authority recorded (`recorded_by_authority`) — lane time in the lane, where the double
 stamps `iat` with lane time, and live a bounded wall-clock wait
-([`system-tests.md`, "Time a test does not control"](../../../docs/guidance/engineering/system-tests.md#time-a-test-does-not-control)).
+([`system-tests.md`, "Time a test does not control"](../../../../docs/guidance/engineering/system-tests.md#time-a-test-does-not-control)).
 The certificate and the replacement token are issued in one answer to that grant, from
 which the contract runs the grace, so `iat` marks the supersession to within the grant's
 own processing; the second covers that and `iat`'s truncation to whole seconds (design
@@ -233,7 +233,7 @@ decides the grace on its clock and the runner waits on its own, so the run's saf
 on the issuer's clock having passed the instant: the topology states how far the account
 service's clock may trail the runner's, `ACCOUNT.CLOCK_BOUND_SECONDS` (D11), and the
 runner waits that bound out
-([`adversarial-design.md`, "Where two clocks must agree, the party that depends on it covers the difference"](../../../docs/guidance/engineering/adversarial-design.md#where-two-clocks-must-agree-the-party-that-depends-on-it-covers-the-difference);
+([`adversarial-design.md`, "Where two clocks must agree, the party that depends on it covers the difference"](../../../../docs/guidance/engineering/adversarial-design.md#where-two-clocks-must-agree-the-party-that-depends-on-it-covers-the-difference);
 design review 30 F1). Without it, an issuer a few seconds behind the runner would still be
 within its grace at the probe, refuse without revoking, and accept the current token, and
 a compliant service would fail the observation. The lane states a bound of 0, the double
@@ -273,7 +273,7 @@ what makes it necessary and the lane's rotation stage proves it.
 ### D4 — A topology approval policy approves the test client's device codes
 
 A person's approval reaches the live scenario only through a policy the topology applies
-([`system-tests.md`](../../../docs/guidance/engineering/system-tests.md#locally-verifiable-and-external-topology-scenarios)).
+([`system-tests.md`](../../../../docs/guidance/engineering/system-tests.md#locally-verifiable-and-external-topology-scenarios)).
 The topology approves every device authorization requested by a dedicated test client,
 registered in the development environment only, as the dedicated test account, without
 any action of the scenario, through the same approval path a person's sign-in reaches, so
@@ -293,7 +293,7 @@ where the double runs (D10).
 Rejected: the scenario calling a development-only approval route with the user code,
 which makes it depend on an endpoint outside the published contract and carry a credential
 for the hosted service's private interface
-([`test-doubles.md`, "A double mirrors its producer"](../../../docs/guidance/engineering/test-doubles.md#a-double-mirrors-its-producer)),
+([`test-doubles.md`, "A double mirrors its producer"](../../../../docs/guidance/engineering/test-doubles.md#a-double-mirrors-its-producer)),
 or else puts a test control in the hosted service's public contract; the scenario signing
 in as a test user through the identity provider and completing the verification page,
 which names an upstream sign-in method the market names nowhere and puts account
@@ -443,7 +443,7 @@ holds, while the account's key must not change.
 The stages move into one helper module, `account_login_stages`, beside the other stage helpers
 under `e2e-tests/tests/e2e/roles/helpers/`, which both modules import, as `compute_deal_stages.py` is shared. Programming the account
 and approving through the double's control are stages declared only in the lane twin
-([`test-doubles.md`, "Shared stages never depend on a double"](../../../docs/guidance/engineering/test-doubles.md#shared-stages-never-depend-on-a-double)).
+([`test-doubles.md`, "Shared stages never depend on a double"](../../../../docs/guidance/engineering/test-doubles.md#shared-stages-never-depend-on-a-double)).
 The shared login assertion, in `producer_assertions.py` beside the live modules' others,
 replaces the twin's comparison with the key the double's control returned: the profile is
 bound to the issuer and the subject, its key reconciles with the certificate's `sub` and
@@ -487,7 +487,7 @@ handling of a superseded token (D16), and the live
 verification of the account login with its observations. Each live module's topology
 requirements are prose beside its description in `e2e-tests/README.md`, "Live
 verification", naming no infrastructure
-([`test-compatibility`, "Each live verification scenario states its topology requirements"](../../specs/test-compatibility/spec.md#requirement-each-live-verification-scenario-states-its-topology-requirements)):
+([`test-compatibility`, "Each live verification scenario states its topology requirements"](../../../specs/test-compatibility/spec.md#requirement-each-live-verification-scenario-states-its-topology-requirements)):
 the approval policy for both grants (D4, D6), the issuer entry, the test account and the
 test client, the one SCM revision (D2), the web client's evidence file with its answer the
 authority's answer to its request (D5), the grace, and the clock bound (D3).
@@ -505,10 +505,10 @@ observation is stated as the relation its comparison proved — the certificate'
 the run's `ACCOUNT.SUBJECT`, the web client's request verifying under exactly the CLI's
 written-back principal — never by the account identifiers the stages log: the subject,
 the account's principal and an authority's principal stay in the coordinator's storage
-with the logs ([`repository-content.md`, "In a public repository"](../../../docs/guidance/engineering/repository-content.md#in-a-public-repository)).
+with the logs ([`repository-content.md`, "In a public repository"](../../../../docs/guidance/engineering/repository-content.md#in-a-public-repository)).
 It names no hostname, private repository or private commit, and raw logs and records stay
 in the coordinator's storage
-([`system-tests.md`](../../../docs/guidance/engineering/system-tests.md#locally-verifiable-and-external-topology-scenarios)).
+([`system-tests.md`](../../../../docs/guidance/engineering/system-tests.md#locally-verifiable-and-external-topology-scenarios)).
 
 ### D14 — The roadmap and the index name this change as the qualification
 
@@ -564,7 +564,7 @@ The fixture's grace stays a whole number of seconds of the double's time source,
 lane's profile restates.
 
 This mirrors the producer
-([`lane-doubles.md`, "A double mirrors its producer"](../../../docs/guidance/repository/lane-doubles.md#a-double-mirrors-its-producer)):
+([`lane-doubles.md`, "A double mirrors its producer"](../../../../docs/guidance/repository/lane-doubles.md#a-double-mirrors-its-producer)):
 the hosted account service refuses a superseded token within its grace without revoking
 and revokes past it. The contract (D3) obliges the refusal and the revocation past the
 grace and leaves revoking within it to the service, so the shared probe checks what the
@@ -596,10 +596,10 @@ doubles' producers.
 The `e2e-tests` package gains an integration level, a tests directory `integration/` beside
 `unit/`, `smoke/` and `e2e/`, with a Make target run wherever the harness's unit target
 runs: in `make test` and the Tests workflow's matrix that holds to it
-([`test-targets.md`](../../../docs/guidance/repository/test-targets.md)). The harness
+([`test-targets.md`](../../../../docs/guidance/repository/test-targets.md)). The harness
 browser's tests that start real loopback HTTP and TLS servers and drive `httpx` through
 them move there, being integration under
-[`test-levels.md`](../../../docs/guidance/engineering/test-levels.md); its checks of pure
+[`test-levels.md`](../../../../docs/guidance/engineering/test-levels.md); its checks of pure
 logic with no server stay unit tests. `test-placement.md`, "Test file layout", and
 `TESTING.md`, "Four-Level Hierarchy", name the level (implementation review 19 F2).
 

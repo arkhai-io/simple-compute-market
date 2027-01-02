@@ -15,7 +15,12 @@ Use `bunx @fission-ai/openspec@1.14.0 list` to inspect active changes, `show <na
 
 ## Documentation placement
 
-The workflow's placement table (`arkhai-change-workflow`'s guidance, "Documentation
+What kind of material a statement is — a description of the system, as its contract or
+its explanation, a rule for work, or a procedure — is
+[`documentation.md`, "A document holds one kind of material"](../docs/guidance/engineering/documentation.md#a-document-holds-one-kind-of-material);
+its home here follows from its kind, from how far it reaches, and, for one capability's
+material, from which capability owns it ("[What a capability is](#what-a-capability-is)"
+below). The workflow's placement table (`arkhai-change-workflow`'s guidance, "Documentation
 placement") names the homes of a capability's specification, companion, and index, and of a
 change's documents. This repository's documents beside them:
 
@@ -32,6 +37,30 @@ change's documents. This repository's documents beside them:
 | The roadmap: directional goals, the value each delivers, current state per goal, and which change owns each open gap | `docs/development/ROADMAP.md` |
 | Change provenance and review discussion | Git history and pull requests ([`documentation.md`, "Provenance lives in version control"](../docs/guidance/engineering/documentation.md#provenance-lives-in-version-control)) |
 
+By how far a statement reaches:
+
+| | One capability | Several capabilities of this market | Any repository |
+|---|---|---|---|
+| **Describes** the system, as its contract or its explanation | Its contract: a requirement in the capability's `spec.md`. Its explanation: the capability's companion, `openspec/specs/<capability>/architecture.md`, or its `README.md` where it has an `index.md` — its conceptual model and the flows inside it, why its authority and dependency boundaries are where they are, what its packages own and what they deliberately do not, the trade-offs still relevant to its design, and its operational consequences and current limits (`arkhai-change-workflow`'s guidance, "Capability documentation pattern") | `docs/development/ARCHITECTURE.md`, `TESTING.md`, and `DEPLOYMENT_AND_CONFIG.md` | Nothing: a description is of this system |
+| **Rules** on what a change must produce or satisfy | A guidance file beside the capability's `spec.md` | A file under [`docs/guidance/repository/`](../docs/guidance/repository/README.md) | A file under [`docs/guidance/engineering/`](../docs/guidance/engineering/README.md) |
+
+A handbook holds the whole procedure, including steps that span capabilities.
+The owning capability's `spec.md` defines its endpoints, fields, states, and
+configuration semantics. Its configuration reference shows how to write each
+setting.
+
+Use the statement's subject to find its owner.
+
+| Statement | Owner |
+|---|---|
+| How a caller is authenticated and what proves a request | `marketplace-identity`, as its [specification](specs/marketplace-identity/spec.md) states the request profile and its refusals |
+| What an authenticated principal or account may do on a route | The capability owning the route, as the registry's write rule is `registry-discovery`'s ([its "Write admission"](specs/registry-discovery/architecture.md#write-admission)) |
+| An end-to-end scenario's description and the evidence it collects | The product capability it proves, in its `testing.md`, as [`buyer-compute-rfqs`'s "The lane"](specs/buyer-compute-rfqs/testing.md#the-lane) describes `e2e_buyer_rfq`. That file holds rules for work: which evidence each of the capability's behaviours needs, at which level and by which test or scenario it is collected, and what that proof must show, citing the requirement it proves. For example, the [account-login lane](specs/marketplace-identity/testing.md#the-lane) cites its requirement in Testing and Compatibility. Product and harness requirements belong in their owning specifications. A scenario serving several capabilities is described once, and each capability links the observations proving its requirements |
+| A shared runner, lane, stage, double, or control contract | `test-compatibility`, as its ["Lane double controls are typed deterministic steps"](specs/test-compatibility/spec.md#requirement-lane-double-controls-are-typed-deterministic-steps) is |
+| Observable configuration behaviour, required defaults and refusals included | The capability's `spec.md`: the requirement and its scenarios, as `registry-discovery`'s ["A registry pins the keys of the account issuers it trusts"](specs/registry-discovery/spec.md#requirement-a-registry-pins-the-keys-of-the-account-issuers-it-trusts) is |
+| How the accepted settings are represented, with the defaults, precedence, and refusals that apply to them | The capability's `configuration.md`, its configuration reference, citing the requirement for the observable behaviour, under [this repository's exception](../AGENTS.md#exceptions-to-shared-guidance), as `registry-discovery`'s ["Account issuers"](specs/registry-discovery/configuration.md#account-issuers) is |
+| An operator's or developer's task using a setting | The operator handbook, or the validation runbook, as the operator handbook's ["Registry account issuers"](../docs/operator-handbook.md#registry-account-issuers) is |
+
 The description documents, the repository's rules, and the handbooks each hold one
 kind of material
 ([`documentation.md`, "A document holds one kind of material"](../docs/guidance/engineering/documentation.md#a-document-holds-one-kind-of-material)):
@@ -43,6 +72,29 @@ the workflow's guidance names them, are those three description documents and
 `docs/guidance/repository/`: a change promotes cross-system knowledge of the system to
 the description, and guidance spanning several systems to the rule file for its
 subject. `ARCHITECTURE.md` is a current-state cross-system map, which links a capability's documents rather than repeating them; what it holds is its own ["What this document holds"](../docs/development/ARCHITECTURE.md#what-this-document-holds). Neither it, `DEPLOYMENT_AND_CONFIG.md`, nor the operator handbook replaces a specification's normative requirements.
+
+### What a capability is
+
+A capability is a cohesive set of promises this market makes to its identified
+callers, operators, or consuming components. Its boundary follows the behavior
+and invariants a reader must understand together. One service may implement
+several capabilities, and one capability may span services. A shared invariant
+can form a capability when several others depend on it through a defined
+interface. The [capability index](specs/README.md) lists their directories.
+
+[Marketplace Identity](specs/marketplace-identity/spec.md) owns how authorities
+authenticate a caller. The capability that owns a route decides what that caller
+may do. [Buyer Compute RFQs](specs/buyer-compute-rfqs/spec.md) owns its flow through
+contact exchange and relies on identity and
+[introduction custody](specs/introduction-custody/spec.md) at their contract
+boundaries. Testing and Compatibility owns the
+[typed controls for lane doubles](specs/test-compatibility/spec.md#requirement-lane-double-controls-are-typed-deterministic-steps),
+a guarantee shared by the product capabilities that use them.
+
+Document an end-to-end scenario alongside the product capability it proves.
+If another capability's specification holds a requirement for that scenario, cite
+it from the product capability's `testing.md`. Decide whether to reassign each
+requirement in the design for the change that moves it.
 
 ## The index check
 

@@ -3,7 +3,7 @@ export UV_PYTHON := $(or $(shell cat ../../../.python-version 2>/dev/null),$(err
 
 IMAGE_NAME ?= arkhai
 IMAGE_TAG  ?= storefront
-GIT_SUFFIX := $(shell git rev-parse --short=9 HEAD)
+GIT_SUFFIX := $(shell git rev-parse --short=9 HEAD 2>/dev/null)
 # Appended to the image's tag; the root Makefile's IMAGE_SUFFIX. A suffixed build
 # is tagged per change alone: a commit tag would keep one image per validated commit.
 IMAGE_SUFFIX ?=
@@ -42,12 +42,12 @@ build: build-images
 
 build-images:
 	digest=$$($(WHEELHOUSE_DIGEST_COMMAND)) && \
-	docker build --ulimit nofile=65536 -f Dockerfile --build-arg INSTALL_RL_DEPS=false --build-arg WHEELHOUSE_DIGEST=$$digest -t ${IMAGE_NAME}:${IMAGE_TAG}$(IMAGE_SUFFIX) ../../..
+	docker build --platform=linux/amd64 --provenance=false --sbom=false --ulimit nofile=65536 -f Dockerfile --build-arg INSTALL_RL_DEPS=false --build-arg WHEELHOUSE_DIGEST=$$digest -t ${IMAGE_NAME}:${IMAGE_TAG}$(IMAGE_SUFFIX) ../../..
 	$(if $(IMAGE_SUFFIX),,docker tag ${IMAGE_NAME}:${IMAGE_TAG} ${IMAGE_NAME}:${IMAGE_TAG}-$(GIT_SUFFIX))
 
 build-no-cache: ## Full Docker cache bust — use when .dist/ changes are not picked up by build-images.
 	digest=$$($(WHEELHOUSE_DIGEST_COMMAND)) && \
-	docker build --no-cache --ulimit nofile=65536 -f Dockerfile --build-arg INSTALL_RL_DEPS=false --build-arg WHEELHOUSE_DIGEST=$$digest -t ${IMAGE_NAME}:${IMAGE_TAG}$(IMAGE_SUFFIX) ../../..
+	docker build --platform=linux/amd64 --provenance=false --sbom=false --no-cache --ulimit nofile=65536 -f Dockerfile --build-arg INSTALL_RL_DEPS=false --build-arg WHEELHOUSE_DIGEST=$$digest -t ${IMAGE_NAME}:${IMAGE_TAG}$(IMAGE_SUFFIX) ../../..
 	$(if $(IMAGE_SUFFIX),,docker tag ${IMAGE_NAME}:${IMAGE_TAG} ${IMAGE_NAME}:${IMAGE_TAG}-$(GIT_SUFFIX))
 
 test: reinit test-unit test-integration ## Run all tests

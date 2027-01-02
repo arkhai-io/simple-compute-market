@@ -15,8 +15,9 @@ It sits beside three other kinds of document:
   Where this handbook and a specification disagree, the specification is right
   and this handbook is corrected.
 - The seller quickstarts, [`seller-quickstart.md`](seller-quickstart.md) and
-  [`bare-metal-seller-quickstart.md`](bare-metal-seller-quickstart.md), walk
-  through a first setup under Compose.
+  [`bare-metal-seller-quickstart.md`](bare-metal-seller-quickstart.md), and the
+  registry's, [`indexer-quickstart.md`](indexer-quickstart.md), walk through a first
+  deployment with the Helm charts.
 
 ## Definition documents
 
@@ -189,13 +190,9 @@ them.
 The seed applies once: it records no digest, a site holding pools is never
 seeded, and an edit to the seed reaches no existing site. To start a fresh site
 with other pools while administering them through the API, point
-`pool_seed_path` at your own pool document:
-
-- under Helm, put the document in the provisioning chart's `configFiles` (for
-  example as `pool-seed.yaml`) and set `config.pool_seed_path` to
-  `/app/config/pool-seed.yaml`;
-- under Compose, mount the file into the provisioning service and set
-  `PROVISIONING_POOL_SEED_PATH` to its path in an override file.
+`pool_seed_path` at your own pool document: put it in the provisioning chart's
+`configFiles` (for example as `pool-seed.yaml`) and set `config.pool_seed_path` to
+`/app/config/pool-seed.yaml`.
 
 A relative path resolves against the directory of `settings.toml`. An empty
 `pool_seed_path` starts a fresh site with no pool. A seed that applies and is
@@ -224,11 +221,9 @@ a second pool:
 ### Host definitions
 
 A host document holds a top-level `hosts` list. It is configured by
-`host_definitions_path`, under Helm `definitions.hosts`, and under the Compose
-stacks by the file the stack mounts and names with
-`PROVISIONING_HOST_DEFINITIONS_PATH`. Each entry has the host registration
-API's field names: `host_id`, an optional `pool_id`, an optional `enabled`, and
-a `connection` of `kind`, a required `version`, and `public` — for `ssh`,
+`host_definitions_path`, under Helm `definitions.hosts`. Each entry has the host
+registration API's field names: `host_id`, an optional `pool_id`, an optional
+`enabled`, and a `connection` of `kind`, a required `version`, and `public` — for `ssh`,
 `ssh_host`, `ssh_user`, `ssh_port`, `public_host`, `public_port`, `key_path`,
 and `host_keys`:
 
@@ -279,8 +274,8 @@ membership".
   `enabled`. A declaration naming a host that is not registered is treated the
   same way, so register a host before declaring its capacity.
 - **The document names a key; it never carries one.** `key_path` is a file on
-  the service's filesystem — under Helm a Secret volume you mount, under Compose
-  the key file the stack mounts. An entry naming no `key_path` keeps the stored
+  the service's filesystem, which the provisioning chart mounts from the Secret
+  `sshKey.secretName` names. An entry naming no `key_path` keeps the stored
   host's protected key, and is refused for a host whose key is a key file, or
   for a new host. An entry stating `connection.secrets` is refused. Registering
   a host with key material is done through the API: `POST /api/v1/hosts` with
@@ -349,9 +344,7 @@ The provisioning service reads no INI at startup. `inventory_ini` and
 `inventory_path` are retired: a configuration stating either, in any layer and
 with any value, an empty one included, refuses to start, naming
 `host_definitions_path`. The upgraded service keeps every registered host and,
-until a host document is configured, applies none.
-
-Under Helm:
+until a host document is configured, applies none. To upgrade:
 
 1. Before upgrading, drop `inventory_ini` from the provisioning-secrets Secret
    the release mounts, even where it is empty, and any `inventory_path` you set.
@@ -360,17 +353,6 @@ Under Helm:
 4. Edit the export into the site's host document, and validate it.
 5. Set it as `definitions.hosts` and upgrade the release again. The first start
    with it applies it.
-
-Under Compose, both seller stacks require a host document, so:
-
-1. Remove `inventory_path` and `inventory_ini` from the provisioning service's
-   configuration, including any `PROVISIONING_INVENTORY_PATH` or
-   `PROVISIONING_INVENTORY_INI` variable an override file sets.
-2. Start the upgraded stack once with a host document holding `hosts: []`,
-   which applies nothing and leaves every host as it is.
-3. Export the registry, edit the export into the site's host document, and
-   validate it.
-4. Mount it in place of the empty one and restart the provisioning service.
 
 #### The INI import route
 
@@ -659,6 +641,12 @@ profile's `ansible_cfg` names, used as it is, or, when `ansible_cfg` is empty,
 the configuration packaged with the service's Ansible distribution. The
 contract is the `physical-provisioning` requirement "Ansible output is kept only
 redacted unless an operator configures otherwise".
+
+A configuration of your own also decides where Ansible finds its collections: one
+stating `home` or `collections_path` must keep `/home/appuser/.ansible/collections`,
+where the image installs them, on that path. The shared roles the playbooks name are
+found through the service's `ansible_roles_path` whatever the configuration states;
+set it in a profile only where the roles are not at the image's path.
 
 - **The packaged configuration keeps no log file.** Ansible's output is kept
   only where the service redacts it: a job's logs, and a connectivity check's
@@ -1478,8 +1466,8 @@ registry changes no key it already holds.
 ## Registry account issuers
 
 A registry authenticates the accounts of buyers who sign in through an account service
-only when its operator pins that service's keys: `config.accountIssuers` in the
-registry chart's values, or `REGISTRY_ACCOUNT_ISSUERS` in a Compose profile
+only when its operator pins that service's keys, as `config.accountIssuers` in the
+registry chart's values
 ([registry discovery configuration, "Account issuers"](../openspec/specs/registry-discovery/configuration.md#account-issuers)).
 The keys are public, so they go in values, never in a Secret, and the registry lists
 the issuers in its descriptor's `accountIssuers`. A registry trusting an issuer still
@@ -1500,10 +1488,11 @@ grants no listing or publisher write to an account: those need a write key whene
              - {kty: OKP, crv: Ed25519, kid: "2026-12-a", x: "<the current public key>"}
    ```
 
-   Upgrade the release. A refused entry — a plain-HTTP issuer, a key that is not
-   Ed25519, a repeated `kid`, a `max_lifetime_seconds` below 2100 — stops the registry
-   at startup naming the entry. The registry Deployment uses the `Recreate` strategy,
-   so that leaves no running pod: recover with `helm rollback` to the previous
+   Upgrade the release; the registry's descriptor then lists the issuer in its
+   `accountIssuers`. An entry the registry refuses
+   ([registry discovery configuration, "Account issuers"](../openspec/specs/registry-discovery/configuration.md#account-issuers))
+   stops it at startup naming the entry. The registry Deployment uses the `Recreate`
+   strategy, so that leaves no running pod: recover with `helm rollback` to the previous
    release, then correct the values before upgrading again.
 2. **Rotate by overlap.** When the issuer announces its next key, add it beside the
    current one and upgrade; certificates signed with either then verify. Once the
@@ -1543,9 +1532,6 @@ container log, saved to a file so each query below reads the same lines:
 ```console
 kubectl logs deploy/<registry deployment> -c registry > registry.log
 ```
-
-Under Compose, `docker compose logs --no-color <registry service> > registry.log`
-serves equally; the queries ignore the prefix Compose adds.
 
 1. **Which key wrote listing L.** Read the listing, `GET /listings/L`, a signed read
    made through the registry's client by a profile that pins the registry's
@@ -1626,10 +1612,9 @@ serves equally; the queries ignore the prefix Compose adds.
 The answer lasts only as long as the deployment keeps the registry's logs. The
 kubelet rotates a container's log, and `kubectl logs` reads only its newest file,
 with `--previous` the container before; the registry Deployment's `Recreate`
-strategy replaces its pod on every upgrade that changes it, and a Compose container
-recreated starts a new log, so the lines go with them unless the deployment ships
-container logs elsewhere. Admitted lines are INFO, so they are written only while
-the log level, `config.logLevel` in the chart and `LOG_LEVEL` under Compose, is
+strategy replaces its pod on every upgrade that changes it, so the lines go with it
+unless the deployment ships container logs elsewhere. Admitted lines are INFO, so
+they are written only while the log level, the chart's `config.logLevel`, is
 `info`, the default, or lower. An exact retry the registry answers from its first
 attempt's recorded outcome writes no line, the first attempt's line attributing the
 write; a retry presenting a key revoked since is still answered with that outcome,
@@ -1639,6 +1624,93 @@ first attempt applied the write (item 2). A registry stopped between a write's c
 and its answer leaves no line for it, and the listing's stored evidence still names its
 principal and request ID. On an open registry every line reads `granted_by` `open`
 and names no key, leaving the principal as the attribution.
+
+## Issuing a registry key by its issuance id
+
+An automated caller that must survive a lost reply mints a key under an **issuance id**
+it chooses, rather than through `POST /admin/api-keys`, whose reply cannot be recovered
+([registry discovery architecture, "Recovering a key issuance"](../openspec/specs/registry-discovery/architecture.md#recovering-a-key-issuance)).
+Every request here carries the administrator key, `Authorization: Bearer
+<REGISTRY_ADMIN_API_KEY>`. The issuance `PUT` and the withdrawal require
+`Expected-Registry-Authority: <scheme>:<identifier>`, the principal the registry's
+signed descriptor names, and a revoke of an issuance's key sends it too. A registry answering 404 to the issuance path of a
+well-formed issuance id serves no issuance.
+
+An issuance id is 1 to 128 characters from letters, digits and `_ . : -`, beginning
+with a letter or digit, and compared exactly. Every holder of the administrator key
+shares one namespace of them, so choose ids that cannot be guessed and that no other
+caller uses.
+
+A caller follows these rules:
+
+- **R1.** Resolve an issuance whose outcome is uncertain only under the same issuance
+  id, never by falling back to `POST /admin/api-keys`.
+- **R2.** A repeat carries the same issuance id and the same name and scope; other input
+  under the id is refused `409 issuance_conflict`.
+- **R3.** A repeat answers a receipt with no secret. It is evidence of which key exists,
+  not a way to read it again.
+- **R4.** Repeat the `PUT` only while you still hold the approval to create that key.
+  Once it lapses, send no `PUT` that might mint, and close the issuance by withdrawal.
+  A late error or a missing answer never justifies another issuance.
+- **R5.** Bind each issuance to one registry. Before the first `PUT` under an id, read
+  and verify the registry's signed descriptor, and keep with the id the authority
+  principal it names, the registry's origin, and which administrator key it uses (a
+  reference to it, not the secret), one that registry alone accepts: no two registries
+  share one. A registry that serves no issuance ignores
+  `Expected-Registry-Authority`, so a revoke misrouted to one that accepts the same key
+  would take effect there. Send every `PUT`, withdrawal and
+  revoke of the issuance to that origin with that key, follow no redirect, and state
+  that principal in `Expected-Registry-Authority`. Use a key from an answer only after
+  checking that its `registry_authority` equals the principal, and revoke only a key id
+  taken from such an answer.
+
+1. **Issue.** `PUT /admin/api-keys/issuances/<id>` with `{"name": "…", "scope": "read"}`
+   or `"write"`. `201` carries the key's secret, `key`: store it now. `200` is the
+   receipt of the key an earlier request under the id minted.
+2. **A lost or uncertain answer.** While your approval to create the key holds, repeat
+   the same `PUT`; once it lapses, send no `PUT` and withdraw the id (step 4). A `503`,
+   `issuance_busy` or `revocation_busy`, is uncertain too: after `Retry-After`, repeat
+   the same `PUT`, on the same condition, or the same withdrawal or revocation.
+3. **A lost secret.** The registry holds only its hash. Take the key's `id` from the
+   receipt, revoke it with `DELETE /admin/api-keys/<key id>`, treat it as retired on
+   `204` or on a later receipt showing `revoked_at`, and issue a replacement under a
+   new issuance id, while your approval holds.
+4. **Withdraw.** `DELETE /admin/api-keys/issuances/<id>` mints and revokes nothing.
+   With `key` null, nothing was minted and nothing ever will be under the id. With a
+   key, it was minted and the withdrawal leaves it as it is: while its `revoked_at` is
+   null it stays usable until you revoke it as in step 3.
+
+**A program that calls these routes** can build against the recorded contract in the
+registry package, `core_registry/contract_data/`: the OpenAPI document and the recorded
+cases of the issuance, the withdrawal and the revoke
+([registry discovery architecture, "The recorded contract"](../openspec/specs/registry-discovery/architecture.md#the-recorded-contract)).
+Pin the files by revision and digest, and branch on an answer's status and `code`, never
+on its `detail`.
+
+**An operator reconciling an issuance** by its id withdraws it: the answer names the
+key it minted, or none, and closes the id so nothing mints under it later. Do this only
+when the caller may no longer complete the issuance.
+
+**Before replacing the registry's signing credential**, which changes its authority
+principal, have callers withdraw or retire their open issuances where they can. A
+repeat, withdrawal or revoke stating the former principal is refused `412
+authority_mismatch` naming the new one, and the registry honours no former principal. A
+caller verifies the new descriptor before it binds to it.
+
+**After the replacement**, an issuance whose `201` was lost is still recorded under its
+id, and withdrawing it names its key. Before withdrawing:
+
+- confirm from your own deployment records that the registry answering is the same one,
+  its database carried over and only its credential replaced. A `412`, or a descriptor
+  alone, says only who answers now;
+- read and verify its new signed descriptor;
+- hold the authority to close that issuance id, since a withdrawal is permanent.
+
+Then `DELETE /admin/api-keys/issuances/<id>`, stating the new principal, check the
+answer's `registry_authority`, and revoke only the key id the answer names, as in step 3.
+A `key` of null means nothing was minted under the id, and nothing will be. Never pick
+the key from the list by its name or creation time, and send no `PUT` to find it: had the
+first request never arrived, the `PUT` would mint another key.
 
 ## RFQs on a registry
 
@@ -1941,13 +2013,15 @@ For each service, in its own deployment:
    release the refusal names before deploying, as "Supported databases" says. Back
    up and preview both API-credit databases before deploying either, and deploy
    neither if either is refused.
-3. **Deploy.** Under Helm the init container runs the command before the
-   application; under Compose the service's command runs it before the
-   application. A v0.3.0 database is adopted: its v0.3.0 records, and any an
-   earlier release wrote, are replaced by the baseline's without running the
-   baselines, and the migrations after the baseline are applied. If the migration fails, the application does not start;
-   the init container's or the container's log names the migration that failed,
-   and the migrations before it stay applied.
+3. **Deploy.** Under the charts an init container runs the command before the
+   application. The API-credit market has no chart: its service's image runs the
+   command before the application, and its storefront's does not, so run
+   `apicredits-storefront-migrate` before `apicredits-storefront serve`. A v0.3.0
+   database is adopted: its v0.3.0 records, and any an earlier release wrote, are
+   replaced by the baseline's without running the baselines, and the migrations after
+   the baseline are applied. If the migration fails, the application does not start;
+   that container's log names the migration that failed, and the migrations before it
+   stay applied.
 4. **Verify** with `--check`, which now exits 0, and the service's health.
 5. **For compute provisioning, pin or adopt its hosts.** The upgrade marks every
    host it holds pending adoption; check system status's
@@ -2018,7 +2092,7 @@ sequence:
      --scope publication --write --backup
    ```
 
-4. Repeat `--check` for every file and render the Helm or Compose deployment.
+4. Repeat `--check` for every file and render the Helm release.
    Do not proceed if a migration, typed configuration validation, generated
    schema check or image/config schema check fails.
    Validation reaches beyond what `config migrate` reads: rendering applies the
@@ -2286,8 +2360,8 @@ sequence:
 - **API-credit databases are adopted as a pair.** The API-credit storefront's and
   service's v0.3.0 databases are adopted in place, keeping their keys, grants,
   balances and issued credentials. Back up and preview both before deploying either.
-  Under Compose the service migrates first, and the storefront only once the service
-  is healthy:
+  Start the service first, which migrates its own, and the storefront only once the
+  service is healthy:
   - if the service's migration fails, the storefront does not start and its
     database is untouched;
   - if the storefront's migration fails after the service's succeeded, the

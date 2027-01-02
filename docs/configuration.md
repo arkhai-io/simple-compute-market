@@ -37,15 +37,22 @@ policies = [
   "bisection",
 ]
 
-# Optional directories scanned at startup for custom policies.
-# Each immediate subdirectory is treated as a policy named after the
-# folder; the subdir must contain a policy.py exposing
-# `factory(cfg) -> NegotiationMiddleware`. See "Custom policies" below.
+# VM storefront: optional directories scanned for custom policies.
+# Each immediate subdirectory holding a policy.py, other than one whose
+# name starts with `.` or `_`, is a policy named after the folder; its
+# policy.py exposes a callable named `middleware`. See "Custom policies"
+# below.
 # extra_policy_paths = []
 
 # Legacy back-compat key (synthesized into a default chain when
 # `policies` is absent): "bisection" | "rl".
 # policy_mode = "bisection"
+
+# VM storefront: what the `rl` policy runs. Read at startup whether or not
+# `policies` names it, and any other key here is refused.
+# [negotiation.rl]
+# node_types = 5            # GPU node-type slots the checkpoint was trained with
+# seller_model_path = ""    # absolute path; empty runs the packaged checkpoint
 ```
 
 `policies` may be either an ordered list or a per-escrow-kind table.
@@ -100,7 +107,7 @@ the chain. An unknown name stops the storefront at startup.
 | `max_rounds_guard` | Guard | every | Exits with `max_rounds_reached` once `len(history) >= [negotiation].max_rounds` (default 5). |
 | `bisection` | Decider | every | Bisects between the seller's floor (the primary rate of the option the buyer's opening selects × duration) and the peer's latest offer; accepts within ~1% convergence, counters at midpoint, exits with `price_unreasonable` when the peer's offer is below `floor / 1.5`. No ML dependencies. |
 | `listed_price` | Decider | every | Accepts the peer's proposal when its amount is within the side's bound (≥ the floor in `maximize`, ≤ the ceiling in `minimize`); exits with `price_above_bound` otherwise. Never counters beyond the opening; accepts amountless escrow shapes as proposed. |
-| `rl` | Decider | every | Loads the trained pufferlib checkpoint at `domains/vms/negotiation/src/arkhai_vms_negotiation/rl/models/arkhai_negotiator_seller.pt` and produces the next move. Requires the `[rl]` extra (torch + pufferlib). Exits with `torch_unavailable` if torch isn't installed; exits with `model_missing` if the checkpoint isn't at the configured path. |
+| `rl` | Decider | every | Loads the trained pufferlib checkpoint `[negotiation.rl].seller_model_path` names, or the packaged one at `domains/vms/negotiation/src/arkhai_vms_negotiation/rl/models/arkhai_negotiator_seller.pt`, and produces the next move. Requires the `rl` extra (torch). Exits with `torch_unavailable` if torch isn't installed, and with `rl_model_unavailable` if the checkpoint isn't at the configured path or was trained with another `node_types`. |
 | `erc20_bisection`, `native_token_bisection`, `erc1155_bisection` | Decider | every | Escrow-family names for the same scalar-`amount` bisection policy. Useful in `[negotiation.policies]` dispatch tables. |
 | `erc20_rl`, `native_token_rl`, `erc1155_rl` | Decider | every | Escrow-family names for the same scalar-`amount` RL policy. Requires the same torch/checkpoint setup as `rl`. |
 | `accept_exact_listing` | Decider | every | Accepts only when the buyer proposal exactly matches the selected listing escrow entry, listing-level demands, and concrete amount; rejects all mismatches, a listing advertising no release condition on the proposal's chain among them (`exact_listing:release_condition_not_advertised`), and never counters. |
@@ -173,10 +180,10 @@ without recomputing.
 
 ### Custom policies
 
-Two ways to register:
+A custom middleware is registered under a name in one of three ways.
 
 **1. Decorator (in-process):** any Python module imported by the
-storefront can register a middleware:
+storefront or the buyer can register a middleware:
 
 ```python
 from market_policy import (
@@ -196,12 +203,27 @@ def region_lock(history, context):
 
 Then list `"region_lock"` in `[negotiation] policies`.
 
-**2. File discovery (no Python packaging):** drop a policy folder under
-`$XDG_CONFIG_HOME/arkhai/policies/<policy_name>/policy.py` (or under a
-directory listed in `[negotiation] extra_policy_paths`). The file must
-expose `factory(cfg) -> NegotiationMiddleware`. The storefront
-discovers and registers them at startup; the folder name becomes the
-policy name listed in `[negotiation] policies`.
+**2. Entry point (installed package):** a distribution declares the
+middleware in the `market_policy.negotiation_middlewares` entry-point
+group:
+
+```toml
+[project.entry-points."market_policy.negotiation_middlewares"]
+region_lock = "my_policies.region:region_lock"
+```
+
+`load_negotiation_chain` resolves a name not yet registered from that
+group, so `"region_lock"` is listed in `[negotiation] policies` without
+its module being imported first.
+
+**3. File discovery (VM storefront):** the VM storefront registers a
+policy folder under `$XDG_CONFIG_HOME/arkhai/policies/<policy_name>/policy.py`
+(or under a directory listed in `[negotiation] extra_policy_paths`).
+The file exposes a callable named `middleware`. The storefront scans
+the directories once, before it first resolves its negotiation chain;
+the folder name becomes the policy name listed in `[negotiation]
+policies`. The bare-metal and API-credit storefronts read no
+`extra_policy_paths` key and discover no policy files.
 
 ---
 
@@ -293,9 +315,11 @@ The seller-only guards (`has_matching_inventory_guard`,
 on the buyer's chain — they're no-ops on the buyer side and shouldn't
 be listed.
 
-Custom policies — register via `@register_negotiation_middleware(...)`
-or drop into `[negotiation] extra_policy_paths` exactly as described in
-the seller section.
+A buyer's custom middleware is registered by the decorator or the
+entry-point group, as [Custom policies](#custom-policies) describes. A
+buyer discovers no negotiation policy files: the policy directories a
+buyer scans hold aggregation policies
+([Buyer: aggregation policy](#buyer-aggregation-policy)).
 
 ---
 
@@ -366,7 +390,8 @@ Returning `None` means "no candidate agreed."
 
 ### Custom policies
 
-Same two paths as on the seller side:
+A custom aggregation policy is registered by the decorator or by file
+discovery:
 
 **1. Decorator (in-process):**
 
@@ -391,7 +416,7 @@ exposing `factory(cfg) -> AggregationPolicy`, or list extra
 directories in `[aggregation] extra_policy_paths`. The folder name
 becomes the policy name.
 
-(Note: the seller's policy directory is `policies/` under
+(Note: the VM storefront's policy directory is `policies/` under
 `~/.config/arkhai/`; the buyer's is `aggregation_policies/`. Distinct
 folders because the two policy types are unrelated and a single
 registry would conflict if a folder name overlapped.)

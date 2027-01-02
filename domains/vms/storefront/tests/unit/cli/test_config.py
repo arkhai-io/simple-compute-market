@@ -312,6 +312,10 @@ def test_config_set_refuses_a_retired_inventory_key_naming_the_upgrade_guide(
             "claims_sweep_interval was renamed settlement_servicing_interval_seconds",
         ),
         ("CLAIMS_SWEEP_INTERVAL", "settlement_servicing_interval_seconds"),
+        (
+            "negotiation.seller_model_path",
+            "negotiation.seller_model_path was renamed negotiation.rl.seller_model_path",
+        ),
         ("enable_registry_discovery", "enable_registry_discovery was removed"),
         ("provisioning.identity.principals", "provisioning.identity was removed"),
         (

@@ -67,6 +67,8 @@ jobs:
           - test-deployment-packaging
           - test-frp-grant-admission
           - test-injected-time
+          - test-build-inventory
+          - test-drawio-svg
           - test-keyset-aead
           - test-request-replay
           - test-eventing
@@ -120,16 +122,18 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Build the repository's wheels
         run: make dist-ci
-      # Where the script suites run, a real-gitleaks, real-Helm, or real-Compose case
-      # that would skip fails instead, and pytest's summary names
-      # each skip and its reason beside the failures and errors it lists by default,
-      # whose lines the CI evidence reads failing tests from.
+      # Where the script suites run, a real-gitleaks, real-Helm, real-Compose, or
+      # stand-in packing image case that would skip fails instead, and pytest's
+      # summary names each skip and its reason beside the failures and errors it
+      # lists by default, whose lines the CI evidence reads failing tests from. `-v`
+      # cancels the target's `-q`, so the log names each test file as it runs.
       - name: make ${{ matrix.target }}
         env:
-          PYTEST_ADDOPTS: ${{ matrix.target == 'test-deployment-packaging' && '-rfEs' || '' }}
+          PYTEST_ADDOPTS: ${{ matrix.target == 'test-deployment-packaging' && '-rfEs -v' || '' }}
           GITLEAKS_REQUIRED: ${{ matrix.target == 'test-deployment-packaging' && '1' || '' }}
           HELM_REQUIRED: ${{ matrix.target == 'test-deployment-packaging' && '1' || '' }}
           COMPOSE_REQUIRED: ${{ matrix.target == 'test-deployment-packaging' && '1' || '' }}
+          HELM_PACK_REQUIRED: ${{ matrix.target == 'test-deployment-packaging' && '1' || '' }}
           ARKHAI_TEST_POSTGRES_URL: ${{ matrix.target == 'test-registry-postgres' && 'postgresql://test:test@127.0.0.1:5432/test' || '' }}
           POSTGRES_REQUIRED: ${{ matrix.target == 'test-registry-postgres' && '1' || '' }}
         run: make ${{ matrix.target }}
@@ -199,3 +203,20 @@ jobs:
           version: "0.12.22"
       - name: Check package architecture
         run: make check-architecture
+
+  # Reads only the tree: no wheels, no environments.
+  environment-reads:
+    name: check · environment reads
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check every environment read in the services' source
+        run: make check-environment-reads
+
+  diagrams:
+    name: check · diagrams
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check every diagram's export against its source
+        run: make check-diagrams

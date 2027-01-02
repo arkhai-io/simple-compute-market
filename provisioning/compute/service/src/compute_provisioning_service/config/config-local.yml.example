@@ -10,6 +10,9 @@
 # Override Ansible paths to your local checkout of domains/vms/provisioning/iac:
 # vm_playbook_path: "/home/you/code/domains/vms/provisioning/iac/ansible/playbooks/single-tenant/vm-operations.yaml"
 # management_vars_path: "/home/you/code/domains/vms/provisioning/iac/ansible/inventory/management-vars.yaml"
+# The compute family's shared roles; this wins over the roles_path of an
+# ansible.cfg that ansible_cfg names:
+# ansible_roles_path: "/home/you/code/provisioning/compute/iac/ansible/roles"
 
 # Uncomment to register hosts from a host definitions document at startup:
 # host_definitions_path: "/home/you/provisioning/host-definitions.yaml"

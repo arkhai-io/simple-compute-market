@@ -8,7 +8,7 @@
 
 **Open infrastructure for programmable markets, starting with compute.**
 
-Simple Compute Market, or SCM, is a shared, machine-readable market layer for buyers, sellers, operators, applications, and agents.
+Simple Compute Market, or SCM, is a shared, machine-readable market layer for buyers, sellers, operators, applications, and agents. This repository holds services, CLIs, Ansible integrations for hosts, tests, build, and local deployment code such as Helm charts and compose files. It does not hold infrastructure definitions or cloud deployment code.
 
 It provides reusable infrastructure for discovery, signed negotiation, explicit agreement, settlement, fulfillment, and recovery. Market participants keep control of their policies, infrastructure, counterparties, and deployment model.
 
@@ -293,9 +293,7 @@ simple-compute-market/
 │   ├── bare_metal/
 │   └── apicredits/
 ├── provisioning/   # Physical-capacity and provisioning authority
-├── compose/        # Reusable Docker Compose stacks
-├── compose.*.yml    # Domain and development Compose configurations
-├── docker-compose.yml
+├── compose.*.yml    # The end-to-end lanes' Compose stacks
 ├── helm/           # Kubernetes/Helm deployments
 ├── e2e-tests/       # Smoke and complete-deal scenarios
 ├── dev-env/        # Development environment and state generation

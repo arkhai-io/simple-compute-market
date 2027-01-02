@@ -2,7 +2,7 @@
 
 ## Context
 
-The lifecycle foundation, [`agreed-evidence-and-early-termination`](../archive/2026-11-03-agreed-evidence-and-early-termination/),
+The lifecycle foundation, [`agreed-evidence-and-early-termination`](../../archive/2026-11-03-agreed-evidence-and-early-termination/),
 is the frame: the protocol ends at commitment, and everything after it is
 authority records and the signed bytes each party keeps. The terms a deal
 carries — `early_termination {version, entitlements, settles_through,

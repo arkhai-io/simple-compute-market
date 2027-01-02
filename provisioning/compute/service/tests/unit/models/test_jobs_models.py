@@ -1,11 +1,11 @@
 """
 Unit tests for typed VM request model validation.
 
-``ProvisionRequest`` has been replaced by direct VM operator request models in
-``vm_provisioning_operator.models``. Validation is now distributed:
+The VM operator request models in ``vm_provisioning_operator.models`` carry
+the validation:
 
-  - ``vm_target`` is no longer validated here — it is a required URL path
-    parameter enforced by FastAPI routing, not a model field.
+  - ``vm_target`` is not a model field: it is a required URL path parameter
+    enforced by FastAPI routing.
   - FRP password cross-field rule lives on ``CreateVmRequest``.
   - Field-level constraints (ram, vcpus, disk_size, max_retries, gpu_count)
     live on ``CreateVmRequest``.

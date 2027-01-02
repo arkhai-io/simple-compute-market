@@ -10,6 +10,25 @@ to it, and no level relies on system tests alone for behaviour it could prove it
 Each has a defined jurisdiction, stated below with what it covers and what it does
 not, and the table at the end divides the concerns between them.
 
+## The levels are for product tests
+
+The levels below divide tests of the product: the services, libraries, clients and
+charts a repository ships. Two other kinds of check run in a repository's gates and
+are not product tests.
+
+A **compliance check** enforces a rule of the guidance on the repository's own tree:
+an architecture check, a citation check, a scan of committed configuration, a drift
+check holding a committed generated artifact to its source. It tests no behaviour of
+the product, so it has no level and no column in the table. It fails naming the file
+and the rule it breaks.
+
+A **tooling test** tests the repository's own tooling, such as its release scripts,
+generators and compliance checks, not the product. It follows the unit and
+integration rules as a product test does: a unit test calls the tool's entry function
+with arguments and injected collaborators, and one that runs real external programs
+is external-process integration. Tooling tests are organized by those levels and kept
+apart from the product's, so each can be run alone.
+
 ## Unit tests
 
 **What they cover:** a class or function in isolation. A unit test instantiates one
@@ -22,6 +41,23 @@ correctness of the sequence is an integration-test concern. The final abstractio
 before an external boundary (a database write, a subprocess invocation, an HTTP
 call) is similarly not meaningful to unit test in isolation; its behaviour is proven
 by integration tests against the real boundary or a well-defined double of it.
+
+**An adapter over a client library.** An adapter wraps a client library for a service
+the codebase does not own. Its own logic is the request it builds from its arguments
+and the error of its own that it raises for each error the library raises. A unit test
+proves that logic over a mock of the library's client class. The mock is built from
+that class, so a call to a method the class does not have fails the test, and the
+answers it gives are built from the library's own response and error types.
+
+Such a test proves the adapter's side only. That the service gives the answer, or the
+library raises the error, that the mock was programmed with is the test's premise. Each
+premise is cited from the service's documentation or verified against the live
+service, as [Testing](testing.md), "A dependency's documented guarantee is cited; a
+double of it is verified live", says of any claim about a dependency. The design names
+each premise that is neither.
+
+A failure the live service cannot be asked to produce, such as an outage or a denied
+permission, is proven by this test alone, and the design says so.
 
 ## Integration tests
 

@@ -45,6 +45,13 @@ agents:
       # The agent's public origin, which buyers reach it at; the VM storefront
       # reads it with its port stated.
       base_url: https://vm.example.com:443
+      # The domain contributions the storefront composes, each pinned to its
+      # identity and contract version; it refuses to start naming none.
+      storefront_domains:
+        - contribution: vms
+          offering_mode: vm
+          domain_identity: compute.v1
+          contract_version: "1.0"
       Identity:
         principal:
           scheme: ed25519

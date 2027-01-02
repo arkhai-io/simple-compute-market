@@ -27,7 +27,8 @@ here:
 - **Makefile dry runs**, `make -n` of a committed target, reading the recipes it would
   run, following each subproject Makefile it enters. Examples:
   `scripts/tests/test_image_publication_contract.py`, which holds every declared image
-  to a build writing its revision tag in `build-dev` and `build-candidate`;
+  to a build writing its revision tag in `build-dev`, and to the load's build target,
+  `build-declared`, writing its revision name under the load's suffix;
   `scripts/tests/test_change_build_and_helm_targets.py`; and the lane-target cases in
   `test_release_images.py`.
 
@@ -51,4 +52,7 @@ only a tool every runner has, such as `make` or `git`, runs it. A test needing a
 runner may lack skips without it, except under that tool's gate variable,
 `HELM_REQUIRED=1` or `COMPOSE_REQUIRED=1`, which `tests.yml`'s
 `test-deployment-packaging` job sets, so a skip fails there. A test of this kind
-needing another such tool gets its own gate, set in that job.
+needing another such tool gets its own gate, set in that job. So does an
+external-process test in the same suite: the stand-in packing image's, which needs
+Docker ([`chart-render-tests.md`, "The supported Helm"](chart-render-tests.md#the-supported-helm)),
+runs under `HELM_PACK_REQUIRED=1`.

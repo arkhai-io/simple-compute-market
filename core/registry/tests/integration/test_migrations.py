@@ -6,7 +6,9 @@ the application's lifespan over an unmigrated database.
 On SQLite and on PostgreSQL, the chain builds the head from an empty database
 and a rerun applies nothing; the partial unique indexes hold the one-primary and
 one-pending rules; a database holding RFQs gains the RFQ search values with none
-built; and the startup check reads every state. The rest reads SQLite
+built; the head holds the key issuance table its model describes, a database
+holding keys gains it with no issuance record, and its revision refuses to
+downgrade; and the startup check reads every state. The rest reads SQLite
 files: the v0.3.0 release's fixture is a SQLite database, and compaction and
 "unchanged byte for byte" are a file's.
 
@@ -43,13 +45,14 @@ from market_schema_migrations import (
     UnsupportedCause,
     schema_snapshot,
 )
+import sqlalchemy as sa
 from sqlalchemy import create_engine, inspect, make_url, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from core_registry import migrate
 from core_registry.config import settings
-from core_registry.db.models import Publisher, PublisherIdentity
+from core_registry.db.models import ApiKeyIssuance, Publisher, PublisherIdentity
 from core_registry.main import app, lifespan
 from core_registry.db.migrations import (
     FLOOR_REVISION,
@@ -67,8 +70,9 @@ REPLAY_TABLE = "20261127_001_registry_replay_table"
 RFQS = "20261209_001_registry_rfqs"
 CUSTODY = "20261209_002_registry_introduction_custody"
 SEARCH_VALUES = "20261213_001_registry_rfq_search_values"
-HEAD = SEARCH_VALUES
-CHAIN = (BASELINE, RETAINED_PUBLICATIONS, REPLAY_TABLE, RFQS, CUSTODY, SEARCH_VALUES)
+KEY_ISSUANCES = "20261218_001_registry_api_key_issuances"
+HEAD = KEY_ISSUANCES
+CHAIN = (BASELINE, RETAINED_PUBLICATIONS, REPLAY_TABLE, RFQS, CUSTODY, SEARCH_VALUES, KEY_ISSUANCES)
 
 #: Why a test runs on SQLite alone.
 FLOOR_IS_SQLITE = "the v0.3.0 release's floor fixture is a SQLite database"
@@ -251,7 +255,7 @@ def test_a_database_holding_rfqs_gains_the_search_values_with_none_built(empty_d
 
         report = migrate_database(empty_database)
 
-        assert report.applied == (SEARCH_VALUES,)
+        assert report.applied == CHAIN[CHAIN.index(SEARCH_VALUES):]
         assert {"rfq_search_values", "rfq_search_state"} <= _tables(empty_database)
         with engine.connect() as connection:
             assert connection.execute(text("SELECT * FROM rfqs")).all() == rfqs_before
@@ -282,13 +286,179 @@ def test_a_floor_database_holding_rfqs_gains_the_search_values_with_none_built(t
     finally:
         connection.close()
 
-    assert migrate_database(_url(database)).applied == (SEARCH_VALUES,)
+    assert migrate_database(_url(database)).applied == CHAIN[CHAIN.index(SEARCH_VALUES):]
 
     connection = sqlite3.connect(database)
     try:
         assert connection.execute("SELECT * FROM rfqs").fetchall() == rfqs_before
         assert connection.execute("SELECT count(*) FROM rfq_search_values").fetchone() == (0,)
         assert connection.execute("SELECT id, declaration_etag FROM rfq_search_state").fetchall() == [(1, None)]
+    finally:
+        connection.close()
+    fresh = tmp_path / "fresh.db"
+    migrate_database(_url(fresh))
+    assert _snapshot(database) == _snapshot(fresh)
+
+
+def _issuance_schema(table: dict) -> dict:
+    """The parts of the issuance table its record relies on, in one form for a
+    reflected table and the model's: each column's nullability, the primary
+    key, the unique columns, the foreign key, and the issuance id's bound."""
+    return {
+        "nullable": {name: column["nullable"] for name, column in table["columns"].items()},
+        "primary_key": table["primary_key"],
+        "unique": table["unique"],
+        "foreign_keys": table["foreign_keys"],
+        "issuance_id_length": table["columns"]["issuance_id"]["type"].length,
+        "types": {name: _type_family(column["type"]) for name, column in table["columns"].items()},
+    }
+
+
+def _type_family(column_type) -> str:
+    """The family of a column's type, the same for a reflected type and the
+    model's, whose time columns decorate a ``DateTime``."""
+    column_type = getattr(column_type, "impl", column_type)
+    for family in (sa.DateTime, sa.Integer, sa.String):
+        if isinstance(column_type, family):
+            return family.__name__
+    raise AssertionError(f"no expected family for {column_type!r}")
+
+
+def _reflected_issuances(url: str) -> dict:
+    engine = create_engine(url)
+    try:
+        inspector = inspect(engine)
+        return {
+            "columns": {column["name"]: column for column in inspector.get_columns("api_key_issuances")},
+            "primary_key": inspector.get_pk_constraint("api_key_issuances")["constrained_columns"],
+            "unique": sorted(
+                tuple(constraint["column_names"]) for constraint in inspector.get_unique_constraints("api_key_issuances")
+            ),
+            "foreign_keys": sorted(
+                (tuple(key["constrained_columns"]), key["referred_table"], tuple(key["referred_columns"]))
+                for key in inspector.get_foreign_keys("api_key_issuances")
+            ),
+        }
+    finally:
+        engine.dispose()
+
+
+def _modelled_issuances() -> dict:
+    table = ApiKeyIssuance.__table__
+    return {
+        "columns": {
+            column.name: {"nullable": column.nullable, "type": column.type} for column in table.columns
+        },
+        "primary_key": [column.name for column in table.primary_key.columns],
+        "unique": sorted((column.name,) for column in table.columns if column.unique),
+        "foreign_keys": sorted(
+            ((key.parent.name,), key.column.table.name, (key.column.name,)) for key in table.foreign_keys
+        ),
+    }
+
+
+def test_the_chain_builds_the_issuance_table_the_model_describes(registry_database: str, dialect: str) -> None:
+    """On either database the head holds the issuance record as its model
+    declares it: an issuance id of at most 128 characters as its key, a key id
+    that is optional, unique and a key's, its creation time, and its optional
+    withdrawal time, both with their zone where the database keeps one; and no
+    column for a secret, a hash, a name, a scope or the request."""
+    reflected = _reflected_issuances(registry_database)
+
+    assert set(reflected["columns"]) == {"issuance_id", "key_id", "created_at", "withdrawn_at"}
+    assert _issuance_schema(reflected) == _issuance_schema(_modelled_issuances())
+    assert _issuance_schema(reflected) == {
+        "nullable": {"issuance_id": False, "key_id": True, "created_at": False, "withdrawn_at": True},
+        "primary_key": ["issuance_id"],
+        "unique": [("key_id",)],
+        "foreign_keys": [(("key_id",), "api_keys", ("id",))],
+        "issuance_id_length": 128,
+        "types": {"issuance_id": "String", "key_id": "Integer", "created_at": "DateTime", "withdrawn_at": "DateTime"},
+    }
+    if dialect == "postgresql":
+        # PostgreSQL keeps the zone the registry's times are written with;
+        # SQLite keeps none, so there the column's type cannot show it.
+        assert all(reflected["columns"][name]["type"].timezone for name in ("created_at", "withdrawn_at"))
+
+
+def test_a_database_holding_keys_gains_the_issuance_table_with_no_record(empty_database: str) -> None:
+    """On either database, a database at the RFQ search values revision holding
+    keys -- a bootstrap key, a key a manual mint made, a revoked one -- upgrades
+    to the head keeping every key as it was, with no issuance record for any of
+    them; a rerun applies nothing, and the startup check reads the head as
+    compatible."""
+    command.upgrade(alembic_config(empty_database), SEARCH_VALUES)
+    engine = create_engine(empty_database)
+    try:
+        with engine.begin() as connection:
+            for name, digest, scope, revoked in (
+                ("bootstrap", "a" * 64, "write", None),
+                ("storefront-a", "b" * 64, "write", None),
+                ("reader-b", "c" * 64, "read", "2026-12-10 00:00:00+00:00"),
+            ):
+                connection.execute(
+                    text(
+                        "INSERT INTO api_keys (name, key_hash, scope, created_at, revoked_at) "
+                        "VALUES (:name, :digest, :scope, '2026-12-01 00:00:00+00:00', :revoked)"
+                    ),
+                    {"name": name, "digest": digest, "scope": scope, "revoked": revoked},
+                )
+            keys_before = connection.execute(text("SELECT * FROM api_keys ORDER BY id")).all()
+
+        report = migrate_database(empty_database)
+
+        assert report.applied == CHAIN[CHAIN.index(KEY_ISSUANCES):]
+        with engine.connect() as connection:
+            assert connection.execute(text("SELECT * FROM api_keys ORDER BY id")).all() == keys_before
+            assert connection.execute(text("SELECT count(*) FROM api_key_issuances")).scalar_one() == 0
+        assert migrate_database(empty_database).applied == ()
+        assert require_compatible_database(empty_database).compatible
+    finally:
+        engine.dispose()
+
+
+def test_the_issuance_revision_refuses_to_downgrade(empty_database: str) -> None:
+    """On either database, downgrading the issuance revision refuses, naming the
+    backup to restore, and leaves the database at that revision with its table:
+    a dropped table would let an id withdrawn with no key mint again."""
+    command.upgrade(alembic_config(empty_database), KEY_ISSUANCES)
+
+    with pytest.raises(NotImplementedError, match="restore the backup"):
+        command.downgrade(alembic_config(empty_database), SEARCH_VALUES)
+
+    tables, revisions = _state(empty_database)
+    assert "api_key_issuances" in tables
+    assert revisions == [KEY_ISSUANCES]
+
+
+@pytest.mark.sqlite_only(reason=FLOOR_IS_SQLITE)
+def test_a_floor_database_holding_keys_gains_the_issuance_table_with_no_record(tmp_path: Path) -> None:
+    """From a database the v0.3.0 release built, adopted at the baseline as the
+    command adopts it and brought to the RFQ search values revision holding keys,
+    the issuance revision adds its table, empty, and leaves every key as it was;
+    the result is a fresh database's schema."""
+    database = _floor_database(tmp_path / "registry.db", BASELINE)
+    command.upgrade(alembic_config(_url(database)), SEARCH_VALUES)
+    connection = sqlite3.connect(database)
+    try:
+        connection.executemany(
+            "INSERT INTO api_keys (name, key_hash, scope, created_at, revoked_at) VALUES (?, ?, ?, ?, ?)",
+            [
+                ("bootstrap", "a" * 64, "write", "2026-12-01 00:00:00", None),
+                ("reader-b", "c" * 64, "read", "2026-12-01 00:00:00", "2026-12-10 00:00:00"),
+            ],
+        )
+        connection.commit()
+        keys_before = connection.execute("SELECT * FROM api_keys ORDER BY id").fetchall()
+    finally:
+        connection.close()
+
+    assert migrate_database(_url(database)).applied == CHAIN[CHAIN.index(KEY_ISSUANCES):]
+
+    connection = sqlite3.connect(database)
+    try:
+        assert connection.execute("SELECT * FROM api_keys ORDER BY id").fetchall() == keys_before
+        assert connection.execute("SELECT count(*) FROM api_key_issuances").fetchone() == (0,)
     finally:
         connection.close()
     fresh = tmp_path / "fresh.db"
@@ -770,7 +940,7 @@ def test_the_0_4_0_replay_table_is_dropped_its_evidence_renamed_and_the_file_com
 
     report = migrate_database(_url(database))
 
-    assert report.applied == (REPLAY_TABLE, RFQS, CUSTODY, SEARCH_VALUES) and report.compacted
+    assert report.applied == CHAIN[CHAIN.index(REPLAY_TABLE):] and report.compacted
     assert database.stat().st_size < before / 4
     assert "publisher_replay_reservations" not in _tables(database)
     assert "authenticated_request_replay" in _tables(database)

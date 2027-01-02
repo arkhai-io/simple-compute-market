@@ -3,37 +3,37 @@
 Injected time is a test control every production image carries; a deployment's
 configuration never turns it on, and nothing in a service refuses it, since no
 service can tell it runs in production. So the configuration this repository
-commits for a deployment or an operator to start from is held to wall time
-here:
+commits for a deployment, an operator to start from, or a run outside the lanes
+is held to wall time here:
 
 - the chart defaults, each chart's ``values.yaml`` and the umbrella's;
 - the local Helm releases' values, ``helm/local-values.yaml`` and
   ``helm/bare-metal-release-values.yaml``;
-- the production examples: each chart's ``examples/*values*.yaml``, the seller's
-  and the registry's production Compose stacks (``compose/seller.yml``,
-  ``compose/registry.yml``) and the registry's env file an operator copies
-  (``config.registry.env.example``);
-- the shipped presets: the defaults and profiles each service packages
-  (``settings.toml``, provisioning's packaged ``config/*.yml``), and the
-  storefront files committed for an operator that no lane mounts
-  (``storefront.bob.toml``, ``storefront.credits.toml``).
+- the production examples: each chart's ``examples/*values*.yaml``;
+- the defaults and profiles each service packages (``settings.toml``,
+  provisioning's packaged ``config/*.yml``);
+- the files the development overlays mount for a run outside the lanes: the
+  storefronts' (``storefront.bob.toml``, ``storefront.alice.toml``,
+  ``storefront.credits.toml``), each of which a lane replaces with its own, and
+  the local VM run's registry and provisioning profiles under ``dev-env/``.
 
-Each file is parsed as its consumer parses it — YAML, TOML, or ``KEY=VALUE``
-lines — with keys in any case, and its tree searched for a setting choosing
-injected time: ``time.source`` under any spelling of its section (``[Time]
-source`` for a storefront), ``TIME_SOURCE`` (the registry's), a variable ending
+Each file is parsed as its consumer parses it — YAML, TOML or dotenv — with keys
+in any case, and its tree searched for a setting choosing injected time:
+``time.source`` under any spelling of its section (``[Time] source`` for a
+storefront), ``TIME_SOURCE`` (the registry's), a variable ending
 ``_TIME_SOURCE`` (the lane doubles' and the sample app's), or an override
 variable ending ``_TIME__SOURCE`` (a Dynaconf service's). A refusal names the
 file and the setting's path, which names the party. The search reads the files,
-not what Helm or Compose would render from them, so it refuses a setting even
-where a chart would drop it.
+not what Helm would render from them, so it refuses a setting even where a chart
+would drop it.
 
-Outside the check: the configuration the lanes mount, which a lane may set to
-injected time — their Compose files, the identities and profiles under
-``dev-env/``, ``storefront.*.lane.toml``, and the storefront files the lanes
-share with the full local stack (``storefront.alice.toml``,
-``storefront.dev.toml``); the end-to-end runner's profiles, which configure no
-party; and the charts' render fixtures under ``helm/fixtures/``.
+Outside the check: the lanes' own configuration, which may choose injected time —
+their Compose files, the lane profiles under ``dev-env/``,
+``storefront.*.lane.toml``, and the bare-metal lane's ``storefront.dev.toml``.
+``test_lane_compose.py`` holds the local VM run to loading no lane profile,
+mounting no lane file and setting no such variable. Outside it too: the end-to-end
+runner's profiles, which configure no party, and the charts' render fixtures under
+``helm/fixtures/``.
 """
 
 from __future__ import annotations
@@ -48,13 +48,15 @@ import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-#: The production examples and presets beside the charts.
-PRODUCTION_FILES = (
-    "compose/seller.yml",
-    "compose/registry.yml",
-    "config.registry.env.example",
+#: The files the development overlays mount for a run outside the lanes.
+LOCAL_RUN_FILES = (
     "domains/vms/storefront/storefront.bob.toml",
+    "domains/vms/storefront/storefront.alice.toml",
     "domains/apicredits/storefront/storefront.credits.toml",
+    "dev-env/provisioning/config-vms-bob-site.yml",
+    "dev-env/provisioning/config-vms-alice-site.yml",
+    "dev-env/registry/config-registry-a.env",
+    "dev-env/registry/config-registry-b.env",
 )
 
 #: The defaults each service packages in its wheel.
@@ -87,7 +89,7 @@ def checked_files() -> list[Path]:
         helm / "bare-metal-release-values.yaml",
         *sorted(helm.glob("charts/*/values.yaml")),
         *chart_examples(),
-        *(REPO_ROOT / path for path in PRODUCTION_FILES),
+        *(REPO_ROOT / path for path in LOCAL_RUN_FILES),
         *(REPO_ROOT / path for path in PACKAGED_DEFAULTS),
         *packaged_profiles(),
     ]
@@ -97,12 +99,9 @@ def _read(path: Path) -> Any:
     text = path.read_text(encoding="utf-8")
     if path.suffix == ".toml":
         return tomllib.loads(text)
-    if path.name.endswith((".env", ".env.example")):
-        return dict(
-            line.split("=", 1)
-            for line in (raw.strip() for raw in text.splitlines())
-            if line and not line.startswith("#") and "=" in line
-        )
+    if path.suffix == ".env":
+        lines = (line for line in text.splitlines() if "=" in line and not line.startswith("#"))
+        return dict(line.split("=", 1) for line in lines)
     return yaml.safe_load(text)
 
 
@@ -128,11 +127,6 @@ def _injected_settings(value: Any, path: tuple[str, ...] = ()) -> Iterator[str]:
             yield from _injected_settings(item, here)
     elif isinstance(value, list):
         for index, item in enumerate(value):
-            # A Compose service's `environment` may be a list of KEY=VALUE.
-            if isinstance(item, str) and "=" in item:
-                name, choice = item.split("=", 1)
-                if _chooses_injected(name, choice):
-                    yield ".".join((*path, name))
             yield from _injected_settings(item, (*path, str(index)))
 
 
@@ -188,23 +182,23 @@ def test_a_production_example_setting_injected_time_is_refused_naming_it(tmp_pat
     ]
 
 
-def test_a_packaged_profile_compose_service_env_file_or_double_injecting_time_is_refused(
-    tmp_path,
-):
+def test_a_local_run_s_registry_profile_injecting_time_is_refused(tmp_path):
+    relative = "dev-env/registry/config-registry-a.env"
+    profile = _copy(tmp_path, relative)
+    profile.write_text(profile.read_text(encoding="utf-8") + "TIME_SOURCE=injected\n", encoding="utf-8")
+
+    assert refusals([profile], root=tmp_path) == [f"{relative}: TIME_SOURCE is {SUFFIX}"]
+
+
+def test_a_packaged_profile_or_an_environment_injecting_time_is_refused(tmp_path):
     profile = _copy(tmp_path, f"{PACKAGED_PROFILES}/config-seller.yml")
     profile.write_text(
         profile.read_text(encoding="utf-8") + "\ntime:\n  source: injected\n", encoding="utf-8"
     )
-    compose = tmp_path / "seller.yml"
-    compose.write_text(
-        "services:\n  provisioning:\n    environment:\n"
-        "      - PROVISIONING_TIME__SOURCE=injected\n",
-        encoding="utf-8",
-    )
-    env = tmp_path / "config.registry.env.example"
-    env.write_text("# development values\nTIME_SOURCE=injected\nLOG_LEVEL=info\n", encoding="utf-8")
-    doubles = tmp_path / "values.yaml"
-    doubles.write_text(
+    chart = tmp_path / "values.yaml"
+    chart.write_text(
+        "provisioning:\n  env:\n    PROVISIONING_TIME__SOURCE: injected\n"
+        "registry:\n  env:\n    TIME_SOURCE: injected\n"
         "payments-lane-double:\n  env:\n    PAYMENTS_LANE_DOUBLE_TIME_SOURCE: injected\n",
         encoding="utf-8",
     )
@@ -214,9 +208,9 @@ def test_a_packaged_profile_compose_service_env_file_or_double_injecting_time_is
         encoding="utf-8",
     )
 
-    assert refusals([profile, compose, env, doubles, wall], root=tmp_path) == [
+    assert refusals([profile, chart, wall], root=tmp_path) == [
         f"{PACKAGED_PROFILES}/config-seller.yml: time.source is {SUFFIX}",
-        f"seller.yml: services.provisioning.environment.PROVISIONING_TIME__SOURCE is {SUFFIX}",
-        f"config.registry.env.example: TIME_SOURCE is {SUFFIX}",
+        f"values.yaml: provisioning.env.PROVISIONING_TIME__SOURCE is {SUFFIX}",
+        f"values.yaml: registry.env.TIME_SOURCE is {SUFFIX}",
         f"values.yaml: payments-lane-double.env.PAYMENTS_LANE_DOUBLE_TIME_SOURCE is {SUFFIX}",
     ]

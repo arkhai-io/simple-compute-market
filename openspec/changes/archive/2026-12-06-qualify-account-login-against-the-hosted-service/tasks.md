@@ -14,7 +14,7 @@ sections that carry what the design changed.
 No dependency gates implementation. Nothing here names a hosted host, a private
 repository or a private commit: the hosted account service and the hosted web client
 are named only as such, and every value a test or profile holds is a public
-development value ([`repository-content.md`, "In a public repository"](../../../docs/guidance/engineering/repository-content.md#in-a-public-repository)).
+development value ([`repository-content.md`, "In a public repository"](../../../../docs/guidance/engineering/repository-content.md#in-a-public-repository)).
 
 ## 1. The account double rotates refresh tokens
 
@@ -347,7 +347,7 @@ and `core/buyer/tests/integration/` with the buyer's test dependency on the doub
 - [x] 4a.2 Correct the fixture's comment in `fixtures/service.toml` (the grace is how
       long a superseded token's reuse revokes nothing, not how long it is accepted), and
       version the double for its changed behaviour as
-      [`package-versions.md`](../../../docs/guidance/repository/package-versions.md)
+      [`package-versions.md`](../../../../docs/guidance/repository/package-versions.md)
       asks, with the buyer integration suite's requirement on it following (D16).
       Verify: `make check-packaging` passes.
       Done: the comment corrected; no new version — section 1's 0.2.0 is this change's one
@@ -494,8 +494,8 @@ token"). Touches `e2e-tests/tests/e2e/roles/helpers/account_login_stages.py`,
 Delivers the `e2e-tests` package's integration level, run wherever its unit tests run,
 and moves the harness browser's real-server tests to it. Carries section 3's task 3.5.
 Implements D18 (implementation review 19 F2); repository obligations
-[`test-levels.md`](../../../docs/guidance/engineering/test-levels.md) and
-[`test-targets.md`, "CI runs `make test`'s targets"](../../../docs/guidance/repository/test-targets.md#ci-runs-make-tests-targets).
+[`test-levels.md`](../../../../docs/guidance/engineering/test-levels.md) and
+[`test-targets.md`, "CI runs `make test`'s targets"](../../../../docs/guidance/repository/test-targets.md#ci-runs-make-tests-targets).
 Touches `e2e-tests/Makefile`, the root `Makefile`, a new `integration/` directory
 beside `e2e-tests/tests/unit/`, `e2e-tests/tests/unit/test_account_browser.py`,
 `docs/guidance/repository/test-placement.md` and `docs/development/TESTING.md`.
